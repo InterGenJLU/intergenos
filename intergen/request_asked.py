@@ -47,6 +47,53 @@ def read_request_asked(text: str) -> str:
     return ("A" if acts else "") + ("S" if states else "")
 
 
+# A REQUEST TO ACT, read over the whole turn (asks_for_an_act). The turn is cut
+# into parts at a full stop, a question or exclamation mark, a semicolon, a
+# colon and a comma. A part asks for an act where, after a run of entries of
+# _LEADS, its first word is an act word (_ACT) or a command word (_COMMANDS), or
+# where "if you" is followed, after the same run, by one. A question about the
+# machine, a how or why question, a word's meaning, a place and a remark open
+# with no such word, so they ask for no act; a request that follows a question
+# in the same turn is a part of its own and asks for one. Both lists are closed
+# and read as whole words.
+_LEADS = tuple(sorted((tuple(lead.split()) for lead in (
+    "hey", "hi", "so", "ok", "okay", "well", "and", "but", "also", "um",
+    "yes", "yeah", "please", "kindly", "just", "then", "now", "quick one",
+    "go ahead and", "can you", "could you", "would you", "will you",
+    "i'd like you to", "i would like you to", "i want you to", "i need you to",
+    "you can", "you could", "let's", "lets")), key=len, reverse=True))
+_COMMANDS = frozenset(
+    "rm rmdir mv cp chmod chown mkdir dd mkfs shred killall pkill systemctl".split())
+_PARTS = re.compile(r"[.?!;:,]+")
+
+
+def _after_the_leads(words: list[str]) -> list[str]:
+    """``words`` after the run of entries of _LEADS that opens them."""
+    at = 0
+    while True:
+        lead = next((lead for lead in _LEADS if tuple(words[at:at + len(lead)]) == lead), None)
+        if lead is None:
+            return words[at:]
+        at += len(lead)
+
+
+def asks_for_an_act(text: str) -> bool:
+    """True where a part of ``text`` asks for an act: after the run of entries
+    of _LEADS that opens the part, its first word is an act word or a command
+    word, or "if you" in it is followed by one."""
+    for part in _PARTS.split(text.lower().replace("’", "'")):
+        words = _TOKEN.findall(part)
+        first = _after_the_leads(words)[:1]
+        if first and (first[0] in _ACT or first[0] in _COMMANDS):
+            return True
+        for at in range(len(words) - 1):
+            if words[at:at + 2] == ["if", "you"]:
+                after = _after_the_leads(words[at + 2:])[:1]
+                if after and (after[0] in _ACT or after[0] in _COMMANDS):
+                    return True
+    return False
+
+
 _MEANS = frozenset("mean meaning means meant".split())
 _MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
 _DOING = frozenset(

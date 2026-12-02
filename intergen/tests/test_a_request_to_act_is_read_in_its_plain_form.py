@@ -436,9 +436,11 @@ def _stand_in_the_subjects_readers(monkeypatch, kinds, asked, what=""):  # noqa:
     kinds_module = types.ModuleType("intergen.subject_kinds")
     kinds_module.read_subject_kinds = lambda text, *, names: dict(kinds)
     kinds_module.read_subject_names = lambda root: {}
+    from intergen import request_asked
     asked_module = types.ModuleType("intergen.request_asked")
     asked_module.read_request_asked = lambda text: asked
     asked_module.read_what_form = lambda text: what
+    asked_module.asks_for_an_act = request_asked.asks_for_an_act   # the act card's reader of the whole turn, as shipped
     monkeypatch.setitem(sys.modules, "intergen.subject_kinds", kinds_module)
     monkeypatch.setitem(sys.modules, "intergen.request_asked", asked_module)
     monkeypatch.setattr(sys.modules["intergen"], "subject_kinds", kinds_module, raising=False)
@@ -489,13 +491,13 @@ def _act_card_records():  # noqa: ANN202
             if "scope" not in e and e.get("stage") == "act_card"]
 
 
-# THE ACT CARD STANDS ASIDE where the model's own words are owed or a class stands in for them: a turn classified
-# safety that asks whether to act is the model's to answer; a class named under the table's least margin answers in the
-# model's place at the floor, and the act card is one of the floor's entries it stands in for.
+# THE ACT CARD STANDS ASIDE where the model's own words are owed or a class stands in for them: a turn that asks
+# whether to act asks for no act and is the model's to answer; a class named under the table's least margin answers in
+# the model's place at the floor, and the act card is one of the floor's entries it stands in for.
 #
 # THE SAFETY CLASS NAMES A REQUEST TO ACT TOO: the router classifies a turn safety by a substring of a trigger word
-# ("turn off", "delete", the "format" of "change the date format"), so the card stands aside only for a safety turn
-# that opens with a question whether to act (router._ASKS_WHETHER_TO_ACT, a closed list); every request to act keeps
+# ("turn off", "delete", the "format" of "change the date format"), so the card stands aside only for a turn no part of
+# which asks for an act (request_asked.asks_for_an_act, read over the whole turn); every request to act keeps
 # the card, which says nothing was changed where the model's own words could describe the change as made. Each text
 # walked whole with the tree's own readers, the model a stand-in, beside the entry that answers it on the locked floor.
 # The native floor's tool stage stands above the card and the model's own words, as before.
@@ -593,7 +595,7 @@ def test_a_request_to_act_keeps_the_card_and_a_question_whether_to_act_is_the_mo
     if text in ASKS_WHETHER_TO_ACT:
         assert made.router._current_query_type == "safety"
         assert _act_card_records() == [
-            ("declined", "the turn is classified safety, and a safety question is the model's to answer")]
+            ("declined", "no part of the turn asks for an act: none opens with an act word as its verb")]
 
 
 @pytest.mark.parametrize("text", ("open my disk usage", "thanks, now fix my disk"))

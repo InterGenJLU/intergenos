@@ -7305,38 +7305,6 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
             return f"{said} {step}", f"{kind}:{found[0]}"
     return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
-
-# A TURN CLASSIFIED SAFETY THAT ASKS WHETHER TO ACT, never for the act: one
-# that opens with an entry of this closed list, as whole words, case and
-# spacing aside. The act card stands aside for such a turn alone
-# (ConversationRouter._claim_act_card). The safety class is named by a
-# substring of a trigger word (_SAFETY_TRIGGER_WORDS: "turn off the
-# firewall", "delete my downloads folder", the "format" of "change the date
-# format"), so a request to act is classified safety as often as a question
-# is: every request to act keeps the card, and no opening outside the list
-# stands it aside. A question may begin with words that only lead into it
-# ("hey, should I reboot", "ok so is it safe to turn off the firewall"): the
-# opening is read after any run of entries of a second closed list,
-# _LEADING_WORDS, each a whole word with a comma after it or none.
-_ASKS_WHETHER_TO_ACT = ("should i", "should we", "is it safe", "is it ok",
-                        "is it okay", "would it be safe", "do i need to",
-                        "do you think i should")
-_LEADING_WORDS = ("hey", "hi", "so", "ok", "okay", "well", "and", "but",
-                  "also", "um")
-_ASKS_WHETHER_TO_ACT_RE = re.compile(
-    "(?:(?:" + "|".join(re.escape(word) for word in _LEADING_WORDS)
-    + r")\b,? )*"
-    "(?:" + "|".join(re.escape(opening) for opening in _ASKS_WHETHER_TO_ACT)
-    + r")\b")
-
-
-def _asks_whether_to_act(typed: str) -> bool:
-    """True where ``typed`` opens with an entry of _ASKS_WHETHER_TO_ACT, after
-    any run of entries of _LEADING_WORDS, as whole words, case and spacing
-    aside: the turn asks whether to act."""
-    return bool(_ASKS_WHETHER_TO_ACT_RE.match(
-        " ".join((typed or "").lower().split())))
-
 # THE KINDS THAT NAME THIS MACHINE TO THE EXTERNAL ENTRIES: a turn whose
 # subject holds a part of the machine's resources, its running work, its
 # security, its storage, its devices or its network, or a package, asks about
@@ -12199,13 +12167,16 @@ class ConversationRouter(RouterInterface):
         the machine (A in what is asked) and names a thing of the machine (a
         kind beside the assistant's own words), is told by the honest act
         card that nothing on the machine was changed: the model's own words
-        could describe the change as made. A subject whose reader is absent
-        or raises claims nothing, as without the entry; a split request, a
-        request beside a remember and a turn classified safety that asks
-        whether to act (it opens with an entry of _ASKS_WHETHER_TO_ACT, "should
-        I", "is it safe") are left to the model's stage. A request to act that
-        the safety class names by a trigger word it holds keeps the card. The
-        claim reads the turn and the readers, and writes nothing."""
+        could describe the change as made. The card claims only a turn that
+        asks for an act: a part of it opens with an act word as its verb
+        (intergen.request_asked.asks_for_an_act, read over the whole turn), so
+        a question about the machine, a how or why question, a word's
+        meaning, a place, a remark and a question whether to act are left to
+        the model's stage, and a request to act that follows a question in
+        the same turn keeps the card. A subject or a request whose reader is
+        absent or raises claims nothing, as without the entry; a split
+        request and a request beside a remember are left to the model's
+        stage. The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
         if turn.remember_beside:
             return Claim("act_card", why=("skipped", _s, (
@@ -12213,11 +12184,6 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
-        if (self._current_query_type == "safety"
-                and _asks_whether_to_act(turn.original_input)):
-            return Claim("act_card", why=("declined", _s, (
-                ("reason", "the turn is classified safety, and a safety "
-                           "question is the model's to answer"),)))
         found, why = self._subject_of_the_turn(turn)
         if found is None:
             return Claim("act_card", why=("declined", _s, (("reason", why),)))
@@ -12227,6 +12193,24 @@ class ConversationRouter(RouterInterface):
             return Claim("act_card", why=("declined", _s, (
                 ("reason", "the subject's reader names no change asked of a "
                            "thing of the machine"),
+                ("asked", asked), ("kinds", list(things)))))
+        try:
+            from intergen.request_asked import asks_for_an_act
+        except ImportError as error:
+            why = f"a reader of the request is absent ({error.name or error})"
+            logger.warning("the act card claims nothing: %s", why)
+            return Claim("act_card", why=("declined", _s, (("reason", why),)))
+        try:
+            asks = asks_for_an_act(turn.original_input)
+        except Exception as error:  # noqa: BLE001 - the closed side
+            why = (f"a reader of the request raised {type(error).__name__}: "
+                   f"{error}")
+            logger.error("the act card claims nothing: %s", why)
+            return Claim("act_card", why=("declined", _s, (("reason", why),)))
+        if not asks:
+            return Claim("act_card", why=("declined", _s, (
+                ("reason", "no part of the turn asks for an act: none opens "
+                           "with an act word as its verb"),
                 ("asked", asked), ("kinds", list(things)))))
         return Claim("act_card", "firm", answerer="code",
                      act=("act_card_answer", _s, asked, things, found.words))
