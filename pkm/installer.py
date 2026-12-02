@@ -1928,32 +1928,44 @@ def _device(path):
     return os.stat(str(path)).st_dev
 
 
-def unpacked_size(archive_path, meta=None):
-    """The bytes ARCHIVE unpacks to.
+def _block_size(path):
+    """The unit the filesystem that holds PATH gives space in, the unit its
+    free count is kept in: a file takes a whole number of them."""
+    found = os.statvfs(str(path))
+    return found.f_frsize or found.f_bsize
 
-    The size its sealed header states, where it states one (every archive of
-    a release does); otherwise the sum of the sizes of the files it installs,
-    which takes one read of the whole archive.
+
+def _entry_sizes(archive_path):
+    """The size of each entry ARCHIVE unpacks, from one read of its member
+    list (nothing is extracted): a file's size, 0 for a directory or a link.
+    Archive metadata is left out, as the extract leaves it out.
+
+    The header's size is not used: the build writes it as the sum of the
+    files' sizes, and what the files take is counted in blocks.
     """
-    if meta is None:
-        meta = _read_package_meta(archive_path) or {}
-    stated = meta.get("installed_size")
-    if isinstance(stated, int) and stated > 0:
-        return stated
     with tarfile.open(str(archive_path), "r:gz") as tf:
-        return sum(member.size for member in tf if member.isfile()
-                   and not _is_archive_metadata(member.name.removeprefix("./")))
+        return [member.size if member.isfile() else 0 for member in tf
+                if not _is_archive_metadata(member.name.removeprefix("./"))]
 
 
-def staging_space_refusal(name, archive_path, root="/", meta=None, freed=0,
+def unpacked_size(sizes, block):
+    """The bytes entries of SIZES take on a filesystem that gives space in
+    BLOCK-byte units: each its size rounded up to whole blocks, and at least
+    one block, so the margin on top also covers the entry each takes in its
+    directory."""
+    return sum(max(-(-size // block), 1) * block for size in sizes)
+
+
+def staging_space_refusal(name, archive_path, root="/", freed=0,
                           unpack_only=False):
     """None where there is room to install ARCHIVE; else what to tell the person.
 
     An install holds the package twice for a while: unpacked in the staging
     place, and as its files under the root. Both are measured, against what is
-    free where each lands, with the margin the download check uses (a
-    filesystem rounds every file up to its block size). ``freed`` is what a
-    removal that comes before the install will free under the root.
+    free where each lands: each entry in the whole blocks of the filesystem it
+    lands on (the staging place and the root each by its own block size), and
+    the margin the download check uses. ``freed`` is what a removal that comes
+    before the install will free under the root, counted the same way.
     ``unpack_only`` measures the unpacking alone, for a check that unpacks and
     installs nothing. An archive that cannot be read is no refusal here: the
     checks that read it refuse it in their own words.
@@ -1961,12 +1973,14 @@ def staging_space_refusal(name, archive_path, root="/", meta=None, freed=0,
     from .output import human_size as size
     try:
         place = staging_place(root)
-        unpacked = unpacked_size(archive_path, meta)
+        sizes = _entry_sizes(archive_path)
     except StagingRefused as refused:
         return str(refused)
     except (ArchiveReadError, tarfile.TarError, OSError, EOFError):
         return None
-    files = 0 if unpack_only else max(unpacked - int(freed or 0), 0)
+    unpacked = unpacked_size(sizes, _block_size(place))
+    files = 0 if unpack_only else max(
+        unpacked_size(sizes, _block_size(root)) - int(freed or 0), 0)
     way_out = ("Free that much there, or unpack on another disk with "
                "--staging-dir DIR.")
     if _device(place) == _device(root):
@@ -2043,7 +2057,7 @@ def archive_preflight(name, archive_path, expected_sha256=None,
                     f"Nothing was changed. {remedy}.")
     if check_payload:
         refusal = staging_space_refusal(name, archive_path, root=root,
-                                        meta=meta, unpack_only=True)
+                                        unpack_only=True)
         if refusal:
             return {}, refusal
         try:
@@ -2545,8 +2559,7 @@ class PackageInstaller:
         if refusal:
             return False, refusal
         # The room, before a license is asked for or anything is unpacked.
-        refusal = staging_space_refusal(
-            name, archive_path, root=self.root, meta=early_pkginfo)
+        refusal = staging_space_refusal(name, archive_path, root=self.root)
         if refusal:
             return False, f"{refusal} Nothing of {name} was installed."
         disagreement = _name_header_disagreement(archive_path.name, early_pkginfo)
@@ -3903,8 +3916,8 @@ class PackageInstaller:
             freed=self._installed_bytes(replacing))
 
     def _installed_bytes(self, name):
-        """The bytes the files recorded for NAME hold under the root: what
-        removing it frees."""
+        """The bytes the files recorded for NAME hold under the root, in the
+        blocks the filesystem gave them: what removing it frees."""
         total = 0
         for row in self.db.get_files(name):
             try:
@@ -3912,7 +3925,7 @@ class PackageInstaller:
             except OSError:
                 continue
             if stat.S_ISREG(found.st_mode):
-                total += found.st_size
+                total += found.st_blocks * 512
         return total
 
     def _paths_other_packages_own(self, name, kinds, exempt=()):

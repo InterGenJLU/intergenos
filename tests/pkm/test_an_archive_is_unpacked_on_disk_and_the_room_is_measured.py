@@ -51,16 +51,22 @@ HELPER = "widget-eula"
 MIB = 1024 * 1024
 
 
-def _make_archive(path, release, payload=b"x" * 4096, stated_size=None, helper=False):
-    """A minimal .igos.tar.gz; ``stated_size`` writes the header's size line."""
+def _make_archive(path, release, payload=b"x" * 4096, stated_size=None, helper=False,
+                  header_size=None):
+    """A minimal .igos.tar.gz. ``stated_size`` makes its payload that many
+    zero bytes and writes the header's size line the same; ``header_size``
+    writes the header's size line alone, whatever the payload holds."""
     pkginfo = (f"pkgname = {NAME}\npkgver = 1.0\npkgrel = {release}\n"
                f"pkgdesc = test package\n")
     if stated_size is not None:
-        pkginfo += f"size = {stated_size}\n"
+        payload = bytes(stated_size)
+        header_size = stated_size
+    if header_size is not None:
+        pkginfo += f"size = {header_size}\n"
     members = {".PKGINFO": pkginfo.encode(), f"usr/share/{NAME}/payload": payload}
     if helper:
         members[f"usr/lib/intergen/eula-helpers/{HELPER}"] = b"#!/bin/sh\nexit 0\n"
-    with tarfile.open(path, "w:gz") as tf:
+    with tarfile.open(path, "w:gz", compresslevel=1) as tf:
         for rel, data in members.items():
             info = tarfile.TarInfo(rel)
             info.size = len(data)
@@ -265,15 +271,17 @@ class TheRoomIsMeasuredBeforeAnythingIsUnpackedOrRemoved(_Case):
         return (patch.object(installer_module, "_free_bytes", free),
                 patch.object(installer_module, "_device", device))
 
-    def test_the_size_is_the_headers_where_it_states_one(self):
-        archive = _make_archive(self.tmp / "stated.igos.tar.gz", 3, stated_size=5 * MIB)
-        self.assertEqual(installer_module.unpacked_size(archive), 5 * MIB)
+    def test_the_size_is_the_files_blocks_not_the_headers(self):
+        archive = _make_archive(self.tmp / "stated.igos.tar.gz", 3, payload=b"y" * 9000,
+                                header_size=100)
+        sizes = installer_module._entry_sizes(archive)
+        self.assertEqual(sizes, [9000])
+        self.assertEqual(installer_module.unpacked_size(sizes, 4096), 3 * 4096)
 
-    def test_the_size_is_measured_where_the_header_states_none(self):
-        archive = _make_archive(self.tmp / "unstated.igos.tar.gz", 3, payload=b"y" * 9000)
-        size = installer_module.unpacked_size(archive)
-        self.assertGreaterEqual(size, 9000)
-        self.assertLess(size, 9000 + 4096)
+    def test_every_entry_takes_whole_blocks_and_at_least_one(self):
+        self.assertEqual(installer_module.unpacked_size([0, 0, 1, 4096, 4097], 4096),
+                         (1 + 1 + 1 + 1 + 2) * 4096)
+        self.assertEqual(installer_module.unpacked_size([9000], 1), 9000)
 
     def test_room_enough_is_no_refusal(self):
         archive = _make_archive(self.tmp / "fits.igos.tar.gz", 3, stated_size=5 * MIB)
