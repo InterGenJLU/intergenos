@@ -74,7 +74,9 @@ MACHINE_NAMES = {
     "unit": frozenset({"bluetooth", "printer"}),
     "user": frozenset({"root"}),
 }
-PORTS =("LOCALLY, WHAT PORTS ARE OPEN", ("part:security",), "S", "noun",
+# A turn no entry above answers: the state question's own answer takes "what ports are open", with or without an
+# opening clause such as "locally,", so the row asks what no listening question names.
+PORTS =("WHAT PORTS ARE EXPOSED", ("part:security",), "S", "noun",
          {"part:security": ("port",)}, 8)
 
 # READ rows whose subject a row of the map gives a reading of the walk.
@@ -351,7 +353,8 @@ def test_a_class_dispatched_under_the_least_margin_keeps_its_floor(walked, monke
             passed.add(stage)
     assert passed == {MODELS_OWN_WORDS, SUBJECT_READING}
     # Walked: a turn the walk names the class at margin 1, handed a subject the entry would read.
-    text = "locally, what's using all my space"
+    # No comma closes the opening, so the opening's reading keeps the sentence as typed and no entry above answers it.
+    text = "locally what's using all my space"
     said = rc.classify([], text)
     assert (said.names, said.margin) == (3, 1)
     _hand_in(monkeypatch, made, *PORTS[1:5])
@@ -402,7 +405,8 @@ def test_a_class_named_under_its_rows_least_margin_is_not_given_its_route(walked
     margin, the class the subject names at margin 1 is not dispatched, so the subject's reading does not serve its
     route either; the map holds no row for the subject's word, and the turn is the model's."""
     made, floor = walked
-    text = "locally, what's using all my space"
+    # No comma closes the opening, so the opening's reading keeps the sentence as typed and no entry above answers it.
+    text = "locally what's using all my space"
     assert (rc.classify([], text).names, rc.classify([], text).margin) == (3, 1)
     rows, fault = router_module._dispatch_loaded()
     least = MappingProxyType({number: row._replace(least_margin=router_module.route_dispatch.LEAST_MARGIN)
