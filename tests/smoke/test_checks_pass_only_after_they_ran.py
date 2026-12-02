@@ -93,5 +93,31 @@ class CaptureSofLoadTests(unittest.TestCase):
         self.assertEqual(status, "PASS", message)
 
 
+class ServicesFailedTests(unittest.TestCase):
+    """svc/failed: "no failed units" is said only after the service manager was read."""
+
+    def result(self, failed_body: str) -> tuple[str, str]:
+        fakes = {"systemctl": 'case " $* " in *" --failed "*) ' + failed_body + ' ;; *) exit 0 ;; esac'}
+        got = run_check("services", "check_services_no_failed", fakes)
+        self.assertIn("svc/failed", got, got)
+        return got["svc/failed"]
+
+    def test_an_unreadable_manager_is_a_skip_not_a_pass(self):
+        status, message = self.result(
+            "echo 'Failed to connect to bus: No such file or directory' >&2; exit 1")
+        self.assertEqual(status, "SKIP", message)
+        self.assertIn("service manager could not be read", message)
+
+    def test_a_read_manager_with_a_failed_unit_fails(self):
+        status, message = self.result(
+            "echo '* demo.service loaded failed failed Demo'; exit 0")
+        self.assertEqual(status, "FAIL", message)
+        self.assertIn("demo.service", message)
+
+    def test_a_read_manager_with_none_passes(self):
+        status, message = self.result("exit 0")
+        self.assertEqual(status, "PASS", message)
+
+
 if __name__ == "__main__":
     unittest.main()

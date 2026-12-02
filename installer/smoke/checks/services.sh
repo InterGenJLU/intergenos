@@ -29,9 +29,16 @@ check_services_system_state() {
 }
 
 check_services_no_failed() {
-    local count failed
-    failed="$(systemctl --failed --no-legend 2>/dev/null | awk '{print $2}' | tr '\n' ',' | sed 's/,$//')"
-    count="$(systemctl --failed --no-legend 2>/dev/null | wc -l)"
+    local listing count failed
+    # The manager is read once, and that read's own status decides whether
+    # its list means anything: a systemctl that cannot reach the manager
+    # prints nothing, and an empty list from no read is not "no failed units".
+    if ! listing="$(systemctl --failed --no-legend 2>/dev/null)"; then
+        check_skip "svc/failed" "the service manager could not be read here, so failed units were not checked"
+        return
+    fi
+    count="$(grep -c . <<<"$listing" || true)"
+    failed="$(awk '{print $2}' <<<"$listing" | tr '\n' ',' | sed 's/,$//')"
 
     if [ "$count" -eq 0 ]; then
         check_pass "svc/failed" "no failed units"
