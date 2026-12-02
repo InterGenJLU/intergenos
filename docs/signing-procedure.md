@@ -14,7 +14,7 @@ Each signature this procedure produces attests to one layer of the InterGenOS tr
 - **`InterGenOS.db.sig`** (distro GPG subkey [S1] on Nitrokey #1) — signs the pkm repository index. The index records per-file SHA-256 for every file in every package, so signing the index is a transitive attestation of every file in the distribution. Recipients verifying the index signature can subsequently run `pkm verify --strict <package>` to re-check any installed file against its signed hash. (Index format extended for per-file content-hash at commit `c9534f7`.)
 - **the media UKIs** (PIV slot 9c X.509 via `sbsign`, signature embedded in the PE binary) — sign the unified kernel images of the live and install media. shim verifies them against the enrolled vendor cert when Secure Boot is active.
 - **`grubx64.efi.sig`** (PIV slot 9c X.509 via `sbsign`) — signs the GRUB EFI binary. Same shim verification path.
-- **`intergenos-archive-manifest.txt.sig`** (distro GPG subkey [S1] on Nitrokey #1; optionally cosigned by master key for tagged releases) — signs the build-emitted archive integrity manifest. The manifest contains BSD-style sha256 sums for every `.igos.tar.gz` archive shipped on the install media. At install time, Forge's `PHASE_VERIFY` validates this signature before trusting any per-archive sha256 — manifest tampering at any point between signing and install fails non-overridably. See `docs/research/security/install-integrity-verification.md` for the full design (status: APPROVED 2026-05-07).
+- **`intergenos-archive-manifest.txt.sig`** (distro GPG subkey [S1] on Nitrokey #1, alone, for routine builds and tagged releases alike; no master-key cosignature is made) — signs the build-emitted archive integrity manifest. The manifest contains BSD-style sha256 sums for every `.igos.tar.gz` archive shipped on the install media. At install time, Forge's `PHASE_VERIFY` validates this signature before trusting any per-archive sha256 — manifest tampering at any point between signing and install fails non-overridably. See `docs/research/security/install-integrity-verification.md` for the full design (status: APPROVED 2026-05-07).
 
 The kernel-module signing key (ephemeral, per-build) and end-user MOK enrollments are orthogonal to this procedure — they live inside the kernel build and per-install respectively, not at release-signing time.
 
@@ -93,9 +93,9 @@ Before starting a signing window:
    - `vendor-cert.pem` — the EFI vendor cert that pairs with the PIV-slot-9c private key
 4. **Output directory prepared.** A clean destination directory where signed artifacts + detached sigs are written.
 5. **Environment configured.** Either via flags to `sign-release.sh` or via env vars:
-   - `INTERGENOS_GPG_KEY_ID` — fingerprint of the distro GPG release subkey
+   - `INTERGENOS_GPG_KEY_ID` — the full fingerprint (40 hex digits) of the distro GPG release subkey [S1]; `sign-release.sh` signs with that subkey alone (gpg's exact-key mark) and refuses a signature made by any other key
    - `INTERGENOS_PKCS11_URI` — PKCS#11 URI for the sbsign private key. Canonical value: `pkcs11:id=%02;type=private` (`%02` = PIV slot 9c). Do **not** embed the PIN (no `pin-value=`/`pin-source=`) — `sign-release.sh` rejects a PIN-bearing URI (B-049) and the OpenSSL pkcs11 engine prompts interactively.
-   - `INTERGENOS_GPG_MASTER_KEY_ID` (optional; **set for tagged releases**) — fingerprint of the offline master key. When set, the manifest is cosigned by master + [S1] for release-grade trust. When unset, the manifest is signed by [S1] only (sufficient for routine builds, but `check-manifest-signature.sh` will not assert release-grade).
+   - `INTERGENOS_GPG_MASTER_KEY_ID` — leave unset. The release subkey [S1] alone signs, tagged releases included, and the master key makes no cosignature; `sign-release.sh` refuses to run when this variable (or `--gpg-master-key-id`) is set.
 
 ## Pre-Sign Discipline (Signing Ceremony)
 
@@ -195,11 +195,11 @@ ceremony** — do not hand it to the key holder in place of the two wrappers abo
 For reference, it performs, in order:
 
 1. **Token presence check.** Fails fast with exit code 1 if no OpenPGP card is visible.
-2. **Key-material configuration check.** Fails fast with exit code 2 if `--gpg-key-id` or `--pkcs11-uri` (or their env-var equivalents) are not set.
+2. **Key-material configuration check.** Fails fast with exit code 2 if `--gpg-key-id` or `--pkcs11-uri` (or their env-var equivalents) are not set, if `--gpg-key-id` is not a full fingerprint, or if a master key is named.
 3. **pkm repo index (`InterGenOS.db`).** Distro GPG subkey. `gpg --detach-sign --armor` produces `InterGenOS.db.sig`. **One touch.**
 4. **Kernel `vmlinuz-*` images.** PIV-slot-9c EFI X.509 key via `sbsign --engine pkcs11`. **One authentication per image** (the slot is `ALWAYS_AUTHENTICATE`).
 5. **GRUB `grubx64.efi`.** Same PIV-slot-9c EFI X.509 key. **One authentication.**
-6. **Archive integrity manifest (`intergenos-archive-manifest.txt`).** Distro GPG subkey ([S1]) + optional master cosignature when `INTERGENOS_GPG_MASTER_KEY_ID` is set. Produces three outputs in the signed directory: the canonical `intergenos-archive-manifest.txt`, the detached `intergenos-archive-manifest.txt.sig`, and `intergenos-release-key.asc` (public key export so the install-time verifier can self-validate without external network). **One touch for [S1]; one additional touch for master cosign when present.** Pre-emits a sanity gate: refuses to sign manifests missing the v1 header, the BSD SHA256 entries, or the terminator line — a malformed manifest signed at this stage would be cryptographically valid but break install-time `PHASE_VERIFY`'s parser.
+6. **Archive integrity manifest (`intergenos-archive-manifest.txt`).** The distro GPG subkey ([S1]) alone signs; no master cosignature is made. Produces three outputs in the signed directory: the canonical `intergenos-archive-manifest.txt`, the detached `intergenos-archive-manifest.txt.sig`, and `intergenos-release-key.asc` (public key export so the install-time verifier can self-validate without external network). **One touch, for [S1].** Each signature is read back and refused unless it is one good signature made by [S1], and the line printed names the signing fingerprint read from it. Pre-emits a sanity gate: refuses to sign manifests missing the v1 header, the BSD SHA256 entries, or the terminator line — a malformed manifest signed at this stage would be cryptographically valid but break install-time `PHASE_VERIFY`'s parser.
 
 If any expected artifact is missing, the script skips that step with a log line. Pass `--strict` to fail instead of skipping.
 
@@ -222,7 +222,7 @@ bash scripts/check-manifest-signature.sh \
      /path/to/signed/intergenos-release-key.asc
 ```
 
-Every `sbverify` should report "Signature verification OK." Every `gpg --verify` should print the expected signing subkey fingerprint with "Good signature." The `check-manifest-signature.sh` step asserts (1) manifest BSD format integrity, (2) signature verifies under the embedded release-key (the same key material the user will see embedded in the ISO at `/install/intergenos-release-key.asc`), and (3) master cosignature presence when `INTERGENOS_GPG_MASTER_KEY_ID` was set during signing. **Run this before passing the signed manifest into `build-iso.sh` for ISO embedding** — a malformed-but-validly-signed manifest at this gate is the last chance to catch it before the ISO is sealed.
+Every `sbverify` should report "Signature verification OK." Every `gpg --verify` should print the expected signing subkey fingerprint with "Good signature." The `check-manifest-signature.sh` step asserts (1) manifest BSD format integrity and (2) signature verifies under the embedded release-key (the same key material the user will see embedded in the ISO at `/install/intergenos-release-key.asc`); its check (3), a master cosignature's presence, runs only when `INTERGENOS_GPG_MASTER_KEY_ID` is set, and since the release subkey alone signs, that variable stays unset and check (3) is skipped. **Run this before passing the signed manifest into `build-iso.sh` for ISO embedding** — a malformed-but-validly-signed manifest at this gate is the last chance to catch it before the ISO is sealed.
 
 ## Post-Sign
 
