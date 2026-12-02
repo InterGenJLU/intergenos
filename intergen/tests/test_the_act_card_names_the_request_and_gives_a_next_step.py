@@ -33,9 +33,9 @@ SAID = "I'm not able to do that for you, so nothing on this machine was changed.
 PRINTER_STEP = ("To set up a printer yourself, open Settings and choose Printers, then Add Printer. If Printers says "
                 "the printing service isn't available, first turn on Enable Print Services on the Enable Services "
                 "page of the InterGenOS Welcomer app.")
-PORT_STEP = ("You can ask me what ports are open to see which ones this machine accepts connections on. Port 22 is "
-             "the SSH server's: turning off Enable SSH Server on the Enable Services page of the InterGenOS Welcomer "
-             "app closes it.")
+PORT_STEP = ("You can ask me what ports are open to see which ones this machine accepts connections on. The SSH "
+             "server's port, 22, is opened and closed by the Enable SSH Server switch on the Enable Services page of "
+             "the InterGenOS Welcomer app.")
 GENERAL_STEP = "You can make this change yourself in Settings or in a terminal."
 
 #: (what the person types, the reply on the locked floor, word for word)
@@ -130,7 +130,9 @@ def test_no_part_of_the_card_holds_a_ruled_out_phrase():
     ("add my printers", {"part:device": ("printers",)}, PRINTER_STEP),
     ("close those ports", {"part:security": ("ports",)}, PORT_STEP),
     ("restart the wifi", {"part:device": ("wifi",)}, GENERAL_STEP),
-    ("open port 8080", {"part:network": ("port",)}, GENERAL_STEP),       # an entry is read under its own kind only
+    # an entry is read under its own kind only: these words are a stand-in (the tree's own reader gives this text
+    # part:security, and the route gives the port's step)
+    ("open port 8080", {"part:network": ("port",)}, GENERAL_STEP),
     ("set up the printer?", {"part:device": ("printer",)}, PRINTER_STEP),
 ))
 def test_the_step_is_looked_up_by_the_words_the_subjects_reader_gave(typed, words, step):  # noqa: ANN001

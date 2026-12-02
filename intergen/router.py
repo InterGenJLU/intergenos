@@ -7284,9 +7284,9 @@ _ACT_CARD_STEPS = (
      "InterGenOS Welcomer app."),
     ("part:security", frozenset({"port", "ports"}),
      "You can ask me what ports are open to see which ones this machine "
-     "accepts connections on. Port 22 is the SSH server's: turning off Enable "
-     "SSH Server on the Enable Services page of the InterGenOS Welcomer app "
-     "closes it."),
+     "accepts connections on. The SSH server's port, 22, is opened and closed "
+     "by the Enable SSH Server switch on the Enable Services page of the "
+     "InterGenOS Welcomer app."),
 )
 _ACT_CARD_GENERAL_STEP = ("You can make this change yourself in Settings or "
                           "in a terminal.")
