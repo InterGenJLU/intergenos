@@ -816,6 +816,28 @@ def _package_name_after(parts: "list[str]", idx: int) -> str:
     return ""
 
 
+# The words of a purpose phrase that point away from this machine ("for the
+# remote server", "for that server", "for the other machine"), and a site's
+# name or an address ("for web1.example.com", "for 192.0.2.10"): a phrase
+# that holds one may name where the act would run.
+_AWAY_FROM_THIS_MACHINE = frozenset(("remote", "remotely", "other", "another", "that",
+                                     "those", "there", "elsewhere"))
+_SITE_OR_ADDRESS_RE = re.compile(r"(?:[\w-]+\.)+[a-z]{2,}|[\da-f]*[:.][\da-f:.]*\d[\da-f:.]*",
+                                 re.IGNORECASE)
+
+
+def _a_package_acts_purpose(place: str) -> bool:
+    """Whether a closing phrase the place reader took for another place is
+    what a package act is for, never where it runs: it opens on for ("install
+    nginx for the web server", "install git for work") and no word of it
+    points away from this machine, names a site or names an address
+    (_AWAY_FROM_THIS_MACHINE, _SITE_OR_ADDRESS_RE)."""
+    words = [w.strip(",;:") for w in (place or "").lower().rstrip("?.!").split()]
+    return (len(words) >= 2 and words[0] == "for"
+            and not any(w in _AWAY_FROM_THIS_MACHINE or _SITE_OR_ADDRESS_RE.fullmatch(w)
+                        for w in words[1:]))
+
+
 # A launch request's frame around the application's name, in the words the
 # open_application keyword patterns lead with (intents.py): a courtesy lead,
 # the verb, an article, "app"/"application", and a courtesy tail.
@@ -20690,6 +20712,15 @@ class ConversationRouter(RouterInterface):
         if place is not None and place.split()[0] == "of":
             # "Of" completes the action's object ("find the square root of
             # pi"); it never names where the action runs.
+            place = None
+        if (place is not None and tool_name == "manage_packages"
+                and _a_package_acts_purpose(place)):
+            # A package act's "for" names what the package is for ("install
+            # nginx for the web server", "update nginx for the server"), never
+            # where the act runs: these were declined as questions about
+            # another place, though the index holds nginx (measured
+            # 2026-12-01). A phrase that points away, names a site or names an
+            # address is read as before.
             place = None
         if (place is not None and tool_name in _TOOLS_TAKING_A_PATH
                 and names_a_path_object(place)):

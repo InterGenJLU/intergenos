@@ -195,5 +195,58 @@ class TheInstallPathOffersOnlyWhatTheIndexHolds(unittest.TestCase):
                 self.assertTrue(result.text.startswith(_offered("chromium-dev-tools")), result.text)
 
 
+DECLINE = "I only read this machine, and no reading here answers this."
+# The place reader's phrases on "for" that name what a package is for (the
+# class), and the phrases that name where the act would run elsewhere (held).
+PURPOSES = ("for the web server", "for my web server", "for the server", "for the file server",
+            "for the containers", "for the vm", "for work")
+ELSEWHERE = ("on that server", "on the server", "on web1.example.com", "at 192.0.2.10",
+             "in the container", "inside the vm", "into the container", "via ssh", "remotely",
+             "from github", "for the remote server", "for that server", "for the other machine",
+             "for web1.example.com")
+VERBS = ("install", "remove", "uninstall", "update", "upgrade")
+
+
+class APackageActsPurposeIsNoOtherPlace(unittest.TestCase):
+    """The another-place reader yields to the package act for a phrase on
+    "for" that points nowhere else; every other place phrase is declined as
+    before."""
+
+    def test_the_reader_yields_for_a_purpose_and_holds_every_other_place(self):
+        router = router_module.ConversationRouter.__new__(router_module.ConversationRouter)
+        for verb in VERBS:
+            for phrase in PURPOSES:
+                with self.subTest(verb=verb, phrase=phrase):
+                    self.assertIsNone(router._action_place("manage_packages",
+                                                           f"{verb} nginx {phrase}"))
+            for phrase in ELSEWHERE:
+                with self.subTest(verb=verb, phrase=phrase):
+                    self.assertIsNotNone(router._action_place("manage_packages",
+                                                              f"{verb} nginx {phrase}"))
+
+    def test_a_purpose_gets_the_act_on_both_floors(self):
+        cells = (("install nginx for the web server", "Install the package 'nginx'"),
+                 ("install nginx for the file server", "Install the package 'nginx'"),
+                 ("install steam for the containers", "Install the package 'steam'"),
+                 ("install git for work", "Install the package 'git'"),
+                 ("remove nginx for the web server", "Remove the package 'nginx'."),
+                 ("update nginx for the server",
+                  "Refresh the package index, then upgrade the package 'nginx'."))
+        for typed, opening in cells:
+            for floor, result in _floors(typed).items():
+                with self.subTest(typed=typed, floor=floor):
+                    self.assertTrue(result.text.startswith(opening), result.text)
+                    self.assertNotEqual(result.text, DECLINE)
+
+    def test_a_place_where_the_act_would_run_elsewhere_is_declined_as_before(self):
+        for typed in ("install nginx on that server", "install nginx in the container",
+                      "install nginx for the remote server", "install nginx for that server",
+                      "install nginx from github", "install nginx at 192.0.2.10",
+                      "install nginx for web1.example.com"):
+            for floor, result in _floors(typed).items():
+                with self.subTest(typed=typed, floor=floor):
+                    self.assertEqual(result.text, DECLINE)
+
+
 if __name__ == "__main__":
     unittest.main()
