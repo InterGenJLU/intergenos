@@ -10,7 +10,11 @@ subkey S signs; a master R whose signing subkey RS signs and is then revoked,
 the revocation exported into the keyring; a master E made in 2020 whose
 signing subkey expired a day later and signed inside its life; and an unpinned
 key O. Every verifier reads the same keyring: pkm's index check, the
-installer's manifest check and the assistant's manifest load.
+installer's manifest check, the shipped smoke check and the assistant's
+manifest load. The release key's own signatures pass the same verifiers: over
+the tree's signed files, and over copies of the installed never-list and of
+the mirror's signed index where present. These are read only; no release
+secret key is used.
 """
 
 import os
@@ -252,6 +256,22 @@ class TheAssistantsManifestLoad(unittest.TestCase):
         self.assertIn("pkm.signature_reading", "\n".join(logs.output))
 
 
+def _sign_manifest_check(where, master, reading=READING):
+    """sign/manifest over the triplet in <where>, as the runner calls it: (status, message)."""
+    smoke = REPO / "installer" / "smoke"
+    script = (f'set -uo pipefail; SMOKE_JSON=1; . "{smoke}/lib.sh"; . "{smoke}/checks/signing.sh"; '
+              'check_signing_manifest_signature; for r in "${SMOKE_RESULTS[@]}"; do printf "%s\\n" "$r"; done')
+    env = dict(os.environ, SMOKE_MANIFEST_DIR=str(where), SMOKE_MASTER_FPR=master,
+               SMOKE_SIGNATURE_READING=str(reading))
+    done = subprocess.run(["/usr/bin/bash", "-c", script], capture_output=True, text=True, env=env,
+                          timeout=120, check=False)
+    for line in done.stdout.splitlines():
+        status, _, rest = line.partition("|")
+        if rest.startswith("sign/manifest|"):
+            return status, rest.split("|", 1)[1]
+    return None, f"no sign/manifest result: {done.stdout!r} {done.stderr!r}"
+
+
 class TheSmokeChecksManifestSignature(unittest.TestCase):
     """installer/smoke/checks/signing.sh check_signing_manifest_signature (sign/manifest, the shipped smoke check),
     pinned by the master's fingerprint, the triplet as an installed system keeps it, gpgv's lines read by the
@@ -265,18 +285,7 @@ class TheSmokeChecksManifestSignature(unittest.TestCase):
         Path(str(manifest) + ".sig").write_bytes(KEYS.sig[label].read_bytes())
         (where / "intergenos-release-key.asc").write_bytes(
             KEYS._gpg("--armor", "--export", KEYS.m, KEYS.r, KEYS.e, KEYS.o).stdout)
-        smoke = REPO / "installer" / "smoke"
-        script = (f'set -uo pipefail; SMOKE_JSON=1; . "{smoke}/lib.sh"; . "{smoke}/checks/signing.sh"; '
-                  'check_signing_manifest_signature; for r in "${SMOKE_RESULTS[@]}"; do printf "%s\\n" "$r"; done')
-        env = dict(os.environ, SMOKE_MANIFEST_DIR=str(where), SMOKE_MASTER_FPR=master,
-                   SMOKE_SIGNATURE_READING=str(reading))
-        done = subprocess.run(["/usr/bin/bash", "-c", script], capture_output=True, text=True, env=env,
-                              timeout=120, check=False)
-        for line in done.stdout.splitlines():
-            status, _, rest = line.partition("|")
-            if rest.startswith("sign/manifest|"):
-                return status, rest.split("|", 1)[1]
-        return None, f"no sign/manifest result: {done.stdout!r} {done.stderr!r}"
+        return _sign_manifest_check(where, master, reading)
 
     def test_a_pinned_masters_subkey_signature_passes(self):
         status, message = self.check("GOOD", KEYS.m)
@@ -298,6 +307,77 @@ class TheSmokeChecksManifestSignature(unittest.TestCase):
     def test_a_reading_that_cannot_run_is_a_skip(self):
         status, message = self.check("GOOD", KEYS.m, reading=KEYS.root / "no-such-reading.py")
         self.assertEqual(status, "SKIP", message)
+
+
+class TheReleaseKeysRealSignaturesPass(unittest.TestCase):
+    """The release key's real signatures pass the reading and every verifier that now reads through it, with the
+    tree's keyring (packages/core/intergenos-keyring/trusted.gpg, as /etc/pkm/trusted.gpg ships), its pins
+    (pkm/release-keys.json's subkeys; the master's fingerprint) and its armored key (docs/signing-key.asc): the
+    tree's signed models and wiki page manifests, and fixture copies of the never-list this machine has installed
+    and of the mirror's signed index, where present. (tests/preflight/test_intree_signature_pairs.py checks that
+    every signed pair in the tree verifies.)"""
+
+    KEYRING = REPO / "packages" / "core" / "intergenos-keyring" / "trusted.gpg"
+    KEY_FILE = REPO / "docs" / "signing-key.asc"
+    MASTER = "5597A3E0587B253006D0DD7B8C50826182083050"
+    MANIFESTS = (REPO / "intergen" / "data" / "models-manifest.json",
+                 REPO / "packages" / "desktop" / "intergenos-wiki" / "pages-manifest.json")
+    INSTALLED_NEVER_LIST = Path("/usr/share/intergen/destructive-policy-manifest.json")
+    SYNCED_INDEX = Path("/var/cache/pkm/db/intergenos-current.db")
+
+    def every_verifier(self, data, sig, *, json_manifest):
+        from pkm.signature_reading import read_signature
+        done = subprocess.run(["gpgv", "--keyring", str(self.KEYRING), "--status-fd", "1", str(sig), str(data)],
+                              capture_output=True, text=True)
+        self.assertEqual(read_signature(done.stdout, {self.MASTER}, exit_code=done.returncode),
+                         (self.MASTER, None))
+        pins = pkm.repo.PINNED_RELEASE_FINGERPRINTS
+        signer, why = read_signature(done.stdout, pins, exit_code=done.returncode)
+        self.assertIn(signer, pins, why)
+        with patch.object(pkm.repo, "GPG_KEYRING", self.KEYRING):
+            self.assertEqual(RepoManager.__new__(RepoManager)._verify_signature(data, sig), signer)
+        # The media's layout, for the installer's check and the smoke check.
+        import installer.backend.integrity as integrity
+        where = Path(_TMP.name) / f"real-{data.name}"
+        where.mkdir(exist_ok=True)
+        manifest = where / "intergenos-archive-manifest.txt"
+        manifest.write_bytes(data.read_bytes())
+        Path(str(manifest) + ".sig").write_bytes(sig.read_bytes())
+        shutil.copyfile(self.KEY_FILE, where / "intergenos-release-key.asc")
+        self.assertTrue(integrity.verify_manifest_signature(manifest, where / "intergenos-release-key.asc"))
+        status, message = _sign_manifest_check(where, self.MASTER)
+        self.assertEqual(status, "PASS", message)
+        if json_manifest:
+            from intergen import destructive_policy as policy
+
+            def verify(sig_path, data_bytes):
+                return policy._default_gpg_verify(sig_path, data_bytes, keyring_path=str(self.KEYRING))
+
+            _, outcome = policy.load_verified_manifest_status(str(data), str(sig), gpg_verify=verify)
+            self.assertEqual(outcome.value, "loaded")
+
+    def fixture_copy(self, data, sig_suffix, label):
+        sig = Path(str(data) + sig_suffix)
+        if not (data.is_file() and sig.is_file()):
+            self.skipTest(f"this machine has no {data} and {sig.name} to copy")
+        where = Path(_TMP.name) / label
+        where.mkdir(exist_ok=True)
+        shutil.copyfile(data, where / data.name)
+        shutil.copyfile(sig, where / sig.name)
+        return where / data.name, where / sig.name
+
+    def test_the_trees_signed_models_and_wiki_manifests_pass(self):
+        for manifest in self.MANIFESTS:
+            with self.subTest(manifest=manifest.name):
+                self.every_verifier(manifest, Path(str(manifest) + ".asc"), json_manifest=True)
+
+    def test_a_fixture_copy_of_the_installed_never_list_passes(self):
+        data, sig = self.fixture_copy(self.INSTALLED_NEVER_LIST, ".asc", "installed-never-list")
+        self.every_verifier(data, sig, json_manifest=True)
+
+    def test_a_fixture_copy_of_the_mirrors_signed_index_passes(self):
+        data, sig = self.fixture_copy(self.SYNCED_INDEX, ".sig", "mirror-index")
+        self.every_verifier(data, sig, json_manifest=False)
 
 
 if __name__ == "__main__":
