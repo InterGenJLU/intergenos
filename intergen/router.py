@@ -16383,6 +16383,17 @@ class ConversationRouter(RouterInterface):
         if call.name == "web_search":
             query = str((call.arguments or {}).get("query") or shown)
             if residue is not None:
+                clauses = [SemanticMatcher._normalize_input(
+                    _without_search_courtesy(clause))
+                    for clause in turn_clauses(self._turn_typed_text or "")]
+                if not any(_web_search_target(clause) and _is_the_persons_word(clause)
+                           for clause in clauses):
+                    # A search the code inferred gets the same offer as one
+                    # held at the registry. An explicit search with another
+                    # clause keeps the explanation of that clause below.
+                    self._stage_single_offer()
+                    return self._offer_a_held_search(query)
+            if residue is not None:
                 # A target that ran on past its clause (the search's target is
                 # free text) is cut back to its own clause's length, so the yes
                 # sends the bare ask's query and nothing of the residue; the
