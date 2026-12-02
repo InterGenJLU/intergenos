@@ -20684,8 +20684,12 @@ class ConversationRouter(RouterInterface):
                 return value
         return ""
 
-    def _action_place(self, tool_name: str, user_input: str) -> str | None:
-        """The place of a table-built action, shared by the reply and builder."""
+    def _action_place(self, tool_name: str, user_input: str, *,
+                      purpose_yields: bool = True) -> str | None:
+        """The place of a table-built action, shared by the reply and builder.
+        With ``purpose_yields`` False, a phrase on "for" that names what the act
+        is for (_an_acts_purpose) is read as a place, as before that rule: the
+        builder's own test of which phrase the rule yielded for."""
         verbs = {
             "manage_packages": r"(?:install|remove|uninstall|update|upgrade)",
             "manage_services": r"(?:start|stop|restart|enable|disable)",
@@ -20713,7 +20717,7 @@ class ConversationRouter(RouterInterface):
             # "Of" completes the action's object ("find the square root of
             # pi"); it never names where the action runs.
             place = None
-        if place is not None and _an_acts_purpose(place):
+        if place is not None and purpose_yields and _an_acts_purpose(place):
             # An act's "for" names what the act is for ("install nginx for the
             # web server", "update nginx for the server", "restart nginx for
             # the web server", "take a screenshot for the server"), never where
@@ -20775,12 +20779,14 @@ class ConversationRouter(RouterInterface):
                 "tool": tool_name, "reason": "another_place", "sub_query": user_input,
                 "path": "code_owned_intent"})
             return None
-        purpose = another_place_named(user_input)
-        if purpose is not None and _an_acts_purpose(purpose):
-            # The phrase the reader yields for (_an_acts_purpose) is what the
-            # act is for, never a word of its object: "open firefox for the web
-            # server" opens firefox, and "kill the nginx process for the web
-            # server" hands kill no word of it.
+        if self._action_place(tool_name, user_input, purpose_yields=False) is not None:
+            # The phrase the reader yielded for (_an_acts_purpose: it declines
+            # the act without that rule) is what the act is for, never a word
+            # of its object: "open firefox for the web server" opens firefox,
+            # and "kill the nginx process for the web server" hands kill no
+            # word of it. A "for" that holds a search's or a question's object
+            # ("search for a recipe for banana bread", "is there a package for
+            # compressing files") is no act's place, and is handed on whole.
             user_input = without_another_place(user_input) or user_input
         return self._build_arguments(tool_name, user_input)
 
