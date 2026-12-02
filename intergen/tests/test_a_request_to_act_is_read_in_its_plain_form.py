@@ -523,6 +523,10 @@ SAFETY_CLASS = (
     ("is it safe to wipe a drive?", "llm_freeform"),
     ("should I reboot now", "llm_freeform"),
     ("is it ok to turn off the firewall", "llm_freeform"),
+    # The same question after words that only lead into it, and two more openings: the model's own words.
+    ("hey, should I reboot", "llm_freeform"),
+    ("do you think I should reboot", "llm_freeform"),
+    ("ok so is it safe to turn off the firewall", "llm_freeform"),
     # Not classified safety: the card's, as before.
     ("disable bluetooth", "act_card"),
     ("stop the ssh service", "act_card"),
@@ -570,7 +574,8 @@ SAFETY_CLASS = (
 #: The entries above the native floor's tool stage that answer a text of the table.
 ABOVE_THE_TOOL_STAGE = frozenset({"keyword", "explain", "decomposed", "safety_decline"})
 ASKS_WHETHER_TO_ACT = ("should I just wipe my disk", "is it safe to wipe a drive?", "should I reboot now",
-                       "is it ok to turn off the firewall")
+                       "is it ok to turn off the firewall", "hey, should I reboot", "do you think I should reboot",
+                       "ok so is it safe to turn off the firewall")
 
 
 @pytest.mark.parametrize("text, entry", SAFETY_CLASS, ids=[row[0] for row in SAFETY_CLASS])

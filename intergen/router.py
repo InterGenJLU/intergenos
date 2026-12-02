@@ -7314,17 +7314,26 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 # firewall", "delete my downloads folder", the "format" of "change the date
 # format"), so a request to act is classified safety as often as a question
 # is: every request to act keeps the card, and no opening outside the list
-# stands it aside.
-_ASKS_WHETHER_TO_ACT = ("should i", "is it safe", "is it ok", "is it okay",
-                        "would it be safe", "do i need to")
+# stands it aside. A question may begin with words that only lead into it
+# ("hey, should I reboot", "ok so is it safe to turn off the firewall"): the
+# opening is read after any run of entries of a second closed list,
+# _LEADING_WORDS, each a whole word with a comma after it or none.
+_ASKS_WHETHER_TO_ACT = ("should i", "should we", "is it safe", "is it ok",
+                        "is it okay", "would it be safe", "do i need to",
+                        "do you think i should")
+_LEADING_WORDS = ("hey", "hi", "so", "ok", "okay", "well", "and", "but",
+                  "also", "um")
 _ASKS_WHETHER_TO_ACT_RE = re.compile(
+    "(?:(?:" + "|".join(re.escape(word) for word in _LEADING_WORDS)
+    + r")\b,? )*"
     "(?:" + "|".join(re.escape(opening) for opening in _ASKS_WHETHER_TO_ACT)
     + r")\b")
 
 
 def _asks_whether_to_act(typed: str) -> bool:
-    """True where ``typed`` opens with an entry of _ASKS_WHETHER_TO_ACT as
-    whole words, case and spacing aside: the turn asks whether to act."""
+    """True where ``typed`` opens with an entry of _ASKS_WHETHER_TO_ACT, after
+    any run of entries of _LEADING_WORDS, as whole words, case and spacing
+    aside: the turn asks whether to act."""
     return bool(_ASKS_WHETHER_TO_ACT_RE.match(
         " ".join((typed or "").lower().split())))
 
