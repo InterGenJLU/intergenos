@@ -6922,16 +6922,18 @@ _UNREAD_PART_RE = re.compile(
 # wireless one or one in range, a printer never as the name of something else
 # on the screen ("the printer icon", "the printer settings"). The words between
 # an opener and the subject hold no preposition, so "you have the option to add
-# a printer" states no printer.
+# a printer" states no printer, and a subject followed by "per" is a ratio a
+# definition gives ("there is one SSID per network name", "one printer per
+# floor"), not a presence.
 _UNREAD_PRESENCE_NOUN = (
     r"(?:(?:wi-?fi|wireless)\s+(?:networks?|access\s+points?|hotspots?)"
-    r"|SSIDs?|(?:networks?|access\s+points?)\s+(?:around|nearby|in\s+range|within\s+range)"
+    r"|(?:networks?|access\s+points?)\s+(?:around|nearby|in\s+range|within\s+range)"
     r"|bluetooth\s+(?:devices?|headphones|headsets?|speakers?|keyboards?|mice|mouse|"
     r"earbuds|controllers?)|paired\s+devices?"
     r"|printers?(?!\s+(?:icons?|buttons?|menus?|settings?|options?|panels?|pages?|"
     r"sections?|drivers?|queues?|apps?|dialogs?|troubleshooters?)\b)"
     r"|(?:open|running)\s+(?:apps?|applications?|windows?)"
-    r"|(?:apps?|applications?|windows?)\s+(?:open|running))\b")
+    r"|(?:apps?|applications?|windows?)\s+(?:open|running))\b(?!\s+per\b)")
 _UNREAD_PRESENCE_FILL = (r"(?:(?!(?:to|of|for|with|in|on|at|from|by|into|about|like|how|"
                          r"what|which|that)\b)[\w'’-]+\s+){0,4}?")
 _UNREAD_PRESENCE_YOU = (r"\byou(?:\s+(?:currently|now|also|still|already))?\s*"

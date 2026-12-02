@@ -133,6 +133,9 @@ CLEAN = (
      "There is a printer icon in the top bar when a job is printing."),
     ("how do i add a printer", "You have to open Settings to add a printer."),
     ("what does that error mean?", "The earlier error means no printer is set up yet."),
+    ("what is an ssid",
+     "There is one SSID per network name, and several access points can share it."),
+    ("how many printers does an office need", "There is one printer per floor."),
     ("i have two printers, an HP and a Brother. which one is the default?",
      "You have two printers, an HP and a Brother."),
 )
