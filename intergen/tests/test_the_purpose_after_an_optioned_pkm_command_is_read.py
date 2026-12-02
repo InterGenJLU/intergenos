@@ -58,6 +58,10 @@ POSITIONS = (
      ("violation", "pkm upgrade (to check disk usage)")),
     ("Run `pkm --root /mnt upgrade` to check disk usage.",
      ("violation", "pkm upgrade (to check disk usage)")),
+    ("Run `pkm --staging-dir /var/tmp/unpack upgrade` to check disk usage.",
+     ("violation", "pkm upgrade (to check disk usage)")),
+    ("Run `pkm --staging-dir /var/tmp/unpack upgrade htop` to get the latest "
+     "htop.", ("clean", None)),
     ("Run `pkm upgrade --archive-trust strict` to check disk usage.",
      ("violation", "pkm upgrade (to check disk usage)")),
     ("Run `pkm upgrade --yes htop` to get the latest htop.", ("clean", None)),
@@ -95,6 +99,7 @@ STILL_JUDGED = (
 VALUE_OPTIONS = {
     "--db": "a database path",
     "--root": "a directory",
+    "--staging-dir": "a directory",
     "--wait-timeout": "a number of seconds",
     "--archive": "an archive path",
     "--archive-trust": "one of strict, loose and repo-only",
