@@ -9449,6 +9449,11 @@ class ConversationRouter(RouterInterface):
         # resolves it here (yes -> the gated v6 answer), before re-routing.
         _s = time.monotonic()
         _staged = self._conv.pending_ipv6_offer is not None
+        if self._ipv6_reply_is_restricted(turn.user_input):
+            # The answer's own fixed-probe gate reads the turn's prohibition
+            # and composes its not-read words. Keep this reply with that code.
+            return Claim("pending_ipv6_offer", "firm", answerer="code",
+                         act=("ipv6_offer_reply", _s, True))
         accepted = self._pending_ipv6_reply(
             turn.user_input, asks_back=self._turn_asks_back)
         if accepted is not None:
@@ -16637,6 +16642,8 @@ class ConversationRouter(RouterInterface):
         two in one call, with the lapse of an offer the reply did not take."""
         if self._conv.pending_ipv6_offer is None:
             return None
+        if self._ipv6_reply_is_restricted(user_input):
+            return self._answer_pending_ipv6_offer(True, t0)
         if (self._ipv6_reply_needs_explanation(user_input)
                 or self._ipv6_reply_asks_back(user_input)):
             return self._ask_ipv6_offer_once(user_input, t0)
@@ -16675,6 +16682,14 @@ class ConversationRouter(RouterInterface):
             tail = MemoryManager.strip_negative_prefix(user_input)
             return False if MemoryManager.is_acceptance_restating_tail(tail) else None
         return None
+
+    def _ipv6_reply_is_restricted(self, user_input: str) -> bool:
+        """A yes to an address offer whose turn forbids its fixed readings.
+        The existing address answer says what was not read, then ends it."""
+        return (self._conv.pending_ipv6_offer is not None
+                and getattr(self, "_turn_forbids_tools", False)
+                and MemoryManager.is_affirmative(user_input)
+                and not _withdraws(user_input))
 
     def _ipv6_reply_needs_explanation(self, user_input: str) -> bool:
         """An acceptance prefix whose whole tail says the lookup is unclear.
