@@ -44,7 +44,8 @@ class StartedAction:
 
     A process the action starts that outlives its own client (a tool's
     service) is handed over before it is started (hand_over): the close ends
-    it, and `processes` holds what each close saw of its process's end.
+    it, `processes` holds what each close saw of its process's end, and
+    `words` each sentence a close gave for what it stopped.
     """
 
     def __init__(self, stopped: Callable[[], bool] | None = None):
@@ -55,6 +56,7 @@ class StartedAction:
         self._closed = False
         self.contacted: list[str] = []
         self.processes: list[str] = []
+        self.words: list[str] = []
         self.refused = 0
         self.shut = 0
 
@@ -95,10 +97,11 @@ class StartedAction:
             if host not in self.contacted:
                 self.contacted.append(host)
 
-    def hand_over(self, closer: Callable[[], str]) -> None:
+    def hand_over(self, closer: Callable[[], str | tuple[str, str]]) -> None:
         """Hand the action a process it is about to start: `closer`, called
         once when the action is closed, ends that process and answers what it
-        saw of its end ("stopped", "finished" or "running"). Refused once
+        saw of its end ("stopped", "finished" or "running"), or that and the
+        sentence the reply says for what it stopped, as a pair. Refused once
         stopped, so a process the stop came before is never started."""
         with self._lock:
             stopped = self.stopped()
@@ -123,8 +126,11 @@ class StartedAction:
             except Exception:  # noqa: BLE001 — an end not seen is said as not seen
                 logger.exception("a process this action started could not be ended")
                 seen = "running"
+            seen, words = seen if isinstance(seen, tuple) else (seen, "")
             with self._lock:
                 self.processes.append(seen)
+                if words:
+                    self.words.append(words)
 
 
 def shut(sock) -> bool:
@@ -217,7 +223,7 @@ def current_action() -> StartedAction | None:
     return _ACTION.get()
 
 
-def hand_over(closer: Callable[[], str]) -> None:
+def hand_over(closer: Callable[[], str | tuple[str, str]]) -> None:
     """Hand the started action in this context a process it is about to start
     (StartedAction.hand_over): ActionStopped once its turn has stopped, so the
     process is not started; nothing outside a started action."""

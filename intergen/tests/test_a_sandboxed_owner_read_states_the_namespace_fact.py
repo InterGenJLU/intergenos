@@ -179,6 +179,9 @@ class AnMCPServersResultCarriesTheFact(unittest.TestCase):
         client = MCPClient(mock.MagicMock(), guard)
         server = mock.MagicMock()
         server.call.return_value = text
+        # A live connection: no turn's end has stopped its server, so the
+        # call is made on it (mcp_client._MCPServerConnection.ended).
+        server.ended = False
         client._servers["case"] = server
         result = client.call_tool("case", "stat", {"path": "/etc/sudoers"})
         self.assertTrue(result.success)

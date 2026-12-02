@@ -110,8 +110,9 @@ class ActionReport(NamedTuple):
     running; "running" otherwise, which includes a handed-over process not
     seen to end and an action ended through its owner's close callback (a
     process killed), whose own end this side cannot see. `detail`, when an
-    action's own answer was read (run's judge), is that answer's sentence in
-    place of the state's."""
+    action's own answer was read (run's judge), or when the action was
+    stopped and a process it handed over said what was stopped with it, is
+    that sentence in place of the state's."""
 
     contacted: tuple[str, ...]  # each host a connection was made to, in order
     state: str
@@ -343,14 +344,16 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
                     # A process the action handed over says what its close saw
                     # of its end (StartedAction.hand_over): one not seen to end
                     # keeps the action running, one seen to end once stopped
-                    # counts as a stop.
+                    # counts as a stop, and the sentence its close gave for
+                    # what it stopped is what a stopped action's reply says.
                     processes = action.processes
                     stopped = bool(action.refused or action.shut or "stopped" in processes)
                     state = ("running" if "running" in processes else
                              "stopped" if worker_ended and stopped else
                              "finished" if worker_ended and close is None else "running")
-                    ended.action_report = ActionReport(contacted=tuple(action.contacted),
-                                                       state=state)
+                    ended.action_report = ActionReport(
+                        contacted=tuple(action.contacted), state=state,
+                        detail=" ".join(action.words) if state == "stopped" else "")
         finally:
             if judge is not None:
                 slot.abandon()

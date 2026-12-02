@@ -18,6 +18,7 @@ import re
 import select
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from intergen.interfaces.mcp import (
     SentinelGuardInterface, MCPClientInterface, MCPServerConfig,
     MCPToolInfo, MCPTrustTier,
 )
-from intergen import tool_process
+from intergen import http_deadline, tool_process
 from intergen.interfaces.types import ToolResult, ToolSchema, SafetyTier
 from intergen.tool_registry import ToolRegistry
 from intergen.private_state import (
@@ -85,6 +86,11 @@ _MCP_PROTOCOL_VERSION = "2024-11-05"
 # connect() now reads during the handshake, which the prior stub did not, so
 # the timeout closes the hang-on-startup window that adding reads would open.
 _MCP_IO_TIMEOUT = 30.0
+
+# How long the turn's owner waits for a stopped call's cancellation notice to
+# be written before it stops the server's service anyway: a server that does
+# not read its input cannot hold the stop (_MCPServerConnection._cancel).
+_CANCEL_WRITE_SECONDS = 0.5
 
 # A server's service is spawned by the user manager with the manager's own
 # environment block, which any process of the account can change, compiled at
@@ -155,6 +161,13 @@ class MCPClient(MCPClientInterface):
         self._registry = tool_registry
         self._guard = guard or SentinelGuard()
         self._servers: dict[str, _MCPServerConnection] = {}
+        # Each registered tool's schema hash as its server listed it at the
+        # start, per server: what a server started again is checked against.
+        self._pinned: dict[str, dict[str, str]] = {}
+        # Each tool refused at a server's later start, per server, with the
+        # words its calls are answered with.
+        self._refused: dict[str, dict[str, str]] = {}
+        self._start_lock = threading.Lock()
 
     def start(self, servers: dict[str, MCPServerConfig]) -> None:
         """Connect to all configured MCP servers."""
@@ -194,6 +207,7 @@ class MCPClient(MCPClientInterface):
                         handler=handler,
                         system_prompt_rule=f"MCP tool '{tool.tool_name}' from server '{name}': {tool.schema.description}",
                     )
+                    self._pinned.setdefault(name, {})[tool.tool_name] = tool.schema_hash
 
                 self._servers[name] = conn
                 logger.info("MCP server %s connected (%d tools)",
@@ -228,6 +242,13 @@ class MCPClient(MCPClientInterface):
             )
 
         try:
+            refusal = self._refused.get(server_name, {}).get(tool_name)
+            if refusal is None:
+                conn = self._for_this_call(server_name, conn)
+                refusal = self._refused.get(server_name, {}).get(tool_name)
+            if refusal is not None:
+                return ToolResult(call_id="", name=tool_name, content=refusal,
+                                  success=False)
             result = conn.call(tool_name, arguments)
             self._guard.audit_log(
                 server_name, tool_name, arguments, result,
@@ -246,6 +267,51 @@ class MCPClient(MCPClientInterface):
                 call_id="", name=tool_name,
                 content=f"MCP error: {e}", success=False,
             )
+
+    def _for_this_call(self, server_name: str,
+                       conn: _MCPServerConnection) -> _MCPServerConnection:
+        """The connection a call is made on, the started action's own before
+        anything is sent (http_deadline.hand_over): when the turn that makes
+        the call ends, the call is stopped with its server
+        (_MCPServerConnection.end_with_the_turn). A server a turn's end
+        stopped is started again here, at its next call (_start_again)."""
+        if conn.ended:
+            with self._start_lock:
+                conn = self._servers[server_name]
+                if conn.ended:
+                    return self._start_again(server_name, conn)
+        conn.begin_call()
+        http_deadline.hand_over(conn.end_with_the_turn)
+        return conn
+
+    def _start_again(self, name: str,
+                     stopped: _MCPServerConnection) -> _MCPServerConnection:
+        """Start `name`'s server again, as a new connection, for the call that
+        needs it after a turn's end stopped it. The new server is the call's
+        started action's own before it is started, so a turn that ends while
+        it starts stops it too. Each tool registered at the start is checked
+        against the schema hash its server listed then: one whose schema
+        changed, or that the server no longer lists, is refused from here on,
+        as a changed tool is refused at the start."""
+        conn = _MCPServerConnection(name, stopped.config)
+        http_deadline.hand_over(conn.end_with_the_turn)
+        conn.connect()
+        listed = {tool.tool_name: tool for tool in conn.list_tools()}
+        refused = self._refused.setdefault(name, {})
+        for tool_name, schema_hash in self._pinned.get(name, {}).items():
+            tool = listed.get(tool_name)
+            if tool is not None and tool.schema_hash == schema_hash:
+                continue
+            reason = ("the server no longer lists it" if tool is None else
+                      "its schema changed since the server was first started")
+            logger.warning("MCP tool %s/%s REJECTED at its server's restart "
+                           "(schema-pin violation): %s", name, tool_name, reason)
+            refused[tool_name] = (f"MCP tool '{tool_name}' of server '{name}' was "
+                                  f"refused: {reason} (schema-pin violation), so "
+                                  f"it was not called.")
+        self._servers[name] = conn
+        logger.info("MCP server %s started again (%d tools listed)", name, len(listed))
+        return conn
 
     def list_tools(self, server_name: str | None = None) -> list[MCPToolInfo]:
         tools = []
@@ -278,6 +344,25 @@ class MCPClient(MCPClientInterface):
         return handler
 
 
+class _ClientReturned:
+    """An event's is_set and wait read from a server's waiting client: set
+    once that client has returned, which it does once the server's service
+    has ended (tool_process.end_with_the_turn reads it)."""
+
+    def __init__(self, process: subprocess.Popen):
+        self._process = process
+
+    def is_set(self) -> bool:
+        return self._process.poll() is not None
+
+    def wait(self, timeout: float) -> bool:
+        try:
+            self._process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
+
 class _MCPServerConnection:
     """Manages a subprocess connection to a single MCP server."""
 
@@ -290,6 +375,18 @@ class _MCPServerConnection:
         self._unit: str | None = None
         self._tools: list[MCPToolInfo] = []
         self._next_id = 0
+        # What the end of a turn that made a call reads and sets, under this
+        # lock (end_with_the_turn): whether its server was started, whether
+        # the turn's end stopped it, the tools/call sent and not answered,
+        # whether its answer was read, and, cleared while a call's answer is
+        # awaited, that no call's reading is under way.
+        self._lock = threading.Lock()
+        self._started = False
+        self._stopped = False
+        self._pending: int | None = None
+        self._answered = False
+        self._call_read = threading.Event()
+        self._call_read.set()
         # Raw read buffer. We read the server's stdout at the fd level (under
         # select() for timeout) rather than via the BufferedReader, so the
         # buffered object must NOT be readline()'d elsewhere — every read goes
@@ -332,14 +429,22 @@ class _MCPServerConnection:
         # handshake/timeout messages (and a missing command raises
         # FileNotFoundError above), so discarding server stderr costs no
         # diagnostics we rely on. (AI-7 review hardening.)
-        self._process = subprocess.Popen(
-            launch,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env={**os.environ, **env} if env else None,
-        )
-        self._unit = unit
+        # Under the lock a turn's end takes: one that came first starts
+        # nothing, and one that comes after finds the service to stop.
+        with self._lock:
+            if self._stopped:
+                raise http_deadline.ActionStopped(
+                    f"the call to MCP server {self.name} was stopped before its "
+                    f"server was started")
+            self._process = subprocess.Popen(
+                launch,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, **env} if env else None,
+            )
+            self._unit = unit
+            self._started = True
         logger.info("MCP server %s started (pid=%d)",
                      self.name, self._process.pid)
 
@@ -358,8 +463,27 @@ class _MCPServerConnection:
         self._next_id += 1
         return self._next_id
 
-    def _send(self, message: dict) -> None:
-        """Write one JSON-RPC message (request or notification) + newline."""
+    def _send(self, message: dict, *, call_id: int | None = None) -> None:
+        """Write one JSON-RPC message (request or notification) + newline.
+
+        Refused once a turn's end has stopped the connection
+        (end_with_the_turn), so nothing more is sent to its server. A
+        tools/call names its id, which that stop's cancellation names. A
+        send of a started action whose turn has stopped is refused as well,
+        before that turn's end has reached the connection
+        (http_deadline.check_action)."""
+        with self._lock:
+            http_deadline.check_action()
+            if self._stopped:
+                raise http_deadline.ActionStopped(
+                    f"the call to MCP server {self.name} was stopped, so nothing "
+                    f"more is sent to it")
+            if call_id is not None:
+                self._pending = call_id
+                self._call_read.clear()
+        self._write(message)
+
+    def _write(self, message: dict) -> None:
         if not self._process or not self._process.stdin:
             raise RuntimeError(f"MCP server {self.name} not connected")
         self._process.stdin.write((json.dumps(message) + "\n").encode())
@@ -377,7 +501,9 @@ class _MCPServerConnection:
         """
         if not self._process or not self._process.stdout:
             raise RuntimeError(f"MCP server {self.name} not connected")
-        fd = self._process.stdout.fileno()
+        # Held for the whole read, so the descriptor stays this pipe's.
+        stdout = self._process.stdout
+        fd = stdout.fileno()
         deadline = time.monotonic() + timeout
         while True:
             # Drain any complete buffered lines first (a single read may carry
@@ -404,6 +530,11 @@ class _MCPServerConnection:
                 continue
             chunk = os.read(fd, 65536)
             if not chunk:
+                if self._stopped:
+                    # A turn's end stopped the server before it answered.
+                    raise http_deadline.ActionStopped(
+                        f"MCP server {self.name} was stopped with its turn before "
+                        f"it answered id={expected_id}")
                 raise RuntimeError(
                     f"MCP server {self.name} closed the connection "
                     f"(EOF awaiting id={expected_id})"
@@ -496,14 +627,18 @@ class _MCPServerConnection:
             raise RuntimeError(f"MCP server {self.name} not connected")
 
         call_id = self._new_id()
-        self._send({
-            "jsonrpc": "2.0",
-            "id": call_id,
-            "method": "tools/call",
-            "params": {"name": tool_name, "arguments": arguments},
-        })
-
-        response = self._read_response(call_id)
+        try:
+            self._send({
+                "jsonrpc": "2.0",
+                "id": call_id,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": arguments},
+            }, call_id=call_id)
+            response = self._read_response(call_id)
+            with self._lock:
+                self._answered = True
+        finally:
+            self._call_read.set()
         if "error" in response:
             raise RuntimeError(f"MCP error: {response['error']}")
 
@@ -516,6 +651,86 @@ class _MCPServerConnection:
     @property
     def is_connected(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    @property
+    def ended(self) -> bool:
+        """A turn's end stopped this connection (end_with_the_turn): its
+        server is started again, as a new connection, at its next call."""
+        return self._stopped
+
+    def begin_call(self) -> None:
+        """A call is about to be made on this connection: the end of the turn
+        that makes it judges that call alone (end_with_the_turn)."""
+        with self._lock:
+            self._pending = None
+            self._answered = False
+
+    def end_with_the_turn(self) -> str | tuple[str, str]:
+        """End the call this connection carries when the turn that made it
+        ends (the person's Stop or its time limit), and say what was seen of
+        its end: the closer the call's started action holds for it
+        (http_deadline.hand_over), run by the turn's owner before the reply.
+
+        "finished" when the call's answer was read first, and nothing is
+        stopped. Otherwise nothing more is sent to the server; a call already
+        sent is cancelled with the protocol's notice; then the server's
+        service is stopped and its end read as a command's is
+        (tool_process.end_with_the_turn), and once it has ended, what the
+        server wrote before its end is read to the end. "finished" if the
+        call's answer was among it, or the server had ended on its own before
+        the turn's end; "running" when the end, or that reading, is not seen
+        within tool_process.STOP_SEEN_SECONDS; otherwise "stopped", with the
+        sentence the person reads: the call was stopped, and the server with
+        it, which starts again when it is next used (MCPClient call_tool)."""
+        with self._lock:
+            if self._answered:
+                return "finished"
+            self._stopped = True
+            started, pending = self._started, self._pending
+            unit, process = self._unit, self._process
+        if not started:
+            return "stopped", (f"The call to the {self.name} server was stopped before "
+                               f"its server was started. The server starts when it is "
+                               f"next used.")
+        if unit is None or process is None:
+            return "finished"
+        end = time.monotonic() + tool_process.STOP_SEEN_SECONDS
+        if pending is not None:
+            self._cancel(pending, end)
+        seen = tool_process.end_with_the_turn(
+            unit, _ClientReturned(process), max(0.0, end - time.monotonic()))
+        if seen == "running" or not self._call_read.wait(max(0.0, end - time.monotonic())):
+            return "running"
+        with self._lock:
+            answered = self._answered
+        if answered or seen == "finished":
+            return "finished"
+        return "stopped", (f"The call to the {self.name} server was stopped, and that "
+                           f"server was stopped with it. The server starts again when "
+                           f"it is next used.")
+
+    def _cancel(self, request_id: int, end: float) -> None:
+        """Send the protocol's cancellation of the call `request_id`, waiting
+        for its write until _CANCEL_WRITE_SECONDS have passed or `end`: a
+        server that does not read its input cannot hold the stop, which goes
+        on to its service either way."""
+        written = threading.Event()
+
+        def write():
+            try:
+                self._write({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                             "params": {"requestId": request_id,
+                                        "reason": "the turn that made this request was stopped"}})
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.warning("MCP server %s: the cancellation of request %d could not "
+                               "be written: %s", self.name, request_id, exc)
+            finally:
+                written.set()
+
+        threading.Thread(target=write, name="mcp-cancel", daemon=True).start()
+        if not written.wait(max(0.0, min(_CANCEL_WRITE_SECONDS, end - time.monotonic()))):
+            logger.warning("MCP server %s: the cancellation of request %d was not "
+                           "written in time; its service is stopped", self.name, request_id)
 
 
 class SentinelGuard(SentinelGuardInterface):

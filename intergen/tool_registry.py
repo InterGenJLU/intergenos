@@ -2837,7 +2837,18 @@ class ToolRegistry:
             else:
                 # External handler dispatch (MCP / cloud / etc.)
                 try:
-                    result_text = external_handler(arguments)  # type: ignore[misc]
+                    from intergen import turn_wait
+                    if turn_wait.configured():
+                        # As a built-in tool's call is made (above): in the
+                        # turn's worker, so the person's Stop and the turn's
+                        # time limit reach it, and an MCP call is stopped with
+                        # its server before the reply (intergen/mcp_client.py).
+                        from copy import deepcopy
+                        result_text = turn_wait.run(
+                            external_handler, deepcopy(arguments),
+                            label=tool_name, may_complete=True)
+                    else:
+                        result_text = external_handler(arguments)  # type: ignore[misc]
                     result = ToolResult(
                         call_id=call.call_id,
                         name=tool_name,
