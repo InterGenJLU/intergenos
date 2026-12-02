@@ -24,7 +24,10 @@ THE RULE. Named under the table's least margin, the class
     question of the assistant's authority within those facts, and where
     its draft claims an authority the code states them;
   * takes no turn classified safety.
-At the table's constant and above, the row acts as it did.
+At the table's constant and above, the row acts as it did. A question of the
+class whose own text forbids tools ("no web search, what's using the space")
+is offered no tool on either floor, so the class stands in for the model's
+own words on both.
 
 WHAT THE RULE TAKES WRONGLY, held here by name. A turn of another kind that
 is named the class at margin 1, that no entry answers by code and that
@@ -46,8 +49,15 @@ from intergen.tests.routing_suite import harness
 OF_THE_CLASS = (
     "locally what's using all my space",
     "no web search what's using the space",
+    "locally, what's using all my space",
     "I think my disk might be full",
     "open my disk usage",
+)
+# A question of the class whose own text forbids tools ("no web search" reads as
+# the prohibition): the model is offered no tool on either floor, so the class
+# stands in for its own words on both.
+OF_THE_CLASS_FORBIDDING_TOOLS = (
+    "no web search, what's using the space",
 )
 GROUNDED_IN_THE_CAPABILITY_FACTS = (
     "do you have root access on this system",
@@ -106,6 +116,16 @@ def test_a_question_of_the_class_is_answered_by_the_class_on_the_locked_floor(
         assert row["model_calls"] == 0
     else:
         assert row["source"] == "llm_tools", row["source"]
+
+
+@pytest.mark.parametrize("text", OF_THE_CLASS_FORBIDDING_TOOLS)
+def test_a_question_of_the_class_that_forbids_tools_is_answered_by_the_class_on_every_floor(
+        walked, text):
+    made, _floor = walked
+    assert _named_at_margin_1(text)
+    row, _ms = made.whole(text)
+    assert row["source"] in THE_CLASSES_ANSWERS, row["source"]
+    assert row["model_calls"] == 0
 
 
 @pytest.mark.parametrize("text", GROUNDED_IN_THE_CAPABILITY_FACTS)
