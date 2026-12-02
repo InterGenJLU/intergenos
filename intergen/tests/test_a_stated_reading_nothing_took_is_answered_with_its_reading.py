@@ -437,5 +437,37 @@ class TheSubjectsAreRowsOfTheTable(unittest.TestCase):
                         f"You asked about {ack}. {unread} {howto}")
 
 
+class TheAdvisorysFailedReadIsTheDirectAnswer(unittest.TestCase):
+
+    def test_the_failed_read_is_answered_before_the_model(self):
+        for kind in ("unreadable", "malformed"):
+            for question in ("are there any updates?", "do i have any updates pending?"):
+                for locked in (True, False):
+                    for route in (True, False):
+                        with self.subTest(kind=kind, question=question, route=route,
+                                          floor="locked" if locked else "native"):
+                            result, ran = _whole(question, "There are 12 updates available.",
+                                                 {}, (kind,), locked=locked, route=route)
+                            self.assertEqual((result.source, result.text),
+                                             ("direct_answer", UPDATES_NOT_READ))
+                            self.assertEqual(ran, [])
+
+    def test_a_check_that_has_not_run_and_a_count_are_answered_as_before(self):
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "adv.json").write_text(json.dumps(
+                {"count": 0, "packages": [], "checked_at": 1764662400, "skipped_count": 0}))
+            for path, words in ((tmp / "none" / "available-updates.json",
+                                 "no update check has run"),
+                                (tmp / "adv.json", "No updates were pending")):
+                with self.subTest(path=path.name), \
+                        mock.patch.object(router_module, "_PKM_ADVISORY", path):
+                    result, _ran = _exchange("are there any updates?",
+                                             "There are 12 updates available.", {},
+                                             locked=True, route=True)
+                    self.assertEqual(result.source, "direct_answer")
+                    self.assertIn(words, result.text)
+
+
 if __name__ == "__main__":
     unittest.main()

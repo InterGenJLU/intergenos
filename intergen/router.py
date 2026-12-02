@@ -110,7 +110,8 @@ from intergen.safety import (
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
-    STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _as_asked, _indexed_packages,
+    STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _STOPPED_SUBJECTS, _as_asked,
+    _indexed_packages,
     is_unread_claim_marker,
     capability_claim_is_the_drafts_own, _no_package_claim,
     stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
@@ -12766,6 +12767,16 @@ class ConversationRouter(RouterInterface):
                 failed = self._failed_probe_answer(text, intent, t0, since)
                 if failed is not None:
                     return failed
+                if intent == "pending_updates":
+                    # The update advisory is there and could not be read (not
+                    # a file this account reads, or not the check's JSON): a
+                    # failed read, said as one in the stopped reply's words.
+                    # Declined, the question went to the model, which stated
+                    # a count of updates nothing read.
+                    return self._direct_answer_result(
+                        text, self._advisory_not_read(text), intent, "local", t0,
+                        linkage=AnswerLinkage(kind="code", renderer="security_posture"),
+                        deliver=deliver)
                 self._direct_declined({
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
@@ -12777,6 +12788,16 @@ class ConversationRouter(RouterInterface):
             return self._direct_answer_result(text, answer, intent, "local", t0,
                                               linkage=linkage, deliver=deliver)
         return None
+
+    @staticmethod
+    def _advisory_not_read(question: str) -> str:
+        """What a person asking about pending updates gets when the update
+        advisory is there and cannot be read: the failed read of the subject
+        table's updates row with its next step, as the stopped reply says it
+        (safety.stopped_state_reply)."""
+        row = next(r for r in _STOPPED_SUBJECTS if r[0] == "updates")
+        failed = (STOPPED_READ_FAILED, STOPPED_REPLY_WORDS["read_failed"].format(it=row[3]))
+        return stopped_state_reply([(row, failed)], request=question)
 
     def _failed_probe_runs(self, since: int
                            ) -> "list[tuple[ToolCall, ToolResult, str]]":
