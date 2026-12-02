@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""A signature by a revoked key is refused; a pinned key's good signature, and
+an expired key's, pass as before (pkm.signature_reading and its verifiers).
+
+gpgv exits 0 and prints a VALIDSIG line for a sound signature even when the
+keyring marks the key that made it revoked (REVKEYSIG stands where GOODSIG
+would), so a verifier that took exit 0 and a pinned VALIDSIG accepted it.
+Throwaway keys only, made once in a scratch home: a master M whose signing
+subkey S signs; a master R whose signing subkey RS signs and is then revoked,
+the revocation exported into the keyring; a master E made in 2020 whose
+signing subkey expired a day later and signed inside its life; and an unpinned
+key O. Every verifier reads the same keyring.
+"""
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import pkm.repo
+from pkm.repo import RepoManager
+
+REPO = Path(__file__).resolve().parents[2]
+READING = REPO / "pkm" / "signature_reading.py"
+
+_BATCH = ("%no-protection\nKey-Type: rsa\nKey-Length: 2048\nKey-Usage: sign,cert\n"
+          "Subkey-Type: rsa\nSubkey-Length: 2048\nSubkey-Usage: sign\n{sub_expiry}"
+          "Name-Real: Throwaway\nName-Email: {email}\nExpire-Date: 0\n{created}%commit\n")
+
+
+class _Keys:
+    """The throwaway keys, their signatures over one payload, and the keyring."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.home = self.root / "g"
+        self.home.mkdir(mode=0o700)
+        self.data = self.root / "data.txt"
+        self.data.write_text("a payload a release key signs\n")
+        self.m, self.s = self._make("m@throwaway.invalid")
+        self.r, self.rs = self._make("r@throwaway.invalid")
+        self.e, self.es = self._make("e@throwaway.invalid", sub_expiry="Subkey-Expire-Date: 1d\n",
+                                     created="Creation-Date: 20200101T000000\n")
+        self.o, _ = self._make("o@throwaway.invalid")
+        self.sig = {
+            "GOOD": self._sign(self.s, "good"),
+            "REVOKED": self._sign(self.rs, "revoked"),
+            "EXPIRED": self._sign(self.es, "expired", faked="20200101T120000"),
+            "OTHER": self._sign(self.o, "other"),
+        }
+        self.bad_data = self.root / "altered.txt"
+        self.bad_data.write_text("a payload a release key did not sign\n")
+        commands = self.root / "revoke.cmds"
+        commands.write_text("key 1\nrevkey\ny\n1\n\ny\nsave\n")
+        self._gpg("--pinentry-mode", "loopback", "--passphrase", "", "--command-file", str(commands),
+                  "--edit-key", self.r)
+        self.keyring = self.root / "trusted.gpg"
+        self.keyring.write_bytes(self._gpg("--export", self.m, self.r, self.e, self.o).stdout)
+
+    def _gpg(self, *args):
+        return subprocess.run(["gpg", "--homedir", str(self.home), "--batch", "--yes", *args],
+                              capture_output=True, check=True)
+
+    def _make(self, email, sub_expiry="", created=""):
+        batch = self.root / f"{email}.batch"
+        batch.write_text(_BATCH.format(email=email, sub_expiry=sub_expiry, created=created))
+        self._gpg("--quiet", "--ignore-time-conflict", "--gen-key", str(batch))
+        rows = self._gpg("--list-secret-keys", "--with-colons", f"<{email}>").stdout.decode().splitlines()
+        fprs = [row.split(":")[9] for row in rows if row.startswith("fpr:")]
+        return fprs[0], (fprs[1] if len(fprs) > 1 else fprs[0])
+
+    def _sign(self, key, name, faked=None):
+        out = self.root / f"{name}.sig"
+        timing = ["--faked-system-time", faked, "--ignore-time-conflict"] if faked else []
+        self._gpg(*timing, "--detach-sign", "-u", key + "!", "--output", str(out), str(self.data))
+        return out
+
+    def status(self, label, data=None):
+        done = subprocess.run(["gpgv", "--keyring", str(self.keyring), "--status-fd", "1",
+                               str(self.sig[label]), str(data or self.data)],
+                              capture_output=True, text=True)
+        return done.returncode, done.stdout
+
+    def close(self):
+        for verb in (("--kill", "all"), ("--remove-socketdir",)):
+            subprocess.run(["gpgconf", "--homedir", str(self.home), *verb], capture_output=True, timeout=60)
+
+
+KEYS = None
+_TMP = None
+
+
+def setUpModule():
+    global KEYS, _TMP
+    if not (shutil.which("gpg") and shutil.which("gpgv")):
+        raise unittest.SkipTest("gpg and gpgv are needed to make and read throwaway signatures")
+    _TMP = tempfile.TemporaryDirectory(prefix="sigread-")
+    KEYS = _Keys(_TMP.name)
+
+
+def tearDownModule():
+    if KEYS is not None:
+        KEYS.close()
+    if _TMP is not None:
+        _TMP.cleanup()
+
+
+class TheKeysAreWhatTheCasesSay(unittest.TestCase):
+    """The fixture's own control: gpgv's words for each signature."""
+
+    def test_gpgv_exits_0_for_the_revoked_and_the_expired_key_and_says_why(self):
+        for label, word in (("GOOD", "GOODSIG"), ("REVOKED", "REVKEYSIG"), ("EXPIRED", "EXPKEYSIG")):
+            code, status = KEYS.status(label)
+            self.assertEqual((label, code), (label, 0))
+            self.assertIn(f"[GNUPG:] {word} ", status, label)
+            self.assertIn("[GNUPG:] VALIDSIG ", status, label)
+
+
+class TheReading(unittest.TestCase):
+
+    def read(self, label, pins, data=None):
+        from pkm.signature_reading import read_signature
+        code, status = KEYS.status(label, data)
+        return read_signature(status, pins, exit_code=code)
+
+    def test_a_pinned_masters_subkey_signature_passes_naming_the_master(self):
+        self.assertEqual(self.read("GOOD", {KEYS.m}), (KEYS.m, None))
+
+    def test_a_pinned_subkey_passes_by_its_own_fingerprint(self):
+        self.assertEqual(self.read("GOOD", {KEYS.s}), (KEYS.s, None))
+
+    def test_a_revoked_subkeys_signature_is_refused(self):
+        self.assertEqual(self.read("REVOKED", {KEYS.r, KEYS.rs}), (None, f"gpgv reported REVKEYSIG for {KEYS.rs[-16:]}"))
+
+    def test_an_expired_subkeys_signature_passes_as_before(self):
+        self.assertEqual(self.read("EXPIRED", {KEYS.e}), (KEYS.e, None))
+
+    def test_an_unpinned_keys_good_signature_is_refused(self):
+        self.assertEqual(self.read("OTHER", {KEYS.m}), (None, "no good signature by a pinned key"))
+
+    def test_a_signature_over_other_bytes_is_refused(self):
+        fingerprint, why = self.read("GOOD", {KEYS.m}, data=KEYS.bad_data)
+        self.assertIsNone(fingerprint)
+        self.assertTrue(why.startswith("gpgv exited "), why)
+
+    def test_a_result_line_naming_another_key_is_refused(self):
+        from pkm.signature_reading import read_signature
+        code, status = KEYS.status("GOOD")
+        swapped = status.replace(f"GOODSIG {KEYS.s[-16:]}", f"GOODSIG {KEYS.o[-16:]}")
+        self.assertNotEqual(swapped, status)
+        self.assertEqual(read_signature(swapped, {KEYS.m}, exit_code=code),
+                         (None, "no good signature by a pinned key"))
+
+    def test_no_pin_refuses(self):
+        self.assertEqual(self.read("GOOD", set()), (None, "no key is pinned"))
+
+    def test_the_command_line_prints_the_signer_or_names_the_refusal(self):
+        for label, pins, want_code, want_out in (("GOOD", [KEYS.m], 0, KEYS.m), ("REVOKED", [KEYS.r], 1, "")):
+            code, status = KEYS.status(label)
+            done = subprocess.run([sys.executable, "-I", str(READING), "--exit", str(code), *pins],
+                                  input=status, capture_output=True, text=True)
+            self.assertEqual((label, done.returncode, done.stdout.strip()), (label, want_code, want_out))
+            if want_code:
+                self.assertIn("refused: gpgv reported REVKEYSIG", done.stderr)
+
+
+class PkmsIndexCheck(unittest.TestCase):
+    """pkm/repo.py RepoManager._verify_signature, pinned by release-keys.json's subkeys."""
+
+    def verify(self, label, pins):
+        with patch.object(pkm.repo, "GPG_KEYRING", KEYS.keyring), \
+                patch.object(pkm.repo, "PINNED_RELEASE_FINGERPRINTS", frozenset(pins)):
+            return RepoManager.__new__(RepoManager)._verify_signature(KEYS.data, KEYS.sig[label])
+
+    def test_a_pinned_subkeys_index_signature_is_accepted(self):
+        self.assertEqual(self.verify("GOOD", {KEYS.s}), KEYS.s)
+
+    def test_a_revoked_pinned_subkeys_index_signature_is_refused(self):
+        self.assertIsNone(self.verify("REVOKED", {KEYS.rs}))
+
+    def test_an_expired_pinned_subkeys_index_signature_is_accepted_as_before(self):
+        self.assertEqual(self.verify("EXPIRED", {KEYS.es}), KEYS.es)
+
+    def test_an_unpinned_keys_index_signature_is_refused(self):
+        self.assertIsNone(self.verify("OTHER", {KEYS.s}))
+
+
+if __name__ == "__main__":
+    unittest.main()

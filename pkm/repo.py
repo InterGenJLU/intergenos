@@ -946,7 +946,11 @@ class RepoManager:
         existing `if not self._verify_signature(...)` call sites are unchanged,
         while the transparency layer can name WHICH key vouched for the index.
         Returns None (falsy) in all fail-closed cases (gpgv failure, no
-        VALIDSIG line, non-pinned fingerprint, empty pin set).
+        VALIDSIG line, non-pinned fingerprint, empty pin set, and a signature
+        whose key the keyring marks revoked: gpgv exits 0 and prints VALIDSIG
+        for it too, with REVKEYSIG where GOODSIG would stand). The status lines
+        are read by pkm.signature_reading, the one reading every pinned
+        verifier on the machine shares.
         """
         command = _gpgv_command(data_path, sig_path)
         if _TRACE_AVAILABLE:
@@ -960,44 +964,13 @@ class RepoManager:
                 command,
                 capture_output=True, text=True
             )
-        if result.returncode != 0:
-            return None
-
-        # Status-fd line shape (per gpg(1) DETAILS), 0-based token indexing:
-        #   parts[0]  = "[GNUPG:]"
-        #   parts[1]  = "VALIDSIG"
-        #   parts[2]  = SIGNING-KEY-FP    (the subkey that produced the sig)
-        #   parts[3]  = SIGDATE
-        #   parts[4]  = SIGTIME
-        #   parts[5]  = EXPIREDATE
-        #   parts[6]  = SIG-VERSION
-        #   parts[7]  = RESERVED
-        #   parts[8]  = PUBKEY-ALGO
-        #   parts[9]  = HASH-ALGO
-        #   parts[10] = SIG-CLASS         (typically "00" for binary sig)
-        #   parts[11] = PRIMARY-KEY-FP    (the master that certifies the subkey)
-        for line in result.stdout.splitlines():
-            if not line.startswith("[GNUPG:] VALIDSIG "):
-                continue
-            parts = line.split()
-            if len(parts) < 3:
-                continue
-            signing_fp = parts[2].upper()
-            # Prefer primary-key FP at parts[11] when present (handles
-            # subkey-signed artifacts — common with hardware tokens that
-            # carry signing subkeys of a master that is the long-term
-            # trust anchor). Requires at least 12 tokens so parts[11]
-            # exists.
-            if len(parts) >= 12:
-                primary_fp = parts[11].upper()
-                if primary_fp in PINNED_RELEASE_FINGERPRINTS:
-                    return primary_fp
-            if signing_fp in PINNED_RELEASE_FINGERPRINTS:
-                return signing_fp
-
-        # gpg-verify succeeded but no pinned fingerprint found in the
-        # status-fd stream. Local-root keyring-swap class attack defeated.
-        return None
+        # The pinned primary key's fingerprint (VALIDSIG's last field) is
+        # preferred to the signing subkey's (its first), as before; a key the
+        # keyring does not hold or a key outside the pins still fails here,
+        # so the local-root keyring-swap class stays defeated.
+        from pkm.signature_reading import pinned_signer
+        return pinned_signer(result.stdout, PINNED_RELEASE_FINGERPRINTS,
+                             exit_code=result.returncode)
 
     def _parse_index(self, name, url, db_path, *, persist_generation=True):
         """Parse a gzipped JSON repository index.
