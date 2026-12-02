@@ -3594,6 +3594,15 @@ def _the_lookup_explained(family: str, address: str) -> str:
             "Say yes and I will look it up, or no to leave it.")
 
 
+# A READING NOT MADE AT THE PERSON'S WORD IS SAID AS NOT MADE. On a turn whose
+# own words forbid running tools, every fixed probe is declined
+# (ConversationRouter._run_fixed_command) and returns None, which is also what
+# a probe that ran and read nothing returns; an answer composed from it said
+# the reading was unavailable, as if the machine had failed. Such an answer
+# says instead that it did not read, why, and what the reading runs.
+_NOT_AT_YOUR_WORD = "your message asked me not to run commands or use tools"
+
+
 def _web_request_clauses(text: str) -> list[str]:
     """Keep a preceding request alongside a separately requested lookup."""
     parts = _WEB_SEARCH_SENTENCE_RE.split(text)
@@ -13360,7 +13369,15 @@ class ConversationRouter(RouterInterface):
                     taken.append(reading)
                 else:
                     failed.extend(self._failed_probe_runs(since))
-            if not taken and not failed:
+            # A READING NOT MADE AT THE PERSON'S WORD IS NAMED, NOT LEFT OUT:
+            # under the prohibition the two readings that run a command were
+            # declined (_run_fixed_command), and the summary said nothing of them.
+            not_read = [name for name, probe in (
+                ("whether the root filesystem is encrypted (lsblk)", _LSBLK_ROOT_PROBE),
+                ("whether the firewall is on (systemctl)", _FIREWALL_ACTIVE_PROBE))
+                if self._readonly_available(probe)] if getattr(
+                    self, "_turn_forbids_tools", False) else []
+            if not taken and not failed and not not_read:
                 self._direct_declined({
                     "class": "local", "intent": "security_posture",
                     "verdict": "probe_unavailable"})
@@ -13369,6 +13386,8 @@ class ConversationRouter(RouterInterface):
             lines = taken + [
                 f"{call.arguments.get('command', call.name)}: "
                 + " ".join(words.split()) for call, _tr, words in failed]
+            if not_read:
+                lines.append(f"Not read, as {_NOT_AT_YOUR_WORD}: " + " and ".join(not_read) + ".")
             answer = ("Here is what I can read about this machine's protections:\n"
                       + "\n".join(f"- {r}" for r in lines)) if taken else \
                 "\n".join(lines)
@@ -13695,6 +13714,11 @@ class ConversationRouter(RouterInterface):
             zone, name = named[0], named[1]
             reading = self._read_zone_clock(zone, clock)
             where = f" in {name} ({zone})" if name != zone else ""
+            if reading is None and getattr(self, "_turn_forbids_tools", False):
+                return (f"I have not read the {clock}{where or ' in ' + zone}: "
+                        f"{_NOT_AT_YOUR_WORD}, and reading it runs date on this machine. Ask "
+                        "again without that and I will read it.",
+                        AnswerLinkage(kind="code", renderer="zone_clock"))
             if reading is None:
                 return (f"I couldn't read the {clock}{where or ' in ' + zone} on this "
                         f"machine.", AnswerLinkage(kind="code", renderer="zone_clock"))
@@ -16403,12 +16427,16 @@ class ConversationRouter(RouterInterface):
         if re.search(r"\b(?:public|external)\b", user_input, re.I):
             interface = ""
         output = self._run_fixed_command("/usr/sbin/ifconfig") or ""
+        forbidden = getattr(self, "_turn_forbids_tools", False)
         if interface:
             blocks = re.split(r"(?m)(?=^\S)", output)
             scoped = "".join(block for block in blocks if re.match(
                 re.escape(interface) + r"(?::|\s)", block, re.I))
             internal = _parse_internal_ip(scoped, v6=False, loopback=True)
-            text = (f"IPv4 on {interface} is {internal}." if internal else
+            text = (f"I have not read the IPv4 address of {interface}: {_NOT_AT_YOUR_WORD}, "
+                    "and reading it runs ifconfig on this machine. Ask again without that "
+                    "and I will read it." if forbidden else
+                    f"IPv4 on {interface} is {internal}." if internal else
                     f"No IPv4 address was reported for {interface}.")
             result = RouteResult(text=text, source="ip_answer", handled=True,
                                  answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
@@ -16429,9 +16457,13 @@ class ConversationRouter(RouterInterface):
         # lookup, and it is offered in the IPv6 offer's shape, its yes running
         # exactly the lookup held (_answer_external_ipv4).
         withheld = self._network_withheld()
-        if withheld or getattr(self, "_turn_forbids_tools", False):
+        if withheld or forbidden:
             self._stage_single_offer()
-            text = f"{first}, and {second}."
+            # Under the prohibition neither probe ran: the readings are said as
+            # not made, never as unavailable (_NOT_AT_YOUR_WORD).
+            text = (f"I have not read your IPv4 addresses: {_NOT_AT_YOUR_WORD}, and reading "
+                    "them runs ifconfig on this machine and dig, a query to 1.1.1.1 that "
+                    "leaves it. Ask again without that and I will read them.")
             if withheld:
                 self._stage_single_offer(ipv6=_ExternalIPv4Offer(user_input))
                 text = (f"{first}. {_the_lookup_explained('IPv4', '1.1.1.1')}"
@@ -16483,7 +16515,15 @@ class ConversationRouter(RouterInterface):
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
             _DIG_EXTERNAL_V4)), v6=False)
         withheld = self._network_withheld()
-        if withheld:
+        if getattr(self, "_turn_forbids_tools", False):
+            # The yes forbids tools: the lookup did not run and is said as not
+            # made, and no IPv6 offer is staged, since its yes runs another
+            # lookup (as _answer_ip_query stages none on such a turn).
+            self._stage_single_offer()
+            text = (f"I have not looked up your external IPv4: {_NOT_AT_YOUR_WORD}, and the "
+                    "lookup runs dig, a query to 1.1.1.1 that leaves this machine. Ask again "
+                    "without that and I will look it up.")
+        elif withheld:
             self._stage_single_offer(ipv6=_ExternalIPv4Offer(question))
             text = (_the_lookup_explained("IPv4", "1.1.1.1")
                     if _says_it_is_not_understood(withheld[0][1]) else
@@ -16510,7 +16550,13 @@ class ConversationRouter(RouterInterface):
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
             _DIG_EXTERNAL_V6)), v6=True)
         withheld = self._network_withheld()
-        if withheld:
+        if getattr(self, "_turn_forbids_tools", False):
+            # Neither probe ran: said as not made, never as no connectivity.
+            text = (f"I have not read your IPv6 addresses: {_NOT_AT_YOUR_WORD}, and reading "
+                    "them runs ifconfig on this machine and dig -6, a query to "
+                    "2606:4700:4700::1111 that leaves it. Ask again without that and I will "
+                    "read them.")
+        elif withheld:
             # A yes that says more than yes holds the lookup, and it is offered
             # again in its own slot, so the next yes runs exactly it.
             self._stage_single_offer(ipv6=question or "ipv6")

@@ -2694,7 +2694,11 @@ def test_a_turn_that_forbids_tools_has_each_of_the_ip_entrys_probes_stopped_at_t
         ("run_command", "turn_text_forbids_tools", "code_owned_fixed_command", command)
         for command in (IFCONFIG, "dig")], declined
     assert _ip_note(notes)[0] == "matched" and result.handled and result.source == "ip_answer", result
-    assert result.text.count("unavailable") == 2, result.text            # the answer says what it could not read
+    # The answer says that it did not read, and why: never "unavailable", which
+    # tells a reading it never made as the machine's failure.
+    assert result.text.startswith("I have not read your IPv4 addresses: your message asked me not to "
+                                  "run commands or use tools"), result.text
+    assert "unavailable" not in result.text, result.text
 
 
 def test_the_ip_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
