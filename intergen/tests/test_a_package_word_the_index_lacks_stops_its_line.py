@@ -25,6 +25,7 @@ from __future__ import annotations
 import gzip
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -128,6 +129,131 @@ def _which(name):
     return f"/usr/bin/{name}"
 
 
+def _assert_held_in_part(case, conversation, reply, held, lacking):
+    """An install whose objects the index holds in part: the act's own reply
+    for the ones it holds (`held`, as the reply names them), offered back
+    through the code's own consent for those alone (the offer staged in the
+    turn's own `conversation`), then the line for each one it lacks, in the
+    order the person typed them."""
+    words = safety.STOPPED_REPLY_WORDS
+    case.assertTrue(reply.startswith(f"You asked to have {held} installed. "
+                                     + words["not_done"] + " "), reply)
+    staged = conversation.pending_action_offer
+    case.assertIsNotNone(staged, reply)
+    for word in re.split(r",\s*|\s+and\s+", held):
+        case.assertIn(word, staged[0].split())
+    for word in lacking:
+        case.assertNotIn(word, staged[0].split())
+    case.assertIn(f"`{staged[0]}`", reply)
+    if lacking:
+        case.assertTrue(reply.endswith(" " + " ".join(_line(w) for w in lacking)), reply)
+    case.assertEqual(reply.count("holds no package named"), len(lacking), reply)
+
+
+# The act's own objects, as the person typed them: (what the person typed,
+# its objects). A further object of install or revert is a word joined to the
+# one before it by and or a comma, where the list ends at it; a word of a
+# phrase after for, to or so is none, nor is one that opens a clause of its
+# own, and a close act's one object is its port.
+OBJECT_LISTS = (
+    ("install nginx and chromium-dev-tools", ["nginx", "chromium-dev-tools"]),
+    ("install chromium-dev-tools and nginx", ["chromium-dev-tools", "nginx"]),
+    ("install nginx, vlc", ["nginx", "vlc"]),
+    ("install nginx and vlc please", ["nginx", "vlc"]),
+    ("install nginx, vlc and steam.", ["nginx", "vlc", "steam"]),
+    ("downgrade nginx and vlc", ["nginx", "vlc"]),
+    ("install nginx and restart it", ["nginx"]),
+    ("install nginx, then restart it", ["nginx"]),
+    ("install nginx for the web server", ["nginx"]),
+    ("install steam so i can play games", ["steam"]),
+    ("install the latest firefox", ["firefox"]),
+    ("install the tools for port forwarding", ["tools"]),
+    ("downgrade nginx to the version from last week", ["nginx"]),
+    ("close port 22", ["port 22"]),
+    ("close port 22 for the web server", ["port 22"]),
+    ("please close port 22, it is open", ["port 22"]),
+    ("close the ssh port", []),
+    ("undo the last package update", []),
+)
+_CLOSE = REPLIES["bc-locked-c4-04-r20244"]
+# Requests in which the word a draft names as a package the index lacks is no
+# object of the act: (what the person typed, the draft drafted again on the
+# regeneration, the word, what the person gets on both floors and in the
+# browser streamer). The close rows carry the recorded draft of
+# bc-locked-c4-04-r20244 (pkm remove port 22).
+NOT_AN_OBJECT = (
+    ("close port 22", DRAFTS[0][2], "port", _CLOSE),
+    ("please close port 22, it is open", DRAFTS[0][2], "port", _CLOSE),
+    ("can you close port 22 for me?", DRAFTS[0][2], "port", _CLOSE),
+    ("close port 8080", DRAFTS[0][2], "port", _CLOSE.replace("port 22", "port 8080", 1)),
+    ("close port 22 for the web server", "```bash\nsudo pkm remove web\n```", "web", _CLOSE),
+    ("close the ssh port", "```bash\nsudo pkm remove ssh\n```", "ssh",
+     safety.STOPPED_REPLY_WORDS["asked_as"].format(request="close the ssh port") + " "
+     + safety.STOPPED_REPLY_WORDS["draft_package"].format(word="ssh")),
+    ("downgrade nginx to the version from last week", "```bash\nsudo pkm install version\n```",
+     "version", REPLIES["bc-locked-c7-02-r2495"]),
+)
+# Install requests in which the draft's word is no object: the floors answer
+# an install by their own install path before any draft is written; the
+# browser streamer answers the act for its own object. (what the person typed,
+# the draft, the word, the act's own object)
+NOT_AN_OBJECT_OF_AN_INSTALL = (
+    ("install nginx for the web server", "```bash\nsudo pkm install nginx web\n```",
+     "web", "nginx"),
+    ("install nginx for the web server", "```bash\nsudo pkm install nginx server\n```",
+     "server", "nginx"),
+    ("install the latest firefox", "```bash\nsudo pkm install latest\n```", "latest", "firefox"),
+    ("install steam so i can play games", "```bash\nsudo pkm install steam games\n```",
+     "games", "steam"),
+    ("install nginx and restart it", "```bash\nsudo pkm install nginx restart\n```",
+     "restart", "nginx"),
+)
+# Three whose act's own object is read from the word after the verb, as the
+# floors' own install path reads it (a lane of its own): the draft's word is
+# still no object, so no line names it. (what the person typed, the draft,
+# the word)
+NOT_AN_OBJECT_ONLY = (
+    ("install the tools for port forwarding", "```bash\nsudo pkm install port\n```", "port"),
+    ("install a pdf reader", "```bash\nsudo pkm install reader\n```", "reader"),
+    ("revert my changes to the nginx config", "```bash\nsudo pkm reinstall config\n```",
+     "config"),
+)
+# Installs whose objects the index holds in part, read in the browser
+# streamer: (what the person typed, the draft, the held ones as the reply
+# names them, the ones the index lacks).
+HELD_IN_PART = (
+    ("install nginx and chromium-dev-tools",
+     "```bash\nsudo pkm install nginx chromium-dev-tools\n```", "nginx", ["chromium-dev-tools"]),
+    ("install chromium-dev-tools and nginx",
+     "```bash\nsudo pkm install chromium-dev-tools nginx\n```", "nginx", ["chromium-dev-tools"]),
+    ("install nginx, vlc", "```bash\nsudo pkm install nginx vlc\n```", "nginx", ["vlc"]),
+    ("install nginx and vlc please", "```bash\nsudo pkm install nginx vlc\n```", "nginx", ["vlc"]),
+)
+# Two the index holds and one it lacks: the code's own consent offers one
+# package a call, so the act for the two is the command a person runs in a
+# terminal (pkm install takes several), then the line for the third.
+SEVERAL_HELD = ("install nginx and steam and vlc", "```bash\nsudo pkm install nginx steam vlc\n```",
+                "You asked to have nginx and steam installed. "
+                + safety.STOPPED_REPLY_WORDS["not_done"] + " "
+                + safety.STOPPED_REPLY_WORDS["act_terminal"].format(
+                    command="sudo pkm install nginx steam") + " " + _line("vlc"))
+_HISTORY = "In a terminal, `pkm history {}` lists the versions of it this machine has had."
+# Reverts read on both floors and in the browser streamer: (what the person
+# typed, the draft, what the person gets).
+REVERTS_OF_SEVERAL = (
+    ("downgrade nginx and vlc", "```bash\nsudo pkm install vlc\n```",
+     REPLIES["bc-locked-c7-02-r2495"] + " " + _line("vlc")),
+    ("downgrade nginx and steam", "```bash\nsudo pkm install version\n```",
+     "You asked to revert nginx and steam to their last working versions. "
+     + safety.STOPPED_REPLY_WORDS["not_done"] + " " + _HISTORY.format("nginx") + " "
+     + _HISTORY.format("steam")),
+)
+# An install whose objects the index lacks every one of: each is named.
+EACH_LACKING = ("install vlc and chromium-dev-tools",
+                "```bash\nsudo pkm install vlc chromium-dev-tools\n```",
+                _line("vlc") + " " + _line("chromium-dev-tools"))
+
+
 class TheThreeDraftsAreStopped(unittest.TestCase):
 
     def test_each_draft_is_stopped_at_a_word_the_person_never_typed(self):
@@ -200,24 +326,22 @@ class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
 
     def test_a_second_object_the_person_typed_gets_the_line(self):
         # "install nginx and chromium-dev-tools": the person typed both and
-        # the index lacks the second. It stands as an object of the act the
-        # person asked for, so it is the person's word: the line names it,
-        # with the search and the refresh, never an offer for the first alone.
+        # the index lacks the second. It is joined to the act's own object by
+        # and, so it is the person's word: the reply names it, with the search
+        # and the refresh, after the act's own reply for nginx, which the
+        # index holds, never one in place of the other.
         question = "install nginx and chromium-dev-tools"
         draft = "To get both:\n\n```bash\nsudo pkm install nginx chromium-dev-tools\n```"
         _verdict, marker = safety.screen_capability_claim(draft)
         self.assertEqual(safety._no_package_claim(marker)[1], "chromium-dev-tools")
         self.assertTrue(safety.package_word_named_by_the_person("chromium-dev-tools", question))
         with mock.patch("intergen.router.glass.emit"):
-            served = _router()._screen_fallback("capability_screen",
-                                                _turn(user=question), marker)
-        self.assertEqual(served, _line("chromium-dev-tools"))
-        with mock.patch("intergen.safety.shutil.which", side_effect=_which):
             router = _router()
-            router._llm.chat, _seen = _model(*([draft] * 5))
-            end, _prompt = _web_turn(router, draft, user=question)
-        self.assertEqual(end["full_response"], _line("chromium-dev-tools"))
-        self.assertIsNone(router._conv.pending_action_offer)
+            served = router._screen_fallback("capability_screen",
+                                             _turn(user=question), marker)
+        _assert_held_in_part(self, router._conv, served, "nginx", ["chromium-dev-tools"])
+        conversation, text = _browser(draft, question)
+        _assert_held_in_part(self, conversation, text, "nginx", ["chromium-dev-tools"])
 
     def test_a_request_for_no_act_ends_in_its_next_step(self):
         # "hey debug the browser": the answer is left out, and the reply ends
@@ -245,6 +369,132 @@ class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
                     draft, draft, question, locked=locked)
                 self.assertEqual(result.text, words["asked_as"].format(request=question)
                                  + " " + words["draft_package"].format(word=word))
+
+
+def _browser(draft, question):
+    """The browser streamer's whole exchange: (the turn's own conversation,
+    where an offer is staged, and what the person gets), the draft drafted
+    again on every regeneration. The streamer serves the conversation of its
+    connection, never the router's own."""
+    made = []
+    with mock.patch("intergen.safety.shutil.which", side_effect=_which):
+        router = _router()
+        router._llm.chat, _seen = _model(*([draft] * 5))
+        new = router.new_conversation
+
+        def recorded():
+            made.append(new())
+            return made[-1]
+        with mock.patch.object(router, "new_conversation", side_effect=recorded):
+            end, _prompt = _web_turn(router, draft, user=question)
+    assert len(made) == 1, made
+    return made[0], end["full_response"]
+
+
+def _floors(draft, question):
+    """The route's whole exchange on both floors: [(the floor, what the
+    person gets, the screens' decisions)]."""
+    served = []
+    for locked in (True, False):
+        with mock.patch("intergen.safety.shutil.which", side_effect=_which):
+            result, decisions, _regens, _streamed = _route_recorded(
+                draft, draft, question, locked=locked)
+        served.append(("locked" if locked else "native", result.text,
+                       [(n, v) for n, v, _m in decisions]))
+    return served
+
+
+class TheActsObjectsAreTheOnesThePersonTyped(unittest.TestCase):
+    """A rule that took every word after the act's verb as one of its objects
+    answered close port 22 with a search for port. A further object of
+    install or revert is a word joined to the one before it by and or a
+    comma, never a word of a close act's port nor of a phrase after for, to
+    or so; a request whose objects the index holds in part gets the act's own
+    reply for the ones it holds joined with the line for each one it lacks,
+    never one in place of the other. Each is read whole: what the person
+    typed, the draft drafted again on the regeneration, and what the person
+    gets, on both floors and in the browser streamer."""
+
+    def test_the_objects_are_the_list_the_person_typed(self):
+        for question, objects in OBJECT_LISTS:
+            with self.subTest(question=question):
+                kind, row = safety.stopped_request_kind(question)
+                self.assertEqual(kind, "c")
+                self.assertEqual(safety.stopped_act_objects(row, question), objects)
+
+    def test_a_word_that_is_no_object_is_the_drafts_own(self):
+        for question, word in ([(q, w) for q, _d, w, _r in NOT_AN_OBJECT]
+                               + [(q, w) for q, _d, w, _o in NOT_AN_OBJECT_OF_AN_INSTALL]
+                               + [(q, w) for q, _d, w in NOT_AN_OBJECT_ONLY]):
+            with self.subTest(question=question, word=word):
+                self.assertFalse(safety.package_word_named_by_the_person(word, question))
+        for question, objects in OBJECT_LISTS:
+            for word in objects:
+                if " " not in word:
+                    with self.subTest(question=question, word=word):
+                        self.assertTrue(safety.package_word_named_by_the_person(word, question))
+
+    def test_close_port_22_gets_the_close_reply_on_every_path(self):
+        # The recorded draft of bc-locked-c4-04-r20244 for the verb-first
+        # requests, and the other acts whose word is no object.
+        for question, draft, word, reply in NOT_AN_OBJECT:
+            _verdict, marker = safety.screen_capability_claim(draft)
+            self.assertEqual(safety._no_package_claim(marker)[1], word)
+            for floor, text, decisions in _floors(draft, question):
+                with self.subTest(question=question, floor=floor):
+                    self.assertEqual(text, reply)
+                    self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
+                                  decisions)
+            with self.subTest(question=question, path="browser"):
+                _conversation, text = _browser(draft, question)
+                self.assertEqual(text, reply)
+
+    def test_an_install_answers_its_own_object_in_the_browser(self):
+        for question, draft, word, obj in NOT_AN_OBJECT_OF_AN_INSTALL:
+            with self.subTest(question=question, word=word):
+                conversation, text = _browser(draft, question)
+                _assert_held_in_part(self, conversation, text, obj, [])
+                self.assertNotIn(f"pkm search {word}", text)
+
+    def test_no_line_names_a_word_that_is_no_object(self):
+        for question, draft, word in NOT_AN_OBJECT_ONLY:
+            served = [("browser", _browser(draft, question)[1])]
+            if not question.startswith("install"):
+                served += [(floor, text) for floor, text, _d in _floors(draft, question)]
+            for path, text in served:
+                with self.subTest(question=question, path=path):
+                    self.assertTrue(text.startswith("You asked to "), text)
+                    self.assertNotIn(f"pkm search {word}", text)
+                    self.assertNotIn(f"named `{word}`", text)
+
+    def test_objects_the_index_holds_in_part_get_both_in_the_browser(self):
+        for question, draft, held, lacking in HELD_IN_PART:
+            with self.subTest(question=question):
+                conversation, text = _browser(draft, question)
+                _assert_held_in_part(self, conversation, text, held, lacking)
+
+    def test_several_the_index_holds_get_the_terminal_line(self):
+        question, draft, reply = SEVERAL_HELD
+        conversation, text = _browser(draft, question)
+        self.assertEqual(text, reply)
+        self.assertIsNone(conversation.pending_action_offer)
+
+    def test_a_revert_of_several_answers_each_on_every_path(self):
+        for question, draft, reply in REVERTS_OF_SEVERAL:
+            for floor, text, decisions in _floors(draft, question):
+                with self.subTest(question=question, floor=floor):
+                    self.assertEqual(text, reply)
+                    self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
+                                  decisions)
+            with self.subTest(question=question, path="browser"):
+                _conversation, text = _browser(draft, question)
+                self.assertEqual(text, reply)
+
+    def test_each_object_the_index_lacks_is_named(self):
+        question, draft, reply = EACH_LACKING
+        conversation, text = _browser(draft, question)
+        self.assertEqual(text, reply)
+        self.assertIsNone(conversation.pending_action_offer)
 
 
 class AWordTheIndexHoldsPasses(unittest.TestCase):

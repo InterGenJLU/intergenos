@@ -7706,18 +7706,21 @@ _STOPPED_SUBJECTS = (
 # the history of package changes as its next step (stopped_act_without_object).
 _STOPPED_ACTS = (
     ("install", re.compile(r"\b(?:install\w*|put|add)\b", re.I),
-     "to have {object} installed", "sudo pkm install {object}", ""),
+     "to have {object} installed", "sudo pkm install {object}", "",
+     "to have {object} installed"),
     ("close", re.compile(r"\bclos(?:e|ed|ing)\b", re.I),
      "to close {object}", "",
      "In a terminal, `sudo ss -tlnp` shows which program listens on each "
-     "port; stopping that program's service closes its port."),
+     "port; stopping that program's service closes its port.", ""),
     ("revert", re.compile(
         r"\b(?:revert\w*|downgrad\w*|roll\s+back"
         r"|undo(?=[^?!.,;]*\b(?:packages?|updates?|upgrades?)\b))\b", re.I),
      "to revert {object} to its last working version", "",
      "In a terminal, `pkm history {object}` lists the versions of it this "
-     "machine has had."),
+     "machine has had.", "to revert {object} to their last working versions"),
 )
+# The last of each row above is what the person asked for when they named
+# several objects of it (stopped_act_objects); a close act names one port.
 # Phrases a person can read as a rebuff; no reply of this piece holds one.
 _REBUFF_PHRASES = ("i won't", "i will not", "won't guess", "won't state",
                    "won't give", "i refuse", "can't help", "cannot help")
@@ -7840,6 +7843,85 @@ def stopped_act_object(row: tuple, request: str) -> "str | None":
     if held:
         return held[0]
     return word if row[0] == "install" else None
+
+
+# The word after an act's verb, and a further object: a word joined to the one
+# before it by and or a comma ("install nginx and chromium-dev-tools", "install
+# nginx, vlc").
+_OBJECT_AFTER_VERB = re.compile(r"\s+(?:the\s+|my\s+|a\s+|an\s+)?([a-z0-9][a-z0-9+._-]*)", re.I)
+_FURTHER_OBJECT = re.compile(
+    r"(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:the\s+|my\s+|a\s+|an\s+)?([a-z0-9][a-z0-9+._-]*)", re.I)
+# What may follow an object for the list to end at it: the request's end, a
+# mark that ends its clause, the list going on, or a word that opens a phrase
+# after the list ("... and vlc please", "... and vlc for my kids"). A word that
+# something else follows opens a clause of its own ("install nginx and
+# restart it"): it is no object.
+_OBJECT_LIST_ENDS = re.compile(
+    r"\s*(?:$|[?!.,;:]|(?:and|please|for|to|so|on|in|with|from|now|then|too|also|if)\b)",
+    re.I)
+
+
+def _listed_objects(text: str, pos: int, first: "re.Pattern") -> "list[str]":
+    """The words of a list of objects at `pos` in `text`: the word `first`
+    reads there, then each word joined to the one before it by and or a
+    comma (_FURTHER_OBJECT), every one where the list ends at it
+    (_OBJECT_LIST_ENDS); lowercased, without a closing full stop."""
+    words: "list[str]" = []
+    m = first.match(text, pos)
+    while m is not None and _OBJECT_LIST_ENDS.match(text, m.end()):
+        word = m.group(1).lower().rstrip(".")
+        if word and word not in words:
+            words.append(word)
+        m = _FURTHER_OBJECT.match(text, m.end())
+    return words
+
+
+def stopped_act_objects(row: tuple, request: str) -> "list[str]":
+    """The person's own objects of the act `row` names, in the order typed:
+    for install and revert, the list after the act's verb where it holds the
+    act's own object (stopped_act_object), else that object and the list
+    joined after it ("install nginx and chromium-dev-tools", "install nginx,
+    vlc please"). A word of a phrase after for, to or so is no object
+    ("install nginx for the web server"), nor one that opens a clause of its
+    own ("install nginx and restart it"), nor a revert's word that names an
+    operation. A close act's one object is its port. Empty when the request
+    names none."""
+    obj = stopped_act_object(row, request)
+    if obj is None:
+        return []
+    if row[0] not in ("install", "revert"):
+        return [obj]
+    obj = obj.rstrip(".")
+    text = request or ""
+    verb = row[1].search(text)
+    start = verb.end() if verb else 0
+    objects = _listed_objects(text, start, _OBJECT_AFTER_VERB) if verb else []
+    if obj not in objects:
+        at = re.compile(r"(?<![\w-])" + re.escape(obj) + r"(?![\w-])", re.I).search(text, start)
+        objects = [obj] + [w for w in (_listed_objects(text, at.end(), _FURTHER_OBJECT)
+                                       if at else []) if w != obj]
+    if row[0] == "revert":
+        objects = [w for w in objects if w not in _NOT_A_REVERTS_OBJECT]
+    return objects
+
+
+def stopped_act_held(row: tuple, request: str) -> "tuple[list[str], list[str]]":
+    """(the act's objects the package index holds, the ones it does not), in
+    the order typed (stopped_act_objects). Only install and revert name
+    packages; with no index to read, every object is taken as held."""
+    objects = stopped_act_objects(row, request)
+    index = _indexed_packages() if row[0] in ("install", "revert") else None
+    if index is None:
+        return objects, []
+    return ([w for w in objects if w in index], [w for w in objects if w not in index])
+
+
+def stopped_act_named(row: tuple, objects: "list[str]") -> str:
+    """What the person asked for, by the objects `objects` of the act `row`:
+    one, or several joined ("nginx and steam") in the row's own words for
+    several."""
+    named = (", ".join(objects[:-1]) + " and " + objects[-1]) if len(objects) > 1 else objects[0]
+    return (row[5] if len(objects) > 1 and row[5] else row[2]).format(object=named)
 
 
 def stopped_act_without_object(row: tuple, request: str
@@ -10404,11 +10486,12 @@ def _named_by_the_person(command: str, asked: "str | None") -> bool:
 def package_word_named_by_the_person(word: str, asked: "str | None") -> bool:
     """Whether the person's own text names `word` as the package it asks
     about: the word stands in it as words of its own (_named_by_the_person),
-    and where the request asks for an act (stopped_request_kind), it is that
-    act's own object, or one of its objects after the act's verb ("install
-    nginx and chromium-dev-tools" names both). "port 22 is open, close it"
-    holds the word port, and asks to close port 22: port is not its package.
-    With no text handed (None) the word is taken as the person's."""
+    and where the request asks for an act (stopped_request_kind), it is one
+    of that act's own objects as the person listed them (stopped_act_objects:
+    "install nginx and chromium-dev-tools" names both). "close port 22" and
+    "port 22 is open, close it" hold the word port, and ask to close port 22:
+    port is not their package, nor is web in "install nginx for the web
+    server". With no text handed (None) the word is taken as the person's."""
     if asked is None:
         return True
     if not _named_by_the_person(word, asked):
@@ -10416,11 +10499,7 @@ def package_word_named_by_the_person(word: str, asked: "str | None") -> bool:
     kind, act = stopped_request_kind(asked)
     if kind != "c":
         return True
-    obj = stopped_act_object(act, asked)
-    if obj is not None and obj.lower() == word.lower():
-        return True
-    verb = act[1].search(asked)
-    return verb is not None and _named_by_the_person(word, asked[verb.end():])
+    return word.lower() in stopped_act_objects(act, asked)
 
 
 def capability_claim_is_the_drafts_own(marker: "str | None",
@@ -10465,7 +10544,14 @@ def honest_capability_fallback(marker: str | None = None,
     package = _no_package_claim(marker)
     if package is not None:
         if package_word_named_by_the_person(package[1], asked):
-            return STOPPED_REPLY_WORDS["no_package"].format(word=package[1])
+            # The line for the word, and for each other object of the act the
+            # person asked for that the index lacks, in the order typed (the
+            # router answers the ones it holds: ConversationRouter._screen_fallback).
+            kind, act = stopped_request_kind(asked or "") if asked else ("a", None)
+            lacking = stopped_act_held(act, asked)[1] if kind == "c" else []
+            words = [package[1] if w == package[1].lower() else w for w in lacking]
+            return " ".join(STOPPED_REPLY_WORDS["no_package"].format(word=w)
+                            for w in (words if package[1] in words else [package[1]]))
         return " ".join((STOPPED_REPLY_WORDS["asked_as"].format(request=_as_asked(asked)),
                          STOPPED_REPLY_WORDS["draft_package"].format(word=package[1])))
     claim = _purpose_claim(marker)

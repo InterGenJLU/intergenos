@@ -109,8 +109,8 @@ from intergen.safety import (
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
     STOPPED_REPLY_WORDS, _indexed_packages, is_unread_claim_marker,
-    capability_claim_is_the_drafts_own,
-    stopped_act_object, stopped_act_reply, stopped_act_without_object,
+    capability_claim_is_the_drafts_own, _no_package_claim,
+    stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
     stopped_answer_reply,
     stopped_cause_asked, stopped_request_kind, stopped_state_reply,
     stopped_subjects, trim_stopped_sentence,
@@ -17035,14 +17035,18 @@ class ConversationRouter(RouterInterface):
             # invented for a question that named none is said to be the
             # draft's own, never corrected as if the person had typed it.
             asked = question_text(messages) if question is None else question
-            if capability_claim_is_the_drafts_own(marker, asked):
+            kind, act = stopped_request_kind(asked)
+            if kind == "c" and (capability_claim_is_the_drafts_own(marker, asked)
+                                or self._act_held_in_part(act, asked, marker)):
                 # A package word or a command the person never typed is the
                 # draft's own: a request for an act is answered as the
                 # stopped reply answers one (the act by the person's own
-                # object, nothing done, its next step), never with a search
-                # for that word or the command the draft invented.
-                kind, act = stopped_request_kind(asked)
-                parts = self._stopped_act(act, asked) if kind == "c" else None
+                # objects, nothing done, its next step), never with a search
+                # for that word or the command the draft invented. So is a
+                # word the person typed as one of the act's objects where the
+                # index holds another of them: the act for the ones it holds,
+                # then the line for each one it lacks.
+                parts = self._stopped_act(act, asked)
                 if parts is not None:
                     glass.emit("decision", "stopped_reply", detail={
                         "kind": "c", "act": act[0], "subjects": [], "readings": [],
@@ -17175,30 +17179,45 @@ class ConversationRouter(RouterInterface):
         return text
 
     def _stopped_act(self, act: tuple, question: str) -> "tuple[str, str] | None":
-        """Kind (c): (the act named by the person's own object, the next step),
-        which stopped_act_reply joins to the sentence that nothing was done:
-        an install the index holds is offered back through the code's own
-        consent (_stage_action_offer_or_handoff); one it does not hold is
-        told so, with how to look for it; another act gets its how-to. A
-        revert that names no object gets the history of package changes
-        (stopped_act_without_object); another act that names none, None."""
-        _key, _rx, asked, offer, howto = act
-        obj = stopped_act_object(act, question)
-        if obj is None:
+        """Kind (c): (the act named by the person's own objects, the next
+        step), which stopped_act_reply joins to the sentence that nothing was
+        done. The objects are the ones the person listed (stopped_act_objects):
+        an install of the ones the index holds is offered back through the
+        code's own consent (_stage_action_offer_or_handoff), a revert of them
+        gets the history of each, a close its how-to; each one the index does
+        not hold is told so after them, with how to look for it, never one in
+        place of the other. A revert that names no object gets the history of
+        package changes (stopped_act_without_object); another act that names
+        none, None."""
+        objects = stopped_act_objects(act, question)
+        if not objects:
             return stopped_act_without_object(act, question)
+        _key, _rx, _asked, offer, howto, _several = act
         words = STOPPED_REPLY_WORDS
-        if offer:
-            command = offer.format(object=obj)
-            index = _indexed_packages()
-            if index is not None and obj not in index:
-                line = words["no_package"].format(word=obj)
-            else:
-                line = (self._stage_action_offer_or_handoff(
-                    command, "run_command", question)
-                    or words["act_terminal"].format(command=command))
-        else:
-            line = howto.format(object=obj)
-        return asked.format(object=obj), line
+        index = _indexed_packages() if act[0] in ("install", "revert") else None
+        held = [o for o in objects if index is None or o in index]
+        lines = [words["no_package"].format(word=o) for o in objects if o not in held]
+        if held and offer:
+            command = offer.format(object=" ".join(held))
+            lines.insert(0, self._stage_action_offer_or_handoff(
+                command, "run_command", question)
+                or words["act_terminal"].format(command=command))
+        elif held:
+            lines[:0] = list(dict.fromkeys(howto.format(object=o) for o in held))
+        return stopped_act_named(act, held or objects), " ".join(lines)
+
+    @staticmethod
+    def _act_held_in_part(act: tuple, question: str, marker: "str | None") -> bool:
+        """Whether the capability screen's `marker` is a package word the
+        index lacks and the act the person asked for names objects the index
+        holds in part (stopped_act_objects): the act is answered for the
+        ones it holds, with the line for each one it lacks."""
+        if _no_package_claim(marker) is None or act[0] not in ("install", "revert"):
+            return False
+        index = _indexed_packages()
+        objects = stopped_act_objects(act, question)
+        return (index is not None and any(o in index for o in objects)
+                and any(o not in index for o in objects))
 
     @staticmethod
     def _dispatch_output_served(screen: str, tool_results=()):
