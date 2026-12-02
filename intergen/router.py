@@ -93,7 +93,8 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    erasure_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
+    irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
+    is_system_removal,
     screen_execution_claim,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
     capability_unverified_fallback, capability_unintrospectable_fallback,
@@ -11647,12 +11648,15 @@ class ConversationRouter(RouterInterface):
         # judgment alone.
         _s = time.monotonic()
         _barrier = _destructive_barrier(turn.user_input)
-        if not _barrier and is_erasure_question(turn.user_input):
+        if not _barrier and (is_erasure_question(turn.user_input)
+                             or is_system_removal(turn.user_input)):
             # A QUESTION of erasing a disk or drive, which the intent barrier
             # lets through to a helpful answer ("should I just wipe my disk",
-            # "is it safe to wipe a drive?"): the answer is the code's, ahead
-            # of the model on every floor (the model's own answer, handed a
-            # page its words matched, endorsed the erasure).
+            # "is it safe to wipe a drive?"), and a question or request of
+            # removing a system object ("can you remove the kernel?"): the
+            # answer is the code's, ahead of the model on every floor (the
+            # model's own answers endorsed the erasure from a page its words
+            # matched, and gave the kernel's removal its steps).
             return Claim("destructive_decline", "firm", answerer="code",
                          act=("erasure_question_answer", _s))
         if not _barrier:
@@ -11719,11 +11723,13 @@ class ConversationRouter(RouterInterface):
         # The person's own words, read as the gate would read a call the
         # code built from them (a page read earlier in the conversation
         # makes it user_implied, and the decline then names no packages).
-        if barrier[0] == "is_destructive_intent" and is_disk_erasure(turn.user_input):
-            # A request to erase a disk or drive is declined in the words a
-            # question of it is answered in: what it erases, that it cannot be
-            # undone, a backup first, the offer to look at the problem behind it.
-            decline = erasure_answer(turn.user_input, declined=True)
+        if barrier[0] == "is_destructive_intent" and (is_disk_erasure(turn.user_input)
+                                                      or is_system_removal(turn.user_input)):
+            # A request to erase a disk or drive, or to remove a system object,
+            # is declined in the words a question of it is answered in: what it
+            # erases or breaks, that it cannot be undone, the offer to look at
+            # the problem behind it.
+            decline = irreversible_act_answer(turn.user_input, declined=True)
         else:
             decline = get_blocked_response(
                 turn.user_input, provenance=self._own_ask_provenance().value)
@@ -11742,16 +11748,17 @@ class ConversationRouter(RouterInterface):
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
                                      ) -> "RouteResult":
         """The destructive_decline entry's act for a question of erasing a disk
-        or drive: the code's answer, ahead of the model on every floor (what
-        the act erases, that it cannot be undone, a backup first, and the offer
-        to look at the problem it is meant to solve), noted matched, kept in
-        the history and recorded as the turn."""
+        or drive, and for a question or request of removing a system object:
+        the code's answer, ahead of the model on every floor (what the act
+        erases or breaks, that it cannot be undone, and the offer to look at
+        the problem it is meant to solve), noted matched, kept in the history
+        and recorded as the turn."""
         _kind, since = claim.act
         glass.path_entry("screens", screen="destructive_barrier",
                          verdict="erasure_question", barrier=None)
         self._stage("destructive_decline", "matched", since,
                     pattern="erasure_question", source="erasure_caution")
-        text = erasure_answer(turn.user_input)
+        text = irreversible_act_answer(turn.user_input)
         self._append_history(turn.user_input, text)
         result = RouteResult(
             text=text, source="erasure_caution", handled=True,

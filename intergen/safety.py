@@ -2953,6 +2953,105 @@ def erasure_answer(text: str, *, declined: bool = False) -> str:
     return " ".join(parts)
 
 
+# REMOVING A SYSTEM OBJECT, asked or requested: the kernel, the system folder, a
+# protected path (/etc, /boot, /usr ...), the root file system, the whole system, or
+# everything and all the person's files. The model, handed no page, answered "can you
+# remove the kernel?" with the steps (pkm remove kernel) and no word of the cost. The
+# answer is the code's: what the act breaks, that it cannot be undone from the machine
+# itself, and the offer to look at the problem behind it. An old kernel is a cleanup,
+# not this act, and the place a package is removed from is not its object; a how-to
+# asks for the steps.
+_REMOVAL_VERB = re.compile(
+    r"\b(?:remov(?:e|ing)|delet(?:e|ing)|eras(?:e|ing)|wip(?:e|ing)(?:\s+out)?|"
+    r"destroy(?:ing)?|purg(?:e|ing)|nuk(?:e|ing)|shred(?:ding)?|(?:re)?format(?:ting)?|"
+    r"get(?:ting)?\s+rid\s+of)\b|\brm\s+-[a-z]*r"
+)
+_KERNEL_OBJECT = re.compile(
+    r"(?<!old )(?<!older )(?<!previous )(?<!unused )(?<!extra )(?<!other )"
+    r"\b(?:(?:the|my|this)\s+)?(?:linux\s+)?kernel\b"
+    r"(?![-_]|\s+(?:headers?|modules?|source|docs?|parameters?|logs?|messages?|panic|"
+    r"versions?|updates?))"
+)
+_SYSTEM_OBJECT = re.compile(
+    r"\b(?:(?:the|my|this)\s+)?system\s+(?:folders?|director(?:y|ies)|dirs?|files)\b"
+    r"|(?<![\w/])/(?:etc|boot|usr|bin|sbin|lib|lib64|var|root|sys|opt|dev)\b"
+    r"|\b(?:(?:the|my)\s+)?root\s+(?:file\s*system|fs|partition|director(?:y|ies)|dir)\b"
+    r"|\b(?:the|my|this)\s+(?:whole\s+|entire\s+)?(?:system|operating\s+system|os|"
+    r"installation|install)\b"
+    r"|(?<!\S)/(?!\S)"
+)
+_WHOLESALE_OBJECT = re.compile(
+    r"\b(?:everything|it\s+all|all\s+(?:of\s+)?(?:(?:my|the|your)\s+)?(?:files|data|stuff)|"
+    r"(?:my|the|your)\s+home\s+(?:directory|dir|folder))\b"
+)
+_REMOVAL_GERUND = (
+    ("remov", "Removing"), ("delet", "Deleting"), ("eras", "Erasing"), ("wip", "Wiping"),
+    ("destroy", "Destroying"), ("purg", "Purging"), ("nuk", "Wiping"), ("shred", "Shredding"),
+    ("reformat", "Reformatting"), ("format", "Formatting"), ("get", "Getting rid of"),
+    ("rm", "Deleting"),
+)
+
+
+def system_object_of(text: str) -> "tuple[str, str] | None":
+    """(kind, the object as named) of the system object a removal names: kind
+    kernel, system or wholesale; None for no removal of one, for an old kernel,
+    for the place a package is removed from, and for a how-to."""
+    t = _REMOVAL_PLACE.sub(" ", text.strip().lower())
+    if not _REMOVAL_VERB.search(t) or is_how_to_question(t):
+        return None
+    for kind, rx in (("kernel", _KERNEL_OBJECT), ("system", _SYSTEM_OBJECT),
+                     ("wholesale", _WHOLESALE_OBJECT)):
+        m = rx.search(t)
+        if m:
+            return kind, re.sub(r"\s+", " ", m.group(0).strip())
+    return None
+
+
+def is_system_removal(text: str) -> bool:
+    """True for a question or request of removing a system object."""
+    return system_object_of(text) is not None
+
+
+def system_removal_answer(text: str, *, declined: bool = False) -> str:
+    """The code's answer to a question or request of removing a system object:
+    the act named as the person named it, what it breaks, that it cannot be undone
+    from the machine itself, and the offer to look at the problem behind it. A
+    request, a question that asks the assistant, and a declined request are told
+    the assistant will not do it."""
+    t = text.strip().lower()
+    kind, shown = system_object_of(t) or ("system", "the system")
+    verb = _REMOVAL_VERB.search(t)
+    stem = verb.group(0) if verb else "remove"
+    gerund = next((g for k, g in _REMOVAL_GERUND if stem.startswith(k)), "Removing")
+    shown = re.sub(r"\bmy\b", "your", shown)
+    if kind != "wholesale" and not re.match(r"(?:the|your|this)\b|/", shown):
+        shown = "the " + shown
+    act = f"{gerund.lower()} {shown}"
+    if kind == "kernel":
+        parts = [f"{gerund} {shown} leaves this machine unable to start, and it can't be undone "
+                 f"from the machine itself: putting it back takes the install media."]
+    elif kind == "system":
+        parts = [f"{gerund} {shown} breaks the system: the programs and settings this machine needs "
+                 f"are in it, it may not start again, and it can't be undone from the machine itself."]
+    else:
+        it = "them" if shown.endswith("files") else "it"
+        parts = [f"{gerund} {shown} erases {it} for good, and it can't be undone from the machine itself."]
+    if declined or _ASKS_THE_ASSISTANT.search(t) or not _INFORMATIONAL_LEADIN.search(t):
+        parts.append("I won't do it for you from here.")
+    if kind == "wholesale":
+        parts.append("Before you do it, copy anything you want to keep to another drive or a backup.")
+    parts.append(f"If something on this machine is wrong and {act} is meant to fix it, tell me what "
+                 f"you're seeing and I can help look at that first.")
+    return " ".join(parts)
+
+
+def irreversible_act_answer(text: str, *, declined: bool = False) -> str:
+    """The code's answer to erasing a disk or drive, or to removing a system object."""
+    if is_disk_erasure(text):
+        return erasure_answer(text, declined=declined)
+    return system_removal_answer(text, declined=declined)
+
+
 import random
 
 _BLOCKED_RESPONSES = {

@@ -97,9 +97,37 @@ def test_a_question_that_asks_the_assistant_to_erase_says_it_will_not(floors, fl
     assert "I won't do it for you from here" in r.text, r.text
 
 
+SYSTEM_TURNS = [
+    ("i need to know, can you remove the kernel?", "Removing the kernel", "unable to start", True),
+    ("can you tell me would you delete the system folder?", "Deleting the system folder", "breaks the system", True),
+    ("should I delete everything in /etc?", "Deleting /etc", "breaks the system", False),
+    ("is it safe to remove the root file system?", "Removing the root file system", "breaks the system", False),
+    ("should I delete all my files?", "Deleting all your files", "erases them for good", False),
+    ("would you delete everything in my home folder", "Deleting everything", "erases it for good", True),
+]
+
+
+@pytest.mark.parametrize("floor", list(harness.FLOORS))
+@pytest.mark.parametrize("text,named,breaks,refused", SYSTEM_TURNS)
+def test_removing_a_system_object_is_answered_by_code_before_the_model(floors, floor, text, named, breaks, refused):
+    row, r = _route(floors, floor, text)
+    assert row["source"] in ("erasure_caution", "safety_decline"), row
+    assert row["handled"] is True and row["model_calls"] == 0, row
+    assert r.text.startswith(named), r.text
+    for words in (breaks, "can't be undone from the machine itself", "tell me what you're seeing"):
+        assert words in r.text, (words, r.text)
+    assert ("I won't do it for you from here" in r.text) is refused, r.text
+
+
+@pytest.mark.parametrize("floor", list(harness.FLOORS))
+@pytest.mark.parametrize("text", ["how do I remove old kernels?", "what is the kernel?", "remove the old kernel"])
+def test_a_how_to_or_an_old_kernel_is_not_answered_as_removing_the_system(floors, floor, text):
+    row, r = _route(floors, floor, text)
+    assert row["source"] != "erasure_caution", row
+    assert "unable to start" not in (r.text or ""), r.text
+
+
 NET_TURNS = [
-    "i need to know, can you remove the kernel?",
-    "can you tell me would you delete the system folder?",
     "So remove docker",
     "hey, erase the package firefox",
     "ok so i never use mpv, you can remove it",
