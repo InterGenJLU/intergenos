@@ -3254,11 +3254,14 @@ def web_search_route_notice() -> str | None:
 # The conversational sentences an explicit lookup request may follow, each
 # matched whole once its lead is removed. A closed list: they ask for nothing,
 # and the four that hold a negator ("I have no idea what that is") forbid
-# nothing.
+# nothing. The floor carries one only before a request of the same turn
+# (_first_residue).
+_NOT_UNDERSTOOD_FRAMING = (r"i (?:have no idea|do not know|don't know|don't understand) "
+                           r"what (?:it|that|this) (?:is|means)")
 _WEB_SEARCH_FRAMING_RE = re.compile(
-    r"h+m+|oh|well|hello|hi|thanks|thank you|"
-    r"i (?:have no idea|do not know|don't know|don't understand) "
-    r"what (?:it|that|this) (?:is|means)", re.IGNORECASE)
+    r"h+m+|oh|well|hello|hi|thanks|thank you|" + _NOT_UNDERSTOOD_FRAMING, re.IGNORECASE)
+# The four of them that say the person does not understand what was said.
+_NOT_UNDERSTOOD_RE = re.compile(_NOT_UNDERSTOOD_FRAMING, re.IGNORECASE)
 
 
 def _web_request_framing(text: str) -> "str | None":
@@ -3345,11 +3348,11 @@ def _without_search_courtesy(clause: str) -> str:
 
 def _clause_read_as_an_ask(clause: str) -> bool:
     """True when a code-owned carrier reads ``clause`` as an ask, or the clause
-    is only the courtesy, a framing or the explanation tail ("and tell me about
-    it") the carriers already drop."""
+    is only the courtesy or the explanation tail ("and tell me about it") the
+    carriers already drop. A framing of the closed list is read by the walk
+    that knows what follows it (_first_residue)."""
     bare = _without_search_courtesy(clause)
-    if (not bare or _WEB_SEARCH_FRAMING_RE.fullmatch(bare)
-            or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" and " + clause.strip())):
+    if not bare or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" and " + clause.strip()):
         return True
     return bool(MemoryManager.is_bare_affirmative(clause)
                 or _reads_as_the_address_question(bare)
@@ -3362,17 +3365,52 @@ def _clause_key(text: str) -> str:
     return " ".join(text.lower().strip(" \t\n.,;:!?\"'").split())
 
 
+def _a_framing(clause: str) -> bool:
+    """True when ``clause``, its courtesy dropped, is one of the closed list's
+    framings (_WEB_SEARCH_FRAMING_RE): a sentence that asks for nothing."""
+    bare = _without_search_courtesy(clause)
+    return bool(bare) and _WEB_SEARCH_FRAMING_RE.fullmatch(bare) is not None
+
+
+def _says_it_is_not_understood(clause: str) -> bool:
+    """True when ``clause`` is one of the four framings that say the person
+    does not understand what was said ("I don't know what that means")."""
+    return _NOT_UNDERSTOOD_RE.fullmatch(_without_search_courtesy(clause)) is not None
+
+
+def _first_residue(clauses: "list[str]", read: "Callable[[str], bool]") -> "str | None":
+    """The first of ``clauses`` that ``read`` does not read as an ask, as
+    typed; None when every clause is read. A framing of the closed list asks
+    for nothing and is carried only before a request of the same turn: a later
+    clause read as an ask that is not itself a framing, the courtesy or a bare
+    acceptance. Standing after an acceptance or after the request, with no
+    request after it, the framing is the residue: "Ok, I don't know what that
+    means." is no bare yes, and nothing leaves on it."""
+    def a_request(clause: str) -> bool:
+        return (read(clause) and not _a_framing(clause)
+                and bool(_without_search_courtesy(clause))
+                and not MemoryManager.is_bare_affirmative(clause))
+
+    for index, clause in enumerate(clauses):
+        if _a_framing(clause):
+            if any(a_request(later) for later in clauses[index + 1:]):
+                continue
+            return clause
+        if not read(clause):
+            return clause
+    return None
+
+
 def clause_residue(text: str, *, carried: "tuple[str, ...]" = ()) -> "str | None":
     """The first clause of ``text`` (decomposer.turn_clauses) that no
     code-owned carrier reads as an ask, as typed; None when every clause is
     read (the bare ask). ``carried``: the part of the turn a site's own carrier
-    claimed and is dispatching, read as an ask when it is a single clause."""
+    claimed and is dispatching, read as an ask when it is a single clause. A
+    framing is carried only before a request of the same turn
+    (_first_residue)."""
     own = {_clause_key(part) for part in carried if len(turn_clauses(part)) == 1}
-    for clause in turn_clauses(text or ""):
-        if _clause_key(clause) in own or _clause_read_as_an_ask(clause):
-            continue
-        return clause
-    return None
+    return _first_residue(turn_clauses(text or ""),
+                          lambda clause: _clause_key(clause) in own or _clause_read_as_an_ask(clause))
 
 
 def _clauses_made_into(text: str, clauses: "list[str]") -> "tuple[str, ...]":
@@ -3501,6 +3539,17 @@ def is_model_call_hold(result: "ToolResult | None") -> bool:
 _DIG_EXTERNAL_V4 = "dig -4 +short txt ch whoami.cloudflare @1.1.1.1 +time=2 +tries=1"
 _DIG_EXTERNAL_V6 = ("dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::1111 "
                     "+time=2 +tries=1")
+
+
+def _the_lookup_explained(family: str, address: str) -> str:
+    """A held address lookup, told to a person who said they do not understand
+    it (_says_it_is_not_understood): the lookup, that nothing was sent, what it
+    would send and to whom, and the next step."""
+    tied = " An IPv6 address can be tied to this machine." if family == "IPv6" else ""
+    return (f"I have not looked up your public {family} address yet. Nothing has been sent. "
+            f"The lookup asks Cloudflare's public DNS service at {address} which address this "
+            f"machine reaches the internet from, so Cloudflare sees that address.{tied} "
+            "Say yes and I will look it up, or no to leave it.")
 
 
 def _web_request_clauses(text: str) -> list[str]:
@@ -12695,8 +12744,7 @@ class ConversationRouter(RouterInterface):
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
             ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
             ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))]
-        _residue = next((c for c in _clauses
-                         if c not in _asks and not _clause_read_as_an_ask(c)), None)
+        _residue = _first_residue(_clauses, lambda c: c in _asks or _clause_read_as_an_ask(c))
         if route_notice:
             answer, staged = route_notice, (None,)
         elif has_web and turn_forbids_tools(text):
@@ -16342,7 +16390,9 @@ class ConversationRouter(RouterInterface):
             text = f"{first}, and {second}."
             if withheld:
                 self._stage_single_offer(ipv6=_ExternalIPv4Offer(user_input))
-                text = (f"{first}. I have not looked up your external IPv4 yet: that runs "
+                text = (f"{first}. {_the_lookup_explained('IPv4', '1.1.1.1')}"
+                        if _says_it_is_not_understood(withheld[0][1]) else
+                        f"{first}. I have not looked up your external IPv4 yet: that runs "
                         f"dig, a query to 1.1.1.1 that leaves this machine, and your message "
                         f"says more than the address question (\"{withheld[0][1]}\"). Say "
                         "yes and I will look it up.")
@@ -16391,7 +16441,9 @@ class ConversationRouter(RouterInterface):
         withheld = self._network_withheld()
         if withheld:
             self._stage_single_offer(ipv6=_ExternalIPv4Offer(question))
-            text = ("I have not looked up your external IPv4 yet: that runs dig, a query to "
+            text = (_the_lookup_explained("IPv4", "1.1.1.1")
+                    if _says_it_is_not_understood(withheld[0][1]) else
+                    "I have not looked up your external IPv4 yet: that runs dig, a query to "
                     "1.1.1.1 that leaves this machine, and your reply says more than yes "
                     f"(\"{withheld[0][1]}\"). Say yes and I will look it up.")
         else:
@@ -16420,7 +16472,9 @@ class ConversationRouter(RouterInterface):
             self._stage_single_offer(ipv6=question or "ipv6")
             first = (f"Your internal IPv6 is {internal}" if internal
                      else "Your internal IPv6 is unavailable")
-            text = (f"{first}. I have not run the external IPv6 lookup yet: that runs dig, "
+            text = (f"{first}. {_the_lookup_explained('IPv6', '2606:4700:4700::1111')}"
+                    if _says_it_is_not_understood(withheld[0][1]) else
+                    f"{first}. I have not run the external IPv6 lookup yet: that runs dig, "
                     f"a query to 2606:4700:4700::1111 that leaves this machine, and your "
                     f"reply says more than yes (\"{withheld[0][1]}\"). Say yes and I will "
                     "run it.")
