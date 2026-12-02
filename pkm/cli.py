@@ -1845,6 +1845,15 @@ def _main():
             code, message = refusal
             print(message, file=sys.stderr)
             sys.exit(code)
+        # Every path of pkm's own state under the root, proven to stay inside
+        # it before anything is read or written there (rootpaths): a link in
+        # the root's tree that leads one of them out refuses the command here,
+        # before the lock is taken and the database is opened.
+        try:
+            rootpaths.its_state_stays_inside(root)
+        except rootpaths.LeavesTheRoot as refused:
+            print(f"pkm: {refused}", file=sys.stderr)
+            sys.exit(1)
 
     # Root gate. The mutating commands modify the system (the pkm DB under
     # /var/lib/igos, the live filesystem, the repo cache, the lock) and need
@@ -2016,6 +2025,11 @@ def _main():
             except stop.Stopped as stopped:
                 # A TERM stopped a transaction between packages (pkm/stop.py).
                 rc = stop.report(stopped)
+            except rootpaths.LeavesTheRoot as refused:
+                # A path a handler proved before its first change (a removal,
+                # a stopped install taken back out) leads out of the root.
+                emit_error(str(refused))
+                rc = 1
             finally:
                 try:
                     _fold_the_log(db)

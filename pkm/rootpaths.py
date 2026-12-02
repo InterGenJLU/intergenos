@@ -140,7 +140,7 @@ class LeavesTheRoot(Exception):
     leaves the root, that nothing was changed, and what to do."""
 
 
-def inside(root, path):
+def inside(root, path, follow_the_last=True):
     """PATH, a path built under ROOT, proven to stay inside ROOT before pkm
     makes, writes or removes anything through it.
 
@@ -153,6 +153,16 @@ def inside(root, path):
     link, or is not there yet, cannot lead out. The running system's root
     holds every path, so under / PATH is returned as given and nothing is
     read. A change of the tree between this proof and the act is not covered.
+
+    A component '..' is walked as the step to its parent, and one that would
+    climb above the root is refused the same way: a record in the root's tree
+    (a text manifest, a database row, a transaction record) can name such a
+    path, and joined to the root it leads out of it.
+
+    follow_the_last=False is for an act on the last component itself, as a
+    removal is (a link is unlinked as it stands, never followed): every
+    component before it is proven, and a last component that is a link is
+    left as it stands.
     """
     given = _resolve(root)
     real_root = Path(os.path.realpath(given))
@@ -165,7 +175,18 @@ def inside(root, path):
     pending = list(Path(path).relative_to(given).parts)
     step, hops = real_root, 0
     while pending:
-        step = step / pending.pop(0)
+        part = pending.pop(0)
+        if part == "..":
+            if step == real_root:
+                raise LeavesTheRoot(
+                    f"pkm does not act on {given}: {Path(path)} climbs above "
+                    f"it. Nothing was changed. Remove that path from the "
+                    f"record that names it, and run this again.")
+            step = step.parent
+            continue
+        step = step / part
+        if not pending and not follow_the_last:
+            break
         if not os.path.islink(step):
             continue
         named = given / step.relative_to(real_root)
@@ -178,14 +199,63 @@ def inside(root, path):
                 f"links that never ends. Nothing was changed. Remove that "
                 f"link, and run this again.")
         if leads_to != real_root and real_root not in leads_to.parents:
+            # A link on the way must be a directory for the path to pass
+            # through it; the last one is the thing itself, a file or a
+            # directory.
+            instead = (f"make it a directory inside {given}" if pending
+                       else f"put what it names in its place inside {given}")
             raise LeavesTheRoot(
                 f"pkm does not act on {given}: {named} is a link that leads "
                 f"out of it, to {leads_to}. Nothing was changed. Remove that "
-                f"link, or make it a directory inside {given}, and run this "
-                f"again.")
+                f"link, or {instead}, and run this again.")
         pending = list(leads_to.relative_to(real_root).parts) + pending
         step = real_root
     return Path(path)
+
+
+# The paths of the table that name a FILE; every other path of it names a
+# directory of pkm's own.
+_STATE_FILES = frozenset({"db_path", "transaction_record_path", "lock_path",
+                          "available_updates_path"})
+
+# The directories pkm makes under the repository cache by these names
+# (pkm/repo.py: db_cache, pkg_cache, rollback_dir, and the partial downloads).
+_CACHE_DIRS = ("db", "packages", "rollback", "partial")
+
+
+def its_state_stays_inside(root):
+    """Every path of pkm's own state under ROOT proven to stay inside ROOT
+    (inside) before a command acts there: each path of the table above, and
+    each directory of pkm's own (the table's directories, the directories of
+    its files, the repository cache's) with every entry in it, because pkm
+    makes, writes and removes there by names it chooses as it goes. The lock's
+    directory is the exception: var/lock is every program's, and pkm uses one
+    name there, its lock, which the table proves. Raises LeavesTheRoot for the
+    first path that leads out. Under / nothing is read. A change of the tree
+    between this proof and the act is not covered.
+    """
+    given = _resolve(root)
+    if Path(os.path.realpath(given)) == DEFAULT_ROOT:
+        return None
+    lock_dir = under(root, _STATE_RELPATHS["lock_path"]).parent
+    own = []
+    for name, rel in _STATE_RELPATHS.items():
+        path = under(root, rel)
+        inside(root, path)
+        place = path.parent if name in _STATE_FILES else path
+        if place != lock_dir and place not in own:
+            own.append(place)
+    cache = under(root, _STATE_RELPATHS["repo_cache_dir"])
+    own.extend(cache / name for name in _CACHE_DIRS)
+    for place in own:
+        inside(root, place)
+        try:
+            entries = sorted(os.listdir(place))
+        except OSError:
+            continue    # not there yet, or not a directory: nothing to act on
+        for entry in entries:
+            inside(root, place / entry)
+    return None
 
 
 def db_path(root=None):

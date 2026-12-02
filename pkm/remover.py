@@ -20,6 +20,7 @@ except ImportError:
     _TRACE_AVAILABLE = False
 
 from . import journal
+from . import rootpaths
 from .database import PackageDB, MANIFEST_DIR, _sha256, unfinished_replacement_mark
 from .hooks import HOOK_ENV_ALLOWLIST
 
@@ -177,8 +178,16 @@ def prune_empty_unowned_dirs(db, root, candidates):
     # sweep declines to remove it, which is worth saying out loud rather
     # than passing over in silence. Symlinked directories are never
     # descended (or judged): a link's target belongs to whoever owns it.
+    # Under a root other than /, the way to each sweep root proven to stay
+    # inside the root before the first directory is removed
+    # (rootpaths.inside): the walk below never follows a link, so the way
+    # there is the one place a link could lead it out; the sweep root itself
+    # is judged as it stands.
+    tops = _sweep_roots(candidates)
+    for top in tops:
+        rootpaths.inside(root, root / top, follow_the_last=False)
     seen = set()
-    for top in _sweep_roots(candidates):
+    for top in tops:
         abs_top = root / top
         if not abs_top.is_dir() or abs_top.is_symlink():
             continue
@@ -595,6 +604,22 @@ class PackageRemover:
                 file=sys.stderr,
             )
 
+    def _prove_its_paths(self, name):
+        """Under a root other than /, every path the removal of NAME acts on
+        (its database rows and its text manifest, the union remove() reads)
+        proven to stay inside the root before anything changes
+        (rootpaths.inside). Each path is removed as it stands (a link is
+        unlinked, never followed), so its last component is left as it
+        stands; a climb above the root, or a link on the way that leads out
+        of it, raises LeavesTheRoot."""
+        if str(self.root) == "/":
+            return
+        pkg = self.db.get_installed(name)
+        paths = {f["path"].strip("/") for f in self.db.get_files(name)}
+        paths |= self._manifest_recorded_paths(name, pkg["version"])
+        for rel in sorted(p for p in paths if p):
+            rootpaths.inside(self.root, self.root / rel, follow_the_last=False)
+
     def refusal(self, name, force=False, also_removing=()):
         """Why ``name`` cannot be removed, or None when nothing refuses it.
 
@@ -611,6 +636,10 @@ class PackageRemover:
         """
         if not self.db.get_installed(name):
             return f"Package '{name}' is not installed"
+        try:
+            self._prove_its_paths(name)
+        except rootpaths.LeavesTheRoot as refused:
+            return str(refused)
         if not force:
             going_too = {n for n in also_removing if n != name}
             rdeps = [d for d in self.db.get_reverse_depends(name)

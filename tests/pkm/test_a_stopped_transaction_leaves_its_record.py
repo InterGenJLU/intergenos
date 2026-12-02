@@ -387,9 +387,11 @@ class AStoppedInstallIsTakenBackOut(_Case):
         outside.write_text("not under the root\n")
         record = {"operation": "install", "package": NAME, "version": "1.0",
                   "files": ["../outside"], "pre_existing": []}
-        removed, left = installer_module.take_out_stopped_install(
-            self.db, self.root, record)
-        self.assertEqual((removed, left), (0, 0))
+        # Under a root other than / the take-out refuses before anything is
+        # removed (rootpaths.inside), and says which path leaves the root.
+        with self.assertRaises(installer_module.rootpaths.LeavesTheRoot):
+            installer_module.take_out_stopped_install(
+                self.db, self.root, record)
         self.assertTrue(outside.is_file())
 
 

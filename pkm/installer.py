@@ -803,9 +803,17 @@ def take_out_stopped_install(db, root, record):
     directories the install made, deepest first, where they are empty. A path
     that climbs out of the root is never touched. Returns (removed, left):
     the files removed, and the files the record names that stay.
+
+    The record stands in the root's tree, so under a root other than / every
+    name it holds is first proven to stay inside the root
+    (rootpaths.inside): a name that climbs above the root, or that a link on
+    its way leads out of it, raises LeavesTheRoot before anything is removed.
     """
     root = Path(root)
     name = record.get("package")
+    for entry in record.get("files", []):
+        if entry.strip("/"):
+            rootpaths.inside(root, root / entry.strip("/"), follow_the_last=False)
     before = {entry.strip("/") for entry in record.get("pre_existing", [])}
     removed = left = 0
     directories = []
@@ -1378,6 +1386,7 @@ def _purge_stale_bytecode(root, file_list):
     problems = []
     root = Path(root)
     seen_dirs = set()
+    leads_out = set()
     for entry in file_list:
         if entry.endswith("/") or not entry.endswith(".py"):
             continue
@@ -1393,9 +1402,19 @@ def _purge_stale_bytecode(root, file_list):
         stem = src.stem
         if key not in seen_dirs:
             seen_dirs.add(key)
+            try:
+                rootpaths.inside(root, cache_dir)
+            except rootpaths.LeavesTheRoot:
+                # A link leads this cache out of the root: it is not the
+                # package's to empty, nothing in it is removed, and the
+                # warning below names it.
+                leads_out.add(key)
+                problems.append(f"{cache_dir}: a link leads it out of the "
+                                f"install root, so nothing in it was removed")
+                continue
             if not cache_dir.is_dir():
                 continue
-        elif not cache_dir.is_dir():
+        elif key in leads_out or not cache_dir.is_dir():
             continue
         # Every tag CPython may have written for this module: the plain
         # `<stem>.cpython-NNN.pyc` and the optimized `.opt-N` variants. A
@@ -2540,7 +2559,11 @@ class PackageInstaller:
             if stopped.get("package") != name:
                 return False, "\n".join(journal.statement(stopped, self.root))
             replaced_build = stopped.get("replacing")
-            taken, kept = take_out_stopped_install(self.db, self.root, stopped)
+            try:
+                taken, kept = take_out_stopped_install(
+                    self.db, self.root, stopped)
+            except rootpaths.LeavesTheRoot as refused:
+                return False, str(refused)
             journal.clear(self.root)
             if reporter:
                 placed = (f"had placed {taken:,} files; they are taken out "
