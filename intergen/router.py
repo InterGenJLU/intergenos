@@ -18204,6 +18204,9 @@ class ConversationRouter(RouterInterface):
             # A REMOVAL OF A SYSTEM OBJECT OR OF A CORE PACKAGE IS ANSWERED BY
             # CODE BEFORE ANY CALL IS BUILT (answer_a_removal): the object's
             # decline, or the package's cost and the one offer a yes answers.
+            # Reset here as well as in the helper, so the answer read below is
+            # this call's whatever stands in for the helper.
+            self._last_removal_answer = None
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, asked, barrier_read=barrier_read,
                 answer_a_removal=True,
