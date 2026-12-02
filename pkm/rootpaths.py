@@ -159,6 +159,15 @@ def inside(root, path, follow_the_last=True):
     (a text manifest, a database row, a transaction record) can name such a
     path, and joined to the root it leads out of it.
 
+    A link's target is walked as the kernel walks it, a component at a time,
+    never straightened by its text: in a target s/../t the kernel follows s
+    before it climbs, and so does this walk, so a link at s that leads out of
+    the root is read and refused where reading the target's text would have
+    found only t. A relative target is walked from the link's own directory;
+    an absolute one from the resolved root, where its first components are
+    the resolved root's own (or the root as it was given), and otherwise it
+    leads out.
+
     follow_the_last=False is for an act on the last component itself, as a
     removal is (a link is unlinked as it stands, never followed): every
     component before it is proven, and a last component that is a link is
@@ -168,20 +177,26 @@ def inside(root, path, follow_the_last=True):
     real_root = Path(os.path.realpath(given))
     if real_root == DEFAULT_ROOT:
         return Path(path)
-    # Each link is followed one hop at a time: the place it names is read
-    # against the resolved root before anything is read through it, and the
-    # walk goes on from the root along that place. Every directory walked
-    # before a link is a directory, not a link, so the hop is read exactly.
-    pending = list(Path(path).relative_to(given).parts)
+    # The walk keeps `step` a directory inside the resolved root that holds no
+    # link: every component before it was read and is not one, so a '..' is
+    # the step to its parent, exactly. A component that came from a link's
+    # target carries that link (its name, its target as written, and whether
+    # the path goes on past it), so a refusal names the link that leads out.
+    pending = [(part, None) for part in Path(path).relative_to(given).parts]
     step, hops = real_root, 0
+    prefixes = [real_root.parts]
+    if given.is_absolute() and given.parts != real_root.parts:
+        prefixes.append(given.parts)
     while pending:
-        part = pending.pop(0)
+        part, through = pending.pop(0)
         if part == "..":
             if step == real_root:
-                raise LeavesTheRoot(
-                    f"pkm does not act on {given}: {Path(path)} climbs above "
-                    f"it. Nothing was changed. Remove that path from the "
-                    f"record that names it, and run this again.")
+                if through is None:
+                    raise LeavesTheRoot(
+                        f"pkm does not act on {given}: {Path(path)} climbs "
+                        f"above it. Nothing was changed. Remove that path "
+                        f"from the record that names it, and run this again.")
+                raise _leads_out(given, *through)
             step = step.parent
             continue
         step = step / part
@@ -190,27 +205,39 @@ def inside(root, path, follow_the_last=True):
         if not os.path.islink(step):
             continue
         named = given / step.relative_to(real_root)
-        leads_to = Path(os.path.normpath(
-            os.path.join(step.parent, os.readlink(step))))
         hops += 1
         if hops > 40:
             raise LeavesTheRoot(
                 f"pkm does not act on {given}: {named} is one of a chain of "
                 f"links that never ends. Nothing was changed. Remove that "
                 f"link, and run this again.")
-        if leads_to != real_root and real_root not in leads_to.parents:
-            # A link on the way must be a directory for the path to pass
-            # through it; the last one is the thing itself, a file or a
-            # directory.
-            instead = (f"make it a directory inside {given}" if pending
-                       else f"put what it names in its place inside {given}")
-            raise LeavesTheRoot(
-                f"pkm does not act on {given}: {named} is a link that leads "
-                f"out of it, to {leads_to}. Nothing was changed. Remove that "
-                f"link, or {instead}, and run this again.")
-        pending = list(leads_to.relative_to(real_root).parts) + pending
-        step = real_root
+        written = os.readlink(step)
+        link = (named, written, bool(pending))
+        if written.startswith(os.sep):
+            # An absolute target, however many slashes lead it (the kernel
+            # reads //x as /x, where pathlib keeps // as a part of its own).
+            parts = Path(os.sep + written.lstrip(os.sep)).parts
+            own = max((p for p in prefixes if parts[:len(p)] == p), key=len, default=None)
+            if own is None:
+                raise _leads_out(given, *link)
+            parts, step = parts[len(own):], real_root
+        else:
+            parts, step = Path(written).parts, step.parent
+        pending = [(p, link) for p in parts] + pending
     return Path(path)
+
+
+def _leads_out(given, named, written, on_the_way):
+    """The refusal for NAMED, a link under the root GIVEN whose target, as
+    WRITTEN, leads out of it. A link ON_THE_WAY must be a directory for the
+    path to pass through it; the last one is the thing itself, a file or a
+    directory."""
+    instead = (f"make it a directory inside {given}" if on_the_way
+               else f"put what it names in its place inside {given}")
+    return LeavesTheRoot(
+        f"pkm does not act on {given}: {named} is a link that leads out of "
+        f"it, to {written}. Nothing was changed. Remove that link, or "
+        f"{instead}, and run this again.")
 
 
 # The paths of the table that name a FILE; every other path of it names a
