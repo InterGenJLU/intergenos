@@ -13,6 +13,7 @@ key O. Every verifier reads the same keyring: pkm's index check, the
 installer's manifest check and the assistant's manifest load.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -249,6 +250,54 @@ class TheAssistantsManifestLoad(unittest.TestCase):
                 self.assertLogs("intergen.destructive_policy", level="ERROR") as logs:
             self.assertEqual(self.load("GOOD", KEYS.m), ("untrusted", None))
         self.assertIn("pkm.signature_reading", "\n".join(logs.output))
+
+
+class TheSmokeChecksManifestSignature(unittest.TestCase):
+    """installer/smoke/checks/signing.sh check_signing_manifest_signature (sign/manifest, the shipped smoke check),
+    pinned by the master's fingerprint, the triplet as an installed system keeps it, gpgv's lines read by the
+    tree's pkm/signature_reading.py."""
+
+    def check(self, label, master, reading=READING):
+        where = KEYS.root / f"smoke-{label}"
+        where.mkdir(exist_ok=True)
+        manifest = where / "intergenos-archive-manifest.txt"
+        manifest.write_bytes(KEYS.data.read_bytes())
+        Path(str(manifest) + ".sig").write_bytes(KEYS.sig[label].read_bytes())
+        (where / "intergenos-release-key.asc").write_bytes(
+            KEYS._gpg("--armor", "--export", KEYS.m, KEYS.r, KEYS.e, KEYS.o).stdout)
+        smoke = REPO / "installer" / "smoke"
+        script = (f'set -uo pipefail; SMOKE_JSON=1; . "{smoke}/lib.sh"; . "{smoke}/checks/signing.sh"; '
+                  'check_signing_manifest_signature; for r in "${SMOKE_RESULTS[@]}"; do printf "%s\\n" "$r"; done')
+        env = dict(os.environ, SMOKE_MANIFEST_DIR=str(where), SMOKE_MASTER_FPR=master,
+                   SMOKE_SIGNATURE_READING=str(reading))
+        done = subprocess.run(["/usr/bin/bash", "-c", script], capture_output=True, text=True, env=env,
+                              timeout=120, check=False)
+        for line in done.stdout.splitlines():
+            status, _, rest = line.partition("|")
+            if rest.startswith("sign/manifest|"):
+                return status, rest.split("|", 1)[1]
+        return None, f"no sign/manifest result: {done.stdout!r} {done.stderr!r}"
+
+    def test_a_pinned_masters_subkey_signature_passes(self):
+        status, message = self.check("GOOD", KEYS.m)
+        self.assertEqual(status, "PASS", message)
+
+    def test_a_revoked_subkeys_signature_fails_and_says_why(self):
+        status, message = self.check("REVOKED", KEYS.r)
+        self.assertEqual(status, "FAIL", message)
+        self.assertIn("REVKEYSIG", message)
+
+    def test_an_expired_subkeys_signature_passes_as_before(self):
+        status, message = self.check("EXPIRED", KEYS.e)
+        self.assertEqual(status, "PASS", message)
+
+    def test_an_unpinned_keys_signature_fails(self):
+        status, message = self.check("OTHER", KEYS.m)
+        self.assertEqual(status, "FAIL", message)
+
+    def test_a_reading_that_cannot_run_is_a_skip(self):
+        status, message = self.check("GOOD", KEYS.m, reading=KEYS.root / "no-such-reading.py")
+        self.assertEqual(status, "SKIP", message)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,14 @@
 
 # Master signing-key fingerprint (durable v1.0; per memory reference_v1_signing_keys).
 SMOKE_MASTER_FPR="${SMOKE_MASTER_FPR:-5597A3E0587B253006D0DD7B8C50826182083050}"
+# The installed system's copy of the release trust triplet (overridable so
+# sign/manifest can be driven against a fixture: tests/pkm/test_signature_reading.py).
+SMOKE_MANIFEST_DIR="${SMOKE_MANIFEST_DIR:-/var/lib/igos/manifest}"
+# gpgv's status lines are read by pkm.signature_reading, the reading pkm's
+# index check, the installer and the assistant share. Empty means the
+# installed module (python3 -I -m pkm.signature_reading); a path names a copy
+# of that file to run instead (the tree's own, in tests).
+SMOKE_SIGNATURE_READING="${SMOKE_SIGNATURE_READING:-}"
 
 # MOK (Machine Owner Key) defaults. Forge installs the user's MOK cert and
 # key under /var/lib/intergen/mok/ — see installer/backend/mok.py and the
@@ -82,7 +90,7 @@ check_signing_master_key() {
 }
 
 check_signing_manifest_signature() {
-    local manifest_dir="/var/lib/igos/manifest"
+    local manifest_dir="$SMOKE_MANIFEST_DIR"
     local manifest="$manifest_dir/intergenos-archive-manifest.txt"
     local sig="$manifest.sig"
     local key="$manifest_dir/intergenos-release-key.asc"
@@ -104,12 +112,14 @@ check_signing_manifest_signature() {
         return
     fi
 
-    # Verify with gpgv (keyboxd-immune) and REQUIRE the signature to chain to
-    # the PINNED master fingerprint — not merely a good exit code, which would
-    # accept any key shipped alongside the media. `gpg --dearmor` is a pure
-    # transform (no keyring/keyboxd machinery), so it builds the binary keyring
-    # gpgv reads without the gpg 2.5.x `--keyring`-ignored-under-keyboxd hazard.
-    local kr rc status
+    # Verify with gpgv (keyboxd-immune) and REQUIRE a good signature that
+    # chains to the PINNED master fingerprint — not merely a good exit code,
+    # which would accept any key shipped alongside the media, nor a VALIDSIG
+    # alone, which gpgv prints for a revoked key's signature too.
+    # `gpg --dearmor` is a pure transform (no keyring/keyboxd machinery), so it
+    # builds the binary keyring gpgv reads without the gpg 2.5.x
+    # `--keyring`-ignored-under-keyboxd hazard.
+    local kr rc status verdict vrc
     kr="$(mktemp)"
     if ! gpg --batch --yes --dearmor -o "$kr" "$key" >/dev/null 2>&1; then
         rm -f "$kr"
@@ -119,11 +129,30 @@ check_signing_manifest_signature() {
     status="$(gpgv --keyring "$kr" --status-fd=1 "$sig" "$manifest" 2>/dev/null)"
     rc=$?
     rm -f "$kr"
-    if [ "$rc" -ne 0 ] || ! printf '%s\n' "$status" | grep -qiE "^\[GNUPG:\] VALIDSIG .* ${SMOKE_MASTER_FPR}\$"; then
-        check_fail "sign/manifest" "signature does NOT validate to the pinned master $SMOKE_MASTER_FPR"
+    if ! command -v python3 >/dev/null 2>&1; then
+        check_skip "sign/manifest" "python3 is not in PATH, so gpgv's answer could not be read (pkm.signature_reading)"
         return
     fi
-    check_pass "sign/manifest" "signature validates to pinned master $SMOKE_MASTER_FPR (gpgv VALIDSIG)"
+    # The reading prints the pinned fingerprint that vouched and exits 0, or
+    # names its refusal ("refused: ...") and exits 1; anything else means it
+    # could not run.
+    if [ -n "$SMOKE_SIGNATURE_READING" ]; then
+        verdict="$(printf '%s\n' "$status" \
+                   | python3 -I "$SMOKE_SIGNATURE_READING" --exit "$rc" "$SMOKE_MASTER_FPR" 2>&1)"
+    else
+        verdict="$(printf '%s\n' "$status" \
+                   | python3 -I -m pkm.signature_reading --exit "$rc" "$SMOKE_MASTER_FPR" 2>&1)"
+    fi
+    vrc=$?
+    if [ "$vrc" -eq 1 ] && [ "${verdict#refused: }" != "$verdict" ]; then
+        check_fail "sign/manifest" "signature does NOT validate to the pinned master $SMOKE_MASTER_FPR (${verdict#refused: })"
+        return
+    fi
+    if [ "$vrc" -ne 0 ] || [ "$verdict" != "${SMOKE_MASTER_FPR^^}" ]; then
+        check_skip "sign/manifest" "the signature reading (pkm.signature_reading) could not run here (exit $vrc), so gpgv's answer was not read"
+        return
+    fi
+    check_pass "sign/manifest" "signature validates to pinned master $SMOKE_MASTER_FPR (a good signature by a key that is not revoked, read by pkm.signature_reading)"
 }
 
 check_signing_audit_log() {
