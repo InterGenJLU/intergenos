@@ -59,6 +59,20 @@ profile pkm /usr/bin/pkm flags=(complain) {
   /var/cache/pkm/staging/** rwk,
   /tmp/pkm-*/ rw,
   /tmp/pkm-*/** rwk,
+  # The package manager's own records, under /var/lib/igos: the database of
+  # installed packages, the record of a transaction that has not reached its
+  # commit (written under a second name and renamed into place), the
+  # manifests, the archives and the helper manifests. Every command reads
+  # the first two. The rules follow the table of state paths in the package
+  # manager's source, and a check in the source tree holds the two together:
+  # a path added to that table with no rule here fails there.
+  /var/lib/igos/ rw,
+  /var/lib/igos/** rwk,
+  # The lock one transaction holds against another. /var/lock is a link to
+  # /run/lock on an installed system and the kernel matches the path a link
+  # resolves to, so both names are written.
+  /var/lock/pkm.lock rwk,
+  /run/lock/pkm.lock rwk,
   /usr/bin/gpg ix,
   /usr/bin/tar ix,
   /usr/bin/sha256sum ix,

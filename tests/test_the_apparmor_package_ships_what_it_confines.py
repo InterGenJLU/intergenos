@@ -389,3 +389,127 @@ def test_the_parser_reads_every_shipped_profile_with_no_unexpected_warning():
         "the parser prints warnings on these shipped profiles that are not the "
         f"one known class: {unexpected}"
     )
+
+
+# The package manager's profile, and the shape of one of its file rules: a
+# path, then the permissions it grants.
+PKM_PROFILE = PROFILES / "usr.bin.pkm"
+FILE_RULE = re.compile(r"^\s*(/\S*)\s+([a-zA-Z]+),\s*$", re.MULTILINE)
+
+
+def path_rule_matcher(rule: str) -> re.Pattern:
+    """A profile's path rule as a regular expression.
+
+    `**` crosses directories, `*` and `?` stay inside one name, and `{a,b}` is
+    an alternation. This reader asks a `*` or `**` that follows a slash for at
+    least one character, so a directory and what is under it need a rule each,
+    as the profiles here write them: the narrower reading, so a case cannot
+    pass on a rule the kernel would read more narrowly. Any other special
+    character is refused, so a rule this reader cannot read fails the case
+    that uses it and never passes it.
+    """
+    out, depth, index = [], 0, 0
+    while index < len(rule):
+        char = rule[index]
+        after_slash = index > 0 and rule[index - 1] == "/"
+        if rule.startswith("**", index):
+            out.append("[^/].*" if after_slash else ".*")
+            index += 2
+            continue
+        if char == "*":
+            out.append("[^/]+" if after_slash else "[^/]*")
+        elif char == "?":
+            out.append("[^/]")
+        elif char == "{":
+            out.append("(?:")
+            depth += 1
+        elif char == "}" and depth:
+            out.append(")")
+            depth -= 1
+        elif char == "," and depth:
+            out.append("|")
+        else:
+            assert char not in "[]\\^\"", (
+                f"a path rule this reader does not read: {rule}")
+            out.append(re.escape(char))
+        index += 1
+    assert depth == 0, f"an alternation that does not close: {rule}"
+    return re.compile("".join(out) + r"\Z")
+
+
+@pytest.mark.parametrize("rule, path, expected", [
+    ("/var/lib/igos/**", "/var/lib/igos/pkm.db", True),
+    ("/var/lib/igos/**", "/var/lib/igos/packages/entry", True),
+    ("/var/lib/igos/**", "/var/lib/igos/", False),
+    ("/var/lib/igos/", "/var/lib/igos/", True),
+    ("/var/lib/igos/", "/var/lib/igos/pkm.db", False),
+    ("/tmp/pkm-*/", "/tmp/pkm-abc/", True),
+    ("/tmp/pkm-*/", "/tmp/pkm-abc/below/", False),
+    ("/{,var/}run/lock/pkm.lock", "/run/lock/pkm.lock", True),
+    ("/{,var/}run/lock/pkm.lock", "/var/run/lock/pkm.lock", True),
+    ("/usr/**", "/usrlocal/entry", False),
+])
+def test_the_path_rule_reader_reads_the_forms_the_profiles_use(
+        rule, path, expected):
+    assert bool(path_rule_matcher(rule).match(path)) is expected
+
+
+def test_the_path_rule_reader_refuses_a_form_it_does_not_read():
+    with pytest.raises(AssertionError):
+        path_rule_matcher("/var/lib/[a-z]*/entry")
+    with pytest.raises(AssertionError):
+        path_rule_matcher("/var/lib/{igos,pkm/entry")
+
+
+def test_the_package_managers_profile_names_every_state_path_it_keeps():
+    """The package manager's profile names every path in its table of state.
+
+    The package manager keeps its own state at the paths one table names
+    (pkm/rootpaths.py): the database, the record of a transaction that has not
+    reached its commit, the manifests, the archives, the lock and the rest. A
+    path the profile does not name is recorded by the kernel at every use
+    while the profile is in complain mode, and refused once it is enforced;
+    for the database and the transaction record that is every command. The
+    table is read here, so a path added to it without a rule fails in the
+    tree.
+
+    A directory is asked for by its own name and by an entry under it; a file
+    by its name, and the transaction record also by the second name it is
+    written under before it is renamed into place (pkm/journal.py). The lock
+    needs the lock permission, and it is asked for under /run/lock as well:
+    /var/lock is a link to that directory on an installed system, and the
+    kernel matches the path a link resolves to.
+
+    WHAT THIS DOES NOT PROVE: that the kernel allows these paths with the
+    profile loaded. That is read from the kernel's log on an installed
+    machine.
+    """
+    from pkm import rootpaths
+
+    rules = [(path_rule_matcher(path), mode)
+             for path, mode in FILE_RULE.findall(PKM_PROFILE.read_text())]
+    assert rules, "no file rule was read from the package manager's profile"
+
+    def named(target, needs):
+        return any(matcher.match(target) and set(needs) <= set(mode)
+                   for matcher, mode in rules)
+
+    wanted = []
+    for name, relpath in sorted(rootpaths.state_relpaths().items()):
+        target = "/" + relpath
+        if name.endswith("_dir"):
+            wanted += [(name, target + "/", "rw"),
+                       (name, target + "/entry", "rw")]
+        elif name == "lock_path":
+            wanted += [(name, target, "rwk"),
+                       (name, "/run/lock/" + Path(relpath).name, "rwk")]
+        else:
+            wanted.append((name, target, "rw"))
+        if name == "transaction_record_path":
+            wanted.append((name, target + ".new", "rw"))
+    unnamed = [(name, target) for name, target, needs in wanted
+               if not named(target, needs)]
+    assert unnamed == [], (
+        "the package manager's profile names no rule for these state paths: "
+        f"{unnamed}"
+    )
