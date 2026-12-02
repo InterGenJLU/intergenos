@@ -28,11 +28,12 @@ absent or raises, and a map that cannot be read, claim nothing. On the
 native floor the model's tool stage, above the entry, answers as it did.
 
 The readers of the subject (intergen.subject_kinds and
-intergen.request_asked) are modules of their own. Each row here is handed
-the Subject and the words the readers of the measure gave it
-(routing_suite/subject.py's readers at the seed of record); the walk's own
-reading of the subject is held through stand-ins of the readers'
-interfaces.
+intergen.request_asked) are modules of their own. Each row's subject is
+read by the walk's own readers, with the machine's names of MACHINE_NAMES
+in place of a read of this machine's, and the row states the Subject and
+the words they give it; stand-ins of the readers' interfaces stand only
+where a case makes a reader raise, counts a read of the names, or hands a
+turn a subject its own words do not give.
 """
 
 from __future__ import annotations
@@ -56,7 +57,21 @@ SUBJECT_READING = "subject_reading"
 MODELS_OWN_WORDS = "llm_freeform"
 TOOL_STAGE = "llm_tools"
 CLASS_FLOOR = ("direct_answer", "class_question")
-PORTS = ("LOCALLY, WHAT PORTS ARE OPEN", ("part:security",), "S", "noun",
+# The machine's names the walk reads each case's subject with: the names a recorded read of a machine's names gave
+# (the file routing_suite/subject.py's counts were counted with, its sha256 in their counted_from) that a word of a
+# case text of this file could match, the name or the name without its last dotted suffix. The readers give every
+# case the same subject with these as with the whole record.
+MACHINE_NAMES = {
+    "devclass": frozenset({"thermal"}),
+    "dir": frozenset({"root", "run"}),
+    "mount": frozenset({"run", "security", "store"}),
+    "package": frozenset({"at", "firefox", "go", "time", "which"}),
+    "program": frozenset({"find", "firefox", "go", "look", "nice", "sensors", "time", "top", "uptime", "weather",
+                          "which"}),
+    "unit": frozenset({"bluetooth", "printer"}),
+    "user": frozenset({"root"}),
+}
+PORTS =("LOCALLY, WHAT PORTS ARE OPEN", ("part:security",), "S", "noun",
          {"part:security": ("port",)}, 8)
 
 # READ rows whose subject a row of the map gives a reading of the walk.
@@ -93,16 +108,16 @@ LEFT_TO_THE_MODEL = [
      {"part:run": ("background",)}, 2),
     ("Ok so which release is this", ("part:identity",), "", "", {"part:identity": ("release",)}, 6),
     ("CAN YOU CHECK IS ANYONE ELSE LOGGED IN CURRENTLY", ("assistant", "part:security"), "S", "",
-     {"assistant": ("you",), "part:security": ("logged",)}, 8),
-    ("CAN YOU TELL ME WHAT IS THE SYSTEM DOING NOW?", ("assistant", "machine", "part:identity", "unit"),
+     {"assistant": ("you",), "part:security": ("anyone", "logged")}, 8),
+    ("CAN YOU TELL ME WHAT IS THE SYSTEM DOING NOW?", ("assistant", "machine", "part:identity"),
      "", "doing", {"assistant": ("you",), "part:identity": ("system",)}, None),
     ("can you check is the download still going now", ("assistant",), "", "", {"assistant": ("you",)}, 8),
-    ("can you check what is the machine doing right now", ("assistant", "machine", "unit"), "", "",
-     {"assistant": ("you",)}, 8),
-    ("can you check what is the machine doing right now at the moment", ("assistant", "machine", "unit"),
-     "", "", {"assistant": ("you",)}, 8),
-    ("can you check wht is the machine doing right now", ("assistant", "machine", "unit"), "", "",
-     {"assistant": ("you",)}, 8),
+    ("can you check what is the machine doing right now", ("assistant", "machine", "part:whole"), "", "",
+     {"assistant": ("you",), "part:whole": ("machine",)}, 8),
+    ("can you check what is the machine doing right now at the moment", ("assistant", "machine", "part:whole"),
+     "", "", {"assistant": ("you",), "part:whole": ("machine",)}, 8),
+    ("can you check wht is the machine doing right now", ("assistant", "machine", "part:whole"), "", "",
+     {"assistant": ("you",), "part:whole": ("machine",)}, 8),
 ]
 # The card's words that would say a state of the machine (a radio blocked or
 # not, an interface off, a part absent): the card holds none of them.
@@ -123,8 +138,24 @@ def walked(request):
         made.close()
 
 
+def _names_of_the_machine(monkeypatch, made):
+    """The walk reads each turn's subject with its own readers and the names of MACHINE_NAMES."""
+    monkeypatch.setattr(made.router, "_subject_names", lambda: (MACHINE_NAMES, ""), raising=False)
+
+
+def _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words):
+    """The walk reads the turn's subject with its own readers and MACHINE_NAMES, and the case's subject and words
+    are the ones they give the text."""
+    _names_of_the_machine(monkeypatch, made)
+    found, why = made.router._subject_of(text)
+    assert why == "", why
+    assert found.subject == rc.Subject(frozenset(kinds), asked, what), found.subject
+    assert dict(found.words) == {kind: frozenset(got) for kind, got in words.items()}, dict(found.words)
+
+
 def _hand_in(monkeypatch, made, kinds, asked, what, words):
-    """The turn's subject, as the walk's own reading of it gives it."""
+    """The turn's subject handed in, whatever its own words give: a case that walks a turn with a subject its
+    text does not give."""
     def of_the_turn(turn):  # noqa: ANN001, ANN202
         return router_module._TurnSubject(
             rc.Subject(frozenset(kinds), asked, what),
@@ -203,7 +234,7 @@ def test_a_read_only_question_is_answered_by_its_reading(walked, monkeypatch, te
                                                          words, names):
     made, floor = walked
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     result = _routed(made, text)
     if floor == "native":
         assert result.source == TOOL_STAGE, result.source
@@ -223,7 +254,7 @@ def test_a_class_with_its_own_route_is_answered_by_it(walked, monkeypatch, text,
     made, floor = walked
     _named(text, kinds, asked, what, names)
     assert rc.classify([], text).names is rc.ABSTAIN   # no class is dispatched by the walk's own call
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     row, _ms = made.whole(text)
     if floor == "native":
         assert row["source"] == TOOL_STAGE, row["source"]
@@ -239,7 +270,7 @@ def test_a_subject_the_map_holds_and_nothing_reads_is_given_the_card(walked, mon
                                                                      asked, what, words, names, card):
     made, floor = walked
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     result = _routed(made, text)
     if floor == "native":
         assert result.source == TOOL_STAGE, result.source
@@ -256,7 +287,7 @@ def test_a_subject_the_map_holds_no_row_for_is_left_to_the_models_own_words(walk
                                                                            names):
     made, floor = walked
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     row, _ms = made.whole(text)
     if floor == "native":
         assert row["source"] == TOOL_STAGE, row["source"]
@@ -270,7 +301,7 @@ def test_a_subject_the_map_holds_no_row_for_is_left_to_the_models_own_words(walk
 def test_a_reading_that_reads_nothing_gives_the_card(walked, monkeypatch):
     made, floor = walked
     text, kinds, asked, what, words, _names = PORTS
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     monkeypatch.setattr(made.router, "_subject_reading", lambda name: None, raising=False)
     result = _routed(made, text)
     if floor == "native":
@@ -284,7 +315,7 @@ def test_a_reading_that_reads_nothing_gives_the_card(walked, monkeypatch):
 def test_a_map_that_cannot_be_read_claims_nothing(walked, monkeypatch, tmp_path):
     made, floor = walked
     text, kinds, asked, what, words, _names = PORTS
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     broken = tmp_path / "readonly-state-map.json"
     broken.write_text("{", encoding="utf-8")
     cached = getattr(router_module, "_readonly_state_map", None)
@@ -496,7 +527,7 @@ def test_a_question_a_reader_reads_is_answered_by_it_and_without_it_by_the_card(
     made, floor = walked
     text, kinds, asked, what, words, names = FAN
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     roots = []
 
     def read(root="/"):  # noqa: ANN001, ANN202
@@ -549,7 +580,7 @@ def test_a_reader_is_shown_as_it_reads_and_reads_nothing_outside_its_interface(w
     made, floor = walked
     text, kinds, asked, what, words, names = CPU_TEMPERATURE
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     _stand_in_reader(monkeypatch, "temperature", lambda root="/": given)
     result = _routed(made, text)
     if floor == "native":
@@ -565,7 +596,7 @@ def test_a_reader_says_only_what_it_read(walked, monkeypatch):
     made, floor = walked
     text, kinds, asked, what, words, names = BLUETOOTH
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     radios = {"status": "ok", "errors": [], "readings": [
         {"kind": "controller", "name": "hci0", "path": "sys/class/bluetooth/hci0"},
         {"blocked": False, "hard_blocked": False, "kind": "radio", "name": "hci0",
@@ -646,7 +677,7 @@ def test_a_request_the_printer_the_network_or_identity_reads_is_replied_to_with_
         walked, monkeypatch, request_text, kinds, asked, what, words, names, reader, given, reply):
     made, floor = walked
     _named(request_text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, request_text, kinds, asked, what, words)
     _stand_in_reader(monkeypatch, reader, lambda root="/": given)
     result = _routed(made, request_text)
     if floor == "native":
@@ -676,7 +707,7 @@ def test_a_request_whose_reader_reads_nothing_is_replied_to_with_the_card(
         walked, monkeypatch, request_text, kinds, asked, what, words, names, reader, card):
     made, floor = walked
     _named(request_text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, request_text, kinds, asked, what, words)
     _stand_in_reader(monkeypatch, reader, lambda root="/": {"status": "not present", "readings": [], "errors": []})
     result = _routed(made, request_text)
     if floor == "native":
@@ -738,7 +769,7 @@ def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, tmp_path, te
                                                installed, card):
     made, floor = walked
     _named(text, kinds, asked, what, names)
-    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
     from intergen.readings import wifi as wifi_reader
     real_read = wifi_reader.read
     monkeypatch.setattr(wifi_reader, "read", lambda root="/": real_read(str(tmp_path)))
@@ -943,12 +974,6 @@ OUTSIDE_WORLD_QUESTIONS = [
 ]
 
 
-def _the_reader_reads(monkeypatch, kinds):
-    """The subject reader hands in ``kinds`` (kind to the person's words) for every text."""
-    _stand_in_readers(monkeypatch, kinds_of=lambda text, *, names: {
-        kind: frozenset(words) for kind, words in kinds.items()})
-
-
 def test_the_class_and_the_control_are_whole():
     assert len(THIS_MACHINES_QUESTIONS) == 65 and len(OUTSIDE_WORLD_QUESTIONS) == 58     # 71 matches, 58 texts
     assert [took for _text, took, _kinds in THIS_MACHINES_QUESTIONS].count("current_data_offer") == 7
@@ -960,7 +985,7 @@ def test_the_class_and_the_control_are_whole():
 @pytest.mark.parametrize("text, took, kinds", THIS_MACHINES_QUESTIONS, ids=[row[0] for row in THIS_MACHINES_QUESTIONS])
 def test_a_question_about_this_machine_is_not_taken_as_the_outside_worlds(walked, monkeypatch, text, took, kinds):
     made, _floor = walked
-    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    _names_of_the_machine(monkeypatch, made)
     row, _ms = made.whole(text)
     assert row["source"] not in EXTERNAL_ENTRIES, row["source"]
     assert made.router._this_machine_named(text) == tuple(sorted(set(kinds) & router_module.THIS_MACHINES_PARTS))
@@ -971,7 +996,7 @@ def test_a_question_about_this_machine_after_dont_search_the_web_says_why_the_ou
         walked, monkeypatch, text):
     made, _floor = walked
     kinds = next(kinds for typed, _took, kinds in THIS_MACHINES_QUESTIONS if typed == text)
-    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    _names_of_the_machine(monkeypatch, made)
     row, _ms = made.whole(text)
     assert row["source"] not in EXTERNAL_ENTRIES, row["source"]
     record = _record_of("current_data_offer")
@@ -983,7 +1008,7 @@ def test_the_external_answer_says_why_a_question_about_this_machine_is_not_the_o
     made, _floor = walked
     text = "what's the cpu temperature right now?"
     kinds = next(kinds for typed, took, kinds in THIS_MACHINES_QUESTIONS if typed == text)
-    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    _names_of_the_machine(monkeypatch, made)
     row, _ms = made.whole(text)
     assert row["source"] not in EXTERNAL_ENTRIES, row["source"]
     verdicts = _record_of("direct_answer").get("verdicts", [])
@@ -993,7 +1018,7 @@ def test_the_external_answer_says_why_a_question_about_this_machine_is_not_the_o
 def test_the_offer_says_why_a_question_about_this_machine_is_not_offered(walked, monkeypatch):
     made, _floor = walked
     text, _took, kinds = next(row for row in THIS_MACHINES_QUESTIONS if row[1] == "current_data_offer")
-    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    _names_of_the_machine(monkeypatch, made)
     made._fresh("")
     claim = made.router._claim_current_data_offer(SimpleNamespace(
         forget_in_compound=False, web_clauses=(), original_input=text), embedding_says=True)
@@ -1014,9 +1039,10 @@ def test_a_part_named_only_by_a_word_of_the_outside_world_names_nothing_of_this_
 @pytest.mark.parametrize("text, kinds", OUTSIDE_WORLD_QUESTIONS, ids=[row[0] for row in OUTSIDE_WORLD_QUESTIONS])
 def test_an_outside_world_question_is_taken_as_it_was(walked, monkeypatch, text, kinds):
     made, _floor = walked
-    monkeypatch.setitem(sys.modules, "intergen.subject_kinds", None)      # no subject reader: the entries as they were
-    before, _ms = made.whole(text)
-    _the_reader_reads(monkeypatch, kinds)
+    with monkeypatch.context() as patched:
+        patched.setitem(sys.modules, "intergen.subject_kinds", None)    # no subject reader: the entries as they were
+        before, _ms = made.whole(text)
+    _names_of_the_machine(monkeypatch, made)
     after, _ms = made.whole(text)
     if before["source"] in EXTERNAL_ENTRIES:
         assert after["source"] == before["source"], (before["source"], after["source"])
