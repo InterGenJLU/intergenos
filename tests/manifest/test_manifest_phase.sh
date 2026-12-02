@@ -31,8 +31,8 @@
 #      master cosignature check; exit 1.
 #
 #   7. check-manifest-signature.sh with INTERGENOS_GPG_MASTER_KEY_ID set
-#      over a bundle signed by the master and another key — every check
-#      runs and passes; exit 0, ALL CHECKS PASS.
+#      over a bundle signed by the master and another key — check 2 refuses
+#      two signatures while check 3 passes the master cosignature; exit 1.
 #
 #   8. The same check over a bundle signed by two other keys, the variable
 #      naming a key that did not sign — fails; exit 1.
@@ -44,8 +44,8 @@
 #
 #  11. A bundle in the release key's shape, signed by one of the master's
 #      subkeys and by the master key itself, the variable the master's full
-#      fingerprint in lower case and in groups of four — every check passes;
-#      exit 0.
+#      fingerprint in lower case and in groups of four — check 2 refuses two
+#      signatures while check 3 passes the master cosignature; exit 1.
 #
 #  12. A bundle signed by two subkeys of the master, the master key itself
 #      not signing — fails; exit 1.
@@ -537,11 +537,14 @@ expect_master_fail 6 "a single-signature bundle the master did not sign fails th
     "FAIL: no good signature by the master key"
 
 echo ""
-echo "=== test 7: check-manifest-signature.sh PASS a bundle signed by the master and another key ==="
+echo "=== test 7: check 2 refuses two signatures while check 3 passes the master named by its long key id ==="
 BUNDLE7="$WORK/case7-bundle"
 make_bundle "$BUNDLE7" "$TEST_KEY_ID" "$TEST_MASTER_ID" -- "$TEST_KEY_ID" "$TEST_MASTER_ID"
 check_with_master 7 "$TEST_MASTER_ID" "$BUNDLE7"
-expect_master_pass 7 "a bundle signed by the master (named by its long key id) and another key passes every check"
+expect_master_fail 7 "check 2 refuses two signatures while check 3 passes the master cosignature (the master named by its long key id)" \
+    "FAIL: the signature file holds 2 signatures" \
+    "one, by the release subkey .* is required" \
+    "PASS — a good signature by the master key"
 
 echo ""
 echo "=== test 8: check-manifest-signature.sh FAIL two signatures when the key the variable names did not sign ==="
@@ -575,11 +578,14 @@ expect_master_fail 10 "two signatures by the master and none by another key fail
     "FAIL: the master key .* is the only signer"
 
 echo ""
-echo "=== test 11: check-manifest-signature.sh PASS the release key's shape, a subkey and the master key itself ==="
+echo "=== test 11: check 2 refuses two signatures while check 3 passes the master named by its spaced lower-case fingerprint ==="
 BUNDLE11="$WORK/case11-bundle"
 make_bundle "$BUNDLE11" "${HMASTER_SUBS[0]}!" "$HMASTER_FPR!" -- "$HMASTER_FPR"
 check_with_master 11 "$(printf '%s' "${HMASTER_FPR,,}" | sed 's/..../& /g; s/ $//')" "$BUNDLE11"
-expect_master_pass 11 "a subkey's signature and the master key's own pass every check (the master named by its fingerprint in lower case, in groups of four)"
+expect_master_fail 11 "check 2 refuses two signatures while check 3 passes the master cosignature (the master named by its fingerprint in lower case, in groups of four)" \
+    "FAIL: the signature file holds 2 signatures" \
+    "one, by the release subkey .* is required" \
+    "PASS — a good signature by the master key"
 
 echo ""
 echo "=== test 12: check-manifest-signature.sh FAIL two subkeys of the master when the master key itself did not sign ==="
