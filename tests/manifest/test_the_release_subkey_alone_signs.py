@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""sign-release.sh, run whole: it delivers every file it signed and returns its own exit codes.
+"""sign-release.sh, run whole: it delivers every file it signed and returns its own exit codes; it signs
+with the release subkey alone and says which key signed.
 
 The script runs whole against throwaway keys in a scratch GnuPG home: a master
 key M that can sign, its signing subkey S (the release subkey the script is
-handed, made first) and a newer signing subkey N of the same key. Stand-ins
+handed, made first) and a newer signing subkey N of the same key. gpg signs
+with the newest usable signing subkey unless a key is named with the
+exact-key mark, and a master named beside an unmarked subkey makes no
+signature of its own. Each signature the script delivers is read back with
+gpg's status lines. Stand-ins
 answer only what a signing workstation's token would (the card check; no
 PKCS#11 tool reads anything), and no UKI or GRUB binary is staged, so no
 Secure Boot key is asked for (an empty placeholder stands in for the vendor
@@ -135,6 +140,24 @@ def _names(directory: Path) -> list[str]:
     return sorted(p.name for p in directory.iterdir()) if directory.exists() else []
 
 
+def _signers(sig: Path, data: Path) -> tuple[int, list[str]]:
+    """(the number of signatures in <sig>, the signing fingerprint of each good one), from gpg's status lines."""
+    done = _gpg("--status-fd", "1", "--verify", str(sig), str(data), check=False)
+    words = [line.split() for line in done.stdout.splitlines() if line.startswith("[GNUPG:] ")]
+    return sum(1 for w in words if w[1] == "NEWSIG"), [w[2] for w in words if w[1] == "VALIDSIG"]
+
+
+def _said(done: subprocess.CompletedProcess, output: Path) -> str:
+    """The run's own words, then each signature it delivered as gpg reads it: how many, and by which key."""
+    who = {M: "M (the master key)", S: "S (the release subkey)", N: "N (the newer subkey)"}
+    lines = [done.stdout, done.stderr]
+    for sig in sorted(output.glob("*.sig")):
+        count, signers = _signers(sig, sig.with_suffix(""))
+        by = ", ".join(who.get(fpr, fpr) for fpr in signers) or "no key gpg could check"
+        lines.append(f"[delivered] {sig.name}: {count} signature(s), by {by}")
+    return "\n".join(lines)
+
+
 class TheWholeRunDelivers(unittest.TestCase):
 
     def test_a_whole_run_delivers_every_signed_file_and_leaves_no_scratch(self):
@@ -153,6 +176,56 @@ class TheWholeRunDelivers(unittest.TestCase):
                          f" in {work / 'artifacts'}", said)
         self.assertEqual(_names(output), [], said)
         self.assertEqual([n for n in _names(work / "tmp") if n.startswith("sign-release.")], [], said)
+
+
+class TheReleaseSubkeyAloneSigns(unittest.TestCase):
+
+    def test_each_file_is_signed_by_the_named_subkey_alone_and_said_so(self):
+        done, output, _ = _run()
+        said = _said(done, output)
+        self.assertEqual(done.returncode, 0, said)
+        for name in SIGNED:
+            self.assertEqual((name, _signers(output / (name + ".sig"), output / name)), (name, (1, [S])), said)
+        self.assertEqual(done.stdout.count(f"signed by: [S1] {S} (read from the signature)"), 3, said)
+
+    def test_a_master_key_named_by_the_variable_is_refused_and_nothing_is_signed(self):
+        done, output, _ = _run(env_extra={"INTERGENOS_GPG_MASTER_KEY_ID": M})
+        said = _said(done, output)
+        self.assertEqual(done.returncode, 2, said)
+        self.assertIn("the release subkey alone signs", done.stderr, said)
+        self.assertNotIn("signed by", done.stdout, said)
+        self.assertEqual(sorted(output.glob("*.sig")), [], said)
+
+    def test_a_master_key_named_by_the_flag_is_refused_and_nothing_is_signed(self):
+        done, output, _ = _run("--gpg-master-key-id", M)
+        said = _said(done, output)
+        self.assertEqual(done.returncode, 2, said)
+        self.assertIn("the release subkey alone signs", done.stderr, said)
+        self.assertNotIn("signed by", done.stdout, said)
+        self.assertEqual(sorted(output.glob("*.sig")), [], said)
+
+    def test_a_signature_by_another_key_is_refused_and_nothing_is_delivered(self):
+        done, output, _ = _run(swap_to=N)
+        said = _said(done, output)
+        self.assertEqual(done.returncode, 3, said)
+        self.assertIn(N, done.stderr, said)
+        self.assertNotIn("signed by", done.stdout, said)
+        self.assertEqual(sorted(output.glob("*.sig")), [], said)
+
+    def test_the_master_key_named_as_the_release_subkey_is_refused_and_nothing_is_delivered(self):
+        done, output, _ = _run("--gpg-key-id", M)
+        said = _said(done, output)
+        self.assertEqual(done.returncode, 3, said)
+        self.assertIn(f"made by the primary key {M}", done.stderr, said)
+        self.assertNotIn("signed by", done.stdout, said)
+        self.assertEqual(sorted(output.glob("*.sig")), [], said)
+
+    def test_a_key_named_by_less_than_its_full_fingerprint_is_refused(self):
+        done, output, _ = _run("--gpg-key-id", S[-16:])
+        said = _said(done, output)
+        self.assertEqual(done.returncode, 2, said)
+        self.assertIn("full fingerprint", done.stderr, said)
+        self.assertEqual(sorted(output.glob("*.sig")), [], said)
 
 
 if __name__ == "__main__":

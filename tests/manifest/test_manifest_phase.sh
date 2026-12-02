@@ -103,8 +103,9 @@ Expire-Date: 0
 EOF
 
 gpg --batch --quiet --gen-key "$WORK/gpg-key-batch" 2>&1 | head -1 || true
+# The full fingerprint: sign-release.sh refuses a key named by less.
 TEST_KEY_ID=$(gpg --batch --list-secret-keys --with-colons \
-              | awk -F: '/^sec/ {print $5; exit}')
+              | awk -F: '/^fpr/ {print $10; exit}')
 [ -n "$TEST_KEY_ID" ] || { echo "FAIL: could not generate test GPG key" >&2; exit 1; }
 
 # ---- Case 1: BSD manifest format ----

@@ -39,7 +39,7 @@
 #                     files skip their sign step unless --strict is set.
 #   --output DIR      Directory where signed artifacts + detached sigs
 #                     are written. Created if missing.
-#   --gpg-key-id      Fingerprint of the signing subkey on the token.
+#   --gpg-key-id      Full fingerprint of the release subkey [S1]; it alone signs.
 #                     Defaults to $INTERGENOS_GPG_KEY_ID env var.
 #   --pkcs11-uri      PKCS#11 URI for the sbsign key on PIV slot 9c.
 #                     Defaults to $INTERGENOS_PKCS11_URI env var.
@@ -51,13 +51,13 @@
 # Exit codes:
 #   0   all signing steps succeeded (or were skipped non-strict)
 #   1   token not present or unlocked
-#   2   required key material not configured
-#   3   a sign step failed
+#   2   key material missing or not a full fingerprint, or a master key named
+#   3   a sign step failed, or a signature is not the release subkey's alone
 #   4   missing artifact under --strict
 #   5   an archive manifest is malformed (refused before it is signed)
 #
 # Environment defaults (may be overridden by flags):
-#   INTERGENOS_GPG_KEY_ID   — GPG fingerprint of the release subkey
+#   INTERGENOS_GPG_KEY_ID   — full GPG fingerprint of the release subkey
 #   INTERGENOS_PKCS11_URI   — e.g. pkcs11:object=InterGenOS%20SB;type=private
 #
 # Pre-flight discipline (per signing_key_custody §7 step 7):
@@ -114,6 +114,13 @@ done
 # Defined after the library, whose own die always exits 1: this one returns
 # the exit code documented above for each refusal.
 die() { echo "error: $1" >&2; exit "${2:-3}"; }
+
+# The release subkey alone signs, for routine builds and tagged releases alike:
+# no master-key cosignature is made, so a master key named here is refused
+# rather than printed as a signer it never was.
+if [[ -n "$GPG_MASTER_KEY_ID" ]]; then
+    die "a master key was named (INTERGENOS_GPG_MASTER_KEY_ID or --gpg-master-key-id): the release subkey alone signs here and the master key makes no cosignature; unset it and run again" 2
+fi
 
 [[ -n "$ARTIFACTS" ]] || die "--artifacts required" 2
 [[ -n "$OUTPUT"    ]] || die "--output required"    2
@@ -191,6 +198,16 @@ fi
 [[ -n "$GPG_KEY_ID"  ]] || die "GPG key id not set (flag or \$INTERGENOS_GPG_KEY_ID)"  2
 [[ -n "$PKCS11_URI"  ]] || die "PKCS#11 URI not set (flag or \$INTERGENOS_PKCS11_URI)" 2
 
+# The release subkey is named by its full fingerprint, so gpg can be told to
+# sign with that subkey and no other (the exact-key mark; without it gpg picks
+# the newest signing subkey of the same key) and every signature can be checked
+# against it. Spaces and a trailing ! are accepted.
+RELEASE_FPR="${GPG_KEY_ID//[[:space:]]/}"
+RELEASE_FPR="${RELEASE_FPR%!}"
+RELEASE_FPR="${RELEASE_FPR^^}"
+[[ "$RELEASE_FPR" =~ ^[0-9A-F]{40}$ ]] \
+    || die "GPG key id '$GPG_KEY_ID' is not a full fingerprint: name the release subkey by all 40 hex digits of its fingerprint (flag or \$INTERGENOS_GPG_KEY_ID)" 2
+
 # B-049 (T0-2): refuse PIN-in-URI. PIN as a URI fragment leaks into
 # process listings, env dumps, and any error output that echoes the URI.
 # Canonical URI per docs/signing-procedure.md is `pkcs11:id=%02;type=private`;
@@ -260,21 +277,45 @@ CONF
 export OPENSSL_CONF="$_ssl_conf"
 export LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"
 
+# sign_detached <file> <sig>: sign <file> with the release subkey alone, then
+# (SR2) read the signature back from gpg's status lines and refuse it unless it
+# holds exactly one good signature, made by that subkey. Prints the signer read.
+sign_detached() {
+    local file="$1" sig="$2" name status rc=0 bad newsig validsig primary goodsig
+    name=$(basename "$file")
+    gpg --batch --yes --local-user "${RELEASE_FPR}!" --detach-sign --armor --output "$sig" "$file" \
+        || die "gpg could not sign $name with the release subkey $RELEASE_FPR" 3
+    status=$(gpg --batch --status-fd=1 --verify "$sig" "$file" 2>/dev/null) || rc=$?
+    bad=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && ($2 == "BADSIG" || $2 == "ERRSIG" || $2 == "REVKEYSIG" || $2 == "EXPKEYSIG" || $2 == "EXPSIG") {printf "%s ", $2}')
+    newsig=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "NEWSIG" {n++} END {print n + 0}')
+    validsig=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print toupper($3)}')
+    # VALIDSIG's last field is the primary key's fingerprint: equal to the
+    # signer's own when a primary key signed.
+    primary=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print toupper($NF)}')
+    goodsig=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "GOODSIG" {print toupper($3)}')
+    [[ "$rc" -eq 0 && -z "$bad" ]] \
+        || die "the signature of $name does not verify (gpg exit $rc${bad:+; $bad}) — refusing it" 3
+    [[ "$newsig" -eq 1 ]] \
+        || die "the signature of $name holds $newsig signatures, not the release subkey's one — refusing it" 3
+    [[ "$validsig" == "$RELEASE_FPR" ]] \
+        || die "the signature of $name was made by ${validsig:-a key gpg did not name}, not the release subkey $RELEASE_FPR — refusing it" 3
+    [[ "$primary" != "$validsig" ]] \
+        || die "the signature of $name was made by the primary key $validsig, not by a subkey: name the release subkey [S1] — refusing it" 3
+    [[ "$goodsig" == "$RELEASE_FPR" || "$goodsig" == "${RELEASE_FPR: -16}" ]] \
+        || die "the signature of $name names ${goodsig:-no key} as its good signer, not the release subkey $RELEASE_FPR — refusing it" 3
+    echo "    signed by: [S1] $validsig (read from the signature)"
+}
+
 # -------- step 1: pkm repo index --------
-# Distro GPG key signs the pkm repository index. One touch per sign.
+# The release subkey signs the pkm repository index. One touch per sign.
 # Output filename convention: InterGenOS.db.sig (per pkm/repo.py L438).
 INDEX="$ARTIFACTS/InterGenOS.db"
 if [[ -f "$INDEX" ]]; then
     echo "[*] signing pkm repo index: $INDEX"
-    gpg --batch --yes \
-        --local-user "$GPG_KEY_ID" \
-        --detach-sign --armor \
-        --output "$OUTPUT_STAGING/InterGenOS.db.sig" \
-        "$INDEX"
+    # The staged copy is the one signed, so the signature covers exactly the
+    # bytes delivered.
     cp "$INDEX" "$OUTPUT_STAGING/InterGenOS.db"
-    # SR2: verify signature
-    gpg --verify "$OUTPUT_STAGING/InterGenOS.db.sig" "$OUTPUT_STAGING/InterGenOS.db" \
-        || die "GPG signature verification failed" 3
+    sign_detached "$OUTPUT_STAGING/InterGenOS.db" "$OUTPUT_STAGING/InterGenOS.db.sig"
     echo "    -> $OUTPUT_STAGING/InterGenOS.db.sig"
 elif [[ "$STRICT" == "1" ]]; then
     die "strict: missing $INDEX" 4
@@ -381,25 +422,22 @@ fi
 
 # -------- step 4: archive integrity manifest --------
 # Per install-time integrity verification design doc §5.2: sign the
-# build-emitted intergenos-archive-manifest.txt with master + [S1] so
-# install-time PHASE_VERIFY can validate the manifest signature before
+# build-emitted intergenos-archive-manifest.txt with the release subkey [S1]
+# so install-time PHASE_VERIFY can validate the manifest signature before
 # trusting any per-archive sha256. Produces:
 #
 #   $OUTPUT/intergenos-archive-manifest.txt        (canonical copy)
-#   $OUTPUT/intergenos-archive-manifest.txt.sig    (detached, multi-sig
-#                                                   if INTERGENOS_GPG_MASTER_KEY_ID
-#                                                   is set; S1-only otherwise)
+#   $OUTPUT/intergenos-archive-manifest.txt.sig    (detached, one signature,
+#                                                   by the release subkey)
 #   $OUTPUT/intergenos-release-key.asc             (public key export of
-#                                                   $GPG_KEY_ID — embedded
+#                                                   the release key — embedded
 #                                                   in the ISO so the user
 #                                                   can self-validate)
 #
-# Master key cosignature: by design, the master key lives offline (Drive
-# #3) and is exhumed only during release ceremonies. For routine builds,
-# only [S1] signs (still cryptographically authoritative for build-
-# integrity). For tagged releases, the operator provides
-# INTERGENOS_GPG_MASTER_KEY_ID (or --gpg-master-key-id) to add the
-# master signature in the same call. See docs/signing-procedure.md.
+# The release subkey alone signs, for routine builds and tagged releases
+# alike. The master key stays offline and makes no cosignature here; a master
+# key named to this script is refused at its start. See
+# docs/signing-procedure.md.
 MANIFEST="${MANIFEST_PATH:-$ARTIFACTS/intergenos-archive-manifest.txt}"
 if [[ -f "$MANIFEST" ]]; then
     echo "[*] signing archive manifest: $MANIFEST"
@@ -419,30 +457,15 @@ if [[ -f "$MANIFEST" ]]; then
 
     cp "$MANIFEST" "$OUTPUT_STAGING/intergenos-archive-manifest.txt"
 
-    # Build sign-args: always S1; conditionally master-cosign.
-    sign_args=(--batch --yes --detach-sign --armor
-               --local-user "$GPG_KEY_ID")
-    sig_label="[S1]"
-    if [[ -n "$GPG_MASTER_KEY_ID" ]]; then
-        sign_args+=(--local-user "$GPG_MASTER_KEY_ID")
-        sig_label="master + [S1]"
-    fi
-    sign_args+=(--output "$OUTPUT_STAGING/intergenos-archive-manifest.txt.sig"
-                "$OUTPUT_STAGING/intergenos-archive-manifest.txt")
+    # Signed by the release subkey alone; the signature is read back (SR2).
+    sign_detached "$OUTPUT_STAGING/intergenos-archive-manifest.txt" \
+                  "$OUTPUT_STAGING/intergenos-archive-manifest.txt.sig"
 
-    gpg "${sign_args[@]}"
-    echo "    signed by: $sig_label"
-
-    # SR2: verify signature against canonical copy
-    gpg --verify "$OUTPUT_STAGING/intergenos-archive-manifest.txt.sig" \
-                "$OUTPUT_STAGING/intergenos-archive-manifest.txt" \
-        || die "GPG signature verification failed for manifest" 3
-
-    # Export the public key ($GPG_KEY_ID's enclosing primary) so the
-    # install-time verifier can self-validate without external network.
+    # Export the public key (the release subkey's enclosing primary key) so
+    # the install-time verifier can self-validate without external network.
     # Per design doc §5.2: "Place release-key public component at
     # /install/intergenos-release-key.asc".
-    gpg --batch --yes --armor --export "$GPG_KEY_ID" \
+    gpg --batch --yes --armor --export "$RELEASE_FPR" \
         > "$OUTPUT_STAGING/intergenos-release-key.asc"
 
     echo "    -> $OUTPUT_STAGING/intergenos-archive-manifest.txt"
@@ -478,17 +501,8 @@ if [[ -f "$ISO_MANIFEST" ]]; then
         die "ISO manifest contains no SHA256 entries — refusing to sign empty manifest" 5
     fi
     cp "$ISO_MANIFEST" "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt"
-    iso_sign_args=(--batch --yes --detach-sign --armor
-                   --local-user "$GPG_KEY_ID")
-    if [[ -n "$GPG_MASTER_KEY_ID" ]]; then
-        iso_sign_args+=(--local-user "$GPG_MASTER_KEY_ID")
-    fi
-    iso_sign_args+=(--output "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt.sig"
-                    "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt")
-    gpg "${iso_sign_args[@]}"
-    gpg --verify "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt.sig" \
-                "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt" \
-        || die "GPG signature verification failed for ISO manifest" 3
+    sign_detached "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt" \
+                  "$OUTPUT_STAGING/intergenos-archive-manifest-iso.txt.sig"
     echo "    -> $OUTPUT_STAGING/intergenos-archive-manifest-iso.txt"
     echo "    -> $OUTPUT_STAGING/intergenos-archive-manifest-iso.txt.sig"
 else
