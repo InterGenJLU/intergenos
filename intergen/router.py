@@ -5871,6 +5871,12 @@ _THERMAL_DIR = Path("/sys/class/thermal")
 # sensor.
 _CPU_TEMPERATURE_DRIVERS = frozenset({"coretemp", "k10temp", "k8temp", "zenpower",
                                       "via_cputemp"})
+# A part with sensors of its own, named in the question: its drivers (the
+# kernel's GPU drivers; NVMe and the SATA drive-temperature driver).
+_PART_SENSOR_DRIVERS = {
+    "GPU": frozenset({"amdgpu", "radeon", "nouveau", "i915", "xe"}),
+    "disk": frozenset({"nvme", "drivetemp"}),
+}
 _SENSOR_WORD_RE = re.compile(r"[\w .:+-]{1,40}")
 _NO_TEMPERATURE_SENSOR = (
     "This machine reports no temperature sensor: the kernel lists no thermal "
@@ -5927,11 +5933,14 @@ def _hwmon_sensors() -> "tuple[list[tuple[str, list[tuple[str, float]]]], list[s
     return devices, found
 
 
-def _read_temperature() -> "tuple[str | None, list[str]]":
+def _read_temperature(part: "str | None" = None) -> "tuple[str | None, list[str]]":
     """(the temperature as this machine's sensors give it, every temperature
     file found): the processor's own driver, else thermal zone 0, else the
-    other hwmon sensors. The sentence is None where nothing gave a reading;
-    no file found means this machine reports no temperature sensor at all."""
+    other hwmon sensors; for a ``part`` of _PART_SENSOR_DRIVERS (a question
+    that names the GPU or a disk), that part's own sensors, or a plain
+    sentence that this machine lists none for it. The sentence is None where
+    nothing gave a reading; no file found means this machine reports no
+    temperature sensor at all."""
     def degrees(value: float) -> str:
         return f"{round(value, 1):g}°C"
 
@@ -5939,6 +5948,12 @@ def _read_temperature() -> "tuple[str | None, list[str]]":
         return (f"{name}{lead}: "
                 + ", ".join(f"{label} {degrees(value)}" for label, value in readings) + ".")
     devices, found = _hwmon_sensors()
+    if part in _PART_SENSOR_DRIVERS:
+        own = [d for d in devices if d[0] in _PART_SENSOR_DRIVERS[part]]
+        if own:
+            return " ".join(sentence(name, readings, "") for name, readings in own), found
+        return (f"This machine lists no temperature sensor for its {part}."
+                if found else None), found
     processor = [d for d in devices if d[0] in _CPU_TEMPERATURE_DRIVERS]
     if processor:
         return " ".join(sentence(name, readings, " (the processor's own sensor)")
@@ -6103,6 +6118,28 @@ _DA_STORE_OPEN_RE = re.compile(
 # plain web search — leave it to the existing search-offer path, unchanged. Matched
 # on the RAW input (pre-normalization) so the leading capital survives.
 _DA_EXTERNAL_PLACE_RE = re.compile(r"\bin\s+[A-Z][a-zA-Z]+")
+# The external class's temperature words, in a question about this machine.
+_TEMPERATURE_WORD_RE = re.compile(r"\btemp\w*|\b(?:hot|warm|cold)\b", re.IGNORECASE)
+# A QUESTION THAT NAMES THIS MACHINE OR ONE OF ITS PARTS OR DEVICES is about
+# this machine, whatever its other words: "what is the cpu temperature", "is
+# port 22 still open", "which wifi networks are around here". Every pattern
+# of the external class above ("temperature", "how hot", "still open", "near
+# me", "around here") and the current-data offer yield to this machine's own
+# readers for it. A closed list: a part after this, my, the, our or your; a
+# numbered port; a wifi or wireless network; a bluetooth device; a printer;
+# apps that are open or running. A part that names a business or a purchase
+# ("the computer store", "a printer shop", "the cpu prices") is not one.
+_THIS_MACHINE_PART_RE = re.compile(
+    r"(?:\b(?:this|my|the|our|your)\s+(?:own\s+)?"
+    r"(?:machine|computer|laptop|notebook|desktop|pc|system|cpu|gpu|processor|fans?|"
+    r"disks?|hard\s+drive|ssd|nvme|network|wi-?fi|bluetooth|printer)"
+    r"|\b(?:a|any)\s+printer"
+    r"|\bport\s+\d+"
+    r"|\b(?:wi-?fi|wireless)\s+networks?"
+    r"|\bbluetooth\s+devices?"
+    r"|\b(?:apps|applications|programs)\s+(?:are\s+)?(?:open|running))\b"
+    r"(?!\s+(?:stores?|shops?|repairs?|outlets?|dealers?|sales?|deals?|prices?|office)\b)",
+    re.IGNORECASE)
 
 
 # ── D6 — SEMANTIC-FLAG CONSUMPTION (rung 1 of the reaction ladder) ─────────────
@@ -12008,6 +12045,7 @@ class ConversationRouter(RouterInterface):
             ("_SUPPLIED_TEXT_TASK_RE", _SUPPLIED_TEXT_TASK_RE),
             ("_STATED_PRICE_RE", _STATED_PRICE_RE),
             ("_MACHINE_STATE_RE", _MACHINE_STATE_RE),
+            ("_THIS_MACHINE_PART_RE", _THIS_MACHINE_PART_RE),
             ("_is_dated_history", _is_dated_history),
             ("_asks_about_the_own_account", _asks_about_the_own_account))
         _out = _first_named(text, _machine_outs)
@@ -12451,23 +12489,7 @@ class ConversationRouter(RouterInterface):
             return None
         noun, command = reading
         if not command:
-            # The temperature, from the kernel's sensor files (_read_temperature):
-            # the record names every file found, as a command row names its run.
-            sentence, found = _read_temperature()
-            answered = sentence is not None
-            if not answered:
-                sentence = _TEMPERATURE_NOT_READ if found else _NO_TEMPERATURE_SENSOR
-            result = RouteResult(text=sentence, source="direct_answer", handled=True,
-                                 answer_linkage=AnswerLinkage(
-                                     kind="code", renderer="temperature_sensors"
-                                     if answered else "system_reading_unavailable"))
-            glass.emit("decision", "system_reading", detail={
-                "noun": noun, "files": found,
-                "verdict": "answered" if answered else "unavailable"})
-            if record:
-                self._append_history(user_input, sentence)
-                self._record(result, t0, "direct_answer")
-            return result
+            return self._temperature_answer(user_input, t0, record=record)
         available = self._readonly_available(command)
         output = self._run_fixed_command(command) if available else None
         sentence = _system_reading_sentence(noun, output) if output else None
@@ -12487,6 +12509,52 @@ class ConversationRouter(RouterInterface):
             self._append_history(user_input, sentence)
             self._record(result, t0, "direct_answer")
         return result
+
+    def _temperature_answer(self, user_input: str, t0: float, *,
+                            part: "str | None" = None,
+                            record: bool = True) -> "RouteResult | None":
+        """The temperature, from the kernel's sensor files (_read_temperature),
+        for the noun asked outright and for a question about a part of this
+        machine (_this_machine_answers): the record names every file found,
+        as a command row names its run. None in a turn that forbids tools."""
+        if getattr(self, "_turn_forbids_tools", False):
+            return None
+        sentence, found = _read_temperature(part)
+        answered = sentence is not None
+        if not answered:
+            sentence = _TEMPERATURE_NOT_READ if found else _NO_TEMPERATURE_SENSOR
+        result = RouteResult(text=sentence, source="direct_answer", handled=True,
+                             answer_linkage=AnswerLinkage(
+                                 kind="code", renderer="temperature_sensors"
+                                 if answered else "system_reading_unavailable"))
+        glass.emit("decision", "system_reading", detail={
+            "noun": "temperature", "part": part, "files": found,
+            "verdict": "answered" if answered else "unavailable"})
+        if record:
+            self._append_history(user_input, sentence)
+            self._record(result, t0, "direct_answer")
+        return result
+
+    def _this_machine_answers(self, user_input: str, text: str, part: str,
+                              t0: float) -> "RouteResult | None":
+        """A question about this machine that a pattern of the external class
+        holds (_THIS_MACHINE_PART_RE), answered by this machine's own reader
+        where it has one: a temperature by its sensors (the part's own where
+        the question names the GPU or a disk, else the processor's first), a
+        numbered port by what listens here. Any other goes on through the
+        route (None), to this machine's readers there and the model."""
+        if _TEMPERATURE_WORD_RE.search(text):
+            named = part.lower()
+            sensors = ("GPU" if "gpu" in named else
+                       "disk" if re.search(r"disk|ssd|nvme|hard\s+drive", named) else None)
+            return self._temperature_answer(user_input, t0, part=sensors)
+        if re.search(r"\bport\s+\d+", part, re.I):
+            answer = _posture_render_listeners(_read_listeners())
+            if answer:
+                return self._direct_answer_result(
+                    user_input, answer, "listening_sockets", "local", t0,
+                    linkage=AnswerLinkage(kind="code", renderer="security_posture"))
+        return None
 
     # The probe's wall-clock budget for one answer (the whole answer: the known
     # places, the root walk and the home walk). A test lowers it on the instance.
@@ -12745,6 +12813,13 @@ class ConversationRouter(RouterInterface):
         text = _external_question(user_input)
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)):
             return None
+        part = _THIS_MACHINE_PART_RE.search(text)
+        if part:
+            # A question about this machine: its own readers answer it.
+            glass.emit("decision", "direct_answer", detail={
+                "class": "external", "verdict": "yields_to_this_machine",
+                "matched_text": part.group(0)})
+            return self._this_machine_answers(user_input, text, part.group(0), t0)
         # A web-search DISPATCH ("search the web for the weather") or a system ACTION
         # is not this class; and an explicit place makes it a plain search — leave all
         # three to their existing carriers, unchanged (D3).

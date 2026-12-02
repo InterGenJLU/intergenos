@@ -124,7 +124,7 @@ class _Machine:
             self.ran.append(PROBE)
             return DISK_USAGE
 
-        def temperature():
+        def temperature(*_args, **_kw):
             self.ran.append(TEMPERATURE_READER)
             return TEMPERATURE, ["/sys/class/thermal/thermal_zone0/temp"]
         self._patches = [
