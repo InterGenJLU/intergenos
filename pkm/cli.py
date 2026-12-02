@@ -7,6 +7,7 @@ import contextlib
 import functools
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import time
@@ -1655,6 +1656,13 @@ def _ends_the_stopped_transaction(args, command, record):
     transaction: the same operation again, or its other way out."""
     if record.get("unreadable"):
         return False
+    if (record["operation"] == journal.INSTALL and command == "install"
+            and record.get("verb") == journal.INSTALL
+            and record.get("command") == shlex.join(["pkm", *sys.argv[1:]])):
+        # The stopped package can be a dependency or a later typed name.
+        # Repeating the recorded command preserves that install's reasons;
+        # journal.begin still refuses to replace another package's record.
+        return True
     if _named_packages(args) != [record["package"]]:
         return False
     if record["operation"] == journal.INSTALL:
@@ -2681,8 +2689,12 @@ def cmd_install(db, args):
         # it and stops, index-newer routes to the upgrade path, identical says
         # so. No branch here replaces anything — `pkm install` still never
         # overwrites an installed package.
+        # The package whose install stopped before its commit is not
+        # installed, though its row stands (pkm/journal.py stopped_install):
+        # the same install goes on below and finishes it.
         _already = db.get_installed(pkg_name)
-        if _already and not _already.get("superseded_by") and not archive:
+        if (_already and not _already.get("superseded_by") and not archive
+                and pkg_name != journal.stopped_install(db, install_root())):
             _state, _msg = txn.installed_side(
                 pkg_name, _already, repo.get_package(pkg_name)
             )
@@ -2867,19 +2879,31 @@ def cmd_install(db, args):
         # loose, where it is named and the header's build is installed. The
         # refusal offers the loose-trust command only to a person who named
         # the archive here with --archive, never for a cached archive.
-        # A cached or named archive is one package's write: a TERM during it is
-        # held until it is whole (pkm/stop.py).
-        for _ in stop.packages([pkg_name], verb="installed"):
-            with stop.writing(pkg_name):
-                ok, msg = installer.install(
-                    pkg_name, archive_path=(str(held.path) if held else archive),
-                    expected_sha256=(archive_sha if archive else None),
-                    reporter=reporter,
-                    name_header_mismatch=_name_header_mode(args),
-                    named_on_command_line=bool(getattr(args, "archive", None)),
-                )
-                if ok:
-                    stop.done(pkg_name)
+        stopped = journal.standing(db, install_root())
+        resume_dependency = (
+            not args.archive and stopped is not None
+            and stopped.get("operation") == journal.INSTALL
+            and stopped.get("package") != pkg_name
+            and _ends_the_stopped_transaction(args, "install", stopped))
+        if resume_dependency:
+            # Resolve the recorded command's queue before trying its named
+            # package: the unfinished dependency must be reached first.
+            # Each install still refuses another package's standing record.
+            ok, msg = False, ""
+        else:
+            # A cached or named archive is one package's write: a TERM during
+            # it is held until it is whole (pkm/stop.py).
+            for _ in stop.packages([pkg_name], verb="installed"):
+                with stop.writing(pkg_name):
+                    ok, msg = installer.install(
+                        pkg_name, archive_path=(str(held.path) if held else archive),
+                        expected_sha256=(archive_sha if archive else None),
+                        reporter=reporter,
+                        name_header_mismatch=_name_header_mode(args),
+                        named_on_command_line=bool(getattr(args, "archive", None)),
+                    )
+                    if ok:
+                        stop.done(pkg_name)
         if ok:
             # reporter already emitted the deploy file-list + completion line.
             installed_this_txn.append(pkg_name)
@@ -2913,7 +2937,7 @@ def cmd_install(db, args):
         # No usable local archive — either none is cached, or a cached one was
         # unverifiable and install()'s S5-1 backstop refused it. Either way, fetch
         # the verified package from the repo.
-        if ("No archive found" in msg or "not found" in msg.lower()
+        if (resume_dependency or "No archive found" in msg or "not found" in msg.lower()
                 or "no signed-index verification reference" in msg):
             reporter.info(f"Resolving '{pkg_name}'…")
 

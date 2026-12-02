@@ -73,6 +73,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import journal
 from . import rootpaths
 from . import stop
 
@@ -1696,14 +1697,17 @@ class RepoManager:
         to_install = []
         visited = set()
         errors = []
+        stopped = journal.stopped_install(installed_db, installed_db.root)
 
         def resolve(pkg_name):
             if pkg_name in visited:
                 return
             visited.add(pkg_name)
 
-            # Already installed?
-            if installed_db.get_installed(pkg_name):
+            # Already installed? Not the package whose install stopped
+            # before its commit (pkm/journal.py stopped_install): it is
+            # queued, and the same install finishes it over its row.
+            if installed_db.get_installed(pkg_name) and pkg_name != stopped:
                 return
 
             p = self.get_package(pkg_name)

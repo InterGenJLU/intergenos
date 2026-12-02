@@ -237,6 +237,19 @@ def standing(db, root):
     return None if committed else record
 
 
+def stopped_install(db, root):
+    """The package whose install stopped before its commit (standing), or
+    None: no record stands, its transaction committed, it is a removal, or it
+    cannot be read. Its row, written before its first file, carries the
+    unfinished mark, so whatever reads that row as installed asks this
+    first: the package is not installed, and the same install finishes it."""
+    record = standing(db, root)
+    if (record is None or record.get("unreadable")
+            or record.get("operation") != INSTALL):
+        return None
+    return record.get("package")
+
+
 def file_entries(record):
     """The record's files, without its directories (a trailing slash)."""
     return [entry for entry in record.get("files", [])

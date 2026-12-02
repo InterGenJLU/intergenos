@@ -56,6 +56,7 @@ from .database import (
     _parse_manifest,
     unfinished_install_mark,
     is_unfinished_install,
+    is_replacement_mark,
 )
 from . import journal
 from . import rootpaths
@@ -842,6 +843,14 @@ def take_out_stopped_install(db, root, record):
             os.rmdir(root / rel)
         except OSError:
             pass    # it holds something else, or is gone already
+    # The row the stopped run wrote before its first file, marked unfinished
+    # (install()), is what it placed too: it goes with the files, so the
+    # package reads as not installed, as the record's statement says. A row
+    # that carries a replacement's mark is the build being replaced: it stays.
+    row = db.get_installed(name)
+    if (row and is_unfinished_install(row.get("degraded"))
+            and not is_replacement_mark(row.get("degraded"))):
+        db.remove_installed(name)
     return removed, left
 
 
