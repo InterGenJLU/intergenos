@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""pkm counts the room a package takes in the blocks its files take.
+
+The room pkm proved before `pkm upgrade` or `pkm reinstall` removed the
+installed build was the size the package's header states, times 1.1. The
+build writes that size as the sum of the files' sizes, and a filesystem gives
+every file whole blocks, so a package of many small files passed the check,
+was removed, could not be unpacked again, and was left removed.
+
+Now the room is counted from the archive's member list, read once: each entry
+its size rounded up to whole blocks of the filesystem it lands on, at least
+one block, the staging place and the root each by its own block size; and
+what a removal frees is counted by the blocks its files hold.
+
+The cases that need a small filesystem run as the root of a user and mount
+namespace of their own (unshare -r -m), on a tmpfs of their own under a
+scratch directory, so they need no privilege; a host that refuses one skips
+them with the measured reason.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "igos-build") not in sys.path:
+    sys.path.insert(1, str(REPO_ROOT / "igos-build"))
+
+from pkm import installer as installer_module  # noqa: E402
+from pkm import rootpaths  # noqa: E402
+from pkm.database import PackageDB  # noqa: E402
+from pkm.installer import PackageInstaller  # noqa: E402
+from pkm.output import human_size  # noqa: E402
+
+UNSHARE = "/usr/bin/unshare"
+MOUNT = "/usr/bin/mount"
+UMOUNT = "/usr/bin/umount"
+NAME = "icons"
+MIB = 1024 * 1024
+SMALL, EACH = 5000, 100          # many small files: 100 bytes each
+BIG = 100 * MIB                  # and one large one, so the download check's
+                                 # floor of 100 MiB (and a tenth) is passed
+TMPFS_MIB = 320
+
+
+def _blocks(size, block):
+    """The bytes a file of SIZE takes where space is given in BLOCK-byte
+    units: whole blocks, and at least one (this test's own rule, the one the
+    measure states)."""
+    return max(-(-size // block), 1) * block
+
+
+class _Zeros(io.RawIOBase):
+    """SIZE zero bytes, read in chunks, never held whole."""
+
+    def __init__(self, size):
+        self.left = size
+
+    def readable(self):
+        return True
+
+    def readinto(self, buf):
+        n = min(len(buf), self.left)
+        buf[:n] = bytes(n)
+        self.left -= n
+        return n
+
+
+def _many_small(path, release, small=SMALL, each=EACH, big=0):
+    """A .igos.tar.gz of SMALL files of EACH bytes (and one of BIG bytes
+    where BIG is given), its header stating the sum of their sizes, as the
+    build writes it. Each small file's bytes name its release and number."""
+    header = (f"pkgname = {NAME}\npkgver = 1.0\npkgrel = {release}\n"
+              f"pkgdesc = many small files\nsize = {small * each + big}\n").encode()
+    with tarfile.open(path, "w:gz", compresslevel=1) as tf:
+        info = tarfile.TarInfo(".PKGINFO")
+        info.size, info.mode = len(header), 0o644
+        tf.addfile(info, io.BytesIO(header))
+        for i in range(small):
+            body = f"{release} {i}\n".encode().ljust(each, b".")
+            info = tarfile.TarInfo(f"usr/share/{NAME}/d{i // 1000:02d}/f{i:05d}")
+            info.size, info.mode = each, 0o644
+            tf.addfile(info, io.BytesIO(body))
+        if big:
+            info = tarfile.TarInfo(f"usr/share/{NAME}/large")
+            info.size, info.mode = big, 0o644
+            tf.addfile(info, io.BufferedReader(_Zeros(big)))
+    return path
+
+
+def _sha(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _files(root):
+    """Every file of the package under ROOT: its inode, its change time and
+    its bytes' sha256, so a file removed and written again is not the same."""
+    top = Path(root) / "usr/share" / NAME
+    out = {}
+    if top.is_dir():
+        for path in sorted(top.rglob("*")):
+            if path.is_file():
+                found = os.lstat(path)
+                out[str(path.relative_to(root))] = [found.st_ino, found.st_mtime_ns, _sha(path)]
+    return out
+
+
+# --- the measure, with what is free stood in -----------------------------
+
+class TheRoomIsCountedInTheBlocksTheFilesTake(unittest.TestCase):
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory(prefix="room-by-blocks-")
+        self.tmp = Path(self._td.name)
+        self.root = self.tmp / "root"
+        (self.root / "usr/share").mkdir(parents=True)
+        self.place = rootpaths.under(self.root, "var/cache/pkm/staging")
+        self.db = PackageDB(self.tmp / "pkm.db", root=str(self.root))
+        self.installer = PackageInstaller(self.db, root=str(self.root))
+        self.archive = _many_small(self.tmp / f"{NAME}-1.0-1.igos.tar.gz", 1)
+        self.block = os.statvfs(self.tmp).f_frsize
+
+    def tearDown(self):
+        self.db.close()
+        self._td.cleanup()
+
+    def _stood_in(self, place_free, root_free, place_block=None, root_block=None,
+                  one_filesystem=True):
+        """What is free, which filesystem, and its block size, at the staging
+        place and under the root."""
+        def under_place(path):
+            return os.path.realpath(path).startswith(os.path.realpath(self.place))
+
+        def free(path):
+            return place_free if under_place(path) else root_free
+
+        def device(path):
+            return 1 if one_filesystem or under_place(path) else 2
+
+        def block(path):
+            return (place_block if under_place(path) else root_block) or self.block
+
+        return (patch.object(installer_module, "_free_bytes", free),
+                patch.object(installer_module, "_device", device),
+                patch.object(installer_module, "_block_size", block, create=True))
+
+    def test_a_package_of_many_small_files_is_refused_where_its_blocks_do_not_fit(self):
+        taken = SMALL * _blocks(EACH, self.block)
+        need = int((taken + taken) * 1.1)
+        free, device, block = self._stood_in(need - 1, need - 1)
+        with free, device, block:
+            said = installer_module.staging_space_refusal(NAME, self.archive, root=str(self.root))
+        self.assertIsNotNone(said, "the header's size was measured, not the files' blocks")
+        flat = " ".join(said.split())
+        for part in (NAME, human_size(need), human_size(taken) + " to unpack",
+                     human_size(need - 1) + " is free", "short", "Free that much there"):
+            self.assertIn(part, flat)
+        free, device, block = self._stood_in(need, need)
+        with free, device, block:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, self.archive, root=str(self.root)))
+
+    def test_the_staging_place_is_counted_by_its_own_block_size(self):
+        unpack = int(SMALL * _blocks(EACH, 4096) * 1.1)
+        free, device, block = self._stood_in(unpack - 1, 1 << 40, place_block=4096,
+                                             root_block=4096, one_filesystem=False)
+        with free, device, block:
+            said = installer_module.staging_space_refusal(NAME, self.archive, root=str(self.root))
+        self.assertIn(f"to unpack in {self.place}", " ".join((said or "").split()))
+        free, device, block = self._stood_in(unpack, 1 << 40, place_block=4096,
+                                             root_block=4096, one_filesystem=False)
+        with free, device, block:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, self.archive, root=str(self.root)))
+
+    def test_the_root_is_counted_by_its_own_block_size(self):
+        files = int(SMALL * _blocks(EACH, 65536) * 1.1)
+        free, device, block = self._stood_in(1 << 40, files - 1, place_block=4096,
+                                             root_block=65536, one_filesystem=False)
+        with free, device, block:
+            said = installer_module.staging_space_refusal(NAME, self.archive, root=str(self.root))
+        flat = " ".join((said or "").split())
+        self.assertIn(f"under {self.root} for its files", flat)
+        self.assertIn(human_size(files), flat)
+        free, device, block = self._stood_in(1 << 40, files, place_block=4096,
+                                             root_block=65536, one_filesystem=False)
+        with free, device, block:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, self.archive, root=str(self.root)))
+
+    def test_what_a_removal_frees_is_counted_by_the_blocks_its_files_hold(self):
+        small = _many_small(self.tmp / f"{NAME}-1.0-2.igos.tar.gz", 2, small=200)
+        ok, msg = self.installer.install(NAME, archive_path=str(small))
+        self.assertTrue(ok, msg)
+        held = sizes = 0
+        for row in self.db.get_files(NAME):
+            path = self.root / row["path"].lstrip("/")
+            if path.is_file() and not path.is_symlink():
+                held += os.lstat(path).st_blocks * 512
+                sizes += os.lstat(path).st_size
+        if held <= sizes:
+            self.skipTest(f"this filesystem holds {sizes} bytes of small files in {held} bytes of "
+                          f"blocks (inline data or compression): nothing to tell apart")
+        self.assertEqual(self.installer._installed_bytes(NAME), held)
+
+
+# --- the commands a person types, on a small filesystem of their own ------
+
+class _StoodInRepository:
+    """The signed index's answer for the package, and its download done."""
+
+    def __init__(self, archive, release, unpacked):
+        self.archive, self.release, self.unpacked = Path(archive), release, unpacked
+
+    def get_package(self, name):
+        if name != NAME:
+            return None
+        return {"name": name, "version": "1.0", "release": self.release, "depends": [],
+                "size": self.archive.stat().st_size, "installed_size": self.unpacked,
+                "sha256": _sha(self.archive), "filename": self.archive.name,
+                "description": "many small files"}
+
+    def resolve_dependencies(self, name, db):
+        return True, [name]
+
+    def download_package(self, name, reporter=None):
+        return True, str(self.archive)
+
+
+def _run(function, db, args, repository, root):
+    """The command's own function, as its subcommand runs it: what it
+    printed and its exit status."""
+    import pkm.cli as cli
+    from pkm import output
+    from pkm.remover import PackageRemover
+
+    def remover(db_, *a, **k):
+        return PackageRemover(db_, root=str(root))
+
+    buf = io.StringIO()
+    prior = output.process_level()
+    output.set_process_level(output.NORMAL)
+    output._process_reporter.stream = buf
+    output._process_reporter.err_stream = buf
+    try:
+        with redirect_stdout(buf), redirect_stderr(buf), \
+             patch.object(cli, "RepoManager", lambda *a, **k: repository), \
+             patch("pkm.remover.PackageRemover", remover), \
+             patch.object(cli, "PackageRemover", remover), \
+             patch.object(cli, "refresh_available_updates_after_transaction", lambda db_, **k: None), \
+             patch.object(cli, "_print_transaction_next_steps", lambda *a, **k: None), \
+             patch.object(cli, "helper_is_present", lambda n: False), \
+             patch.object(cli, "helper_payload_present", lambda n: False), \
+             patch("pkm.pretxn.run_pre_transaction_hook", lambda *a, **k: None):
+            try:
+                rc = function(db, args)
+            except SystemExit as stop:
+                rc = stop.code
+    finally:
+        output.set_process_level(prior)
+        output._process_reporter.stream = None
+        output._process_reporter.err_stream = None
+    if rc is None or rc is True:
+        rc = 0
+    elif rc is False:
+        rc = 1
+    return rc, buf.getvalue()
+
+
+def _fill(root, leave_free):
+    """Fill ROOT's filesystem until exactly LEAVE_FREE bytes are free."""
+    with open(Path(root) / "ballast", "wb") as ballast:
+        remaining = shutil.disk_usage(root).free - leave_free
+        while remaining > 0:
+            remaining -= ballast.write(bytes(min(remaining, MIB)))
+    return shutil.disk_usage(root).free
+
+
+def scenario(command, leave, scratch):
+    """COMMAND (reinstall or upgrade) of the installed build 1 on a tmpfs root
+    of TMPFS_MIB, LEAVE bytes free before it starts ("short": less than the
+    files take; "fit": exactly what the measure asks). Run as the root of a
+    user and mount namespace of its own."""
+    import pkm.cli as cli
+    scratch = Path(scratch)
+    archives = scratch / "archives"
+    archives.mkdir()
+    one = _many_small(archives / f"{NAME}-1.0-1.igos.tar.gz", 1, big=BIG)
+    two = _many_small(archives / f"{NAME}-1.0-2.igos.tar.gz", 2, big=BIG)
+    root = scratch / "root"
+    root.mkdir()
+    subprocess.run([MOUNT, "-t", "tmpfs", "-o", f"size={TMPFS_MIB}m", "roomcase", str(root)],
+                   check=True, capture_output=True, text=True)
+    try:
+        (root / "usr/share").mkdir(parents=True)
+        cli.set_install_root(root)
+        Path(rootpaths.db_path(root)).parent.mkdir(parents=True, exist_ok=True)
+        db = PackageDB(rootpaths.db_path(root), root=str(root))
+        try:
+            ok, msg = PackageInstaller(db, root=str(root)).install(
+                NAME, archive_path=str(one), expected_sha256=_sha(one))
+            if not ok:
+                return {"setup": msg}
+            cache = cli.repo_pkg_cache()
+            cache.mkdir(parents=True, exist_ok=True)
+            cached = {r: Path(shutil.copy2(a, cache / a.name)) for r, a in ((1, one), (2, two))}
+            block = os.statvfs(root).f_frsize
+            header = SMALL * EACH + BIG
+            taken = SMALL * _blocks(EACH, block) + _blocks(BIG, block)
+            ask = int(taken * 1.1)       # to unpack; the removal frees the rest
+            free = _fill(root, ask if leave == "fit" else taken - 4 * MIB)
+            before = _files(root)
+            if command == "reinstall":
+                args = argparse.Namespace(packages=[NAME], allow_downgrade=False, assume_yes=True,
+                                          quiet=False, verbose=False, staging_dir=None)
+                typed = f"pkm reinstall {NAME}"
+                rc, said = _run(cli.cmd_reinstall, db, args,
+                                _StoodInRepository(cached[1], 1, header), root)
+            else:
+                args = argparse.Namespace(
+                    packages=[NAME], upgrade_all=False, allow_downgrade=False, ignore_holds=False,
+                    upgrade_security_only=False, upgrade_allow_kernel_replace=False, upgrade_yes=True,
+                    upgrade_dry_run=False, quiet=False, verbose=False, archive=None,
+                    archive_trust="strict", staging_dir=None)
+                typed = f"pkm upgrade {NAME} --yes"
+                rc, said = _run(cli.cmd_upgrade, db, args,
+                                _StoodInRepository(cached[2], 2, header), root)
+            after = _files(root)
+            row = db.get_installed(NAME)
+        finally:
+            db.close()
+        mounts = [line.split() for line in open("/proc/self/mounts", encoding="utf-8")]
+        return {"typed": typed, "exit": rc, "said": said, "block": block, "header": header,
+                "taken": taken, "ask": ask, "free_before": free,
+                "free_after": shutil.disk_usage(root).free,
+                "filesystem": [m[2] for m in mounts if m[1] == str(root)],
+                "row": None if row is None else [row["version"], row["release"]],
+                "files_before": len(before), "files_after": len(after),
+                "kept": sum(1 for path, seen in before.items() if after.get(path) == seen),
+                "unchanged": before == after,
+                "same_bytes": {k: v[2] for k, v in before.items()} == {k: v[2] for k, v in after.items()}}
+    finally:
+        subprocess.run([UMOUNT, str(root)], check=False, capture_output=True)
+
+
+_NS_REFUSAL = []
+
+
+def _namespace_refusal():
+    """Why this host cannot run a case in a user and mount namespace, or None
+    when it can (measured once, by mounting a tmpfs in one)."""
+    if not _NS_REFUSAL:
+        if not (os.access(UNSHARE, os.X_OK) and os.access(MOUNT, os.X_OK)):
+            _NS_REFUSAL.append(f"{UNSHARE} or {MOUNT} is not on this host")
+        else:
+            probe = tempfile.mkdtemp(prefix="pkm-room-ns-probe-")
+            try:
+                done = subprocess.run([UNSHARE, "-r", "-m", MOUNT, "-t", "tmpfs", "probe", probe],
+                                      capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                _NS_REFUSAL.append(None if done.returncode == 0 else
+                                   f"unshare -r -m refused a tmpfs mount: rc {done.returncode} "
+                                   f"{(done.stdout + done.stderr).strip()}")
+            finally:
+                shutil.rmtree(probe, ignore_errors=True)
+    return _NS_REFUSAL[0]
+
+
+def run_in_namespace(command, leave):
+    """One scenario, as the root of a user and mount namespace of its own;
+    its findings as a dict."""
+    scratch = tempfile.mkdtemp(prefix=f"pkm-room-{command}-{leave}-")
+    try:
+        done = subprocess.run(
+            [UNSHARE, "-r", "-m", sys.executable, "-I", "-B", __file__, command, leave, scratch],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+        if done.returncode != 0:
+            raise AssertionError(f"scenario {command} {leave} failed:\n{done.stdout}\n{done.stderr}")
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+class _NamespaceCase(unittest.TestCase):
+
+    def run_scenario(self, command, leave):
+        refusal = _namespace_refusal()
+        if refusal:
+            self.skipTest(refusal)
+        found = run_in_namespace(command, leave)
+        self.assertNotIn("setup", found, found.get("setup"))
+        self.assertEqual(found["filesystem"], ["tmpfs"], "the root is not on its own tmpfs")
+        self.assertGreater(found["taken"], int(found["header"] * 1.1),
+                           "the files do not take more than the header's size and a tenth")
+        return found
+
+    def assertRefusedBeforeTheRemoval(self, found):
+        exchange = f"$ {found['typed']}\n{found['said']}"
+        self.assertNotEqual(found["exit"], 0, exchange)
+        self.assertTrue(found["unchanged"],
+                        f"the installed build changed: {found['kept']} of its "
+                        f"{found['files_before']} files stand as they were, "
+                        f"{found['files_after']} stand at all:\n{exchange}")
+        self.assertEqual(found["row"], ["1.0", 1], exchange)
+        flat = " ".join(found["said"].split())
+        # What is free when the check runs is what was left less what the
+        # command itself wrote first (an upgrade keeps its rollback copy).
+        for part in (f"{NAME} needs {human_size(found['ask'])}", "is free there", "short",
+                     "Free that much there", "Nothing was removed"):
+            self.assertIn(part, flat, exchange)
+
+
+class AReinstallOrAnUpgradeNeverRemovesWhatItCannotPutBack(_NamespaceCase):
+
+    def test_a_reinstall_refuses_before_it_removes_where_the_files_blocks_do_not_fit(self):
+        self.assertRefusedBeforeTheRemoval(self.run_scenario("reinstall", "short"))
+
+    def test_an_upgrade_refuses_before_it_removes_where_the_files_blocks_do_not_fit(self):
+        self.assertRefusedBeforeTheRemoval(self.run_scenario("upgrade", "short"))
+
+    def test_a_reinstall_with_exactly_the_room_it_is_asked_for_still_installs(self):
+        found = self.run_scenario("reinstall", "fit")
+        exchange = f"$ {found['typed']}\n{found['said']}"
+        self.assertEqual(found["free_before"], found["ask"], "the filesystem was not filled exactly")
+        self.assertEqual(found["exit"], 0, exchange)
+        self.assertEqual(found["row"], ["1.0", 1], exchange)
+        self.assertEqual(found["files_after"], found["files_before"], exchange)
+        self.assertTrue(found["same_bytes"], exchange)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] in ("reinstall", "upgrade"):
+        print(json.dumps(scenario(sys.argv[1], sys.argv[2], sys.argv[3]), default=str))
+        sys.exit(0)
+    unittest.main()
