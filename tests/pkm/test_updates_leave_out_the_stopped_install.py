@@ -111,3 +111,19 @@ def test_transaction_refresh_uses_the_same_stopped_reading(tmp_path, monkeypatch
     assert data['count'] == int(completed)
     assert (recovery.work / readers.harness.RECORD).read_bytes() == before
 
+
+
+@pytest.mark.parametrize("orphan", [False, True])
+def test_autoremove_preview_refuses_an_unfinished_dependency(tmp_path, orphan):
+    recovery = UpdateRecovery(tmp_path)
+    if orphan:
+        recovery.spec['orders'] = {'seed': ['app', 'seed']}
+    recovery.stop(['install', '--yes', 'seed' if orphan else 'app'], 'app', 'install')
+    before = (recovery.work / readers.harness.RECORD).read_bytes()
+    done = recovery.root_command(['autoremove', '--dry-run'])
+    actual = recovery.root_command(['autoremove', '--yes'])
+    assert actual.returncode == 75, actual.stdout + actual.stderr
+    assert done.returncode == 75, done.stdout + done.stderr
+    assert 'eligible for removal' not in done.stdout
+    assert 'stopped install' in done.stdout.lower()
+    assert (recovery.work / readers.harness.RECORD).read_bytes() == before

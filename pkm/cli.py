@@ -7139,6 +7139,10 @@ def cmd_autoremove(db, args):
     Eligibility: install_reason='dependency' AND no currently-installed
     package depends on them. Manual-installed packages are NEVER touched.
     """
+    stopped = _stopped_install_record(db)
+    if stopped:
+        print(_stopped_install_message(stopped))
+        return 75
     orphans = db.find_orphan_packages()
     if not orphans:
         emit_info("No orphan packages to remove.")
