@@ -6461,9 +6461,45 @@ THE_SUBJECTS_READING = "subject_reading"
 # machine that no entry above claims is told that nothing was changed, never
 # handed to the model's own words, which could describe the change as made.
 THE_ACT_CARD = "act_card"
-_ACT_CARD_TEXT = ("I can't make that change here: no step of mine carries it "
-                  "out, so nothing on this machine was changed, and I won't "
-                  "guess at how to do it.")
+# WHAT THE CARD SAYS, composed in code with no model and no tool
+# (_act_card_text): the person's request named in their own words, as the
+# router holds the turn's text (whitespace closed up, a closing mark of the
+# sentence left off); that it was not done and that nothing on this machine
+# was changed; then ONE next step from the closed list below, never written by
+# the model: the first entry one of whose words the subject's reader gave the
+# turn under that entry's kind, else the plain general step. Each step names
+# what a person opens on an installed system and what they find there, and
+# none promises a later release.
+_ACT_CARD_SAID = ('You asked: "{request}". I\'m not able to do that for you, '
+                  'so nothing on this machine was changed.')
+_ACT_CARD_STEPS = (
+    ("part:device", frozenset({"printer", "printers"}),
+     "To set up a printer yourself, open Settings and choose Printers, then "
+     "Add Printer. If Printers says the printing service isn't available, "
+     "first turn on Enable Print Services on the Enable Services page of the "
+     "InterGenOS Welcomer app."),
+    ("part:security", frozenset({"port", "ports"}),
+     "You can ask me what ports are open to see which ones this machine "
+     "accepts connections on. Port 22 is the SSH server's: turning off Enable "
+     "SSH Server on the Enable Services page of the InterGenOS Welcomer app "
+     "closes it."),
+)
+_ACT_CARD_GENERAL_STEP = ("You can make this change yourself in Settings or "
+                          "in a terminal.")
+
+
+def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
+                   ) -> "tuple[str, str]":
+    """The act card's words for a turn typed as ``typed`` whose subject's
+    reader gave ``words`` (each kind beside its matched words), and the step
+    it gives by name: KIND:WORD of the entry that fits, or "general"."""
+    closed_up = " ".join(typed.split())
+    said = _ACT_CARD_SAID.format(request=closed_up.rstrip(".?!") or closed_up)
+    for kind, keys, step in _ACT_CARD_STEPS:
+        found = sorted(keys & {word.lower() for word in words.get(kind, ())})
+        if found:
+            return f"{said} {step}", f"{kind}:{found[0]}"
+    return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
 # THE KINDS THAT NAME THIS MACHINE TO THE EXTERNAL ENTRIES: a turn whose
 # subject holds a part of the machine's resources, its running work, its
@@ -11182,19 +11218,21 @@ class ConversationRouter(RouterInterface):
                            "thing of the machine"),
                 ("asked", asked), ("kinds", list(things)))))
         return Claim("act_card", "firm", answerer="code",
-                     act=("act_card_answer", _s, asked, things))
+                     act=("act_card_answer", _s, asked, things, found.words))
 
     def _act_act_card_answer(self, turn: "_LadderTurn", claim: "Claim"
                              ) -> "RouteResult":
         """The act_card entry's act: the honest act card, composed in code with
-        no model and no tool, written to the conversation as every code-owned
-        answer is, and recorded. Nothing runs."""
-        _kind, since, asked, things = claim.act
+        no model and no tool (_act_card_text: the request named, nothing
+        changed, one step of the closed list), written to the conversation as
+        every code-owned answer is, and recorded. Nothing runs."""
+        _kind, since, asked, things, words = claim.act
+        text, step = _act_card_text(turn.original_input, words)
         result = RouteResult(
-            text=_ACT_CARD_TEXT, source=THE_ACT_CARD, handled=True,
+            text=text, source=THE_ACT_CARD, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))
         self._stage("act_card", "matched", since, result, asked=asked,
-                    kinds=list(things))
+                    kinds=list(things), step=step)
         self._append_history(turn.user_input, result.text)
         self._record(result, turn.t0, THE_ACT_CARD)
         return result

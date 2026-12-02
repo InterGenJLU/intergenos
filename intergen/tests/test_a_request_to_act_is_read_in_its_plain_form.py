@@ -420,9 +420,11 @@ def test_a_name_the_index_does_not_hold_is_handed_no_call(walked, request_text):
 # -- the honest act card: a change asked of the machine that no entry above claims, with the subject's readers
 # (intergen.subject_kinds and intergen.request_asked, modules of their own) stood in by their interface.
 
-ACT_CARD = ("I can't make that change here: no step of mine carries it out, so nothing on this machine was "
-            "changed, and I won't guess at how to do it.")
 CHANGE_NO_RULE_CLAIMS = "quick one: port 22 is open, close it"
+ACT_CARD = (f'You asked: "{CHANGE_NO_RULE_CLAIMS}". I\'m not able to do that for you, so nothing on this machine was '
+            "changed. You can ask me what ports are open to see which ones this machine accepts connections on. "
+            "Port 22 is the SSH server's: turning off Enable SSH Server on the Enable Services page of the "
+            "InterGenOS Welcomer app closes it.")
 
 
 def _stand_in_the_subjects_readers(monkeypatch, kinds, asked, what=""):  # noqa: ANN001, ANN202
