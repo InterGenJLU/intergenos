@@ -6878,8 +6878,10 @@ def _record_texts(executed_outputs) -> list[str]:
 # "Git is already installed"), an absence ("there were no updates"), a part of
 # the machine doing something now ("the firewall allows traffic"), the release
 # or version this machine runs, a figure of a reading ("32GB used"), a load
-# triple, or a command's result ("returned empty results", "Result:"). A date
-# or a time counts where a claim or an invented output states it. A figure, a
+# triple, a presence of what is open on it or around it ("there are three wifi
+# networks around you"), or a command's result ("returned empty results",
+# "Result:"). A date or a time counts where a claim or an invented output
+# states it. A figure, a
 # date or a time is backed by any text the model was handed (the prompt's own
 # date and time, a passage it quoted); every other claim only by the person's
 # own words, never by a passage (a passage says what a release ships, not what
@@ -6909,6 +6911,58 @@ _UNREAD_NONE_RE = re.compile(
 _UNREAD_PART_RE = re.compile(
     r"\b(?:firewall|nftables|iptables|ufw)\s+(?:on\s+\w+\s+)?(?:currently\s+|now\s+)?"
     r"(?:allows|blocks|denies|permits|accepts|rejects|drops)\b", re.IGNORECASE)
+# A presence is what is open on this machine or around it, stated as read: a
+# clause that says which apps or windows are open, which wifi networks are
+# around, which bluetooth devices are paired or near, or which printers there
+# are, by their presence ("there are three wifi networks around you", "you have
+# Firefox and the Terminal open"), a count ("two bluetooth devices are paired")
+# or a list ("your printer is an HP LaserJet", "I see three wifi networks: ...").
+# Each of the four is named by words no other subject shares: a window or an
+# app only where it is open or running, a network only where it is a wifi or a
+# wireless one or one in range, a printer never as the name of something else
+# on the screen ("the printer icon", "the printer settings"). The words between
+# an opener and the subject hold no preposition, so "you have the option to add
+# a printer" states no printer.
+_UNREAD_PRESENCE_NOUN = (
+    r"(?:(?:wi-?fi|wireless)\s+(?:networks?|access\s+points?|hotspots?)"
+    r"|SSIDs?|(?:networks?|access\s+points?)\s+(?:around|nearby|in\s+range|within\s+range)"
+    r"|bluetooth\s+(?:devices?|headphones|headsets?|speakers?|keyboards?|mice|mouse|"
+    r"earbuds|controllers?)|paired\s+devices?"
+    r"|printers?(?!\s+(?:icons?|buttons?|menus?|settings?|options?|panels?|pages?|"
+    r"sections?|drivers?|queues?|apps?|dialogs?|troubleshooters?)\b)"
+    r"|(?:open|running)\s+(?:apps?|applications?|windows?)"
+    r"|(?:apps?|applications?|windows?)\s+(?:open|running))\b")
+_UNREAD_PRESENCE_FILL = (r"(?:(?!(?:to|of|for|with|in|on|at|from|by|into|about|like|how|"
+                         r"what|which|that)\b)[\w'’-]+\s+){0,4}?")
+_UNREAD_PRESENCE_YOU = (r"\byou(?:\s+(?:currently|now|also|still|already))?\s*"
+                        r"(?:have|['’]ve)(?:\s+got)?\s+(?!to\b|been\b|not\b)")
+_UNREAD_PRESENCE_RE = re.compile(
+    # "there are three wifi networks", "there is an HP LaserJet printer"
+    r"\bthere\s*(?:is|are|was|were|['’]s|['’]re)\s+" + _UNREAD_PRESENCE_FILL
+    + _UNREAD_PRESENCE_NOUN
+    # "you have one printer", "you've got two bluetooth headphones paired"
+    + r"|" + _UNREAD_PRESENCE_YOU + _UNREAD_PRESENCE_FILL + _UNREAD_PRESENCE_NOUN
+    # "you have Firefox and the Terminal open right now"
+    + r"|" + _UNREAD_PRESENCE_YOU + r"[^.;:!?\n]{1,80}?\s(?:open|running)"
+    r"(?=\s*(?:$|[.,;:!)]|right\s+now\b|now\b|currently\b|at\s+the\s+moment\b|"
+    r"in\s+(?:the\s+)?background\b))"
+    # "two bluetooth devices are paired", "no printers are set up"
+    + r"|\b(?:no|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|"
+    r"a\s+few|a\s+couple\s+of|\d+)\s+(?:[\w'’-]+\s+){0,2}?" + _UNREAD_PRESENCE_NOUN
+    + r"\s+(?:(?:currently|now|also|all|both)\s+)?(?:is|are|was|were|have\s+been|has\s+been)\b"
+    # "your printer is an HP LaserJet", "the following wifi networks are in range",
+    # "the open windows are Firefox and the Terminal"
+    + r"|\b(?:your|the\s+following|the(?=\s+(?:open|running)\s))\s+(?:[\w'’-]+\s+){0,2}?"
+    + _UNREAD_PRESENCE_NOUN + r"\s+(?:is|are|was|were|include|includes|included)\b"
+    # "I see three wifi networks", "I found one printer on your network"
+    + r"|\bI\s+(?:see|found|detected|counted|spotted|noticed)\s+" + _UNREAD_PRESENCE_FILL
+    + _UNREAD_PRESENCE_NOUN,
+    re.IGNORECASE)
+_UNREAD_EXPLAINS_RE = re.compile(r"\b(?:means?|meaning|indicat(?:es|ing)|suggests?)\b",
+                                 re.IGNORECASE)
+_UNREAD_AROUND_A_PLACE_RE = re.compile(
+    r"\baround\s+(?:you|me|us|here|this\s+(?:machine|computer|laptop|pc|desk|room|house|"
+    r"home|office|area|place))\b|\baround(?=\s*(?:[.,;:!]|$))", re.IGNORECASE)
 _UNREAD_PACKAGED_RE = re.compile(
     r"(?:\bis|['’]s|\bisn['’]t)(?:\s+not)?\s+(?:a\s+)?(?:package\s+)?"
     r"(?:managed|provided|shipped|packaged)\s+by\b", re.IGNORECASE)
@@ -7044,9 +7098,14 @@ def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
                 rf"\s+(?:on\s+)?{re.escape(MACHINE_NAME)}\b", clause[state.end():])):
             found.append(("state", clause, start + state.start()))
         for part, rx in (("none", _UNREAD_NONE_RE), ("part", _UNREAD_PART_RE),
+                         ("presence", _UNREAD_PRESENCE_RE),
                          ("packaged", _UNREAD_PACKAGED_RE),
                          ("release", _UNREAD_RELEASE_RE), ("ran", _UNREAD_RAN_RE)):
             hit = rx.search(clause)
+            if hit and part == "presence" and _UNREAD_EXPLAINS_RE.search(clause, 0, hit.start()):
+                # What an output or an error means is an explanation of it
+                # ("the error means no printer is set up"), not a reading.
+                continue
             if hit:
                 found.append((part, clause, start + hit.start()))
     load = _UNREAD_LOAD_RE.search(sentence)
@@ -7069,6 +7128,10 @@ def _unread_hedged(low: str, clauses, part: str, at: int) -> bool:
     installed")?"""
     start, end = next(((s, s + len(c)) for s, c in clauses if s <= at <= s + len(c)),
                       (at, len(low)))
+    if part == "presence":
+        # "Around" names a place in a presence ("three wifi networks around
+        # you"), never the earlier rule's approximation ("around 40%").
+        low = _UNREAD_AROUND_A_PLACE_RE.sub(lambda m: " " * len(m.group(0)), low)
     if _hedged(low, start, at, end):
         return True
     if part == "figure" and _negated_before(low, start, at, _STATE_NEGATORS):
@@ -7697,6 +7760,34 @@ _STOPPED_SUBJECTS = (
     ("updates", re.compile(r"\bupdates?\b", re.I),
      "pending updates", "them", "posture:pending-updates",
      "pkm upgrade --all --dry-run", ("pkm",), ""),
+    # What is open on this machine or around it (the claim reader's presence
+    # part). The windows have no reader on the desktop's Wayland session and
+    # no tested command, so the next step is the overview; the wifi and
+    # bluetooth listings are on the CONFIRM tier (classify_command), so nothing
+    # here reads them and a person is given the command; the printers are read
+    # here by the read-only state map's own command for them, on the AUTO tier.
+    ("windows", re.compile(r"\b(?:apps?|applications?)\b[^?!.,;]*\b(?:open|running)\b"
+                           r"|\bwindows?\b[^?!.,;]*\bopen\b"
+                           r"|\b(?:open|running)\s+(?:apps?|applications?|windows?)\b"
+                           r"|\byou(?:['’]ve|\s+have)\b[^?!.,;]*\bopen\b", re.I),
+     "which apps and windows are open", "them", None, "", (),
+     "The Activities overview (the Super key) shows the windows and apps open now."),
+    ("wifi", re.compile(r"\b(?:wi-?fi|wireless)\b[^?!.,;]*\b(?:networks?|SSIDs?|"
+                        r"access\s+points?|hotspots?)\b"
+                        r"|\b(?:networks?|access\s+points?)\b[^?!.,;]*\b(?:wi-?fi|wireless)\b"
+                        r"|\bSSIDs?\b|\bnetworks?\s+(?:around|nearby|in\s+range)\b", re.I),
+     "the wifi networks", "them", None, "nmcli device wifi list", ("nmcli",),
+     "In Settings, the Wi-Fi page lists the networks this machine can see."),
+    ("bluetooth", re.compile(
+        r"\bbluetooth\b[^?!.,;]*\b(?:devices?|headphones|headsets?|speakers?|keyboards?|"
+        r"mice|mouse|earbuds|controllers?)\b"
+        r"|\b(?:devices?|headphones|headsets?|speakers?|keyboards?|mice|mouse|earbuds|"
+        r"controllers?)\b[^?!.,;]*\bbluetooth\b|\bpaired\b", re.I),
+     "the bluetooth devices", "them", None, "bluetoothctl devices", ("bluetoothctl",),
+     "In Settings, the Bluetooth page lists the devices this machine knows."),
+    ("printers", re.compile(r"\bprinters?\b", re.I),
+     "the printers", "them", "lpstat -p -d", "lpstat -p -d", ("lpstat",),
+     "In Settings, the Printers page lists the printers this machine has."),
 )
 # The acts a request asks for, read in the request and then in the stopped
 # sentence: (key, its verbs, what the person asked for, the command the code
