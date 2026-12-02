@@ -469,8 +469,13 @@ def test_no_change_asked_of_the_machine_is_given_the_act_card(walked, monkeypatc
 
 
 def test_a_change_a_rule_claims_keeps_its_route_and_without_the_readers_no_card(walked, monkeypatch):  # noqa: ANN001
+    import sys
     made, _floor = walked
-    assert (_routed(made, CHANGE_NO_RULE_CLAIMS).source != "act_card")      # the subject's readers absent here
+    with monkeypatch.context() as absent:                                   # the subject's readers absent here
+        for name in ("subject_kinds", "request_asked"):
+            absent.setitem(sys.modules, f"intergen.{name}", None)
+            absent.setattr(sys.modules["intergen"], name, None, raising=False)
+        assert (_routed(made, CHANGE_NO_RULE_CLAIMS).source != "act_card")
     _stand_in_the_subjects_readers(monkeypatch, {"package": ("git",)}, "A")
     result = _routed(made, "install git")
     assert ("install git", result.source, _calls(result)) == (

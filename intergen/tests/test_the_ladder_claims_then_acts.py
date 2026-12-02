@@ -2325,12 +2325,13 @@ def test_the_follow_ups_act_sets_the_reading_and_re_enters_once_and_the_ladders_
     assert CARRIED_SUBJECT not in [w[:2] for w in written]
 
 
-@pytest.mark.parametrize("earlier, text, resolved, origin, carried", [
-    ((NEW_QUESTION,), "disable the service cups", "disable cups", NAMED_IN_TURN, False),
-    ((RESTART_CUPS,), "disable it", "disable cups", "follow_up:named_earlier", True),
+@pytest.mark.parametrize("earlier, text, resolved, origin, carried, answered", [
+    # A turn that names a thing of the machine is told by the act card that nothing was changed; "it" names none.
+    ((NEW_QUESTION,), "disable the service cups", "disable cups", NAMED_IN_TURN, False, ("act_card", True)),
+    ((RESTART_CUPS,), "disable it", "disable cups", "follow_up:named_earlier", True, ("llm_freeform", False)),
 ], ids=["named in the turn", "carried from an earlier turn"])
 def test_a_re_entry_no_route_acts_on_is_noted_declined_then_its_carried_subject_and_the_ladder_resumes_below(
-        h, monkeypatch, earlier, text, resolved, origin, carried):
+        h, monkeypatch, earlier, text, resolved, origin, carried, answered):
     _the_follow_up_entry_is_separated()
     router = h.router
     notes: list = []
@@ -2356,7 +2357,8 @@ def test_a_re_entry_no_route_acts_on_is_noted_declined_then_its_carried_subject_
     assert _follow_note(notes) == ("declined", [("carried_subject", carried), ("reason", NO_ACTION)]), notes
     stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
     assert stages.index(FOLLOW) < stages.index("current_data_offer")    # the ladder resumed at the next entry
-    assert h.calls == [] and not result.handled and result.source == "llm_freeform", result   # the model's turn
+    source, handled = answered                                          # the act card's, or the model's turn
+    assert h.calls == [] and result.handled is handled and result.source == source, result
     assert _re_entered(written) == [{"user_msg": text, "resolved": resolved, "origin": origin}]
     own = [w for w in written if w[:2] in (("path_stage", (FOLLOW, "declined")), CARRIED_SUBJECT)]
     assert own == [("path_stage", (FOLLOW, "declined"), None)] + (      # the note, then the subject it carries
