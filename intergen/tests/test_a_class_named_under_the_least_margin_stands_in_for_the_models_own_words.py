@@ -153,10 +153,12 @@ def test_a_turn_classified_safety_stays_the_models(walked, text):
 
 @pytest.mark.parametrize("text, source", ANSWERED_BY_CODE)
 def test_an_entry_that_answers_by_code_acts_as_it_does_today(walked, text, source):
-    made, _floor = walked
+    made, floor = walked
     assert _named_at_margin_1(text)
     row, _ms = made.whole(text)
     assert row["source"] == source, row["source"]
+    if floor == "locked":
+        assert row["model_calls"] == 0
 
 
 @pytest.mark.parametrize("margin", (1, rd.LEAST_MARGIN))
