@@ -9461,6 +9461,7 @@ class ConversationRouter(RouterInterface):
                          answerer="probe" if accepted else "code",
                          act=("ipv6_offer_reply", _s, accepted))
         if (self._ipv6_reply_needs_explanation(turn.user_input)
+                or self._ipv6_reply_hesitates(turn.original_input)
                 or self._ipv6_reply_asks_back(
                     turn.user_input, asks_back=self._turn_asks_back)):
             return Claim("pending_ipv6_offer", "firm", answerer="code",
@@ -9488,7 +9489,7 @@ class ConversationRouter(RouterInterface):
         question: nothing is probed, the offer stays staged and the person is
         asked once, yes or no."""
         _kind, since = claim.act
-        result = self._ask_ipv6_offer_once(turn.user_input, turn.t0)
+        result = self._ask_ipv6_offer_once(turn.original_input, turn.t0)
         self._stage("pending_ipv6_offer", "matched", since, result)
         return result
 
@@ -16656,6 +16657,7 @@ class ConversationRouter(RouterInterface):
         if self._ipv6_reply_is_restricted(user_input):
             return self._answer_pending_ipv6_offer(True, t0)
         if (self._ipv6_reply_needs_explanation(user_input)
+                or self._ipv6_reply_hesitates(user_input)
                 or self._ipv6_reply_asks_back(user_input)):
             return self._ask_ipv6_offer_once(user_input, t0)
         accepted = self._pending_ipv6_reply(user_input)
@@ -16702,6 +16704,15 @@ class ConversationRouter(RouterInterface):
                 and MemoryManager.is_affirmative(user_input)
                 and not _withdraws(user_input))
 
+    def _ipv6_reply_hesitates(self, user_input: str) -> bool:
+        """A named hesitation after a yes keeps an address offer standing."""
+        if (self._conv.pending_ipv6_offer is None
+                or not MemoryManager.is_affirmative(user_input)):
+            return False
+        tail = MemoryManager.strip_affirmative_prefix(user_input).strip(" \t\n.,;:!?\"'")
+        return re.fullmatch(r"hold on|let me think about it|maybe later|not now|wait",
+                            tail, re.IGNORECASE) is not None
+
     def _ipv6_reply_needs_explanation(self, user_input: str) -> bool:
         """An acceptance prefix whose whole tail says the lookup is unclear.
         Keep the existing offer and explain it without routing the tail."""
@@ -16728,7 +16739,8 @@ class ConversationRouter(RouterInterface):
         """Explain an unclear lookup or ask back a questioning yes. Nothing
         is probed and the offer remains staged for the person's next reply."""
         explain = self._ipv6_reply_needs_explanation(user_input)
-        if explain:
+        hesitates = self._ipv6_reply_hesitates(user_input)
+        if explain or hesitates:
             ipv4 = isinstance(self._conv.pending_ipv6_offer, _ExternalIPv4Offer)
             command = _DIG_EXTERNAL_V4 if ipv4 else _DIG_EXTERNAL_V6
             address = next(word[1:] for word in command.split() if word.startswith("@"))
@@ -16738,7 +16750,8 @@ class ConversationRouter(RouterInterface):
                     "address? Please answer yes or no.")
         glass.emit("decision", "offer_reoffer", detail={
             "offer": "ipv6", "user_msg": user_input, "dispatched": False,
-            "asked_once": True, "why": "not_understood" if explain else "question"})
+            "asked_once": True, "why": ("not_understood" if explain else
+                                        "hesitation" if hesitates else "question")})
         result = RouteResult(
             text=text,
             source="explain_offer_ask_once", handled=True,
