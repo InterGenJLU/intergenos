@@ -19,7 +19,11 @@
 #   2. Manifest signature — `gpg --verify` against the embedded
 #      release-key.asc (NOT the operator's host keychain — we want to
 #      verify what the install-time verifier will see, using the same
-#      key material that ships in the ISO).
+#      key material that ships in the ISO), and exactly one good signature,
+#      made by the release subkey S1 by its full fingerprint (pinned below;
+#      INTERGENOS_GPG_KEY_ID names another): every signing subkey of the
+#      release key verifies under that key, so the signer is read from the
+#      signature.
 #
 #   3. Master cosignature — if INTERGENOS_GPG_MASTER_KEY_ID is set (the master
 #      key's long key id or full fingerprint), assert a good signature made by
@@ -95,6 +99,14 @@ else
 fi
 
 # ---- check 2: signature ----
+# The release subkey S1, by its full fingerprint: the manifest passes only with
+# one good signature made by it. INTERGENOS_GPG_KEY_ID names another subkey (a
+# throwaway key in a test); spaces and a trailing ! are accepted.
+RELEASE_SUBKEY_FPR=D7AA641D81ACD690C5AD865E7276E14DD8886BFE
+EXPECTED_SIGNER="${INTERGENOS_GPG_KEY_ID:-$RELEASE_SUBKEY_FPR}"
+EXPECTED_SIGNER="${EXPECTED_SIGNER//[[:space:]]/}"
+EXPECTED_SIGNER="${EXPECTED_SIGNER%!}"
+EXPECTED_SIGNER="${EXPECTED_SIGNER^^}"
 echo ""
 echo "[2/3] signature verifies against embedded release-key"
 # Verify using a clean ephemeral keyring loaded ONLY with the embedded key,
@@ -108,7 +120,36 @@ if ! gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --quiet --import "$
     echo "      FAIL: could not import release-key from $KEY"
     FAIL_COUNT=$((FAIL_COUNT + 1))
 elif gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --verify "$SIG" "$MANIFEST" 2>"$TMP_GNUPG/verify.err"; then
-    echo "      PASS — signature verifies under the embedded release-key"
+    # A good signature by ANY signing subkey of the release key verifies under
+    # the embedded key, so the signer is read from the signature itself: one
+    # signature, good, made by the release subkey (not by the primary key).
+    # Each good signature's signer as "<signing fingerprint> <its primary's>"
+    # from its VALIDSIG line, counted only after its own GOODSIG.
+    status=$(gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --status-fd 1 \
+                 --verify "$SIG" "$MANIFEST" 2>/dev/null || true)
+    nsig=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "NEWSIG" {n++} END {print n + 0}')
+    signers=$(printf '%s\n' "$status" | awk '
+        $1 != "[GNUPG:]" { next }
+        $2 == "NEWSIG" { good = 0; next }
+        $2 ~ /^(GOODSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG)$/ { good = ($2 == "GOODSIG"); next }
+        $2 == "VALIDSIG" { if (good) print toupper($3), toupper($NF); good = 0 }')
+    read_signers=$(printf '%s\n' "$signers" | awk 'NF {printf "%s%s", sep, $1; sep = ", "}')
+    signer=$(printf '%s\n' "$signers" | awk 'NF {print $1; exit}')
+    primary=$(printf '%s\n' "$signers" | awk 'NF {print $2; exit}')
+    if [[ ! "$EXPECTED_SIGNER" =~ ^[0-9A-F]{40}$ ]]; then
+        echo "      FAIL: INTERGENOS_GPG_KEY_ID is not a full fingerprint: '${INTERGENOS_GPG_KEY_ID:-}'"
+        echo "        (expected the release subkey's 40 hex digits)"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    elif [ "$nsig" -ne 1 ]; then
+        echo "      FAIL: the signature file holds $nsig signatures (good ones by: ${read_signers:-none});"
+        echo "        one, by the release subkey $EXPECTED_SIGNER, is required"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    elif [ "$signer" != "$EXPECTED_SIGNER" ] || [ "$primary" = "$signer" ]; then
+        echo "      FAIL: the signature was made by ${signer:-no key gpg could check}, not by the release subkey $EXPECTED_SIGNER"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    else
+        echo "      PASS — signature verifies under the embedded release-key, one signature, signed by the release subkey $signer (read from the signature)"
+    fi
 else
     echo "      FAIL: signature verification failed:"
     sed 's/^/        /' "$TMP_GNUPG/verify.err"

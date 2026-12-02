@@ -367,7 +367,7 @@ gpg --batch --yes --detach-sign --armor \
 gpg --batch --yes --armor --export "$TEST_KEY_ID" \
     > "$BUNDLE/intergenos-release-key.asc"
 
-if env -u INTERGENOS_GPG_MASTER_KEY_ID bash "$CHECK_SIG" \
+if env -u INTERGENOS_GPG_MASTER_KEY_ID INTERGENOS_GPG_KEY_ID="$TEST_KEY_ID" bash "$CHECK_SIG" \
        "$BUNDLE/intergenos-archive-manifest.txt" \
        "$BUNDLE/intergenos-archive-manifest.txt.sig" \
        "$BUNDLE/intergenos-release-key.asc" \
@@ -400,7 +400,7 @@ sed -i '/^# End of manifest\.$/i SHA256 (TAMPERED-extra-archive.tar.gz) = deadbe
     "$BUNDLE5/intergenos-archive-manifest.txt"
 
 set +e
-bash "$CHECK_SIG" \
+INTERGENOS_GPG_KEY_ID="$TEST_KEY_ID" bash "$CHECK_SIG" \
      "$BUNDLE5/intergenos-archive-manifest.txt" \
      "$BUNDLE5/intergenos-archive-manifest.txt.sig" \
      "$BUNDLE5/intergenos-release-key.asc" \
