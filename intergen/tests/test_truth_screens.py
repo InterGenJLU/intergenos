@@ -87,6 +87,24 @@ def _with_every_row_at_the_tables_least_margin(test):
             return test(*args, **kwargs)
     return held
 
+
+def _with_no_subject_read(test):
+    """RESTATED for the case it marks. Its turn ("is the update done?") is a
+    read-only question of class 8 by its subject (the word update), so on
+    the locked floor the subject's reading answers it by code from the
+    pending-updates reading, and no model drafts anything. The case holds
+    the claim screen over a model's draft for that turn on both floors, and
+    so it holds the model's stage: the turn is handed to the walk with no
+    subject read, as it stood when the case was written. What the subject's
+    reading answers is held by test_a_read_only_question_goes_to_its_reading_
+    or_to_an_honest_card.py."""
+    @functools.wraps(test)
+    def held(*args, **kwargs):
+        with mock.patch.object(ConversationRouter, "_subject_of_the_turn",
+                               lambda self, turn: (None, "no subject read")):
+            return test(*args, **kwargs)
+    return held
+
 # ── The recorded texts (verbatim) ─────────────────────────────────────────────
 TURN13_FINAL = (
     'You have 413G free on the root filesystem (of 468G total).')
@@ -3938,6 +3956,7 @@ class ContractionNegatorTests(unittest.TestCase):
                     safety.screen_execution_claim(text, dispatched=False),
                     ("violation", marker))
 
+    @_with_no_subject_read
     def test_the_honest_report_is_served_on_both_floors(self):
         floors = {}
         for locked in (True, False):
