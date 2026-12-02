@@ -371,7 +371,8 @@ THE_OPERANDS_OPENING = ("        operands, acts, nouns = self._TYPED_OPERANDS[to
 THE_SEARCHS_CHECK = '        return query, self._operand_not_as_typed("web_search", {"query": query}, mark)\n'
 THE_GUARD_AS_WRITTEN = ('        if not isinstance(mark, tuple) or tool_name != "run_command":\n'
                         '            return None\n')
-THE_BUILDERS_OPENING = '        self._referent_gap = ""\n        request_text = user_input\n'
+THE_BUILDERS_OPENING = ('        self._referent_gap = ""\n        self._install_not_held = None\n'
+                        '        request_text = user_input\n')
 THE_SETTERS_THREE = "        local.read = None\n        local.moved = None\n        local.ambiguous = None\n"
 
 

@@ -3139,7 +3139,8 @@ def test_the_explain_reading_writes_nothing_and_the_kept_helper_writes_what_the_
     _the_walk_at_explain(h, monkeypatch, written, claims, after)
     prior, records, notes, answer = router._explain_reading(ASKED_OF_ANOTHER_PLACE)
     assert (prior, answer) == (False, None) and [r[:2] for r in records] == [REJECTED, DECLINED_ELSEWHERE], records
-    assert dict(notes) == {"_last_dispatch_decline_reason": "another_place", "_referent_gap": ""}, notes
+    assert dict(notes) == {"_last_dispatch_decline_reason": "another_place", "_referent_gap": "",
+                           "_install_not_held": None}, notes
     assert _digest(router) == before and written == []
     assert router._try_explain(ASKED_OF_ANOTHER_PLACE) == (None, False)
     assert [w[:2] for w in written] == [REJECTED, DECLINED_ELSEWHERE], written
@@ -3754,7 +3755,7 @@ def test_a_framed_request_the_keyword_stage_carries_is_left_by_the_capability_en
     assert nothing_written, "the entry wrote while it claimed"
     assert (claim.outcome, claim.why[0], claim.notes, claim.act) == ("none", "declined", (), None), claim
     assert _timeless(again) == _timeless(claim)
-    assert claim.declining == (("note:_referent_gap", ""),), claim.declining
+    assert claim.declining == (("note:_referent_gap", ""), ("note:_install_not_held", None)), claim.declining
     own = [w[:2] for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
     assert own == [("path_stage", (CAPABILITY, "declined"))], own
     assert notes["_referent_gap"] == "" and "_held_records" not in notes, notes
