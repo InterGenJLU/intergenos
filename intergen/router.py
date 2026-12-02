@@ -2997,7 +2997,7 @@ _WEB_SEARCH_LEAD_RE = re.compile(
 # address", "look up my wifi password"), so it is no explicit ask, and the
 # search a turn builds from it is held and offered (tool_registry, the section
 # above CallOrigin).
-_WEB_SEARCH_VERB_RE = re.compile(
+_WEB_SEARCH_VERBS = (
     r"^\s*(?:(?:do|run|perform|make)\s+(?:a|an|the|another)\s+)?(?:"
     r"web\s*search(?:es|ing)?"
     r"|search(?:es|ing)?\s+(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online|net)"
@@ -3005,8 +3005,14 @@ _WEB_SEARCH_VERB_RE = re.compile(
     r"|google(?:s|ing)?"
     r"|look\s+(?:it\s+|that\s+|this\s+)?up\s+on\s+(?:the\s+)?(?:web|internet|online)"
     r"|browse\s+(?:the\s+)?(?:web|internet)"
-    r"|go\s+online"
-    r")\b",
+    r"|go\s+online")
+_WEB_SEARCH_VERB_RE = re.compile(_WEB_SEARCH_VERBS + r")\b", re.IGNORECASE)
+# The same verbs and look up alone, read only to shape the query of a search
+# the code builds or offers (_distilled_web_query: "look up the weather in
+# Chicago" is a search for "the weather in Chicago"), never as the person's
+# word for a search.
+_WEB_SEARCH_QUERY_VERB_RE = re.compile(
+    _WEB_SEARCH_VERBS + r"|look\s+(?:it\s+|that\s+|this\s+)?up\s+)\b",
     re.IGNORECASE)
 # Connective filler between the verb and the subject. Stripped one at a time from the
 # front, so "and see how much …" loses "and see" and keeps "how much …".
@@ -3092,7 +3098,8 @@ def _web_request_clauses(text: str) -> list[str]:
     return [text[:-len(parts[-1])].rstrip(" .!?"), parts[-1]]
 
 
-def _web_search_target(normalized: str) -> str | None:
+def _web_search_target(normalized: str, *, for_query: bool = False
+                       ) -> str | None:
     """What a web-search sentence asks to look up, or None when it names nothing.
 
     Takes a LAYER-0 NORMALISED sentence (the form the matcher matched on) and removes,
@@ -3104,11 +3111,16 @@ def _web_search_target(normalized: str) -> str | None:
     the case that keeps a bare capability question ("can you search the web?", which
     normalises to "search the web?") answered from the capability surface instead of
     being dispatched as a search for its own wording.
+
+    With `for_query`, look up alone is a search verb too: the reading shapes the
+    query of a search the code builds or offers, never the person's word for a
+    search (_WEB_SEARCH_QUERY_VERB_RE).
     """
     if not normalized:
         return None
     text = _web_request_text(normalized)
-    verb = _WEB_SEARCH_VERB_RE.match(text)
+    verb = (_WEB_SEARCH_QUERY_VERB_RE if for_query
+            else _WEB_SEARCH_VERB_RE).match(text)
     if not verb:
         return None
     text = text[verb.end():]
@@ -3131,7 +3143,7 @@ def _web_search_target(normalized: str) -> str | None:
 def _distilled_web_query(text: str) -> str:
     """Keep the requested fact and subject when shaping a lookup argument."""
     normalized = SemanticMatcher._normalize_input(text or "")
-    target = _web_search_target(normalized)
+    target = _web_search_target(normalized, for_query=True)
     if target:
         return target
     # A live-data offer carries the original question until it is accepted.

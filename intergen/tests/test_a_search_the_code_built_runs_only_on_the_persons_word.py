@@ -334,6 +334,20 @@ def test_a_request_that_does_not_name_the_web_is_held_and_offered(
     _assert_held_then_offered(turns, request_text, result)
 
 
+@POSTURES
+def test_a_held_look_up_offers_the_thing_it_names(lane, locked, state,
+                                                  endpoint):
+    """Look up alone is no word for a search, but it still says what to look
+    up: the offer, and the one search a yes runs, name that, not the verb."""
+    turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
+    result = turns.say("look up the rust 1.80 release notes")
+    assert turns.search.ran == [], turns.search.ran
+    assert '"the rust 1.80 release notes"' in result.text, result.text
+    turns.say("yes")
+    assert [r["query"] for r in turns.search.ran] == [
+        "the rust 1.80 release notes"], turns.search.ran
+
+
 def _is_the_persons_word(ask) -> bool:
     return (registry_module.is_search_ask(ask)
             and ask.how == "explicit_ask")
