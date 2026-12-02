@@ -3088,18 +3088,40 @@ _WEB_SEARCH_QUERY_VERB_RE = re.compile(
     + r"|^\s*look\s+(?:(?:it|that|this)\s+)?up\s+", re.IGNORECASE)
 # A STATEMENT THAT BEGINS WITH A FOR-FORM IS NO ASK. "Web search for images is
 # broken" has the form of an ask and says a thing about the machine. What
-# follows the "for" is read as a statement where it holds one of the verb
-# forms below after its first word, with no question word and no "that"
-# before it ("search the web for what is X", "for is it safe to X" and "for a
-# laptop that is good for X" stay asks). The lists are closed; a statement
-# whose verb is in neither cannot be told from an ask by its form.
+# follows the "for" is read as a statement where, after its first word and
+# with no question word and no "that" before it ("search the web for what is
+# X" and "for a laptop that is good for X" stay asks), it holds one of:
+#
+# * a finite form of be, do or have. One that follows "to" or a modal is no
+#   finite form ("things to do in Paris", "jobs I can do from home");
+# * a negated form of those verbs or of a modal written as one word (don't,
+#   hasn't, won't, cannot), ain't among them, with its apostrophe or without;
+# * a modal followed by "not" or by "be" ("images will not load", "images may
+#   be broken").
+#
+# A target that opens with one of these words is a question by its form
+# ("does Python have generics", "has anyone had this error"), so do, have and
+# had after such an opening mark nothing; every other mark still holds the
+# sentence ("do not disturb is not working"). The lists are closed; a
+# statement whose verb is in none of them cannot be told from an ask by its
+# form ("images keeps failing").
 _FOR_FORM_RE = re.compile(
     r"^\s*(?:" + _WEB_SEARCH_PHRASES + r")\s+for\b", re.IGNORECASE)
 _STATEMENT_VERBS = frozenset({
-    "is", "are", "was", "were", "isnt", "arent", "wasnt", "werent",
-    "does", "doesnt", "did", "didnt", "dont", "has", "hasnt", "havent",
-    "wont", "cant", "cannot", "wouldnt", "couldnt", "shouldnt",
+    "am", "is", "are", "was", "were", "do", "does", "did",
+    "have", "has", "had",
 })
+_STATEMENT_MODALS = frozenset({
+    "can", "could", "will", "would", "shall", "should", "may", "might",
+    "must",
+})
+_STATEMENT_NEGATIONS = frozenset({
+    "isnt", "arent", "wasnt", "werent", "amnt", "aint",
+    "dont", "doesnt", "didnt", "havent", "hasnt", "hadnt",
+    "cant", "cannot", "couldnt", "wont", "wouldnt", "shant", "shouldnt",
+    "maynt", "mightnt", "mustnt",
+})
+_AFTER_A_QUESTIONS_OPENING = frozenset({"do", "have", "had"})
 _ASK_WORDS = frozenset({
     "how", "what", "why", "who", "whose", "when", "where", "which",
     "whether", "if", "that",
@@ -3113,10 +3135,23 @@ def _reads_as_a_statement(target: str) -> bool:
              for w in target.lower().split()]
     if not words or words[0] in _ASK_WORDS:
         return False
-    for word in words[1:]:
+    a_question_opens = (words[0] in _STATEMENT_VERBS
+                        or words[0] in _STATEMENT_MODALS
+                        or words[0] in _STATEMENT_NEGATIONS)
+    for at, word in enumerate(words[1:], start=1):
         if word in _ASK_WORDS:
             return False
+        if word in _STATEMENT_NEGATIONS:
+            return True
         if word in _STATEMENT_VERBS:
+            before = words[at - 1]
+            if before == "to" or before in _STATEMENT_MODALS:
+                continue
+            if a_question_opens and word in _AFTER_A_QUESTIONS_OPENING:
+                continue
+            return True
+        if (word in _STATEMENT_MODALS
+                and words[at + 1:at + 2] in (["not"], ["be"])):
             return True
     return False
 

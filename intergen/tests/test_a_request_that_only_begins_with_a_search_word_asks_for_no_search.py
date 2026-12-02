@@ -29,7 +29,7 @@ import re
 import pytest
 
 from intergen.interfaces.types import HardwareTierLevel
-from intergen.router import _web_search_target
+from intergen.router import _reads_as_a_statement, _web_search_target
 from intergen.semantic import SemanticMatcher
 from intergen.tests.test_a_search_the_code_built_runs_only_on_the_persons_word import (  # noqa: F401,E501 — the fixtures are used by name
     NOTHING_SENT, OFFER_WORDS, POSTURES, _Turns, _a_route,
@@ -95,6 +95,17 @@ A_STATEMENT_IN_A_FOR_FORM = (
     "search online for updates is disabled in settings",
     "web search for images doesn't work",
     "search the web for updates was turned off after the upgrade",
+    # A finite form of do or have, a modal before "not" or "be", and ain't.
+    "web search for images do not load",
+    "search the web for images have stopped loading",
+    "search online for updates had an error",
+    "browse the web for pages will not load",
+    "do a web search for images can not load",
+    "web search for images may be broken",
+    "web search for images ain't working",
+    "search the web for updates mustn't be interrupted",
+    # A name that opens like a question, with a mark of its own after it.
+    "web search for do not disturb is not working",
 )
 NO_SEARCH_WORD_AT_ALL = (PART_OF_A_LONGER_WORD + LOOK_UP_OF_A_WEB_NOUN
                          + A_STATEMENT_IN_A_FOR_FORM)
@@ -134,6 +145,18 @@ CLOSED_FORMS = (
     ("web search for a laptop that is good for video editing",
      "a laptop that is good for video editing"),
     ("search the web for things to do in Paris", "things to do in Paris"),
+    # An ask that opens like a question, and one whose verb follows "to" or
+    # a modal: neither is a statement.
+    ("search the web for does Python have generics",
+     "does Python have generics"),
+    ("search the web for do cats have nine lives", "do cats have nine lives"),
+    ("search the web for has anyone had this error",
+     "has anyone had this error"),
+    ("search the web for jobs I can do from home", "jobs I can do from home"),
+    ("search the web for movies I should have seen",
+     "movies I should have seen"),
+    ("search the web for places to have lunch in Denver",
+     "places to have lunch in Denver"),
 )
 #: A search the request names in a form outside the person's word, each with
 #: what the offer names and one yes sends.
@@ -270,3 +293,65 @@ def test_a_sentence_in_no_form_names_no_search(text):
 @pytest.mark.parametrize("text,named", HELD_FOR_ONE_YES)
 def test_a_search_in_another_form_is_still_named(text, named):
     assert _web_search_target(SemanticMatcher._normalize_input(text)) == named
+
+
+#: The forms that mark a statement after a for-form, typed here on their own:
+#: a form dropped from a list of router.py fails its case.
+FINITE_FORMS = ("am", "is", "are", "was", "were", "do", "does", "did",
+                "have", "has", "had")
+MODALS = ("can", "could", "will", "would", "shall", "should", "may", "might",
+          "must")
+NEGATED_FORMS = ("isn't", "aren't", "wasn't", "weren't", "amn't", "ain't",
+                 "don't", "doesn't", "didn't", "haven't", "hasn't", "hadn't",
+                 "can't", "couldn't", "won't", "wouldn't", "shan't",
+                 "shouldn't", "mayn't", "mightn't", "mustn't")
+
+
+@pytest.mark.parametrize("form", FINITE_FORMS)
+def test_a_finite_form_of_be_do_or_have_marks_a_statement(form):
+    assert _reads_as_a_statement(f"the images {form} there")
+    assert _reads_as_a_statement(f"the images still {form} nothing")
+
+
+@pytest.mark.parametrize("form", NEGATED_FORMS + ("cannot",))
+def test_a_negated_form_marks_a_statement_with_its_apostrophe_or_without(
+        form):
+    for typed in (form, form.replace("'", "’"), form.replace("'", "")):
+        assert _reads_as_a_statement(f"the images {typed} load"), typed
+
+
+@pytest.mark.parametrize("modal", MODALS)
+def test_a_modal_marks_a_statement_only_before_not_or_be(modal):
+    assert _reads_as_a_statement(f"the images {modal} not load")
+    assert _reads_as_a_statement(f"the images {modal} be broken")
+    assert not _reads_as_a_statement(f"the images {modal} load")
+
+
+@pytest.mark.parametrize("form", ("do", "have"))
+def test_a_form_after_to_or_a_modal_is_no_finite_form(form):
+    assert not _reads_as_a_statement(f"things to {form} in Paris")
+    for modal in MODALS:
+        assert not _reads_as_a_statement(f"things I {modal} {form} in Paris")
+
+
+@pytest.mark.parametrize("opening", FINITE_FORMS + MODALS + NEGATED_FORMS)
+def test_a_target_that_opens_like_a_question_is_an_ask(opening):
+    assert not _reads_as_a_statement(f"{opening} Python have generics")
+    assert not _reads_as_a_statement(f"{opening} cats do tricks")
+    assert not _reads_as_a_statement(f"{opening} anyone had this error")
+    # Every other mark still holds a sentence that opens so.
+    assert _reads_as_a_statement(f"{opening} not disturb is not working")
+    assert _reads_as_a_statement(f"{opening} it or it doesn't matter")
+
+
+@pytest.mark.parametrize("form", FINITE_FORMS + MODALS)
+def test_a_question_word_or_that_before_the_form_keeps_an_ask(form):
+    assert not _reads_as_a_statement(f"a laptop that {form} not be slow")
+    assert not _reads_as_a_statement(f"what {form} not load on this machine")
+
+
+@pytest.mark.parametrize("target", (
+    "cheap flights to Denver", "the rust 1.80 release notes",
+    "things to do in Paris"))
+def test_a_target_with_no_listed_form_is_no_statement(target):
+    assert not _reads_as_a_statement(target)
