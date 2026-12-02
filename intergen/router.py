@@ -7003,6 +7003,16 @@ def _decline_answer(reason: str,
         return None
     if getattr(tool_result, "success", False):
         return None
+    if (reason == "turn_holds_residue"
+            and getattr(tool_result, "outcome", "") == "held_offered"
+            and getattr(tool_result, "refusal", "")):
+        # The caller has already composed and staged this offer. Its words
+        # describe what a yes would do; a generic refusal prefix changes it.
+        return RouteResult(
+            text=tool_result.refusal, source="keyword", handled=True,
+            used_llm=False,
+            answer_linkage=AnswerLinkage(kind="code", renderer="held_call_offer"),
+        )
     # THE PERSON PRESSED DENY, AND THAT REFUSAL IS NOT THE TOOL'S TO WORD.
     # The registry's content for a denial is its own audit record of what the
     # person just did ("Tool call denied by user via review modal."). Measured
@@ -16376,6 +16386,16 @@ class ConversationRouter(RouterInterface):
                 for clause in turn_clauses(self._turn_typed_text or ""):
                     target = _web_search_target(
                         SemanticMatcher._normalize_input(_without_search_courtesy(clause)))
+                    if target and query == (self._turn_typed_text or "").strip():
+                        # A whole turn can read as a statement while its first
+                        # clause names a search. The fallback query is then
+                        # the whole turn, including the search phrase. Recover
+                        # only the target's unique span in that typed clause.
+                        from intergen.semantic import typed_command_spans
+                        spans = typed_command_spans(target, clause)
+                        if len(spans) == 1:
+                            query = next(iter(spans))
+                            break
                     if target and query != target and query.startswith(target):
                         query = query[:len(target)]
                         break
