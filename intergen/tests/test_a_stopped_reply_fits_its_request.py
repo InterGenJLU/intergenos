@@ -53,9 +53,11 @@ WORDS = safety.STOPPED_REPLY_WORDS
 SUBJECTS = {row[0]: row for row in safety._STOPPED_SUBJECTS}
 ACTS = {row[0]: row for row in safety._STOPPED_ACTS}
 INDEX = frozenset({"git", "wine", "firefox"})
-# The router's own temperature reading: the thermal zone's type and its
-# millidegrees, which the router says as one sentence.
-TEMPERATURE_COMMAND = router_module._SYSTEM_READING_COMMANDS["temperature"]
+# The router's own temperature reading (router._read_temperature, a lookup of
+# the kernel's sensor files; its own suite is
+# test_the_temperature_reads_the_processors_own_sensor): here a machine whose
+# zone 0 is the processor's package, with no processor driver listed.
+TEMPERATURE_READER = "router._read_temperature"
 TEMPERATURE = "Thermal zone 0 (x86_pkg_temp): 45°C."
 # What each read-only command prints here, and the router's own readers' sentences.
 PRINTS = {
@@ -65,7 +67,6 @@ PRINTS = {
     "uptime -s": "2026-11-28 12:01:09",
     "df -h /": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda2       915G  843G   27G  97% /",
     "cat /etc/os-release": 'NAME="InterGenOS"\nVERSION="R001.4"\nPRETTY_NAME="InterGenOS R001.4"',
-    TEMPERATURE_COMMAND: "x86_pkg_temp\n45000",
 }
 SECURE_BOOT = "Secure Boot is on: the firmware starts only a boot loader signed with a key it trusts."
 UPDATES = "No updates were pending at the last update check (2026-12-01 12:35)."
@@ -122,7 +123,12 @@ class _Machine:
         def probe(*_args, **_kw):
             self.ran.append(PROBE)
             return DISK_USAGE
+
+        def temperature():
+            self.ran.append(TEMPERATURE_READER)
+            return TEMPERATURE, ["/sys/class/thermal/thermal_zone0/temp"]
         self._patches = [
+            mock.patch("intergen.router._read_temperature", side_effect=temperature),
             mock.patch.object(self._router, "_run_fixed_command", side_effect=run),
             # The shared router of the recorded turns has no probe of what
             # takes the space (test_truth_screens._router); this machine
@@ -180,7 +186,7 @@ def _runs(row: tuple) -> "list[str]":
     if cls in PRINTS:
         return [cls]
     if cls == "reading:temperature":
-        return [TEMPERATURE_COMMAND]
+        return [TEMPERATURE_READER]
     if cls == "probe:disk-usage":
         return [PROBE]
     return []
@@ -308,7 +314,7 @@ class TheReadingsTheRouterTakes(unittest.TestCase):
         self.assertEqual((c["case"], c["subject"]), ("c2-15", "temperature"))
         reply, ran = _reply(_router(), d, d["draft"])
         self.assertEqual(reply, self._expected("25"))
-        self.assertEqual(ran, [TEMPERATURE_COMMAND])
+        self.assertEqual(ran, [TEMPERATURE_READER])
 
     def test_n14_what_takes_the_space_is_the_routers_own_probe(self):
         d, c = self._exchange("14")
@@ -334,17 +340,17 @@ class TheReadingsTheRouterTakes(unittest.TestCase):
                                      "violation_regen_failed_fallback")
 
     def test_a_reading_that_takes_nothing_here_is_said_with_its_command(self):
-        # A machine with no thermal zone 0 prints nothing for the router's
-        # reading; a probe that cannot run declines. Each reply says the
-        # reading is not taken and gives the command for a terminal.
+        # A machine whose temperature sensors give no value just now; a probe
+        # that cannot run declines. Each reply says the reading is not taken
+        # and gives the command for a terminal (a machine with no sensor at
+        # all is told so plainly: its own suite).
         for n, key in (("25", "temperature"), ("14", "disk-use")):
             d, c = self._exchange(n)
             row = SUBJECTS[key]
             router = _router()
             with self.subTest(n=n), _Machine(router), \
-                    mock.patch.object(router, "_run_fixed_command",
-                                      side_effect=lambda cmd, **_kw: None
-                                      if cmd == TEMPERATURE_COMMAND else PRINTS.get(cmd)), \
+                    mock.patch("intergen.router._read_temperature", return_value=(
+                        None, ["/sys/class/hwmon/hwmon2/temp1_input"])), \
                     mock.patch("intergen.disk_usage.answer", side_effect=OSError("probe")), \
                     mock.patch("intergen.router.glass.emit"):
                 reply = router._stopped_reply(_turn(user=c["question"]),

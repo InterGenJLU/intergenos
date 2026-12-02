@@ -25,9 +25,8 @@ READINGS = {
                 "        inet 192.0.2.10  netmask 255.255.255.0\n", "eth0"),
     "kernel": ("uname -r", "6.0-example\n", "6.0-example"),
     "uptime": ("uptime -p", "up 2 days, 3 hours\n", "2 days"),
-    "temperature": ("cat /sys/class/thermal/thermal_zone0/type "
-                    "/sys/class/thermal/thermal_zone0/temp",
-                    "example_sensor\n42000\n", "42°C"),
+    # The temperature has no command: the router reads the kernel's sensor
+    # files itself (test_the_temperature_reads_the_processors_own_sensor).
 }
 FORMS = ("check {}", "status of {}", "how is {}")
 ALTERNATES = {

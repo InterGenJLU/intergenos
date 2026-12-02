@@ -5838,8 +5838,9 @@ _SYSTEM_READING_COMMANDS = {
     "network": "/usr/sbin/ifconfig",
     "kernel": "uname -r",
     "uptime": "uptime -p",
-    "temperature": ("cat /sys/class/thermal/thermal_zone0/type "
-                    "/sys/class/thermal/thermal_zone0/temp"),
+    # The temperature has no fixed command: the router reads the kernel's
+    # sensor files itself (_read_temperature), the processor's own sensor
+    # first, so no command's output stands for it on any path.
 }
 _SYSTEM_READING_ASK_RE = re.compile(
     r"^(?:please\s+)?(?:check|status(?:\s+of)?|how\s+is|how['’]s)\s+"
@@ -5853,7 +5854,106 @@ def _system_reading_query(text: str) -> tuple[str, str] | None:
     if match is None:
         return None
     noun = match.group("noun").lower()
-    return noun, _SYSTEM_READING_COMMANDS[noun]
+    # The temperature's command is "": the router's own reader takes it.
+    return noun, _SYSTEM_READING_COMMANDS.get(noun, "")
+
+
+# THE TEMPERATURE, READ FROM THE KERNEL'S OWN SENSOR FILES, read only. Thermal
+# zone 0 is often the board's sensor (acpitz on many laptops, 28 C while the
+# processor's package reads 76 C), and a machine may list no thermal zone at
+# all, its sensors under hwmon only. So the reading takes the processor's own
+# hwmon driver first, also where a zone 0 exists; else zone 0; else the other
+# hwmon sensors; and names each sensor it read, one sentence for each.
+_HWMON_DIR = Path("/sys/class/hwmon")
+_THERMAL_DIR = Path("/sys/class/thermal")
+# The kernel's processor temperature drivers (Intel, AMD from family 10h, AMD
+# family 0Fh, the out-of-tree AMD driver, VIA): each reads the processor's own
+# sensor.
+_CPU_TEMPERATURE_DRIVERS = frozenset({"coretemp", "k10temp", "k8temp", "zenpower",
+                                      "via_cputemp"})
+_SENSOR_WORD_RE = re.compile(r"[\w .:+-]{1,40}")
+_NO_TEMPERATURE_SENSOR = (
+    "This machine reports no temperature sensor: the kernel lists no thermal "
+    "zone and no hardware sensor with a temperature, so there is no "
+    "temperature I can read here.")
+_TEMPERATURE_NOT_READ = ("This machine lists temperature sensors, but none of "
+                         "them gave me a reading just now.")
+
+
+def _sysfs_word(path: Path) -> "str | None":
+    """One short kernel-written word (a driver's name, a sensor's label)."""
+    try:
+        word = path.read_text(encoding="ascii", errors="replace").strip()
+    except OSError:
+        return None
+    return word if _SENSOR_WORD_RE.fullmatch(word) else None
+
+
+def _sysfs_millidegrees(path: Path) -> "float | None":
+    """A sensor's value in degrees Celsius (the files hold millidegrees)."""
+    try:
+        text = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return int(text) / 1000 if re.fullmatch(r"[+-]?\d{1,7}", text) else None
+
+
+def _hwmon_sensors() -> "tuple[list[tuple[str, list[tuple[str, float]]]], list[str]]":
+    """Each hwmon device with a temperature: (its driver's name, its (label,
+    degrees) readings in the kernel's order), and every temperature file found."""
+    def number(path: Path) -> int:
+        digits = re.sub(r"\D", "", path.name.split("_", 1)[0])
+        return int(digits) if digits else 0
+    devices, found = [], []
+    try:
+        hwmons = sorted(_HWMON_DIR.glob("hwmon*"), key=number)
+    except OSError:
+        return [], []
+    for hwmon in hwmons:
+        try:
+            inputs = sorted(hwmon.glob("temp*_input"), key=number)
+        except OSError:
+            continue
+        found.extend(str(p) for p in inputs)
+        name = _sysfs_word(hwmon / "name") if inputs else None
+        readings = []
+        for path in inputs:
+            value = _sysfs_millidegrees(path)
+            if value is not None:
+                sensor = path.name[:-len("_input")]
+                readings.append((_sysfs_word(hwmon / f"{sensor}_label") or sensor, value))
+        if name and readings:
+            devices.append((name, readings))
+    return devices, found
+
+
+def _read_temperature() -> "tuple[str | None, list[str]]":
+    """(the temperature as this machine's sensors give it, every temperature
+    file found): the processor's own driver, else thermal zone 0, else the
+    other hwmon sensors. The sentence is None where nothing gave a reading;
+    no file found means this machine reports no temperature sensor at all."""
+    def degrees(value: float) -> str:
+        return f"{round(value, 1):g}°C"
+
+    def sentence(name: str, readings: "list[tuple[str, float]]", lead: str) -> str:
+        return (f"{name}{lead}: "
+                + ", ".join(f"{label} {degrees(value)}" for label, value in readings) + ".")
+    devices, found = _hwmon_sensors()
+    processor = [d for d in devices if d[0] in _CPU_TEMPERATURE_DRIVERS]
+    if processor:
+        return " ".join(sentence(name, readings, " (the processor's own sensor)")
+                        for name, readings in processor), found
+    zone = _THERMAL_DIR / "thermal_zone0"
+    if (zone / "temp").exists():
+        found.append(str(zone / "temp"))
+        kind, value = _sysfs_word(zone / "type"), _sysfs_millidegrees(zone / "temp")
+        if kind is not None and value is not None:
+            return f"Thermal zone 0 ({kind}): {value:g}°C.", found
+    if devices:
+        return ("No processor sensor or thermal zone is listed here; these are "
+                "the other temperature sensors. " + " ".join(
+                    sentence(name, readings, "") for name, readings in devices)), found
+    return None, found
 
 
 def _system_reading_sentence(noun: str, output: str) -> str | None:
@@ -5893,14 +5993,6 @@ def _system_reading_sentence(noun: str, output: str) -> str | None:
         if interfaces:
             return "Network interface flags: " + "; ".join(
                 f"{name}: {flags}" for name, flags in interfaces) + "."
-    if noun == "temperature":
-        lines = output.strip().splitlines()
-        if (len(lines) == 2 and re.fullmatch(r"[\w .:+-]+", lines[0])
-                and re.fullmatch(r"[+-]?\d+", lines[1])):
-            # The thermal ABI reports millidegrees Celsius. Name the zone
-            # and its type, rather than imply it represents every sensor.
-            value = int(lines[1]) / 1000
-            return f"Thermal zone 0 ({lines[0]}): {value:g}°C."
     return None
 
 
@@ -5917,6 +6009,10 @@ def render_system_reading(user_input: str, call: ToolCall,
             or getattr(result, "refusal", "") or not isinstance(result.content, str)):
         return None
     noun, command = reading
+    if not command:
+        # The temperature: the router's own reader takes it, so no command's
+        # output is said as the reading.
+        return None
     try:
         words = shlex.split(call.arguments.get("command", ""))
     except (ValueError, TypeError, AttributeError):
@@ -12354,6 +12450,24 @@ class ConversationRouter(RouterInterface):
         if reading is None or getattr(self, "_turn_forbids_tools", False):
             return None
         noun, command = reading
+        if not command:
+            # The temperature, from the kernel's sensor files (_read_temperature):
+            # the record names every file found, as a command row names its run.
+            sentence, found = _read_temperature()
+            answered = sentence is not None
+            if not answered:
+                sentence = _TEMPERATURE_NOT_READ if found else _NO_TEMPERATURE_SENSOR
+            result = RouteResult(text=sentence, source="direct_answer", handled=True,
+                                 answer_linkage=AnswerLinkage(
+                                     kind="code", renderer="temperature_sensors"
+                                     if answered else "system_reading_unavailable"))
+            glass.emit("decision", "system_reading", detail={
+                "noun": noun, "files": found,
+                "verdict": "answered" if answered else "unavailable"})
+            if record:
+                self._append_history(user_input, sentence)
+                self._record(result, t0, "direct_answer")
+            return result
         available = self._readonly_available(command)
         output = self._run_fixed_command(command) if available else None
         sentence = _system_reading_sentence(noun, output) if output else None
@@ -18215,7 +18329,8 @@ class ConversationRouter(RouterInterface):
         posture row by the router's own reader; a reading: row by the
         router's own reading of that noun (_SYSTEM_READING_COMMANDS), its
         command run as a command row's is and its output in the sentence
-        _system_reading_sentence makes of it, as for the noun asked outright;
+        _system_reading_sentence makes of it, as for the noun asked outright
+        (the temperature by the router's own reader, _read_temperature);
         what takes the space by the router's bounded probe over the person's
         own `question` (_da_disk_usage), never in a turn that forbids tools;
         a command row through the gated read-only path (_readonly_available,
@@ -18237,6 +18352,16 @@ class ConversationRouter(RouterInterface):
             if getattr(self, "_turn_forbids_tools", False):
                 return None
             shown = self._da_disk_usage(question)
+            return ("", shown) if shown else None
+        if cls == "reading:temperature":
+            # The router's own reader of the kernel's sensor files, as for the
+            # noun asked outright: a machine with no sensor at all is told so
+            # plainly, never sent to a command that has nothing to read there.
+            if getattr(self, "_turn_forbids_tools", False):
+                return None
+            shown, found = _read_temperature()
+            if shown is None and not found:
+                shown = _NO_TEMPERATURE_SENSOR
             return ("", shown) if shown else None
         noun = cls.split(":", 1)[1] if cls.startswith("reading:") else None
         command = _SYSTEM_READING_COMMANDS[noun] if noun else cls
