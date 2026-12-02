@@ -998,6 +998,15 @@ def test_the_offer_says_why_a_question_about_this_machine_is_not_offered(walked,
                                   "kinds": sorted(set(kinds) & router_module.THIS_MACHINES_PARTS)}
 
 
+def test_a_part_named_only_by_a_word_of_the_outside_world_names_nothing_of_this_machine(walked):
+    """Read by the real subject reader, whose table files "mount" under the storage family: "Mount Olive" in a
+    sunset question gave part:storage, and the current-data offer declined a question of the outside world. A part
+    named only by such a word names nothing of this machine; a storage word of the machine's own still does."""
+    made, _floor = walked
+    assert made.router._this_machine_named("What time will the sun set in Mount Olive, AL, today?") == ()
+    assert made.router._this_machine_named("is my disk full") == ("part:storage",)
+
+
 @pytest.mark.parametrize("text, kinds", OUTSIDE_WORLD_QUESTIONS, ids=[row[0] for row in OUTSIDE_WORLD_QUESTIONS])
 def test_an_outside_world_question_is_taken_as_it_was(walked, monkeypatch, text, kinds):
     made, _floor = walked

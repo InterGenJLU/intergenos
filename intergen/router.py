@@ -6319,6 +6319,12 @@ THE_SUBJECTS_READING = "subject_reading"
 THIS_MACHINES_PARTS = frozenset({
     "part:resource", "part:run", "part:security", "part:storage",
     "part:device", "part:network", "package"})
+# THE WORDS OF THE OUTSIDE WORLD among those parts' words: a word the subject
+# reader files under a part of the machine that is also a word of a place or a
+# thing outside it ("the sun set in Mount Olive"). A part whose only words are
+# these names nothing of this machine to the external entries. The subject
+# reader's table files "mount" under the storage family.
+_OUTSIDE_WORLD_PART_WORDS = frozenset({"mount"})
 
 # THE READINGS the subject's entry runs, by the names a row of the read-only
 # map gives them ("reading"): each is one of the walk's own readings, run as
@@ -10748,14 +10754,18 @@ class ConversationRouter(RouterInterface):
         """The kinds of THIS_MACHINES_PARTS that the subject of ``typed``
         holds, in order: the external entries (the external-data answer and
         the current-data offer) decline a turn where one stands, since it
-        asks about this machine and not the outside world. Empty where the
-        subject holds none, and where a reader of the subject is absent or
-        raises: the entries then act as they do without the reading (why is
-        in the log). It writes nothing."""
+        asks about this machine and not the outside world. A part named only
+        by words of the outside world (_OUTSIDE_WORLD_PART_WORDS) is not one.
+        Empty where the subject holds none, and where a reader of the subject
+        is absent or raises: the entries then act as they do without the
+        reading (why is in the log). It writes nothing."""
         found, _why = self._subject_of(typed)
         if found is None:
             return ()
-        return tuple(sorted(found.subject.kinds & THIS_MACHINES_PARTS))
+        return tuple(sorted(
+            kind for kind in found.subject.kinds & THIS_MACHINES_PARTS
+            if not found.words.get(kind)
+            or found.words[kind] - _OUTSIDE_WORLD_PART_WORDS))
 
     def _the_models_own_turn(self, turn: "_LadderTurn") -> str:
         """Why the turn is the model's own and no reading answers it; empty
