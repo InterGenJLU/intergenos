@@ -77,7 +77,7 @@ def test_the_follow_up_path_acts_on_the_named_object(router, text, resolved,
     answer = RouteResult(text="acted", source="keyword", handled=True)
 
     def act(self, resolved_text, user_input, t0, *, origin, decide_only=False,
-            typed=None):
+            typed=None, read=()):
         acted.append((resolved_text, origin, typed))
         return answer
     with mock.patch.object(ConversationRouter, "_act_on_resolved", act), \
