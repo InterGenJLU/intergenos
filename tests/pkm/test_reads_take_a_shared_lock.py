@@ -425,15 +425,15 @@ def test_the_database_is_opened_inside_the_lock_not_before_it():
 
     Read from the source rather than from a stub, because what is being pinned
     is an ORDER in one function and any stub of it would be a stub of the
-    answer: in `main`, the line that enters the lock must come before the line
+    answer: in `_main`, the line that enters the lock must come before the line
     that opens the database.
     """
     import inspect
 
-    src = inspect.getsource(cli.main)
+    src = inspect.getsource(cli._main)
     lock_at = src.find("_pkm_command_lock(args.command")
-    assert lock_at != -1, "main no longer enters the lock by that name"
-    assert "PackageDB(db_path" in src, "main no longer opens the database here"
+    assert lock_at != -1, "_main no longer enters the lock by that name"
+    assert "PackageDB(db_path" in src, "_main no longer opens the database here"
 
     # The open lives in a closure, so DEFINITION order says nothing. What is
     # pinned is where the closure is CALLED: every call must be after the line
@@ -441,10 +441,10 @@ def test_the_database_is_opened_inside_the_lock_not_before_it():
     calls = [i for i in range(len(src))
              if src.startswith("_open_database()", i)
              and src[max(0, i - 4):i] != "def "]
-    assert calls, "main never calls the database opener"
+    assert calls, "_main never calls the database opener"
     early = [i for i in calls if i < lock_at]
     assert not early, (
-        f"main opens the package database at offset(s) {early} — before it "
+        f"_main opens the package database at offset(s) {early} — before it "
         f"enters the lock at offset {lock_at} — so the open itself runs "
         f"unprotected against a concurrent write")
 
@@ -454,7 +454,7 @@ def test_the_read_guard_covers_the_open_as_well_as_the_handler():
     assert hasattr(cli, "_run_with_database"), (
         "there is no single place that owns opening, running and closing for "
         "a guarded read, so the open cannot be inside the guard")
-    src = __import__("inspect").getsource(cli.main)
+    src = __import__("inspect").getsource(cli._main)
     guarded = src[src.find("run_read_handler("):]
     assert "_run_with_database" in guarded[:400], (
         "the read path does not route its database open through the guard")
