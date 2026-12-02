@@ -1,6 +1,6 @@
 name: webkitgtk-gtk3
-version: "2.54.1"
-release: 2  # r2: update the GTK 3 web content engine to WebKitGTK 2.54.1.
+version: "2.54.3"
+release: 3  # r3: update the GTK 3 web content engine to WebKitGTK 2.54.3.  # r2: update the GTK 3 web content engine to WebKitGTK 2.54.1.
 description: Web content engine for GTK (GTK-3 version)
 license: LGPL-2.0-or-later
 homepage: https://webkitgtk.org/
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://webkitgtk.org/releases/webkitgtk-${version}.tar.xz
-  sha256: ea0bbb02dbdbc596874a4e7ad35b66645b3e0a232bd0e4081de5ed92eb0a397d
+  sha256: 2779c1b46f88762e8400650271ba14452dc4e30b37059981552d8b562b7d0862
 dependencies:
   build:
   - cairo
