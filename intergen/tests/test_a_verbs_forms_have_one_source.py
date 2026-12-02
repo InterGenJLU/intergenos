@@ -97,6 +97,11 @@ OUTSIDE_THE_LEAF = {
         "D M", "undecided",
         "the words an operation is asked by, read for the request fit: "
         "decided with _REQUEST_FIT_OPERATION_WORDS"),
+    ("router.py", "_STATEMENT_VERBS", "-"): (
+        "D", "stays",
+        "the finite forms that mark a statement after the for of a search "
+        "phrase: a set of words that holds does and did beside forms of be "
+        "and have, no mapping of a form to its verb"),
     ("router.py", "_WEB_SEARCH_EMPTY_WORDS", "-"): (
         "D M", "stays",
         "the words that leave a web search empty: a set of words, no mapping "
