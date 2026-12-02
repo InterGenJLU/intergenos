@@ -197,7 +197,11 @@ class TheToolRouteReadsTheTextAsTyped(unittest.TestCase):
                 turns = _Turns(locked=False, call=lambda seen: ToolCall(
                     name="web_search", arguments={"query": seen}, call_id="model-1",
                     source_of_request=Provenance.USER_DIRECT))
-                result = turns.route(turn)
+                # This case records a held call; it sends no search. Supply
+                # its available-route precondition independently of the host.
+                with mock.patch("intergen.router.web_search_route_notice",
+                                return_value=None):
+                    result = turns.route(turn)
                 self.assertEqual(turns.handed, [turn])
                 self.assertEqual(turns.calls, [])
                 # The held call's own query is shown, and the yes sends exactly it.
