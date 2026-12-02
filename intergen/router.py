@@ -94,7 +94,8 @@ from intergen.safety import (
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
-    is_system_removal,
+    is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
+    package_removal_named, pkm_removal_names, system_removal_answer,
     screen_execution_claim,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
     capability_unverified_fallback, capability_unintrospectable_fallback,
@@ -801,6 +802,14 @@ _PACKAGE_NAME_SKIP = frozenset({
 })
 
 
+def _the_removals_names(text: str) -> "tuple[str, ...]":
+    """The packages a removal names by its words alone: the one a request or
+    question of removing names (package_removal_named) and those a pkm
+    removal on a command line names (pkm_removal_names), each once, in order."""
+    named = package_removal_named(text)
+    return tuple(dict.fromkeys(([named] if named else []) + pkm_removal_names(text)))
+
+
 def _package_name_after(parts: "list[str]", idx: int) -> str:
     """The package NAME after the verb at ``parts[idx]``, or "".
 
@@ -810,11 +819,13 @@ def _package_name_after(parts: "list[str]", idx: int) -> str:
     the name is the first token that is neither, with the sentence's trailing
     punctuation stripped, and the backticks of a command the person quoted
     ("run `pkm install steam` for me" → steam, never "steam`"). Nothing after
-    the verb → "".
+    the verb → "". An option word is the command's, never the name ("pkm
+    remove --yes glibc" → glibc): the name taken as "--yes" built a call that
+    named no package.
     """
     for tok in parts[idx + 1:]:
         word = tok.strip(".,;:!?'\"`").rstrip("-")
-        if not word or word.lower() in _PACKAGE_NAME_SKIP:
+        if not word or word.lower() in _PACKAGE_NAME_SKIP or word.startswith("-"):
             continue
         return word
     return ""
@@ -7385,7 +7396,8 @@ LADDER_ACTS = (
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
-    "erasure_question_answer", "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
+    "erasure_question_answer", "core_package_removal_answer", "state_question_run", "file_lifecycle_attempt",
+    "llm_tools_decision",
     "llm_tools_route", "subject_reading_answer", "act_card_answer",
     "llm_freeform_decision",
     "llm_freeform_answer", "account_place_read",
@@ -8736,9 +8748,12 @@ class ConversationRouter(RouterInterface):
                 self._record(result, started, "model_busy")
             except HeldByTheDispatchGate as held:
                 # THE DISPATCH GATE held a call: nothing ran, and the turn's
-                # answer is its one question.
+                # answer is its one question, or the code's answer to a
+                # removal of a core package (recorded under its own source).
                 result = held.result
-                self._record(result, started, "explain_offer_ask_once")
+                self._record(result, started, result.source
+                             if result.source in ("erasure_caution", "core_package_offer")
+                             else "explain_offer_ask_once")
             finally:
                 # The turn's one value of whether its reply asks back is
                 # the turn's own: a call made after route() returns never
@@ -11343,6 +11358,18 @@ class ConversationRouter(RouterInterface):
             return Claim("keyword", "conditional", answerer="decline",
                          intent=match.intent_id, decline="intent_without_tool",
                          act=("keyword_route", _s))
+        if match.tool_name == "manage_packages" and is_system_removal(turn.user_input):
+            # A REMOVAL OF A SYSTEM OBJECT, NAMED IN WORDS OR BY ITS PACKAGE'S
+            # OWN NAME ("remove the kernel", "remove linux-kernel"), IS NOT THE
+            # PACKAGE ROUTE'S: the destructive entry declines it by code, and no
+            # call is built. The words alone are read.
+            return Claim(
+                "keyword",
+                notes=(("trail", ("keyword", "rejected"), (
+                    ("matched", True), ("set_aside", "irreversible_removal"))),),
+                why=("declined", _s, (("decline_reason", "irreversible_removal"), (
+                    "reason", "a removal of what the system needs is the "
+                              "destructive entry's to answer"))))
         return Claim("keyword", "conditional", answerer="tool",
                      intent=match.intent_id, tool=match.tool_name,
                      gates=LADDER_GATES, act=("keyword_route", _s))
@@ -11659,6 +11686,16 @@ class ConversationRouter(RouterInterface):
             # matched, and gave the kernel's removal its steps).
             return Claim("destructive_decline", "firm", answerer="code",
                          act=("erasure_question_answer", _s))
+        named = () if _barrier else _the_removals_names(turn.user_input)
+        if named:
+            # A REMOVAL OF A PACKAGE BY ITS NAME ("delete glibc", "please purge
+            # systemd") reached the model, which named no cost. Whether the
+            # package is the core system's is pkm's record's to say, and the
+            # act asks it (a claim reads the turn's text alone): a core package
+            # is answered by code, and any other leaves the turn to the entries
+            # below, so the claim is conditional.
+            return Claim("destructive_decline", "conditional", answerer="code",
+                         act=("core_package_removal_answer", _s, named))
         if not _barrier:
             # The barrier's verdict is a screen of its own on every turn that
             # reaches the entry: here, that neither barrier fired.
@@ -11765,6 +11802,133 @@ class ConversationRouter(RouterInterface):
             answer_linkage=AnswerLinkage(kind="code", renderer="erasure_caution"))
         self._record(result, turn.t0, "erasure_caution")
         return result
+
+    def _act_core_package_removal_answer(self, turn: "_LadderTurn", claim: "Claim"
+                                         ) -> "RouteResult | None":
+        """The destructive_decline entry's act for a removal of a package by its
+        name: pkm's record is asked whether the package is installed at tier
+        core. A core package is the code's to answer (its cost and the one
+        offer a yes answers), noted matched, kept in the history and recorded as
+        the turn; any other is noted declined with the barrier's clean verdict,
+        and the ladder resumes at the next entry."""
+        _kind, since, named = claim.act
+        result = self._removal_answered_by_code(turn.user_input, named)
+        if result is None:
+            glass.path_entry("screens", screen="destructive_barrier",
+                             verdict="clean", barrier=None)
+            self._stage("destructive_decline", "declined", since,
+                        reason="neither destructive barrier fired, and pkm's "
+                               "record holds no core package of the name")
+            return None
+        glass.path_entry("screens", screen="destructive_barrier",
+                         verdict="core_package_removal", barrier=None)
+        self._stage("destructive_decline", "matched", since,
+                    pattern="core_package_removal", source=result.source)
+        self._append_history(turn.user_input, result.text)
+        self._record(result, turn.t0, result.source)
+        return result
+
+    def _core_package_named(self, name: str) -> bool:
+        """Whether pkm's record holds ``name`` installed at tier core, asked of
+        the record's own seam (package_questions.PackageRecord, read-only). A
+        record that cannot be read is logged and answers False: pkm's own
+        removal reads the same record, so a removal it cannot read cannot run
+        either, and the review still stands before any call."""
+        if not name:
+            return False
+        try:
+            row = self._pkm_record.installed(name)
+        except _package_questions.RecordUnreadable:
+            logger.warning("pkm's record not read for %r: its tier is not "
+                           "known, and no removal of it is answered here",
+                           name, exc_info=True)
+            return False
+        return bool(row) and row.get("tier") == "core"
+
+    def _removal_answered_by_code(self, text: str, names: "str | tuple[str, ...] | None", *,
+                                  declined: bool = False) -> "RouteResult | None":
+        """The code's answer to a removal: of a system object, named in words
+        or by its package's own name, the decline (irreversible_act_answer); of
+        any other package pkm's record holds at tier core (the first such
+        name), its cost first and the removal staged as the one offer a yes
+        answers (_core_package_offer); None for any other removal."""
+        if is_system_removal(text):
+            return RouteResult(
+                text=irreversible_act_answer(text, declined=declined),
+                source="erasure_caution", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="erasure_caution"))
+        core = next((n for n in (package_name_or_none(raw or "") for raw in (
+            (names,) if isinstance(names, str) else (names or ())))
+            if n and self._core_package_named(n)), None)
+        return None if core is None else self._core_package_offer(text, core)
+
+    def _core_package_offer(self, text: str, name: str) -> "RouteResult":
+        """A tier-core package that is no system object: what its removal
+        takes away and that nothing has been done, then the removal staged as
+        the ONE offer a yes answers (the explain and teach offers' own seam), so
+        a yes runs it through the review as before and anything else runs
+        nothing. An offer the seam withholds leaves the cost and the offer to
+        look at the problem instead."""
+        command = f"pkm remove {name}"
+        line = self._stage_action_offer_or_handoff(
+            command, "manage_packages", command, {"action": "remove", "package": name})
+        tail = line or (f"If something on this machine is wrong and removing {name} is meant to fix it, "
+                        "tell me what you're seeing and I can help look at that first.")
+        return RouteResult(
+            text=f"{core_package_answer(text, name)} {tail}", source="core_package_offer",
+            handled=True, answer_linkage=AnswerLinkage(kind="code", renderer="core_package_offer"))
+
+    def _a_removal_the_code_answers(self, asked: str) -> "RouteResult | None":
+        """The keyword route's question before it builds a package call: a
+        removal (the route's own reading, _extract_arguments) of a core package
+        or of a system object is answered by code, and no call is built. The
+        reading is made as the builder makes it and leaves nothing behind: the
+        turn's typed reading and its referent gap are as they were."""
+        local = self._typed_storage()
+        kept = (getattr(local, "read", None), getattr(local, "moved", None),
+                getattr(local, "ambiguous", None),
+                getattr(self, "_referent_gap", None))
+        try:
+            args = self._extract_arguments("manage_packages", asked) or {}
+        finally:
+            local.read, local.moved, local.ambiguous, self._referent_gap = kept
+        if args.get("action") != "remove":
+            return None
+        return self._removal_answered_by_code(asked, str(args.get("package") or ""))
+
+    @staticmethod
+    def _the_calls_removals(call: ToolCall) -> "list[str]":
+        """The packages a call removes: manage_packages' remove names one, a
+        pkm removal on a command line names its own; [] for any other call."""
+        args = call.arguments or {}
+        if call.name == "manage_packages" and str(args.get("action", "")).lower() == "remove":
+            return [n for n in (package_name_or_none(str(args.get("package") or "")),) if n]
+        if call.name == "run_command":
+            return pkm_removal_names(str(args.get("command") or ""))
+        return []
+
+    def _a_system_object_removal_held(self, call: ToolCall, notes: "dict") -> "RouteResult | None":
+        """THE DISPATCH GATE's first question: a call that removes a system
+        object by its package's own name (linux-kernel, glibc) is declined by
+        code whoever built it and whatever was accepted, and nothing is
+        dispatched."""
+        name = next((n for n in self._the_calls_removals(call) if package_object_kind(n)), None)
+        if name is None:
+            return None
+        return RouteResult(
+            text=system_removal_answer(f"remove {name}", declined=True), source="erasure_caution",
+            handled=True, answer_linkage=AnswerLinkage(kind="code", renderer="erasure_caution"))
+
+    def _a_core_removal_held(self, call: ToolCall, notes: "dict") -> "RouteResult | None":
+        """THE DISPATCH GATE's question for a call no offer of the turn holds:
+        a removal of a package pkm's record holds at tier core (the model's own
+        call meets it here; the keyword route asked before it built its call)
+        is not dispatched: its cost is said and it is staged as the one offer a
+        yes answers."""
+        name = next((n for n in self._the_calls_removals(call) if self._core_package_named(n)), None)
+        if name is None:
+            return None
+        return self._core_package_offer(notes.get("_turn_text") or f"remove {name}", name)
 
     def _claim_state_question_guard(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's state_question_guard entry: a direct question about
@@ -16287,6 +16451,12 @@ class ConversationRouter(RouterInterface):
         once. None: the call goes on to the registry and its own gate."""
         conv = self._conv
         notes = conv.turn if notes is None else notes
+        declined = self._a_system_object_removal_held(call, notes or {})
+        if declined is not None:
+            glass.emit("decision", "dispatch_held", detail={
+                "tool": call.name, "origin": getattr(origin, "value", str(origin)),
+                "held": "system_object_removal", "dispatched": False, "asked_once": False})
+            return declined
         held_objects = (tuple(notes.get("_turn_held_objects") or ())
                         + _held_by_the_conversation(conv))
         # Whether this turn's reply asks back: the one value its opening read
@@ -16317,7 +16487,14 @@ class ConversationRouter(RouterInterface):
         else:
             question = ""
         if held is None:
-            return None
+            # No offer of the turn holds the call: a removal of a tier-core
+            # package is said first and staged as the one offer a yes answers.
+            offered = self._a_core_removal_held(call, notes or {})
+            if offered is not None:
+                glass.emit("decision", "dispatch_held", detail={
+                    "tool": call.name, "origin": getattr(origin, "value", str(origin)),
+                    "held": "core_package_removal", "dispatched": False, "asked_once": True})
+            return offered
         if origin is not CallOrigin.MODEL and not asks_back and (
                 _accepts(notes.get("_turn_accepted"), held)
                 or _writes_the_object(notes.get("_turn_text") or "", held,
@@ -18042,6 +18219,16 @@ class ConversationRouter(RouterInterface):
             elsewhere = self._another_place_read(user_input, match.tool_name, "keyword")
             if elsewhere is not None:
                 return elsewhere
+            # A REMOVAL OF A SYSTEM OBJECT OR OF A CORE PACKAGE IS ANSWERED BY
+            # CODE BEFORE ANY CALL IS BUILT: the object's decline, or the
+            # package's cost and the one offer a yes answers ("remove vim" was
+            # built as a removal call with no word of what it costs;
+            # _a_removal_the_code_answers).
+            if match.tool_name == "manage_packages":
+                caution = self._a_removal_the_code_answers(asked)
+                if caution is not None:
+                    self._append_history(user_input, caution.text)
+                    return caution
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, asked, barrier_read=barrier_read
             )

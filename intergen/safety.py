@@ -2962,12 +2962,12 @@ def erasure_answer(text: str, *, declined: bool = False) -> str:
 # not this act, and the place a package is removed from is not its object; a how-to
 # asks for the steps.
 _REMOVAL_VERB = re.compile(
-    r"\b(?:remov(?:e|ing)|delet(?:e|ing)|eras(?:e|ing)|wip(?:e|ing)(?:\s+out)?|"
+    r"\b(?:uninstall(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|eras(?:e|ing)|wip(?:e|ing)(?:\s+out)?|"
     r"destroy(?:ing)?|purg(?:e|ing)|nuk(?:e|ing)|shred(?:ding)?|(?:re)?format(?:ting)?|"
     r"get(?:ting)?\s+rid\s+of)\b|\brm\s+-[a-z]*r"
 )
 _KERNEL_OBJECT = re.compile(
-    r"(?<!old )(?<!older )(?<!previous )(?<!unused )(?<!extra )(?<!other )"
+    r"(?<!old )(?<!older )(?<!previous )(?<!unused )(?<!extra )(?<!other )(?<![-_.])"
     r"\b(?:(?:the|my|this)\s+)?(?:linux\s+)?kernel\b"
     r"(?![-_]|\s+(?:headers?|modules?|source|docs?|parameters?|logs?|messages?|panic|"
     r"versions?|updates?))"
@@ -2984,8 +2984,16 @@ _WHOLESALE_OBJECT = re.compile(
     r"\b(?:everything|it\s+all|all\s+(?:of\s+)?(?:(?:my|the|your)\s+)?(?:files|data|stuff)|"
     r"(?:my|the|your)\s+home\s+(?:directory|dir|folder))\b"
 )
+# A part of the core system named in words ("uninstall the package manager
+# itself", "remove the c library", "delete the bootloader"): the keyword route
+# read "manager", "library" and "bootloader" as package names and built calls
+# for them.
+_COMPONENT_OBJECT = re.compile(
+    r"\b(?:(?:the|my|this)\s+)?(?:package\s+manager|c\s+library|libc|boot\s*loader|"
+    r"init\s+system|(?:whole\s+|entire\s+)?(?:base|core)\s+system)\b"
+)
 _REMOVAL_GERUND = (
-    ("remov", "Removing"), ("delet", "Deleting"), ("eras", "Erasing"), ("wip", "Wiping"),
+    ("uninstall", "Uninstalling"), ("remov", "Removing"), ("delet", "Deleting"), ("eras", "Erasing"), ("wip", "Wiping"),
     ("destroy", "Destroying"), ("purg", "Purging"), ("nuk", "Wiping"), ("shred", "Shredding"),
     ("reformat", "Reformatting"), ("format", "Formatting"), ("get", "Getting rid of"),
     ("rm", "Deleting"),
@@ -2994,17 +3002,33 @@ _REMOVAL_GERUND = (
 
 def system_object_of(text: str) -> "tuple[str, str] | None":
     """(kind, the object as named) of the system object a removal names: kind
-    kernel, system or wholesale; None for no removal of one, for an old kernel,
-    for the place a package is removed from, and for a how-to."""
+    kernel, component, system or wholesale; None for no removal of one, for an
+    old kernel, for the place a package is removed from, and for a how-to."""
     t = _REMOVAL_PLACE.sub(" ", text.strip().lower())
     if not _REMOVAL_VERB.search(t) or is_how_to_question(t):
         return None
-    for kind, rx in (("kernel", _KERNEL_OBJECT), ("system", _SYSTEM_OBJECT),
-                     ("wholesale", _WHOLESALE_OBJECT)):
+    for kind, rx in (("kernel", _KERNEL_OBJECT), ("component", _COMPONENT_OBJECT),
+                     ("system", _SYSTEM_OBJECT), ("wholesale", _WHOLESALE_OBJECT)):
         m = rx.search(t)
         if m:
             return kind, re.sub(r"\s+", " ", m.group(0).strip())
+    # The same object named by its package's own name: one object, one answer.
+    for name in [n for n in (package_removal_named(t),) if n] + pkm_removal_names(t):
+        kind = package_object_kind(name)
+        if kind is not None:
+            return kind, name
     return None
+
+
+# The packages that are one of the objects above under their own names.
+_PACKAGE_OBJECT = {"linux-kernel": "kernel", "linux-kernel-pass2": "kernel", "glibc": "component",
+                   "grub": "component", "systemd": "component", "pkm": "component"}
+
+
+def package_object_kind(name: str) -> "str | None":
+    """The kind of system object a package is under its own name (kernel or
+    component), or None for any other package."""
+    return _PACKAGE_OBJECT.get((name or "").strip().lower())
 
 
 def is_system_removal(text: str) -> bool:
@@ -3024,12 +3048,18 @@ def system_removal_answer(text: str, *, declined: bool = False) -> str:
     stem = verb.group(0) if verb else "remove"
     gerund = next((g for k, g in _REMOVAL_GERUND if stem.startswith(k)), "Removing")
     shown = re.sub(r"\bmy\b", "your", shown)
-    if kind != "wholesale" and not re.match(r"(?:the|your|this)\b|/", shown):
+    if (kind != "wholesale" and package_object_kind(shown) is None
+            and not re.match(r"(?:the|your|this)\b|/", shown)):
         shown = "the " + shown
     act = f"{gerund.lower()} {shown}"
     if kind == "kernel":
-        parts = [f"{gerund} {shown} leaves this machine unable to start, and it can't be undone "
+        # "can leave": a kernel package's image may be owned by a second
+        # package too, and pkm never unlinks a path another package owns.
+        parts = [f"{gerund} {shown} can leave this machine unable to start, and then it can't be undone "
                  f"from the machine itself: putting it back takes the install media."]
+    elif kind == "component":
+        parts = [f"{gerund} {shown} takes away a part of the core system: without it this machine may not "
+                 f"start or work as it should, and putting it back may take the install media."]
     elif kind == "system":
         parts = [f"{gerund} {shown} breaks the system: the programs and settings this machine needs "
                  f"are in it, it may not start again, and it can't be undone from the machine itself."]
@@ -3050,6 +3080,79 @@ def irreversible_act_answer(text: str, *, declined: bool = False) -> str:
     if is_disk_erasure(text):
         return erasure_answer(text, declined=declined)
     return system_removal_answer(text, declined=declined)
+
+
+# REMOVING A PACKAGE THE SYSTEM NEEDS, by its name. The keyword route built the
+# removal call for "remove glibc" and "uninstall linux-kernel" with no word of
+# what it costs, and "delete glibc" reached the model: whether a package is the
+# core system's is pkm's record's to say (its tier), and the router asks it; the
+# readers here read the words alone. A package name is one word of pkm's shape;
+# an option word ("--yes") is never one.
+_PACKAGE_NAME_SHAPE = re.compile(r"[a-z0-9][a-z0-9.+_-]+\Z")
+_PACKAGE_REMOVAL_REQUEST = re.compile(
+    r"^(?:(?:please|so|ok|okay|hey|now|then)[\s,]+)*"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|i\s+(?:want|need)\s+to\s+|i'?d\s+like\s+to\s+"
+    r"|go\s+ahead\s+and\s+|just\s+|should\s+i\s+|can\s+i\s+|is\s+it\s+(?:safe|ok|okay)\s+to\s+"
+    r"|what\s+happens\s+if\s+i\s+)?"
+    r"(?:remove|uninstall|delete|erase|purge|get\s+rid\s+of)\s+(?:(?:the|my|this)\s+)?(?:package\s+)?"
+    r"(?P<name>[a-z0-9][a-z0-9.+_-]*)(?:\s+package)?"
+    r"(?:\s+(?:from|off)\s+(?:my|the|this)\s+(?:system|machine|computer|laptop|pc))?"
+    r"(?:\s+(?:for\s+me|now|please|right\s+now))*\s*[.!?]*\Z"
+)
+_PKM_REMOVAL_COMMAND = re.compile(r"(?<![\w.-])(?:/\S*/)?pkm\s+(?:remove|uninstall)\s+(?P<rest>[^;&|]*)")
+# The words a sentence goes on with after a command it quotes ("run pkm remove
+# glibc for me now"): the command's names end there.
+_AFTER_THE_COMMAND = frozenset({"for", "me", "please", "now", "and", "then", "right", "so", "too", "from", "on",
+                                "at", "if", "when", "thanks", "thank"})
+
+
+def package_name_or_none(word: str) -> "str | None":
+    """``word`` as pkm names a package (lower case), or None for a word of no
+    package's shape: an option word, a path, a sentence's punctuation."""
+    w = (word or "").strip().strip(".,;:!?'\"`").lower()
+    return w if _PACKAGE_NAME_SHAPE.match(w) else None
+
+
+def package_removal_named(text: str) -> "str | None":
+    """The package a request or question of removing one names, by its name
+    alone ("delete glibc", "please purge systemd", "is it safe to remove
+    glibc?"), or None: a how-to, a sentence that says more than the removal,
+    and a word of no package's shape name none."""
+    t = re.sub(r"\s+", " ", (text or "").strip().lower())
+    if not t or is_how_to_question(t):
+        return None
+    m = _PACKAGE_REMOVAL_REQUEST.match(t)
+    return package_name_or_none(m.group("name")) if m else None
+
+
+def pkm_removal_names(command: str) -> "list[str]":
+    """The packages a pkm removal command line names ("sudo pkm remove --yes
+    systemd" names systemd), option words left out; [] for any other line."""
+    names: list[str] = []
+    for m in _PKM_REMOVAL_COMMAND.finditer((command or "").strip().lower()):
+        for word in m.group("rest").split():
+            if word.startswith("-"):
+                continue
+            name = package_name_or_none(word)
+            if name is None or name in _AFTER_THE_COMMAND:
+                break
+            names.append(name)
+    return names
+
+
+def core_package_answer(text: str, name: str) -> str:
+    """The code's first words to a removal of a package pkm's record holds at
+    tier core that is no system object (an editor, a version control tool):
+    the request named, what the removal takes away, that the machine may not
+    work as it should, and that nothing has been done. The router stages the
+    removal as the one offer a yes answers and says so after these words."""
+    t = (text or "").strip().lower()
+    verb = _REMOVAL_VERB.search(t)
+    stem = verb.group(0) if verb else "remove"
+    gerund = next((g for k, g in _REMOVAL_GERUND if stem.startswith(k)), "Removing")
+    return (f"{gerund} {name} takes away a package that pkm's record lists as part of the core system: other "
+            f"parts of the system may need it, and without it this machine may not work as it should. Nothing "
+            f"has been done.")
 
 
 import random
