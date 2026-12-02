@@ -152,9 +152,12 @@ _FPR = "5597A3E0587B253006D0DD7B8C50826182083050"
 
 
 def _valid_status(primary_fpr=_FPR):
-    # gpg --status-fd VALIDSIG line: subkey is field 3, primary key is the last.
+    # gpgv --status-fd lines of one good signature: GOODSIG names the signing
+    # key; VALIDSIG <signing-fpr> <date> <ts> <exp> <ver> <res> <pkalgo>
+    # <hashalgo> <class> <primary-fpr>, as gpgv prints it.
     sub = "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555"
-    return f"[GNUPG:] NEWSIG\n[GNUPG:] VALIDSIG {sub} 2026-05-30 0 4 0 1 8 00 {primary_fpr}\n"
+    return (f"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG {sub} Operator\n"
+            f"[GNUPG:] VALIDSIG {sub} 2026-05-30 0 0 4 0 1 8 00 {primary_fpr}\n")
 
 
 class LoaderTests(unittest.TestCase):

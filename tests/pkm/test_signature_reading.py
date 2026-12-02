@@ -9,7 +9,8 @@ Throwaway keys only, made once in a scratch home: a master M whose signing
 subkey S signs; a master R whose signing subkey RS signs and is then revoked,
 the revocation exported into the keyring; a master E made in 2020 whose
 signing subkey expired a day later and signed inside its life; and an unpinned
-key O. Every verifier reads the same keyring.
+key O. Every verifier reads the same keyring: pkm's index check, the
+installer's manifest check and the assistant's manifest load.
 """
 
 import shutil
@@ -39,7 +40,8 @@ class _Keys:
         self.home = self.root / "g"
         self.home.mkdir(mode=0o700)
         self.data = self.root / "data.txt"
-        self.data.write_text("a payload a release key signs\n")
+        # A JSON object, so the assistant's manifest load can parse what it verified.
+        self.data.write_text('{"payload": "a release key signs"}\n')
         self.m, self.s = self._make("m@throwaway.invalid")
         self.r, self.rs = self._make("r@throwaway.invalid")
         self.e, self.es = self._make("e@throwaway.invalid", sub_expiry="Subkey-Expire-Date: 1d\n",
@@ -214,6 +216,39 @@ class TheInstallersManifestCheck(unittest.TestCase):
 
     def test_an_unpinned_keys_signature_is_refused(self):
         self.assertFalse(self.verify("OTHER", KEYS.m))
+
+
+class TheAssistantsManifestLoad(unittest.TestCase):
+    """intergen/destructive_policy.py load_verified_manifest_status (the never-list and the wiki's page manifest),
+    pinned by the master's fingerprint, its own gpgv call reading the throwaway keyring."""
+
+    def load(self, label, master):
+        from intergen import destructive_policy as policy
+
+        def verify(sig_path, data):
+            return policy._default_gpg_verify(sig_path, data, keyring_path=str(KEYS.keyring))
+
+        manifest, outcome = policy.load_verified_manifest_status(
+            str(KEYS.data), str(KEYS.sig[label]), fingerprint=master, gpg_verify=verify)
+        return outcome.value, manifest
+
+    def test_a_pinned_masters_subkey_signature_loads(self):
+        self.assertEqual(self.load("GOOD", KEYS.m), ("loaded", {"payload": "a release key signs"}))
+
+    def test_a_revoked_subkeys_signature_is_untrusted(self):
+        self.assertEqual(self.load("REVOKED", KEYS.r), ("untrusted", None))
+
+    def test_an_expired_subkeys_signature_loads_as_before(self):
+        self.assertEqual(self.load("EXPIRED", KEYS.e)[0], "loaded")
+
+    def test_an_unpinned_keys_signature_is_untrusted(self):
+        self.assertEqual(self.load("OTHER", KEYS.m), ("untrusted", None))
+
+    def test_an_absent_reading_is_untrusted_and_the_log_says_why(self):
+        with patch.dict(sys.modules, {"pkm.signature_reading": None}), \
+                self.assertLogs("intergen.destructive_policy", level="ERROR") as logs:
+            self.assertEqual(self.load("GOOD", KEYS.m), ("untrusted", None))
+        self.assertIn("pkm.signature_reading", "\n".join(logs.output))
 
 
 if __name__ == "__main__":

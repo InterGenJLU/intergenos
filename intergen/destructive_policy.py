@@ -255,9 +255,10 @@ def _default_gpg_verify(sig_path: str, data: bytes,
     failed NO_PUBKEY on every install and the never-list degraded to the interim
     floor (PI-D). gpgv honors ``--keyring`` and is keyboxd-immune (the same
     project-blessed path as installer/backend/integrity.py). The pinned master
-    fingerprint is still enforced by the caller against the VALIDSIG primary key,
-    so the shipped keyring is only the verification VEHICLE — trust derives from
-    the in-code OPERATOR_FINGERPRINT, not from whatever key happens to ship.
+    fingerprint is still enforced by the caller, which reads the whole status
+    stream through pkm.signature_reading, so the shipped keyring is only the
+    verification VEHICLE — trust derives from the in-code OPERATOR_FINGERPRINT,
+    not from whatever key happens to ship.
 
     Read-once: gpgv reads the signed data from ``-`` (stdin), so the same in-hand
     bytes are verified and then parsed — no verify-then-parse TOCTOU. The
@@ -271,21 +272,6 @@ def _default_gpg_verify(sig_path: str, data: bytes,
     return proc.returncode, proc.stdout.decode("utf-8", "replace")
 
 
-def _validsig_primary_fpr(status_text: str) -> str | None:
-    """Extract the VALIDSIG primary-key fingerprint (its LAST field), or None.
-
-    gpg emits: `[GNUPG:] VALIDSIG <subkey-fpr> <date> <ts> ... <primary-key-fpr>`
-    The signing subkey is field 3; the primary key (what we pin) is the last
-    field (matches scripts/sign-with-gpg.sh's awk '{print $NF}').
-    """
-    for line in status_text.splitlines():
-        if line.startswith("[GNUPG:] VALIDSIG"):
-            parts = line.split()
-            if len(parts) >= 3:
-                return parts[-1].upper()
-    return None
-
-
 def _load_verified_manifest_status(
     manifest_path: str,
     sig_path: str,
@@ -297,10 +283,13 @@ def _load_verified_manifest_status(
 
     Returns (manifest_dict, LOADED) on success, (None, ABSENT) when no artifact
     is present (a benign floor fallback), or (None, UNTRUSTED) for every
-    integrity failure — a present-but-unreadable file, a non-zero gpg exit, a
-    VALIDSIG whose primary key is not the pin, unparseable/non-object JSON, or
-    gpgv that could not run. ABSENT vs UNTRUSTED is the PI-D distinction: only a
-    PRESENT-but-unverifiable manifest is tamper, and only tamper fails loud.
+    integrity failure — a present-but-unreadable file, a non-zero gpg exit, no
+    good signature by a key that chains to the pin, a signature by a key the
+    keyring marks revoked (REVKEYSIG), unparseable/non-object JSON, gpgv that
+    could not run, or a signature reading (pkm.signature_reading) that could not
+    be imported. A signature by an expired key is accepted as before. ABSENT vs
+    UNTRUSTED is the PI-D distinction: only a PRESENT-but-unverifiable manifest
+    is tamper, and only tamper fails loud.
 
     READ-ONCE: the bytes are read a single time, the detached signature is
     verified over THOSE EXACT bytes, and the SAME bytes are parsed — no re-open
@@ -333,10 +322,21 @@ def _load_verified_manifest_status(
         logger.error("destructive-policy: signature verify FAILED (gpg rc=%s); "
                      "manifest NOT trusted", returncode)
         return None, PolicyLoad.UNTRUSTED
-    got = _validsig_primary_fpr(status)
+    # gpgv exits 0 and prints VALIDSIG for a revoked key's signature too, so the
+    # whole status stream is read by pkm.signature_reading, the reading pkm's
+    # index check and the installer share: the signature's own result line must
+    # name the key id of a VALIDSIG that chains to the pin, and a REVKEYSIG,
+    # BADSIG or ERRSIG line refuses.
+    try:
+        from pkm.signature_reading import read_signature
+    except ImportError as exc:
+        logger.error("destructive-policy: the signature reading (pkm.signature_reading) "
+                     "could not be imported (%s); manifest NOT trusted", type(exc).__name__)
+        return None, PolicyLoad.UNTRUSTED
+    got, why = read_signature(status, {want}, exit_code=returncode)
     if got != want:
-        logger.error("destructive-policy: signature is valid but signed by %r, "
-                     "not the pinned operator key; manifest NOT trusted", got)
+        logger.error("destructive-policy: signature not accepted (%s); manifest NOT "
+                     "trusted", why)
         return None, PolicyLoad.UNTRUSTED
     try:
         data = json.loads(raw)       # parse the SAME bytes that were verified
@@ -363,8 +363,9 @@ def load_verified_manifest(
     is verified over THOSE EXACT bytes, and the SAME bytes are parsed — there is
     no re-open between the check and the parse, so the file cannot be swapped in
     that window (no verify-then-parse TOCTOU). Fail-closed: a missing/unreadable
-    file, a non-zero gpg exit, a VALIDSIG whose primary-key fingerprint is not the
-    pinned operator key, or unparseable JSON all return None. Use load_policy_status
+    file, a non-zero gpg exit, no good signature by a key that chains to the
+    pinned operator key, a revoked key's signature, or unparseable JSON all
+    return None. Use load_policy_status
     when the caller needs to tell a benign ABSENT manifest from an UNTRUSTED one.
     """
     return _load_verified_manifest_status(
@@ -382,8 +383,9 @@ def load_verified_manifest_status(
     """Generic signed-JSON-manifest loader that ALSO reports the load outcome.
 
     The manifest-agnostic public face of :func:`_load_verified_manifest_status`:
-    read-once, gpgv against the pinned operator keyring, VALIDSIG primary-fpr
-    pinned to ``fingerprint`` (default :data:`OPERATOR_FINGERPRINT`), fail-closed.
+    read-once, gpgv against the pinned operator keyring, its status read by
+    pkm.signature_reading with ``fingerprint`` as the pin (default
+    :data:`OPERATOR_FINGERPRINT`), fail-closed.
     Returns ``(manifest_dict, LOADED)`` on success, ``(None, ABSENT)`` when no
     artifact is present (benign — a dev/from-source box), or ``(None, UNTRUSTED)``
     for any integrity failure (present-but-unverifiable → the caller must fail

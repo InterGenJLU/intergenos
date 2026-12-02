@@ -70,8 +70,8 @@ _FPR = OPERATOR_FINGERPRINT
 
 
 def _valid_status(primary_fpr: str = _FPR) -> str:
-    return (f"[GNUPG:] NEWSIG\n[GNUPG:] VALIDSIG SUB 2026-07-10 0 4 0 1 8 00 "
-            f"{primary_fpr}\n")
+    return (f"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG SUB Operator\n"
+            f"[GNUPG:] VALIDSIG SUB 2026-07-10 0 0 4 0 1 8 00 {primary_fpr}\n")
 
 
 def _good_verify(sig_path: str, data: bytes) -> "tuple[int, str]":

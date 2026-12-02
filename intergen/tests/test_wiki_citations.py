@@ -24,8 +24,11 @@ _FPR = OPERATOR_FINGERPRINT
 
 
 def _valid_status(primary_fpr: str = _FPR) -> str:
-    # gpg --status-fd VALIDSIG line: subkey is field 3, primary key is the LAST.
-    return f"[GNUPG:] NEWSIG\n[GNUPG:] VALIDSIG SUB 2026-07-10 0 4 0 1 8 00 {primary_fpr}\n"
+    # gpgv --status-fd lines of one good signature: GOODSIG names the signing
+    # key; VALIDSIG <signing-fpr> <date> <ts> <exp> <ver> <res> <pkalgo>
+    # <hashalgo> <class> <primary-fpr>, as gpgv prints it.
+    return (f"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG SUB Operator\n"
+            f"[GNUPG:] VALIDSIG SUB 2026-07-10 0 0 4 0 1 8 00 {primary_fpr}\n")
 
 
 def _good_verify(sig_path: str, data: bytes) -> tuple[int, str]:
