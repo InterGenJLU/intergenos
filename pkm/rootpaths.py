@@ -68,6 +68,10 @@ _STATE_RELPATHS = {
     "lock_path": "var/lock/pkm.lock",
     # The synced repository index and downloaded packages.
     "repo_cache_dir": "var/cache/pkm",
+    # Where an archive is unpacked before its files are put in place. On disk,
+    # inside the root: the system's temporary directory is a memory-backed
+    # filesystem on a default installation, smaller than the larger packages.
+    "staging_dir": "var/cache/pkm/staging",
     # What `pkm check-updates` writes for the desktop notifier.
     "available_updates_path": "var/lib/pkm/available-updates.json",
     # Per-package post-install hooks, shipped inside the packages themselves.
@@ -152,6 +156,11 @@ def lock_path(root=None):
 def repo_cache_dir(root=None):
     """The repository cache directory under `root`."""
     return under(root, _STATE_RELPATHS["repo_cache_dir"])
+
+
+def staging_dir(root=None):
+    """The directory archives are unpacked in, under `root`."""
+    return under(root, _STATE_RELPATHS["staging_dir"])
 
 
 def available_updates_path(root=None):

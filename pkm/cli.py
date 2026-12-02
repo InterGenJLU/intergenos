@@ -33,7 +33,7 @@ from .installer import (
     acceptance_record_exists, deliberate_install_command, archive_preflight,
     DB_FAILED_AFTER_DEPLOY, DB_FAILED_BEFORE_DEPLOY, NamedArchiveRefused,
     hold_named_archive,
-    release_held_archives,
+    release_held_archives, set_staging_dir,
 )
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
 from .hookrecord import WalkInterrupted
@@ -983,6 +983,16 @@ def build_parser():
              "from this system. A subcommand that cannot be honoured under "
              "another root refuses rather than doing part of its work.")
 
+    # Where archives are unpacked before they are installed (staging_place in
+    # pkm/installer.py). The default is on disk under the install root; this
+    # names another directory, for a machine whose own disk lacks the room.
+    parser.add_argument(
+        "--staging-dir", metavar="DIR",
+        help="Unpack packages in DIR before installing them, instead of "
+             "var/cache/pkm/staging under the install root. DIR and every "
+             "directory above it must be writable only by root or by the "
+             "account running pkm.")
+
     # Waiting on the mutation lock. The DEFAULT is deliberately not a constant:
     # it is None here and resolved at acquisition from whether stdin is a
     # terminal, because the right answer differs by caller and not by taste. A
@@ -1651,6 +1661,16 @@ def _main():
     # has to be true by this line or some of them would answer for the running
     # system and some for the target — the half-application this option exists
     # to make impossible.
+    if getattr(args, "staging_dir", None):
+        staging = Path(args.staging_dir)
+        if not staging.is_absolute() or not staging.is_dir():
+            print(
+                f"pkm: --staging-dir {args.staging_dir} is not the absolute "
+                f"path of a directory that exists. Nothing was changed.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        set_staging_dir(staging)
     if getattr(args, "root", None):
         root = Path(args.root)
         if not root.is_absolute():
@@ -2506,7 +2526,7 @@ def cmd_install(db, args):
             # the trust gate compares, every check below and install() itself
             # read the private copy, never the path again.
             try:
-                held = hold_named_archive(archive)
+                held = hold_named_archive(archive, root=install_root())
             except NamedArchiveRefused as e:
                 reporter.error(str(e))
                 sys.exit(1)
@@ -6304,7 +6324,7 @@ def _local_archive_upgrade_candidates(db, repo, args, archive):
     # header read here and every step of the transaction read the private
     # copy, never the path again. The words name the file the person named.
     try:
-        held = hold_named_archive(path)
+        held = hold_named_archive(path, root=install_root())
     except NamedArchiveRefused as e:
         emit_error(str(e))
         sys.exit(1)

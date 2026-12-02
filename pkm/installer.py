@@ -1616,6 +1616,93 @@ def _archive_build(name, path, tail):
     return (tail, None)
 
 
+# WHERE AN ARCHIVE IS UNPACKED BEFORE IT IS INSTALLED. pkm unpacks a package
+# whole, checks what it unpacked, and only then puts its files in place. It
+# unpacked in the system's temporary directory, which on a default
+# installation is a memory-backed filesystem half the size of the machine's
+# memory: smaller than the larger packages. Their install ended in "No space
+# left on device", and an upgrade of one removed the installed build and then
+# could unpack neither the new build nor the copy kept to restore the old one.
+# The staging place is on disk: var/cache/pkm/staging under the install root,
+# or the directory a person named with --staging-dir. pkm installs what it
+# unpacked there, so the place has to be a directory nobody else can change;
+# one that is not is never used. An account that is not root and has no such
+# directory under the root (a dry run, a test) unpacks in the system's
+# temporary directory, as before.
+_NAMED_STAGING_DIR = None
+
+
+class StagingRefused(Exception):
+    """The staging place cannot be used; the message is written for the person."""
+
+
+def set_staging_dir(path):
+    """Fix the directory named with --staging-dir for this invocation.
+
+    None restores the default, the staging directory under the install root.
+    """
+    global _NAMED_STAGING_DIR
+    _NAMED_STAGING_DIR = Path(path) if path is not None else None
+
+
+def _named_staging_place():
+    """The directory named with --staging-dir, checked from the top down.
+
+    It, and every directory above it, must belong to root or to the account
+    running pkm and be writable by nobody else (a directory above it may be
+    shared where it is sticky, as /tmp is): anyone who could rename one of
+    them could put other files where pkm unpacked a package, between the
+    unpacking and the install.
+    """
+    place = Path(os.path.realpath(_NAMED_STAGING_DIR))
+    for step in (place, *place.parents):
+        try:
+            found = os.lstat(step)
+        except OSError as error:
+            raise StagingRefused(
+                f"pkm cannot unpack in {_NAMED_STAGING_DIR}: {step}: "
+                f"{error.strerror or error}. Nothing was changed.") from error
+        shared = stat.S_IMODE(found.st_mode) & 0o022
+        if step != place and found.st_mode & stat.S_ISVTX:
+            shared = 0
+        if (not stat.S_ISDIR(found.st_mode) or shared
+                or found.st_uid not in (0, os.geteuid())):
+            raise StagingRefused(
+                f"pkm does not unpack in {_NAMED_STAGING_DIR}: {step} is not a "
+                f"directory that only root or the account running pkm can "
+                f"change, so a package unpacked there could be replaced before "
+                f"it is installed. Nothing was changed. Name a directory that "
+                f"only root can write to.")
+    return place
+
+
+def staging_place(root="/"):
+    """The directory archives are unpacked in for this invocation, as a Path.
+
+    Makes the default place (mode 0700) where it is absent. Raises
+    StagingRefused, with the reason, where the place is not a directory that
+    only this account can change.
+    """
+    if _NAMED_STAGING_DIR is not None:
+        return _named_staging_place()
+    place = rootpaths.staging_dir(root)
+    reason = "it is not a directory that only this account can change"
+    try:
+        os.makedirs(place, mode=0o700, exist_ok=True)
+        made = os.lstat(place)
+        if (stat.S_ISDIR(made.st_mode) and made.st_uid == os.geteuid()
+                and not stat.S_IMODE(made.st_mode) & 0o022):
+            return place
+    except OSError as error:
+        reason = error.strerror or str(error)
+    if os.geteuid() != 0:
+        return Path(tempfile.gettempdir())
+    raise StagingRefused(
+        f"pkm does not unpack in {place}: {reason}. Nothing was changed. Make "
+        f"it a directory only root can write to, or name another with "
+        f"--staging-dir DIR.")
+
+
 def archive_preflight(name, archive_path, expected_sha256=None,
                       name_header_mismatch="refuse", named_on_command_line=False,
                       root="/", check_payload=False):
@@ -1656,7 +1743,12 @@ def archive_preflight(name, archive_path, expected_sha256=None,
         return {}, (f"Refusing to install {archive_path.name}: {disagreement} "
                     f"Nothing was changed. {remedy}.")
     if check_payload:
-        with tempfile.TemporaryDirectory(prefix=f"pkm-preflight-{name}-") as staging:
+        try:
+            place = staging_place(root)
+        except StagingRefused as refused:
+            return {}, str(refused)
+        with tempfile.TemporaryDirectory(prefix=f"pkm-preflight-{name}-",
+                                         dir=place) as staging:
             ok, error = _safe_extract_tar(archive_path, staging, usrmerge_root=root)
             if not ok:
                 return {}, error
@@ -1864,7 +1956,7 @@ def _open_named_archive(named):
         os.close(handle)
 
 
-def hold_named_archive(named):
+def hold_named_archive(named, root="/"):
     """Open the archive a person named ONCE and hold a private copy of it.
 
     The path is judged before it is opened for reading (_open_named_archive):
@@ -1886,7 +1978,8 @@ def hold_named_archive(named):
     directory = directory_fd = None
     leaf = os.path.basename(named)
     try:
-        directory = tempfile.mkdtemp(prefix="pkm-named-archive-")
+        directory = tempfile.mkdtemp(prefix="pkm-named-archive-",
+                                     dir=staging_place(root))
         directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY
                                | os.O_NOFOLLOW | os.O_CLOEXEC)
         made = os.fstat(directory_fd)
@@ -1933,12 +2026,15 @@ def hold_named_archive(named):
         if directory:
             _remove_private_copy(directory, directory_fd, leaf, named)
         raise
+    except StagingRefused as refused:
+        raise NamedArchiveRefused(str(refused)) from refused
     except OSError as e:
+        where = f" in {os.path.dirname(directory)}" if directory else ""
         if directory:
             _remove_private_copy(directory, directory_fd, leaf, named)
         raise NamedArchiveRefused(
-            f"cannot copy archive {named} for checking: {e.strerror or e}. "
-            f"Nothing was changed.") from e
+            f"cannot copy archive {named} for checking{where}: "
+            f"{e.strerror or e}. Nothing was changed.") from e
     finally:
         os.close(fd)
     held = HeldArchive(path, named, digest, size, directory, directory_fd)
@@ -2118,7 +2214,16 @@ class PackageInstaller:
             if not eula_ok:
                 return False, eula_msg
 
-        staging = Path(tempfile.mkdtemp(prefix=f"pkm-{name}-"))
+        try:
+            staging = Path(tempfile.mkdtemp(prefix=f"pkm-{name}-",
+                                            dir=staging_place(self.root)))
+        except StagingRefused as refused:
+            return False, str(refused)
+        except OSError as error:
+            return False, (
+                f"{name} was not unpacked: pkm could not make its staging "
+                f"directory: {error.strerror or error}. Nothing of {name} was "
+                f"installed.")
         try:
             # H-022: extract archive to staging via Python
             # tarfile + PEP 706 'data' filter. Path-traversal, absolute-path,
@@ -3609,7 +3714,16 @@ class PackageInstaller:
         tempdir. Returns (None, None) if the archive carries no such helper.
         """
         subtree = "usr/lib/intergen/eula-helpers/"
-        tmpdir = tempfile.mkdtemp(prefix=f"pkm-eula-{helper_name}-")
+        try:
+            tmpdir = tempfile.mkdtemp(prefix=f"pkm-eula-{helper_name}-",
+                                      dir=staging_place(self.root))
+        except (StagingRefused, OSError) as error:
+            print(
+                f"  WARNING: could not unpack EULA helper '{helper_name}' "
+                f"from {archive_path.name}: {error}",
+                file=sys.stderr,
+            )
+            return None, None
         try:
             with tarfile.open(str(archive_path)) as tf:
                 members = [

@@ -41,6 +41,12 @@
       },
       {
         "names": [
+          "--staging-dir"
+        ],
+        "takes_value": true
+      },
+      {
+        "names": [
           "--wait"
         ],
         "takes_value": false

@@ -594,14 +594,16 @@ def test_every_state_path_is_named_in_one_table():
     """The table is the contract; a path that is not in it is not derived.
 
     Nine entries were the original set. The tenth — the anti-rollback record —
-    was missing and the reality proof caught it writing outside the root. This
-    asserts the count so that adding a state path without adding it here is a
-    test failure rather than a silent escape.
+    was missing and the reality proof caught it writing outside the root. The
+    eleventh is the staging directory, where an archive is unpacked before its
+    files are put in place. This asserts the count so that adding a state path
+    without adding it here is a test failure rather than a silent escape.
     """
     rootpaths = _rootpaths()
     table = rootpaths.state_relpaths()
     assert "repo_state_dir" in table
-    assert len(table) == 10, (
+    assert "staging_dir" in table
+    assert len(table) == 11, (
         "the install-root state table changed size; every entry must have an "
         "accessor and a consumer, and every consumer must use it: " + repr(sorted(table))
     )
