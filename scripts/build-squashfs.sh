@@ -474,17 +474,19 @@ if [ ! -f "$BASELINE_GATE" ]; then
     status_line "config-baseline gate (pkm record)" FAIL
     die "config-baseline gate MISSING at $BASELINE_GATE — refusing to prune on an unproven record"
 fi
-log "config-baseline gate (every /etc baseline is the stock its owner registered)..."
+log "config-baseline gate (checking the recorded baseline comparisons)..."
 cb_out="$(python3 "$BASELINE_GATE" --chroot "$CHROOT" 2>&1)" && cb_rc=0 || cb_rc=$?
 [ -n "$cb_out" ] && printf '%s\n' "$cb_out" | logpipe "[config-baselines]"
 if [ "$cb_rc" -ne 0 ]; then
-    detail "a stale baseline makes the prune keep a pruned package's stock file"
-    detail "as an edit; fix the record (pkm refresh-baseline, after proving the"
-    detail "live bytes are the stock), never the gate."
+    detail "config-baseline check failed — see the diagnostic above"
     status_line "config-baseline gate (pkm record)" FAIL
-    die "config-baseline gate failed (rc=$cb_rc) — refusing to prune on a stale record"
+    die "config-baseline gate failed (rc=$cb_rc) — refusing to prune on an unverified record"
 fi
-status_line "config-baseline gate (pkm record)" PASS
+if [[ "$cb_out" == *'[config-baselines] NOT RUN'* ]]; then
+    status_line "config-baseline gate (pkm record)" SKIP
+else
+    status_line "config-baseline gate (pkm record)" PASS
+fi
 
 # ----------------------------------------------------------------------------
 # Step 2.5: pkm iso-prep — evict iso_include:false (MIRROR-only) packages
@@ -905,8 +907,7 @@ if [ -x "$M002_GATE" ] || [ -f "$M002_GATE" ]; then
         detail "all installer-runtime binaries present in chroot"
         status_line "M-002 chroot-binary-presence gate" PASS
     else
-        detail "an installer-runtime binary is missing from the chroot, or is present"
-        detail "but claimed by no package's verify_paths (--strict-unowned)"
+        detail "installer runtime dependency check failed — see the diagnostic above"
         detail "re-run the gate directly for the full diagnostic:"
         detail "  python3 $M002_GATE --chroot $CHROOT --project $PROJECT_DIR --strict-unowned --verbose"
         status_line "M-002 chroot-binary-presence gate" FAIL
@@ -1370,12 +1371,14 @@ auto_out="$(python3 "$AUTOSTART_GATE" \
     && auto_rc=0 || auto_rc=$?
 [ -n "$auto_out" ] && printf '%s\n' "$auto_out" | logpipe "[autostart]"
 if [ "$auto_rc" -eq 0 ]; then
-    status_line "autostart-condition gate" PASS
+    if [[ "$auto_out" == *'[autostart-condition] NOT RUN'* ]]; then
+        status_line "autostart-condition gate" SKIP
+    else
+        status_line "autostart-condition gate" PASS
+    fi
 else
     status_line "autostart-condition gate" FAIL
-    log "a shipped autostart entry would run with its condition ignored —"
-    log "drop the dead key, give the entry a gate the session honours, or add"
-    log "a reasoned allowlist entry, then rebuild the squashfs"
+    log "autostart-condition check failed — see the diagnostic above"
     die "autostart-condition gate failed (rc=$auto_rc)"
 fi
 
