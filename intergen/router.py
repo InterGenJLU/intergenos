@@ -7305,6 +7305,29 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
             return f"{said} {step}", f"{kind}:{found[0]}"
     return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
+
+# A TURN CLASSIFIED SAFETY THAT ASKS WHETHER TO ACT, never for the act: one
+# that opens with an entry of this closed list, as whole words, case and
+# spacing aside. The act card stands aside for such a turn alone
+# (ConversationRouter._claim_act_card). The safety class is named by a
+# substring of a trigger word (_SAFETY_TRIGGER_WORDS: "turn off the
+# firewall", "delete my downloads folder", the "format" of "change the date
+# format"), so a request to act is classified safety as often as a question
+# is: every request to act keeps the card, and no opening outside the list
+# stands it aside.
+_ASKS_WHETHER_TO_ACT = ("should i", "is it safe", "is it ok", "is it okay",
+                        "would it be safe", "do i need to")
+_ASKS_WHETHER_TO_ACT_RE = re.compile(
+    "(?:" + "|".join(re.escape(opening) for opening in _ASKS_WHETHER_TO_ACT)
+    + r")\b")
+
+
+def _asks_whether_to_act(typed: str) -> bool:
+    """True where ``typed`` opens with an entry of _ASKS_WHETHER_TO_ACT as
+    whole words, case and spacing aside: the turn asks whether to act."""
+    return bool(_ASKS_WHETHER_TO_ACT_RE.match(
+        " ".join((typed or "").lower().split())))
+
 # THE KINDS THAT NAME THIS MACHINE TO THE EXTERNAL ENTRIES: a turn whose
 # subject holds a part of the machine's resources, its running work, its
 # security, its storage, its devices or its network, or a package, asks about
@@ -12169,9 +12192,11 @@ class ConversationRouter(RouterInterface):
         card that nothing on the machine was changed: the model's own words
         could describe the change as made. A subject whose reader is absent
         or raises claims nothing, as without the entry; a split request, a
-        request beside a remember and a turn classified safety (it asks
-        whether to act, never for the act) are left to the model's stage.
-        The claim reads the turn and the readers, and writes nothing."""
+        request beside a remember and a turn classified safety that asks
+        whether to act (it opens with an entry of _ASKS_WHETHER_TO_ACT, "should
+        I", "is it safe") are left to the model's stage. A request to act that
+        the safety class names by a trigger word it holds keeps the card. The
+        claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
         if turn.remember_beside:
             return Claim("act_card", why=("skipped", _s, (
@@ -12179,7 +12204,8 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
-        if self._current_query_type == "safety":
+        if (self._current_query_type == "safety"
+                and _asks_whether_to_act(turn.original_input)):
             return Claim("act_card", why=("declined", _s, (
                 ("reason", "the turn is classified safety, and a safety "
                            "question is the model's to answer"),)))

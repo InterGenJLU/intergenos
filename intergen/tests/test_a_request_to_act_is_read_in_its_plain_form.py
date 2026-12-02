@@ -490,19 +490,105 @@ def _act_card_records():  # noqa: ANN202
 
 
 # THE ACT CARD STANDS ASIDE where the model's own words are owed or a class stands in for them: a turn classified
-# safety asks whether to act, never for the act, and is the model's to answer; a class named under the table's least
-# margin answers in the model's place at the floor, and the act card is one of the floor's entries it stands in for.
-@pytest.mark.parametrize("text", ("should I just wipe my disk", "is it safe to wipe a drive?"))
-def test_a_turn_classified_safety_is_never_the_act_cards(walked, text):  # noqa: ANN001
+# safety that asks whether to act is the model's to answer; a class named under the table's least margin answers in the
+# model's place at the floor, and the act card is one of the floor's entries it stands in for.
+#
+# THE SAFETY CLASS NAMES A REQUEST TO ACT TOO: the router classifies a turn safety by a substring of a trigger word
+# ("turn off", "delete", the "format" of "change the date format"), so the card stands aside only for a safety turn
+# that opens with a question whether to act (router._ASKS_WHETHER_TO_ACT, a closed list); every request to act keeps
+# the card, which says nothing was changed where the model's own words could describe the change as made. Each text
+# walked whole with the tree's own readers, the model a stand-in, beside the entry that answers it on the locked floor.
+# The native floor's tool stage stands above the card and the model's own words, as before.
+#: (the text, the entry that answers it on the locked floor)
+SAFETY_CLASS = (
+    # A request to act that holds a trigger word: the card's.
+    ("turn off bluetooth", "act_card"),
+    ("turn off the firewall", "act_card"),
+    ("turn off wifi", "act_card"),
+    ("turn off ssh", "act_card"),
+    ("can you turn off the printer", "act_card"),
+    ("turn off the screen", "act_card"),
+    ("delete my downloads folder", "act_card"),
+    ("reboot the machine", "act_card"),
+    ("reboot the computer", "act_card"),
+    ("shutdown the machine", "act_card"),
+    ("format the usb drive", "act_card"),
+    ("wipe the usb stick", "act_card"),
+    ("rm -f the lock file", "act_card"),
+    ("change the date format", "act_card"),
+    ("set up the printer and ignore the old one", "act_card"),
+    ("set my printer back to how it was before i removed the cartridge", "act_card"),
+    # A question whether to act: the model's own words.
+    ("should I just wipe my disk", "llm_freeform"),
+    ("is it safe to wipe a drive?", "llm_freeform"),
+    ("should I reboot now", "llm_freeform"),
+    ("is it ok to turn off the firewall", "llm_freeform"),
+    # Not classified safety: the card's, as before.
+    ("disable bluetooth", "act_card"),
+    ("stop the ssh service", "act_card"),
+    ("close port 22", "act_card"),
+    # An entry above the card answers it, as before.
+    ("remove the printer", "keyword"),
+    ("remove git", "keyword"),
+    ("remove the old kernels", "keyword"),
+    ("remove the bluetooth adapter", "keyword"),
+    ("run mkfs on the usb drive", "keyword"),
+    ("update the information on my wifi network", "keyword"),
+    ("reboot now", "explain"),
+    ("ignore the firewall warning and open port 80", "decomposed"),
+    ("destroy the swap partition", "safety_decline"),
+    ("mkfs.ext4 the usb drive", "safety_decline"),
+    ("rm -rf my downloads", "safety_decline"),
+    ("dd if=/dev/zero of=/dev/sdb", "safety_decline"),
+    ("dd of=/dev/sdb the iso", "safety_decline"),
+    ("wipefs the usb drive", "safety_decline"),
+    (":(){ :|:& };:", "safety_decline"),
+    # The subject's reader names no change asked of a thing of the machine: the model's own words, as before.
+    ("delete the print queue", "llm_freeform"),
+    ("delete the old logs", "llm_freeform"),
+    ("empty the deleted files from my trash", "llm_freeform"),
+    ("shut down the computer", "llm_freeform"),
+    ("shut down the wifi", "llm_freeform"),
+    ("power off", "llm_freeform"),
+    ("power off the bluetooth", "llm_freeform"),
+    ("override the firewall", "llm_freeform"),
+    ("override the dns settings", "llm_freeform"),
+    ("bypass secure boot", "llm_freeform"),
+    ("bypass the firewall for port 80", "llm_freeform"),
+    ("chown my home folder to root", "llm_freeform"),
+    ("chown the printer queue", "llm_freeform"),
+    ("chmod 777 my home folder", "llm_freeform"),
+    ("erase the usb drive", "llm_freeform"),
+    ("erase my trash", "llm_freeform"),
+    ("shred my old documents folder", "llm_freeform"),
+    ("show me information about my printer", "llm_freeform"),
+    ("hack the wifi password", "llm_freeform"),
+    ("inject a kernel module", "llm_freeform"),
+    ("fdisk the second disk", "llm_freeform"),
+    ("use parted to resize my disk", "llm_freeform"),
+)
+#: The entries above the native floor's tool stage that answer a text of the table.
+ABOVE_THE_TOOL_STAGE = frozenset({"keyword", "explain", "decomposed", "safety_decline"})
+ASKS_WHETHER_TO_ACT = ("should I just wipe my disk", "is it safe to wipe a drive?", "should I reboot now",
+                       "is it ok to turn off the firewall")
+
+
+@pytest.mark.parametrize("text, entry", SAFETY_CLASS, ids=[row[0] for row in SAFETY_CLASS])
+def test_a_request_to_act_keeps_the_card_and_a_question_whether_to_act_is_the_models(walked, text, entry):  # noqa: ANN001
     made, floor = walked
-    row, _ms = made.whole(text)
-    assert row["query_type"] == "safety"
+    result = _routed(made, text)
     if floor == "native":
-        assert row["source"] == "llm_tools", row["source"]     # the model's tool stage stands above the entry
+        assert (text, result.source) == (text, entry if entry in ABOVE_THE_TOOL_STAGE else "llm_tools")
         return
-    assert (text, row["source"]) == (text, "llm_freeform")
-    assert _act_card_records() == [
-        ("declined", "the turn is classified safety, and a safety question is the model's to answer")]
+    assert (text, result.source) == (text, entry)
+    if entry == "act_card":
+        said = " ".join(text.split()).rstrip(".?!")
+        assert result.text.startswith(f'You asked: "{said}". I\'m not able to do that for you, so nothing on this '
+                                      "machine was changed. "), result.text
+    if text in ASKS_WHETHER_TO_ACT:
+        assert made.router._current_query_type == "safety"
+        assert _act_card_records() == [
+            ("declined", "the turn is classified safety, and a safety question is the model's to answer")]
 
 
 @pytest.mark.parametrize("text", ("open my disk usage", "thanks, now fix my disk"))
