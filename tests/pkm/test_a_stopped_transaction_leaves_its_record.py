@@ -23,7 +23,10 @@ is left:
   4. a stopped install is taken back out without touching what the disk
      held before it or what another package owns;
   5. while one package's record stands, nothing of another is placed or
-     removed.
+     removed;
+  6. a removal that only makes room for the build installed next (an
+     upgrade, a reinstall) hands its record to that install at its commit,
+     so a stop while the new archive is unpacked is known too.
 """
 from __future__ import annotations
 
@@ -88,6 +91,14 @@ if point == "place":
         counted(target)
         return real_unlink(target)
     inst._unlink_existing_file_or_link = unlink_first
+if point == "unpack":
+    staging = os.path.join(root, "var", "cache", "pkm", "staging") + os.sep
+    real_unlink = inst._unlink_existing_file_or_link
+    def unlink_first(target):
+        if str(target).startswith(staging):
+            stop()
+        return real_unlink(target)
+    inst._unlink_existing_file_or_link = unlink_first
 if point == "unlink":
     real_remove = os.remove
     def remove(path, *a, **k):
@@ -122,6 +133,19 @@ class Conn:
 db.conn = Conn(db.conn)
 if operation == "install":
     ok, msg = inst.PackageInstaller(db, root=root).install(name, archive_path=archive)
+elif operation == "replace":
+    import pkm.journal as journal
+    with journal.making_room_for(name):
+        ok, msg = rem.PackageRemover(db, root=root).remove(name)
+    if ok:
+        ok, msg = inst.PackageInstaller(db, root=root).install(name, archive_path=archive)
+elif operation == "replace-row":
+    import pkm.journal as journal
+    from pkm import cli
+    with journal.making_room_for(name):
+        ok, msg, removed = cli._replace_installed(
+            db, inst.PackageInstaller(db, root=root),
+            rem.PackageRemover(db, root=root), db.get_installed(name), archive)
 else:
     real_finish = rem.PackageRemover._record_removal_and_finish
     def finish(self, *a, **k):
@@ -458,6 +482,132 @@ class WhileOneRecordStandsNothingElseMoves(_Case):
         self.assertIn("cannot be read", msg)
         self.assertIn(str(path), msg)
         self.assertTrue(journal.standing(self.db, self.root)["unreadable"])
+
+
+class ARemovalThatMakesRoomHandsItsRecordToTheInstall(_Case):
+
+    def setUp(self):
+        super().setUp()
+        self._install()
+
+    def _statement(self):
+        from pkm import journal
+        return journal.statement(self._standing(), self.root)
+
+    def test_the_removal_s_commit_leaves_the_record_of_the_install_to_come(self):
+        from pkm import journal
+        with journal.making_room_for(NAME):
+            ok, msg = self.remover.remove(NAME)
+        self.assertTrue(ok, msg)
+        self.assertIsNone(journal.room_is_for())
+        record = self._standing()
+        self.assertEqual(
+            (record["operation"], record["package"], record["files"],
+             record["replacing"]),
+            ("install", NAME, [], f"{NAME} 1.0-1"))
+        self.assertTrue(journal.is_own(record))
+        self.assertIsNone(self.db.get_installed(NAME))
+
+    def test_the_install_that_follows_goes_on_and_ends_with_no_record(self):
+        from pkm import journal
+        from pkm.output import NORMAL, Reporter
+        with journal.making_room_for(NAME):
+            ok, msg = self.remover.remove(NAME)
+        self.assertTrue(ok, msg)
+        out = io.StringIO()
+        ok, msg = self.installer.install(
+            NAME, archive_path=str(self.archive),
+            reporter=Reporter(level=NORMAL, stream=out, err_stream=io.StringIO()))
+        self.assertTrue(ok, msg)
+        self.assertNotIn("Repair", out.getvalue())
+        self.assertIsNone(self._record())
+        self._verified()
+
+    def test_a_stop_while_the_new_build_is_unpacked_is_known_and_said(self):
+        self._stopped("replace", "unpack")
+        self.assertIsNone(self.db.get_installed(NAME))
+        self.assertFalse(self.payload.exists())
+        said = self._statement()
+        self.assertEqual(
+            said[1], f"     {NAME} 1.0-1 was removed to make room for it; none "
+                     f"of the new build's files are in place, and {NAME} is "
+                     f"not installed.")
+        self.assertEqual(
+            said[2], f"     Finish the install with:   sudo pkm --root "
+                     f"{self.root} install {NAME}")
+
+    def test_the_replacement_that_keeps_its_row_hands_its_record_over_too(self):
+        # pkm upgrade and pkm reinstall replace through _replace_installed:
+        # its removal takes the old payload off disk under the row itself,
+        # marked unfinished, and its record is handed to the install that
+        # follows all the same.
+        self._stopped("replace-row", "unpack")
+        row = self.db.get_installed(NAME)
+        self.assertIsNotNone(row, "the replacement keeps the old row, marked")
+        self.assertTrue(str(row.get("degraded") or "").startswith(
+            "unfinished: the replacement of "), row.get("degraded"))
+        record = self._standing() or {}
+        self.assertEqual(
+            (record.get("operation"), record.get("package"),
+             record.get("replacing"), record.get("files")),
+            ("install", NAME, f"{NAME} 1.0-1", []))
+
+    def test_that_stop_is_finished_by_an_install(self):
+        from pkm.output import NORMAL, Reporter
+        self._stopped("replace", "unpack")
+        out = io.StringIO()
+        ok, msg = self.installer.install(
+            NAME, archive_path=str(self.archive),
+            reporter=Reporter(level=NORMAL, stream=out, err_stream=io.StringIO()))
+        self.assertTrue(ok, msg)
+        self.assertIn(f"the stopped install of {NAME} had placed nothing; "
+                      f"{NAME} is installed afresh", out.getvalue())
+        self.assertIsNone(self._record())
+        self._verified()
+
+    def test_a_stop_among_the_new_build_s_files_still_names_what_was_removed(self):
+        self._stopped("replace", "place", at=11)
+        record = self._standing()
+        self.assertEqual(record["replacing"], f"{NAME} 1.0-1")
+        self.assertIn(f"10 of the new build's {FILES} files are in place",
+                      self._statement()[1])
+
+    def test_an_upgrade_and_a_reinstall_name_the_install_that_follows(self):
+        import inspect
+        from pkm import cli
+        self.assertIn("with journal.making_room_for(pkg_name):",
+                      inspect.getsource(cli.cmd_reinstall))
+        self.assertIn('with journal.making_room_for(remote_pkg["name"]):',
+                      inspect.getsource(cli.cmd_upgrade))
+        self.assertIn("journal.room_no_longer_needed(install_root(), pkg_name)",
+                      inspect.getsource(cli.cmd_reinstall))
+        self.assertIn(
+            'journal.room_no_longer_needed(install_root(), remote_pkg["name"])',
+            inspect.getsource(cli.cmd_upgrade))
+
+    def test_an_install_that_returned_before_placing_anything_ends_the_record(self):
+        from pkm import journal
+        with journal.making_room_for(NAME):
+            ok, msg = self.remover.remove(NAME)
+        self.assertTrue(ok, msg)
+        journal.room_no_longer_needed(self.root, NAME)
+        self.assertIsNone(self._record())
+
+    def test_a_record_another_process_left_is_not_ended_that_way(self):
+        from pkm import journal
+        self._stopped("replace", "unpack")
+        journal.room_no_longer_needed(self.root, NAME)
+        self.assertEqual((self._standing() or {}).get("package"), NAME)
+
+    def test_a_record_that_names_placed_files_is_not_ended_that_way(self):
+        from pkm import journal
+        with journal.making_room_for(NAME):
+            ok, msg = self.remover.remove(NAME)
+        self.assertTrue(ok, msg)
+        journal.begin(self.root, journal.INSTALL, NAME, "1.0",
+                      [f"usr/share/{NAME}/f000"], replacing=f"{NAME} 1.0-1")
+        journal.room_no_longer_needed(self.root, NAME)
+        self.assertEqual((self._standing() or {}).get("package"), NAME)
 
 
 if __name__ == "__main__":

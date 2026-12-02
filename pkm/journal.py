@@ -32,6 +32,7 @@ directory sync are what a power cut would need, and nothing here has been
 run against one.
 """
 
+import contextlib
 import json
 import os
 import shlex
@@ -44,9 +45,58 @@ FORMAT = 1
 INSTALL = "install"
 REMOVE = "remove"
 
+# What marks a record as written by THIS process: the one case where a
+# record stands and nothing was stopped (an upgrade between the removal of
+# the installed build and the install of the new one).
+WRITER = os.urandom(8).hex()
+
 # The command line a person typed, set once by pkm's command line so the
 # record can name what was asked without every caller passing it down.
 _typed = {"command": None, "verb": None}
+
+
+# The package a removal under way is making room for, or None (see
+# making_room_for).
+_room = {"for": None}
+
+
+@contextlib.contextmanager
+def making_room_for(package):
+    """Around the removal of an installed build that only makes room for the
+    build installed next (an upgrade, a reinstall).
+
+    At its commit that removal's record does not end: it is replaced, in one
+    step, by the record of the install of ``package``, which names the build
+    just removed. The new archive is then unpacked for as long as that takes,
+    and a stop anywhere in it leaves that record standing: the old build is
+    gone, the new one is not in place, and pkm says so.
+    """
+    before = _room["for"]
+    _room["for"] = package
+    try:
+        yield
+    finally:
+        _room["for"] = before
+
+
+def room_is_for():
+    """The package the removal under way makes room for, or None."""
+    return _room["for"]
+
+
+def room_no_longer_needed(root, package):
+    """After the install a removal made room for has RETURNED.
+
+    A hand-over record this process still holds for ``package``, naming no
+    file of the new build, is cleared: the attempt ended before it placed
+    anything, pkm has said why and what to do, and nothing was stopped. A
+    stop never reaches this call and leaves the record standing; so does an
+    install that placed files and did not reach its commit.
+    """
+    record = read(root)
+    if (is_own(record) and record.get("package") == package
+            and record.get("replacing") and not record.get("files")):
+        clear(root)
 
 
 class TransactionStands(Exception):
@@ -78,18 +128,28 @@ def _sync_directory(directory):
         os.close(fd)
 
 
+def is_own(record):
+    """True when this process wrote the record: its transaction is under
+    way here, not stopped."""
+    return bool(record) and record.get("writer") == WRITER
+
+
 def begin(root, operation, package, version, files, release=None,
-          pre_existing=(), replacing=None):
+          pre_existing=(), replacing=None, follows_own=False):
     """Write the record of a transaction that is about to place or remove
     its first file, and return it. It is on the disk, under its own name,
     when this returns.
 
     Raises TransactionStands when another package's record stands. The same
     package's own record is replaced: running its command again is how a
-    stopped transaction is finished.
+    stopped transaction is finished. ``follows_own`` is for the one record
+    that follows another in a single step: the removal of an installed build
+    handing over to the install of the build that replaces it, whatever the
+    two are named. ``replacing`` then names the build that was removed.
     """
     before = read(root)
-    if before is not None and before.get("package") != package:
+    if (before is not None and before.get("package") != package
+            and not (follows_own and is_own(before))):
         raise TransactionStands(before, root)
     record = {
         "format": FORMAT,
@@ -100,6 +160,7 @@ def begin(root, operation, package, version, files, release=None,
         "began": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "command": _typed["command"],
         "verb": _typed["verb"],
+        "writer": WRITER,
         "replacing": replacing,
         "files": [str(entry) for entry in files],
         "pre_existing": [str(entry) for entry in pre_existing],
@@ -259,9 +320,14 @@ def statement(record, root):
              f"{name} is not installed.")
     replacing = record.get("replacing")
     if replacing:
+        # The build that was installed is gone, and the stop fell before the
+        # new one was whole: before its first file where the record names no
+        # files yet (the new archive was still being unpacked).
+        placed = (f"{present:,} of the new build's {total:,} files are in "
+                  f"place" if total else
+                  "none of the new build's files are in place")
         state = (f"     {replacing} was removed to make room for it; "
-                 f"{present:,} of the new build's {total:,} files are in "
-                 f"place, and {name} is not installed.")
+                 f"{placed}, and {name} is not installed.")
     return [
         f"pkm: the install of {subject(record)} was stopped before it "
         f"finished{asked}.",

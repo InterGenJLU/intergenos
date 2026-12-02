@@ -444,7 +444,7 @@ class PackageRemover:
         return hook.is_file() and os.access(str(hook), os.X_OK)
 
     def _record_removal_and_finish(self, name, version, run_post_remove_hook,
-                                   removal=None):
+                                   removal=None, release=None):
         """Delete the package's row in ONE commit with the removal's record,
         then run the post-remove hook and only then end the record.
 
@@ -467,16 +467,41 @@ class PackageRemover:
         elif not hook_runs:
             self.db.end_removal(removal, commit=False)
         self.db.conn.commit()
-        # THE COMMIT IS ON THE DISK: the transaction's record goes, and only
-        # now (see the same line in installer.install). A record that cannot
-        # be removed is a leftover the missing row disproves.
-        try:
-            journal.clear(self.root)
-        except OSError:
-            pass
+        # THE COMMIT IS ON THE DISK: the transaction's record goes, or is
+        # handed to the install it makes room for, and only now (see the same
+        # line in installer.install).
+        self._hand_over_or_end_record(name, version, release)
         if hook_runs:
             self._run_post_remove_hook(name, version)
             self.db.end_removal(removal)
+
+    def _hand_over_or_end_record(self, name, version, release):
+        """End the removal's journal record (pkm/journal.py): after its
+        commit, or, on the path of a step that replaces the package (pkm
+        upgrade, pkm reinstall: replacing=True), after its walk, the row
+        staying marked until the new build's row replaces it.
+
+        Where this removal makes room for a build the caller installs next
+        (journal.making_room_for), the record does not go: it is replaced,
+        in one step, by the record of that install, which names the build
+        just removed. The new archive is then unpacked for as long as that
+        takes, and a stop anywhere in it leaves this record standing: the
+        old build is gone, the new one is not in place, and pkm says so.
+        Otherwise the record goes; after the commit, one that cannot be
+        removed is a leftover the missing row disproves."""
+        then_installs = journal.room_is_for()
+        try:
+            if then_installs:
+                journal.begin(
+                    self.root, journal.INSTALL, then_installs, None, [],
+                    replacing=journal.subject(
+                        {"package": name, "version": version,
+                         "release": release}),
+                    follows_own=True)
+            else:
+                journal.clear(self.root)
+        except (OSError, journal.TransactionStands):
+            pass
 
     def end_replacement(self, name):
         """A replacement whose new build failed before its row was written:
@@ -796,7 +821,11 @@ class PackageRemover:
                 helper_manifest.unlink()
             if not replacing:
                 self._record_removal_and_finish(
-                    name, pkg["version"], run_post_remove_hook, removal=removal)
+                    name, pkg["version"], run_post_remove_hook,
+                    removal=removal, release=pkg.get("release"))
+            else:
+                self._hand_over_or_end_record(
+                    name, pkg["version"], pkg.get("release"))
             return True, (f"Removed {_txn.describe_subject(name, pkg)} "
                           f"(no files tracked)")
 
@@ -1097,7 +1126,11 @@ class PackageRemover:
             # so the post-remove hook sees the finished state it exists for.
             if not replacing:
                 self._record_removal_and_finish(
-                    name, pkg["version"], run_post_remove_hook, removal=removal)
+                    name, pkg["version"], run_post_remove_hook,
+                    removal=removal, release=pkg.get("release"))
+            else:
+                self._hand_over_or_end_record(
+                    name, pkg["version"], pkg.get("release"))
 
         # Record what was kept on purpose, for a caller that audits whether
         # the removal actually cleared what the package owned. Normalised the

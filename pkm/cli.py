@@ -3361,9 +3361,11 @@ def cmd_reinstall(db, args):
         # for an uninstall would tear down state the replacement expects
         # to keep (nvidia's, for one, disables the units its own package
         # ships and nothing re-enables them).
-        ok, imsg, removed = _replace_installed(
-            db, installer, remover, db.get_installed(pkg_name), archive_path,
-            expected_sha256=expected_sha, reporter=reporter)
+        with journal.making_room_for(pkg_name):
+            ok, imsg, removed = _replace_installed(
+                db, installer, remover, db.get_installed(pkg_name),
+                archive_path, expected_sha256=expected_sha, reporter=reporter)
+        journal.room_no_longer_needed(install_root(), pkg_name)
         if not removed:
             reporter.error(f"remove step failed for {pkg_name}: {imsg}")
             sys.exit(1)
@@ -4258,17 +4260,19 @@ def cmd_upgrade(db, args):
         # held until the next package (pkm/stop.py).
         stop.begin_write(installed_pkg["name"])
         pkg_sidecars = []
-        ok, msg, removed = _replace_installed(
-            db, installer, remover, installed_pkg, dl_result,
-            # Thread the signed-index sha through to the install-time
-            # re-hash gate, like every other download-then-install site.
-            expected_sha256=remote_pkg.get("sha256"),
-            # Q9: preserve install_reason across the upgrade so an
-            # autoremove-eligible dependency stays dependency-marked.
-            install_reason=installed_pkg.get("install_reason", "manual"),
-            keep_helper_payload=payload_kept,
-            sidecars_out=pkg_sidecars,
-        )
+        with journal.making_room_for(remote_pkg["name"]):
+            ok, msg, removed = _replace_installed(
+                db, installer, remover, installed_pkg, dl_result,
+                # Thread the signed-index sha through to the install-time
+                # re-hash gate, like every other download-then-install site.
+                expected_sha256=remote_pkg.get("sha256"),
+                # Q9: preserve install_reason across the upgrade so an
+                # autoremove-eligible dependency stays dependency-marked.
+                install_reason=installed_pkg.get("install_reason", "manual"),
+                keep_helper_payload=payload_kept,
+                sidecars_out=pkg_sidecars,
+            )
+        journal.room_no_longer_needed(install_root(), remote_pkg["name"])
         if not removed:
             # The return value was previously discarded outright. A remove
             # that refuses leaves the OLD package in place, and the install

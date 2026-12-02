@@ -2424,18 +2424,26 @@ class PackageInstaller:
         # top of a state pkm has just described as unfinished. This package's
         # own stopped install is finished by this one, and from the state
         # before it: what the stopped run placed is taken back out first.
+        #
+        # One record stands with nothing stopped: this process's own, handed
+        # over by the removal of the build this install replaces (an upgrade,
+        # a reinstall). It stays as it is until this install writes its own.
         stopped = journal.standing(self.db, self.root)
-        if stopped is not None:
+        replaced_build = None
+        if journal.is_own(stopped) and stopped.get("package") == name:
+            replaced_build = stopped.get("replacing")
+        elif stopped is not None:
             if stopped.get("package") != name:
                 return False, "\n".join(journal.statement(stopped, self.root))
             taken, kept = take_out_stopped_install(self.db, self.root, stopped)
             journal.clear(self.root)
             if reporter:
+                placed = (f"had placed {taken:,} files; they are taken out "
+                          f"and" if taken else "had placed nothing;")
                 reporter.phase(
                     "Repair",
-                    f"the stopped install of {journal.subject(stopped)} had "
-                    f"placed {taken:,} files; they are taken out and {name} "
-                    f"is installed afresh")
+                    f"the stopped install of {journal.subject(stopped)} "
+                    f"{placed} {name} is installed afresh")
 
         resolved_locally = False
         if not archive_path:
@@ -2826,6 +2834,7 @@ class PackageInstaller:
                     file_list, release=_record_release,
                     pre_existing=[rel for rel in file_list
                                   if os.path.lexists(self.root / rel)],
+                    replacing=replaced_build,
                 )
             except journal.TransactionStands as stands:
                 return False, str(stands)
