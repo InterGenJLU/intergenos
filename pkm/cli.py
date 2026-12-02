@@ -35,7 +35,7 @@ from .installer import (
     DB_FAILED_AFTER_DEPLOY, DB_FAILED_BEFORE_DEPLOY, NamedArchiveRefused,
     hold_named_archive,
     release_held_archives, set_staging_dir, take_out_stopped_install,
-    empty_the_staging_place,
+    empty_the_staging_place, set_unowned_files_question,
 )
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
 from .hookrecord import WalkInterrupted
@@ -1606,6 +1606,43 @@ def parse_command_line(parser, argv=None):
     parser.error("unrecognized arguments: " + " ".join(extra))
 
 
+def _ask_before_replacing_unowned_files(name, paths):
+    """At the command line, with a person at it: the files that no package's
+    record owns, by directory, above the question whether to replace them."""
+    by_directory = {}
+    for rel in paths:
+        where = "/" + os.path.dirname(rel)
+        by_directory[where] = by_directory.get(where, 0) + 1
+    print(f"  {len(paths):,} of the files {name} installs are on the disk "
+          f"already, and no package's record owns them:")
+    shown = sorted(by_directory.items(), key=lambda item: (-item[1], item[0]))
+    for where, count in shown[:8]:
+        print(f"      {where.rstrip('/')}/  {count:,}")
+    if len(shown) > 8:
+        print(f"      and {len(shown) - 8:,} more directories")
+    try:
+        answer = input(f"  Replace them with {name}'s own and install it? "
+                       f"[y/N] ")
+    except EOFError:
+        answer = ""
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _unowned_files_question(args):
+    """What an install asks before it replaces files no record owns: the
+    question above, where a person is there to answer it; None where the
+    command line says yes already or nobody is at it (a script, a pipe)."""
+    if any(getattr(args, dest, False)
+           for dest in ("assume_yes", "upgrade_yes")):
+        return None
+    try:
+        if not sys.stdin.isatty():
+            return None
+    except (AttributeError, ValueError):
+        return None
+    return _ask_before_replacing_unowned_files
+
+
 def _named_packages(args):
     """The packages a command line names, under either of the parser's two
     spellings."""
@@ -1765,6 +1802,7 @@ def _main():
     # What was asked, as typed: a transaction's record carries it, so a later
     # command can say which command was stopped (pkm/journal.py).
     journal.set_command(sys.argv[1:], args.command)
+    set_unowned_files_question(_unowned_files_question(args))
 
     # The install root is resolved BEFORE anything else looks at a path: the
     # root gate below, the database open, the lock, the repository cache and

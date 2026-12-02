@@ -719,6 +719,61 @@ def _member_target_path(name, remaps):
     return rel
 
 
+# What the command line asks before files that no package's record owns are
+# replaced: a callable taking (package name, root-relative paths) and
+# returning True to go on. None, the default, is every caller with no person
+# to ask (a script, a build, the system installer): the files are named and
+# the install goes on.
+_UNOWNED_FILES_QUESTION = None
+
+
+def set_unowned_files_question(question):
+    """Set, or with None clear, what is asked before an install replaces
+    files that no package's record owns."""
+    global _UNOWNED_FILES_QUESTION
+    _UNOWNED_FILES_QUESTION = question
+
+
+def files_no_record_owns(db, root, file_list, not_placed=(), besides=None):
+    """The files of ``file_list`` that are on the disk already and that no
+    installed package's record owns: what this install would lay its own
+    files over without anybody having been told.
+
+    Directories are not counted (a directory that exists is entered, never
+    replaced), nor are the paths this install does not place (``not_placed``:
+    a protected configuration file stays as the person left it), nor the
+    compiled caches under __pycache__, which pkm clears before every deploy
+    and the interpreter rewrites.
+    """
+    root = Path(root)
+    skip = {str(entry).strip("/") for entry in not_placed}
+    found = []
+    for entry in file_list:
+        rel = entry.strip("/")
+        if entry.endswith("/") or not rel or rel in skip:
+            continue
+        if "/__pycache__/" in f"/{rel}" and rel.endswith(".pyc"):
+            continue
+        target = root / rel
+        if not os.path.lexists(target):
+            continue
+        if os.path.isdir(target) and not os.path.islink(target):
+            continue
+        if _a_package_owns(db, rel, besides=besides):
+            continue
+        found.append(rel)
+    return found
+
+
+def unowned_files_line(name, paths):
+    """The ONE line that says it, the same wherever it is printed, so a log
+    of many installs can be counted by it."""
+    count = len(paths)
+    return (f"pkm: installing {name} replaces {count:,} "
+            f"file{'' if count == 1 else 's'} already on the disk that no "
+            f"package's record owns (the first: /{paths[0]}).")
+
+
 def _a_package_owns(db, rel, besides=None):
     """True when an installed package's record names this root-relative
     path, as a file or as a directory. The row of ``besides`` does not
@@ -2430,11 +2485,13 @@ class PackageInstaller:
         # a reinstall). It stays as it is until this install writes its own.
         stopped = journal.standing(self.db, self.root)
         replaced_build = None
-        if journal.is_own(stopped) and stopped.get("package") == name:
+        if (journal.is_own(stopped) and stopped.get("package") == name
+                and stopped.get("replacing") and not stopped.get("files")):
             replaced_build = stopped.get("replacing")
         elif stopped is not None:
             if stopped.get("package") != name:
                 return False, "\n".join(journal.statement(stopped, self.root))
+            replaced_build = stopped.get("replacing")
             taken, kept = take_out_stopped_install(self.db, self.root, stopped)
             journal.clear(self.root)
             if reporter:
@@ -2688,6 +2745,36 @@ class PackageInstaller:
             if pkginfo.get("version"):
                 version = str(pkginfo["version"])
 
+            # FILES NO RECORD OWNS, said before the first of them is
+            # replaced. An install laid its files over whatever stood at
+            # their paths without a word: what a stopped install had left,
+            # or a file a person had put there. They are counted here, in
+            # one line that every caller prints, and where a person is at
+            # the command line the count and the place stand above a
+            # question, so that a no is possible.
+            # It runs before the row's commit below, as each check that can
+            # refuse does: a no leaves nothing written. The package's own rows
+            # (the old row of a replacement, a stopped install's marked row)
+            # are not counted as owners.
+            unowned = files_no_record_owns(
+                self.db, self.root, file_list,
+                not_placed=(_ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
+                            | set(config_plan["protect"])),
+                besides=name)
+            if unowned:
+                # One physical line, never wrapped: a build's or an
+                # installer's log is counted by it.
+                print(unowned_files_line(name, unowned),
+                      file=(reporter.err_stream if reporter else sys.stderr),
+                      flush=True)
+                if (_UNOWNED_FILES_QUESTION is not None
+                        and not _UNOWNED_FILES_QUESTION(name, unowned)):
+                    return False, (
+                        f"{name} was not installed: its files would replace "
+                        f"{len(unowned):,} already on the disk that no "
+                        f"package's record owns, and the answer was no. "
+                        f"Nothing was changed.")
+
             # The row first. add_installed + add_files + the unfinished mark +
             # mark_superseded + transfer_file_ownership + log_operation ride
             # one BEGIN/COMMIT, and that commit comes BEFORE the first change
@@ -2815,6 +2902,7 @@ class PackageInstaller:
                 _ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
                 | set(config_plan["protect"])
             )
+
             # THE RECORD of this transaction, written and on the disk
             # before the first file is placed or removed (pkm/journal.py).
             # From here to the database commit a stop leaves it standing, and
