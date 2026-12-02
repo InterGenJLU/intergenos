@@ -1003,7 +1003,7 @@ phase_validate() {
     log "Running reboot-required activation-semantics gate (3.0-F28)..."
     python3 "${SCRIPTS}/check-reboot-required-declared.py" 2>&1 | tee -a "$BUILD_LOG"
     if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-        log "error: a module/boot-path package omits reboot_required: true — declare it per the rows above"
+        log "error: reboot-required check failed — see the diagnostic above"
         return 1
     fi
 
@@ -1172,7 +1172,7 @@ phase_validate() {
         log "Running preflight-bash-tier-currency gate (bash tiers' missing skip-built layer)..."
         python3 "${SCRIPTS}/preflight-bash-tier-currency.py" --start-at "${START_AT:-}" 2>&1 | tee -a "$BUILD_LOG"
         if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-            log "error: a stale bash-tier build would ship silently on this resume — cover the named packages"
+            log "error: bash-tier currency check failed — see the diagnostic above"
             return 1
         fi
     fi
@@ -1193,7 +1193,7 @@ phase_validate() {
             --allowlist /mnt/intergenos/config/chroot-archive-union-allowlist.txt \
             2>&1 | tee -a "$BUILD_LOG"
         if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-            log "error: the built chroot contains files no sealed archive carries — disposition per the gate's output before launching"
+            log "error: chroot archive coverage check failed — see the diagnostic above"
             return 1
         fi
     fi
@@ -1214,7 +1214,7 @@ phase_validate() {
             --allowlist /mnt/intergenos/config/pkgconfig-resolution-allowlist.txt \
             2>&1 | tee -a "$BUILD_LOG"
         if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-            log "error: an installed pkg-config file's requirements do not resolve — the next package that asks pkg-config for it halts; disposition per the gate's output before launching"
+            log "error: pkg-config resolution check failed — see the diagnostic above"
             return 1
         fi
     fi
@@ -2122,7 +2122,7 @@ phase_ai() {
     python3 "${SCRIPTS}/check-pkgconfig-resolution.py" --root "${IGOS}" \
         --allowlist /mnt/intergenos/config/pkgconfig-resolution-allowlist.txt 2>&1 | tee -a "$BUILD_LOG"
     if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-        log "error: END-OF-BUILD pkg-config resolution gate exited nonzero — an installed pkg-config file does not resolve; halting (fail-closed). Resolve per the gate output above (the owning recipe supplies the name, or a reasoned allowlist entry)."
+        log "error: end-of-build pkg-config resolution check failed — see the diagnostic above"
         return 1
     fi
     log "  pkg-config resolution gate PASSED — every installed .pc file resolves."

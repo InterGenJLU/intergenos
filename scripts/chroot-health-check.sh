@@ -335,10 +335,10 @@ if [ -x "${M002_GATE}" ]; then
         PASS=$((PASS + 1))
     else
         cat "${M002_LOG}"
-        echo "  FAIL: M-002 — installer runtime binaries missing in chroot"
+        echo "  FAIL: M-002 — installer runtime dependency check failed; see the diagnostic above"
         echo "        (full log: ${M002_LOG})"
         FAIL=$((FAIL + 1))
-        FAILURES="${FAILURES}\n  FAIL: M-002 — installer runtime binaries missing (T0-3 sub-cluster 2)"
+        FAILURES="${FAILURES}\n  FAIL: M-002 — installer runtime dependency check failed; see the diagnostic above"
     fi
 else
     echo "error: cannot check installer runtime dependencies: ${M002_GATE} is missing or not executable." >&2

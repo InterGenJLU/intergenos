@@ -1754,8 +1754,8 @@ if [ -n "$LOCAL" ] && [ -n "$REMOTE" ] && [ "$LOCAL" != "$REMOTE" ]; then
     require_gate_can_run scripts/check-changelog-accumulation.py "changelog accumulation gate"
     BASE=$(git merge-base "$LOCAL" "$REMOTE" 2>/dev/null || echo "$REMOTE")
     if ! "$PY_BIN" scripts/check-changelog-accumulation.py --base "$BASE" --head "$LOCAL"; then
-        echo "[pre-push] BLOCK: this push changes the shipped package set without a changelog record (see above)."
-        echo "  Add the entry to CHANGELOG.md in this push, or put"
+        echo "[pre-push] BLOCK: changelog accumulation check failed (see above)."
+        echo "  If a changelog entry is missing, add it to CHANGELOG.md, or put"
         echo "  \`Changelog-Exempt: <why this does not belong in a user-facing"
         echo "  changelog>\` in the triggering commit's message."
         exit 1
