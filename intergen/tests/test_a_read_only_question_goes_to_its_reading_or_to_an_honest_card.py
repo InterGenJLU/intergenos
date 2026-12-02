@@ -363,6 +363,28 @@ def test_a_turn_that_is_the_models_own_is_never_served_from_a_reading(walked, te
     assert record["reason"] == OWN_REASONS[own], (text, record)
 
 
+def test_a_class_named_under_its_rows_least_margin_is_not_given_its_route(walked, monkeypatch):
+    """The disk space class's row states margin 1 as its own. Handed the table with every row at the table's least
+    margin, the class the subject names at margin 1 is not dispatched, so the subject's reading does not serve its
+    route either; the map holds no row for the subject's word, and the turn is the model's."""
+    made, floor = walked
+    text = "locally, what's using all my space"
+    assert (rc.classify([], text).names, rc.classify([], text).margin) == (3, 1)
+    rows, fault = router_module._dispatch_loaded()
+    least = MappingProxyType({number: row._replace(least_margin=router_module.route_dispatch.LEAST_MARGIN)
+                              for number, row in rows.items()})
+    monkeypatch.setattr(router_module, "_dispatch_loaded", lambda: (least, fault))
+    row, _ms = made.whole(text)
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == MODELS_OWN_WORDS, row["source"]
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "declined", record
+    assert record["reason"] == ("the class names no route and the read-only map holds no row for the subject's "
+                                "kind and word")
+
+
 # -- the subject's readers
 
 

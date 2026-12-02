@@ -10836,7 +10836,11 @@ class ConversationRouter(RouterInterface):
         rows, _fault = _dispatch_loaded()
         row = (None if rows is None or said.names is route_classifier.ABSTAIN
                else rows.get(said.names))
+        # The class's own route only where the dispatch would dispatch the
+        # class (_class_of_the_turn): its row carries no mark, and the class
+        # is named at its row's least margin or above it.
         route = (row.route if row is not None and row.route in LADDER_ROUTES
+                 and row.mark is None and said.margin >= row.least_margin
                  else None)
         if route is None and not held:
             # No card here: the walk may hold a reading of the subject that
