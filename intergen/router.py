@@ -6776,15 +6776,16 @@ _DA_STORE_OPEN_RE = re.compile(
 _DA_EXTERNAL_PLACE_RE = re.compile(r"\bin\s+[A-Z][a-zA-Z]+")
 # The external class's temperature words, in a question about this machine.
 _TEMPERATURE_WORD_RE = re.compile(r"\btemp\w*|\b(?:hot|warm|cold)\b", re.IGNORECASE)
-# A QUESTION THAT NAMES THIS MACHINE OR ONE OF ITS PARTS OR DEVICES is about
-# this machine, whatever its other words: "what is the cpu temperature", "is
-# port 22 still open", "which wifi networks are around here". Every pattern
-# of the external class above ("temperature", "how hot", "still open", "near
-# me", "around here") and the current-data offer yield to this machine's own
-# readers for it. A closed list: a part after this, my, the, our or your; a
-# numbered port; a wifi or wireless network; a bluetooth device; a printer;
-# apps that are open or running. A part that names a business or a purchase
-# ("the computer store", "a printer shop", "the cpu prices") is not one.
+# A QUESTION THAT NAMES THIS MACHINE OR ONE OF ITS PARTS OR DEVICES: a closed
+# list: a part after this, my, the, our or your; a numbered port; a wifi or
+# wireless network; a bluetooth device; a printer; apps that are open or
+# running. A part that names a business or a purchase ("the computer store",
+# "a printer shop", "the cpu prices") is not one. Naming a part does not make
+# the question this machine's: the external class above ("temperature", "how
+# hot", "still open", "near me", "around here") and the current-data offer
+# yield to this machine's own readers only where it asks about the part as
+# they read it (_asks_about_this_machine): "what is the cpu temperature", "is
+# port 22 still open", "which wifi networks are around here".
 _THIS_MACHINE_PART_RE = re.compile(
     r"(?:\b(?:this|my|the|our|your)\s+(?:own\s+)?"
     r"(?:machine|computer|laptop|notebook|desktop|pc|system|cpu|gpu|processor|fans?|"
@@ -6796,6 +6797,96 @@ _THIS_MACHINE_PART_RE = re.compile(
     r"|\b(?:apps|applications|programs)\s+(?:are\s+)?(?:open|running))\b"
     r"(?!\s+(?:stores?|shops?|repairs?|outlets?|dealers?|sales?|deals?|prices?|office)\b)",
     re.IGNORECASE)
+# The parts with sensors: a temperature asked of one is this machine's reading.
+_SENSOR_PART_RE = re.compile(
+    r"\b(?:machine|computer|laptop|notebook|desktop|pc|system|cpu|gpu|processor|fans?|"
+    r"disks?|hard\s+drive|ssd|nvme)$", re.IGNORECASE)
+# The sky's words: a temperature asked beside one is the weather's ("is it too
+# hot outside today for my laptop"), never a reading of this machine.
+_SKY_WORD_RE = re.compile(
+    r"\b(?:weather|forecast|outside|outdoors?|rain(?:s|y|ing)?|snow(?:s|y|ing)?|"
+    r"umbrella|sun|sunny|sunset|sunrise|sunlight|sunshine|daylight|dark|cloudy|humid|"
+    r"chilly|freezing|windy)\b|\b(?:hot|cold|warm)\s+out\b", re.IGNORECASE)
+# What is around this machine or open on it, as its own readers read it: a
+# wifi or wireless network, a bluetooth device or a printer to find nearby,
+# the apps that are open or running, the devices on its network.
+_PRESENCE_PART_RE = re.compile(
+    r"(?:wi-?fi|wireless)\s+networks?|bluetooth\s+devices?|(?:a|any)\s+printer"
+    r"|(?:apps|applications|programs)\s+(?:are\s+)?(?:open|running)", re.IGNORECASE)
+_DEVICES_ON_THE_NETWORK_RE = re.compile(
+    r"\bdevices?\b[^.?!]*\b(?:on|connected\s+to)\s+(?:this|my|the|our|your)\s+"
+    r"(?:own\s+)?network\b", re.IGNORECASE)
+# A question for where something is, for a place to buy, sell or mend it, or
+# for its price, is a business's question whatever part it names ("where can I
+# buy ink for my printer near me", "is there a repair shop near me that can
+# fix my laptop", "where can I buy a printer near me").
+_SERVICE_ASK_RE = re.compile(
+    r"(?:^|[.?!]\s*)where\b|\b(?:buy|buying|bought|purchase|order|rent|sells?|selling|"
+    r"sold|shops?|stores?|repair\w*|fix|fixed|fixing|mend\w*|service|servicing|deals?|"
+    r"prices?|costs?|cheap\w*|recycl\w*)\b", re.IGNORECASE)
+# The words of an external or live-data question that a part of this machine
+# accounts for when the question asks about it: a temperature of a part with
+# sensors; what is around this machine or open on it (a wifi or wireless
+# network, a bluetooth device, a printer to find, the devices on its network,
+# its apps); a numbered port open or listening; and when ("right now", "today").
+_PART_EXPLAINS = {
+    "sensor": re.compile(r"\btemp\w*|\b(?:how\s+)?(?:hot|warm|cold)\b", re.IGNORECASE),
+    "presence": re.compile(
+        r"\b(?:near\s+me|around\s+here|around|nearby|in\s+range|open|running)\b",
+        re.IGNORECASE),
+    "port": re.compile(r"\b(?:open|listening)\b", re.IGNORECASE),
+}
+_WHEN_WORD_RE = re.compile(
+    r"\b(?:right\s+now|now|today|tonight|tomorrow|currently|at\s+the\s+moment|still)\b",
+    re.IGNORECASE)
+# A temperature question that asks what it should be or how far it may go is
+# knowledge the model answers, never a reading of now: "what temperature
+# should my cpu be", "how hot can my gpu get before it is damaged", "what is a
+# safe temperature for the processor", "how hot is too hot for my laptop".
+_TEMPERATURE_KNOWLEDGE_RE = re.compile(
+    r"\b(?:should|ought\s+to|supposed\s+to)\b"
+    r"|\b(?:can|could|may|might)\s+(?:it|they|(?:this|my|the|our|your)\s+(?:own\s+)?"
+    r"\w+(?:\s+\w+)?)\s+(?:safely\s+)?(?:get|go|reach|run|handle|take|stand)\b"
+    r"|\bbefore\b[^?.!]*\b(?:damag\w*|harm\w*|break\w*|fail\w*|throttl\w*|shuts?\s+down|"
+    r"burn\w*|dies?)\b"
+    r"|\b(?:a|the)\s+(?:safe|normal|ideal|recommended|typical|average|maximum|max|"
+    r"optimal|healthy|acceptable|good)\s+(?:temp\w*|range)\b"
+    r"|\b(?:maximum|max|highest|minimum|min)\s+(?:safe\s+)?temp\w*"
+    r"|\bhow\s+(?:hot|warm|cold)\s+is\s+too\b|\btoo\s+(?:hot|warm|cold)\s+for\b",
+    re.IGNORECASE)
+
+
+def _asks_about_this_machine(text: str) -> bool:
+    """Whether a question that names a part of this machine
+    (_THIS_MACHINE_PART_RE) asks about that part as this machine's own readers
+    read it: a numbered port; what is around it or open on it
+    (_PRESENCE_PART_RE, the devices on its network); the temperature of the
+    machine or of a part with sensors (_SENSOR_PART_RE). It asks about the part
+    only where the part accounts for every external or live-data word the
+    question holds (_PART_EXPLAINS, _WHEN_WORD_RE): a word of the sky
+    (_SKY_WORD_RE), of a place to buy or mend something, of where something
+    is or of a price (_SERVICE_ASK_RE), or any other the external class or
+    the current-data offer reads ("umbrella", "daylight", "bitcoin", "who
+    won"), leaves the question to them, as one that names no part: "do I need
+    an umbrella today to keep a printer dry", "how much is bitcoin worth right
+    now? I mine on my laptop", "is it too hot outside today for my laptop"."""
+    text = text or ""
+    part = _THIS_MACHINE_PART_RE.search(text)
+    if not part or _SKY_WORD_RE.search(text) or _SERVICE_ASK_RE.search(text):
+        return False
+    named = part.group(0)
+    if re.fullmatch(r"port\s+\d+", named, re.IGNORECASE):
+        kind = "port"
+    elif _PRESENCE_PART_RE.fullmatch(named) or _DEVICES_ON_THE_NETWORK_RE.search(text):
+        kind = "presence"
+    elif _SENSOR_PART_RE.search(named) and _TEMPERATURE_WORD_RE.search(text):
+        kind = "sensor"
+    else:
+        return False
+    rest = _WHEN_WORD_RE.sub(" ", _PART_EXPLAINS[kind].sub(" ", text))
+    return not any(rx.search(rest) for rx in (
+        _DA_EXTERNAL_RE, _DA_STORE_OPEN_RE, _EXTERNAL_LIVE_SUBJECT_RE, _IMPLICIT_LIVE_RE,
+        _CURRENCY_CONVERT_RE))
 
 
 # ── D6 — SEMANTIC-FLAG CONSUMPTION (rung 1 of the reaction ladder) ─────────────
@@ -12811,7 +12902,7 @@ class ConversationRouter(RouterInterface):
             ("_SUPPLIED_TEXT_TASK_RE", _SUPPLIED_TEXT_TASK_RE),
             ("_STATED_PRICE_RE", _STATED_PRICE_RE),
             ("_MACHINE_STATE_RE", _MACHINE_STATE_RE),
-            ("_THIS_MACHINE_PART_RE", _THIS_MACHINE_PART_RE),
+            ("_asks_about_this_machine", _asks_about_this_machine),
             ("_is_dated_history", _is_dated_history),
             ("_asks_about_the_own_account", _asks_about_the_own_account))
         _out = None
@@ -13351,11 +13442,13 @@ class ConversationRouter(RouterInterface):
     def _this_machine_answers(self, user_input: str, text: str, part: str,
                               t0: float) -> "RouteResult | None":
         """A question about this machine that a pattern of the external class
-        holds (_THIS_MACHINE_PART_RE), answered by this machine's own reader
+        holds (_asks_about_this_machine), answered by this machine's own reader
         where it has one: a temperature by its sensors (the part's own where
         the question names the GPU or a disk, else the processor's first), a
-        numbered port by what listens here. Any other goes on through the
-        route (None), to this machine's readers there and the model. A
+        numbered port by what listens here. A temperature it asks to know, not
+        to read (what it should be, how hot it may get:
+        _TEMPERATURE_KNOWLEDGE_RE), and any other, go on through the route
+        (None), to this machine's readers there and the model. A
         question that names another machine, a service, a site or a place the
         person is at as well ("what is the cpu temperature on my other
         laptop", names_another_account_place) asks about a machine that is
@@ -13367,6 +13460,8 @@ class ConversationRouter(RouterInterface):
             return self._direct_answer_result(user_input, answer, "another_place", "local", t0,
                                               linkage=linkage)
         if _TEMPERATURE_WORD_RE.search(text):
+            if _TEMPERATURE_KNOWLEDGE_RE.search(text):
+                return None
             named = part.lower()
             sensors = ("GPU" if "gpu" in named else
                        "disk" if re.search(r"disk|ssd|nvme|hard\s+drive", named) else None)
@@ -13667,8 +13762,9 @@ class ConversationRouter(RouterInterface):
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)):
             return None
         part = _THIS_MACHINE_PART_RE.search(text)
-        if part:
-            # A question about this machine: its own readers answer it.
+        if part and _asks_about_this_machine(text):
+            # A question about this machine: its own readers answer it. A part
+            # named beside another subject leaves the question to this class.
             glass.emit("decision", "direct_answer", detail={
                 "class": "external", "verdict": "yields_to_this_machine",
                 "matched_text": part.group(0)})

@@ -1007,9 +1007,9 @@ NO_ROUTE = "a stand-in notice: this machine has no route to the internet"
 SEARCH_NAMED = "do a web search for the weather in paris"
 OFFER_MADE = ("emit", ("decision", "current_data_offer"))
 RUN_NOT_OFFERED = ("emit", ("decision", "current_data_offer_declined_for_dispatch"))
-# The fail-out checks an offer's reason names: thirteen, this machine's own
-# parts among them (router._THIS_MACHINE_PART_RE: a question about this
-# machine is read here, never offered a search).
+# The fail-out checks an offer's reason names: thirteen, a question about
+# this machine's own parts among them (router._asks_about_this_machine: a
+# question about this machine is read here, never offered a search).
 CHECKS_TESTED = 13
 
 
@@ -1085,7 +1085,7 @@ def test_the_current_data_entry_claims_its_offer_and_the_act_makes_it_once(h, mo
         "pattern", "matched_text", "fail_outs_tested", "reason", "dur_ms", "source", "linkage"], fields
     tested = dict(fields)["fail_outs_tested"]
     assert type(tested) is list and len(tested) == CHECKS_TESTED, tested                 # a list is written as a list
-    assert "_THIS_MACHINE_PART_RE" in tested, tested
+    assert "_asks_about_this_machine" in tested, tested
 
 
 def test_a_request_the_current_data_entry_does_not_claim_hands_its_reason_to_the_path_note(h, monkeypatch):

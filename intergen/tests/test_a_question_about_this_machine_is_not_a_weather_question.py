@@ -8,9 +8,10 @@ here" its "around here". Each was declined as a weather, opening-hours or
 nearby question ("I don't know your location", or the no-route notice), or
 offered a web search, never read from this machine. Where the question names
 this machine or one of its parts or devices (a closed list,
-router._THIS_MACHINE_PART_RE), the external class and the current-data offer
-yield to this machine's own readers. A real weather, opening-hours or nearby
-question keeps its decline.
+router._THIS_MACHINE_PART_RE) and asks about it as this machine's readers read
+it (router._asks_about_this_machine), the external class and the current-data
+offer yield to those readers. A real weather, opening-hours or nearby question
+keeps its decline.
 
 Each cell is the whole exchange through route() on both floors, with and
 without a default route: what the person typed, the model's draft (one that
@@ -208,6 +209,7 @@ class AQuestionAboutThisMachineIsReadHere(unittest.TestCase):
             if taken:
                 with self.subTest(question=question):
                     self.assertIsNotNone(_THIS_MACHINE_PART_RE.search(question))
+                    self.assertTrue(router_module._asks_about_this_machine(question))
 
     def test_a_real_weather_hours_or_nearby_question_keeps_its_decline(self):
         # Its decline, or the current-data offer that takes a nearby search
