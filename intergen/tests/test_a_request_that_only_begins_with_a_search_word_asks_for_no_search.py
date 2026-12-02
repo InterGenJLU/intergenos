@@ -87,7 +87,17 @@ LOOK_UP_OF_A_WEB_NOUN = (
     "look up on the internet connection settings which dns I use",
     "look it up on the web console of my router",
 )
-NO_SEARCH_WORD_AT_ALL = PART_OF_A_LONGER_WORD + LOOK_UP_OF_A_WEB_NOUN
+#: A statement that begins with a for-form: it says a thing about a search,
+#: a feature or a setting, and asks for none.
+A_STATEMENT_IN_A_FOR_FORM = (
+    "web search for images is broken",
+    "web search for files is slower than local search",
+    "search online for updates is disabled in settings",
+    "web search for images doesn't work",
+    "search the web for updates was turned off after the upgrade",
+)
+NO_SEARCH_WORD_AT_ALL = (PART_OF_A_LONGER_WORD + LOOK_UP_OF_A_WEB_NOUN
+                         + A_STATEMENT_IN_A_FOR_FORM)
 #: The forms of the person's word, each with what it asks to look up.
 CLOSED_FORMS = (
     ("search the web for the rust 1.80 release notes",
@@ -116,6 +126,14 @@ CLOSED_FORMS = (
     ("look this up on the web: how to bake bread", "how to bake bread"),
     ("search the web for: the rust 1.80 release notes",
      "the rust 1.80 release notes"),
+    # An ask whose target holds a verb: a question, or a "that" clause.
+    ("search the web for what is the capital of France",
+     "what is the capital of France"),
+    ("search the web for is it safe to eat raw eggs",
+     "is it safe to eat raw eggs"),
+    ("web search for a laptop that is good for video editing",
+     "a laptop that is good for video editing"),
+    ("search the web for things to do in Paris", "things to do in Paris"),
 )
 #: A search the request names in a form outside the person's word, each with
 #: what the offer names and one yes sends.

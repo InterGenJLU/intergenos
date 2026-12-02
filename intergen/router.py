@@ -3086,6 +3086,41 @@ _WEB_SEARCH_VERB_RE = re.compile(
 _WEB_SEARCH_QUERY_VERB_RE = re.compile(
     _WEB_SEARCH_VERB_RE.pattern
     + r"|^\s*look\s+(?:(?:it|that|this)\s+)?up\s+", re.IGNORECASE)
+# A STATEMENT THAT BEGINS WITH A FOR-FORM IS NO ASK. "Web search for images is
+# broken" has the form of an ask and says a thing about the machine. What
+# follows the "for" is read as a statement where it holds one of the verb
+# forms below after its first word, with no question word and no "that"
+# before it ("search the web for what is X", "for is it safe to X" and "for a
+# laptop that is good for X" stay asks). The lists are closed; a statement
+# whose verb is in neither cannot be told from an ask by its form.
+_FOR_FORM_RE = re.compile(
+    r"^\s*(?:" + _WEB_SEARCH_PHRASES + r")\s+for\b", re.IGNORECASE)
+_STATEMENT_VERBS = frozenset({
+    "is", "are", "was", "were", "isnt", "arent", "wasnt", "werent",
+    "does", "doesnt", "did", "didnt", "dont", "has", "hasnt", "havent",
+    "wont", "cant", "cannot", "wouldnt", "couldnt", "shouldnt",
+})
+_ASK_WORDS = frozenset({
+    "how", "what", "why", "who", "whose", "when", "where", "which",
+    "whether", "if", "that",
+})
+
+
+def _reads_as_a_statement(target: str) -> bool:
+    """Whether what follows a for-form says a thing instead of naming what to
+    look up (the lists above _FOR_FORM_RE)."""
+    words = [w.strip(".,;:!?\"'").replace("'", "").replace("\u2019", "")
+             for w in target.lower().split()]
+    if not words or words[0] in _ASK_WORDS:
+        return False
+    for word in words[1:]:
+        if word in _ASK_WORDS:
+            return False
+        if word in _STATEMENT_VERBS:
+            return True
+    return False
+
+
 # Connective filler between the verb and the subject. Stripped one at a time from the
 # front, so "and see how much …" loses "and see" and keeps "how much …".
 _WEB_SEARCH_JOINER_RE = re.compile(
@@ -3210,6 +3245,8 @@ def _web_search_target(normalized: str, *, for_query: bool = False
         return None
     words = [w.strip(".,;:!?\"'") for w in text.lower().split()]
     if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
+        return None
+    if _FOR_FORM_RE.match(verb.string) and _reads_as_a_statement(text):
         return None
     return text
 
