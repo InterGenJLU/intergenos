@@ -6887,6 +6887,20 @@ def _asked_sentences(text: str) -> "list[str]":
             if s.strip() and _is_asked(s)]
 
 
+def _the_asks_and_requests(text: str) -> str:
+    """The sentences of ``text`` that ask (_is_asked) or request an act
+    (_REQUEST_FRAME_RE, _IMPERATIVE_START_RE), joined, where it holds a
+    question; the text as typed where it holds none. A remark beside a
+    question ("is there a printer near me? it just came back from repair")
+    says why the person asks and asks nothing of the machine; a request
+    beside it ("restart the printing service") still asks."""
+    sentences = [s for s in _STATE_SENTENCE_END_RE.split((text or "").strip()) if s.strip()]
+    if not any(_is_asked(s) for s in sentences):
+        return text
+    return " ".join(s for s in sentences if _is_asked(s) or _REQUEST_FRAME_RE.search(s)
+                    or _IMPERATIVE_START_RE.match(s))
+
+
 def _asks_about_this_machine(text: str) -> bool:
     """Whether a question that names a part of this machine
     (_THIS_MACHINE_PART_RE) asks about that part as this machine's own readers
@@ -12037,8 +12051,12 @@ class ConversationRouter(RouterInterface):
         and the form of a what question (intergen.request_asked), with the
         fault of a read of the machine's names that raised. (None, why)
         where a reader is absent or raises: the entry then claims nothing,
-        and why is in the log and on the decision path. It writes nothing."""
-        return self._subject_of(turn.original_input)
+        and why is in the log and on the decision path. The text is the
+        turn's questions and the requests beside them where it holds a
+        question (_the_asks_and_requests): a remark beside a question about
+        this machine ("it just came back from repair") asks nothing of it.
+        It writes nothing."""
+        return self._subject_of(_the_asks_and_requests(turn.original_input))
 
     def _subject_of(self, typed: str) -> "tuple[_TurnSubject | None, str]":
         """The subject of ``typed``, the text as the person typed it, as
@@ -12151,8 +12169,10 @@ class ConversationRouter(RouterInterface):
         safety, one grounded in the capability facts, and a knowledge
         question; no reading answers it. A subject
         whose reader is absent or raises, and a map that cannot be read,
-        claim nothing. The claim reads the turn, the readers and the map,
-        and writes nothing."""
+        claim nothing. The subject is read in the turn's questions and the
+        requests beside them (_the_asks_and_requests), as the act card reads
+        it: a remark beside a question asks nothing of the machine. The
+        claim reads the turn, the readers and the map, and writes nothing."""
         _s = time.monotonic()
         if turn.remember_beside:
             return Claim("subject_reading", why=("skipped", _s, (
@@ -12329,7 +12349,10 @@ class ConversationRouter(RouterInterface):
         the same turn keeps the card. A subject or a request whose reader is
         absent or raises claims nothing, as without the entry; a split
         request and a request beside a remember are left to the model's
-        stage. The claim reads the turn and the readers, and writes nothing."""
+        stage. The subject is read in the turn's questions and the requests
+        beside them (_the_asks_and_requests): a remark beside a question about
+        this machine ("it just came back from repair") asks nothing of it.
+        The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
         if turn.remember_beside:
             return Claim("act_card", why=("skipped", _s, (

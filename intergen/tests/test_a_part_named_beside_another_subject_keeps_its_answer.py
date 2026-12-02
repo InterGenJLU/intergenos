@@ -30,6 +30,12 @@ is bitcoin worth right now? I mine on my gpu", and the invented shop or price
 was given whole. A question about the part itself ("is my gpu working right
 now?") is still no external entry's.
 
+A remark beside a question about this machine ("is there a printer near me?
+it just came back from repair.") asks nothing of the machine: the act card
+read the whole turn and told the person it could not do that; it reads the
+asked sentences and the requests beside them now, and a request to act beside
+such a question ("restart the printing service") still gets the card.
+
 Each cell is the whole exchange through route() on both floors, with and
 without a default route, on the fixed machine of the this-machine suite.
 """
@@ -171,6 +177,24 @@ LIVE_PRICE_BESIDE = ("gpu", "printer", "wifi", "firefox", "a service")
 # A live price beside each part those fail-outs read (_SYSTEM_SCOPE_RE,
 # _MACHINE_STATE_RE): they read the asked sentences only, as the gate does.
 LIVE_PRICE_BESIDE_A_SYSTEM_WORD = ("cpu", "memory", "disk", "ssd", "firewall")
+# A remark beside a question about this machine says why the person asks and
+# asks nothing of the machine: the act card leaves the question to the answer
+# it gets alone. A request to act beside such a question is still the card's.
+REMARKS_BESIDE = (
+    ("is there a printer near me?", "it just came back from repair."),
+    ("is there a printer near me?", "I start before sunrise."),
+    ("which wifi networks are around here?", "I am fixing the network."),
+    ("which wifi networks are around here?", "I run my shop's books on it."),
+    ("what bluetooth devices are near me?", "I run my shop's books on it."),
+    ("which apps are open right now?", "it just came back from repair."),
+    ("which apps are open right now?", "I start before sunrise."),
+)
+REQUESTS_BESIDE = (
+    "is there a printer near me? restart the printing service.",
+    "is there a printer near me? please restart the printing service.",
+    "which wifi networks are around here? restart the network.",
+)
+ACT_DRAFT = "I restarted it for you."
 OWN_SENTENCE_BARE = (
     "is port 8080 still open after I restarted the service?",
     "where can I see my cpu temperature?",
@@ -270,6 +294,24 @@ class APartNamedBesideAnotherSubjectKeepsItsAnswer(unittest.TestCase):
                 self.assertNotIn(alone[question, locked, route].source, EXTERNAL)
                 self._assert_keeps(whole_exchange(typed, draft, locked=locked, route=route),
                                    alone[question, locked, route], draft)
+
+    def test_a_remark_beside_a_question_about_this_machine_is_no_request_to_act(self):
+        drafts = dict(QUESTIONS)
+        for question, remark in REMARKS_BESIDE:
+            for route in (True, False):
+                typed = f"{question} {remark}"
+                with self.subTest(typed=typed, floor="locked", route=route):
+                    alone = whole_exchange(question, drafts[question], locked=True, route=route)
+                    result = whole_exchange(typed, drafts[question], locked=True, route=route)
+                    self.assertNotEqual(result.source, "act_card", result.text)
+                    self._assert_keeps(result, alone, drafts[question])
+
+    def test_a_request_to_act_beside_a_question_about_this_machine_still_gets_the_card(self):
+        for typed in REQUESTS_BESIDE:
+            for route in (True, False):
+                with self.subTest(typed=typed, floor="locked", route=route):
+                    result = whole_exchange(typed, ACT_DRAFT, locked=True, route=route)
+                    self.assertEqual(result.source, "act_card", result.text)
 
     def test_the_own_sentence_reads_an_ask_and_never_a_bare_word(self):
         from intergen.router import _asks_about_this_machine
