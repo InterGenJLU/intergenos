@@ -932,6 +932,13 @@ def _installed_version_string():
     """
     try:
         from .database import DB_PATH, open_read_only, release_suffix_verdict
+        if journal.read(install_root()) is not None:
+            db = PackageDB(str(DB_PATH), root=str(install_root()), read_only=True)
+            try:
+                if journal.stopped_install(db, install_root()) == "pkm":
+                    return f"{__version__} (stopped install of pkm; not installed)"
+            finally:
+                db.close()
         # The same read-only open every read command uses: the write-ahead
         # log is read where it can be, so the release a `pkm upgrade pkm`
         # committed a moment ago is the one printed.
@@ -1754,8 +1761,9 @@ def main():
         _main()
     except WalkInterrupted as stop:
         try:
-            print(f"pkm: {stop.line} {_unfinished_advice(stop.name, '')}",
-                  file=sys.stderr, flush=True)
+            if not _say_what_the_interrupt_left():
+                print(f"pkm: {stop.line} {_unfinished_advice(stop.name, '')}",
+                      file=sys.stderr, flush=True)
         finally:
             sys.excepthook = _interrupt_already_reported
         raise KeyboardInterrupt from None
@@ -2266,6 +2274,8 @@ def _proprietary_install(db, installer, repo, reporter, pkg_name, payload_licens
     # reinstall path (replace=True) the refusal is skipped — re-fetching the
     # payload IS the requested operation.
     existing = db.get_installed(pkg_name)
+    if _stopped_install_record(db, pkg_name):
+        existing = None
     if (not replace and existing and not existing.get("superseded_by")
             and helper_payload_present(pkg_name)):
         reporter.info(
@@ -2394,7 +2404,7 @@ def _proprietary_install(db, installer, repo, reporter, pkg_name, payload_licens
             next_step = _failed_install_next_step(
                 db, pkg_name, inst_ok, inst_msg, f"sudo pkm install {pkg_name}")
             if next_step:
-                reporter.error(next_step)
+                print(next_step, file=sys.stderr)
             return "failed"
 
     # 2. Run the helper — downloads the real app + its own "I ACCEPT" EULA and
@@ -2924,6 +2934,11 @@ def cmd_install(db, args):
         # hook's stderr would otherwise send this down the repository path to
         # install it again).
         unfinished = _unfinished_install(db, pkg_name, ok)
+        stopped = _stopped_install_record(db, pkg_name) if not ok else None
+        if stopped:
+            reporter.error(msg)
+            print(_stopped_install_message(stopped), file=sys.stderr)
+            sys.exit(1)
         if args.archive and (unfinished or not db.get_installed(pkg_name)):
             msg = _failed_install_message(
                 pkg_name, msg, _pretxn_result, unfinished=unfinished)
@@ -3034,7 +3049,7 @@ def cmd_install(db, args):
                         db, dep_name, inst_ok, inst_msg,
                         f"sudo pkm install {pkg_name}")
                     if next_step:
-                        reporter.error(next_step)
+                        print(next_step, file=sys.stderr)
                     sys.exit(1)
                 installed_this_txn.append(dep_name)
 
@@ -3072,7 +3087,7 @@ def cmd_install(db, args):
             next_step = None if args.archive else _failed_install_next_step(
                 db, pkg_name, ok, msg, f"sudo pkm install {pkg_name}")
             if next_step:
-                reporter.error(next_step)
+                print(next_step, file=sys.stderr)
             sys.exit(1)
 
     # WHAT THE HOOKS SAID TWICE IN THIS TRANSACTION. A hook's NOTE output is
@@ -3246,6 +3261,12 @@ def _stopped_install_advice(record):
             f"  Or take it back out with: {journal.other_command(record, root)}")
 
 
+def _stopped_install_message(record):
+    """Describe the record's state without treating its row as a commit."""
+    return (f"Stopped install: {record['package']} is not installed.\n"
+            f"{_stopped_install_advice(record)}")
+
+
 def _failed_install_next_step(db, name, ok, message, retry):
     """The one next step after install() failed, for a caller with no outcome
     of its own to report: the finish advice when the package landed degraded,
@@ -3253,6 +3274,9 @@ def _failed_install_next_step(db, name, ok, message, retry):
     the files were deployed, and None when install()'s message is the whole
     outcome. install() names the failure; the next step is decided here,
     after it, because only the caller knows what was asked."""
+    stopped = _stopped_install_record(db, name) if not ok else None
+    if stopped:
+        return _stopped_install_message(stopped)
     unfinished = _unfinished_install(db, name, ok)
     if unfinished:
         return (f"{name} is installed, but its install did not finish "
@@ -3472,6 +3496,11 @@ def cmd_reinstall(db, args):
         journal.room_no_longer_needed(install_root(), pkg_name)
         if not removed:
             reporter.error(f"remove step failed for {pkg_name}: {imsg}")
+            sys.exit(1)
+        stopped = _stopped_install_record(db, pkg_name) if not ok else None
+        if stopped:
+            reporter.error(imsg)
+            print(_stopped_install_message(stopped), file=sys.stderr)
             sys.exit(1)
         unfinished = _unfinished_install(db, pkg_name, ok)
         if unfinished:
@@ -3910,6 +3939,12 @@ def _upgrade_named_helper_payloads(db, args, installer, repo, names):
 
 @_releases_held_archives
 def cmd_upgrade(db, args):
+    stopped = _stopped_install_record(db)
+    if stopped:
+        print(_stopped_install_message(stopped))
+        emit_info("An upgrade cannot be planned until this stopped install "
+                  "is finished or taken back out.")
+        return STOPPED_TRANSACTION_EXIT
     # Q3 (O-027): refuse bare `pkm upgrade` invocations. Bare = no
     # positional packages AND no --all. Default-deny on destructive
     # mass-mutate — silent mass-modify is the opposite of "when in
@@ -4242,7 +4277,7 @@ def cmd_upgrade(db, args):
                     db, new_dep, dep_ok, dep_msg,
                     f"sudo pkm upgrade {remote_pkg['name']}")
                 if next_step:
-                    emit_error(next_step)
+                    print(next_step, file=sys.stderr)
                 dep_install_failed = True
                 break
             emit_info(f"Installed new dep for {remote_pkg['name']}: {new_dep}")
@@ -4506,6 +4541,12 @@ def cmd_upgrade(db, args):
                 f"only the installer was upgraded. To install the "
                 f"application: sudo pkm install {remote_pkg['name']}"
             )
+        stopped = _stopped_install_record(db, remote_pkg["name"]) if not ok else None
+        if stopped:
+            emit_error(f"upgrading {remote_pkg['name']}: {msg}")
+            print(_stopped_install_message(stopped), file=sys.stderr)
+            failed_this_txn.append((remote_pkg["name"], msg))
+            continue
         if ok:
             # O-009: record the upgrade as its own history row with old/new
             # version linkage so `pkm history` shows the version transition
@@ -4771,6 +4812,10 @@ def cmd_list(db, args):
         from .version import is_upgradable, VersionParseError
         repo = repo_manager()
         installed = db.list_installed()
+        stopped = _stopped_install_record(db)
+        if stopped:
+            print(_stopped_install_message(stopped))
+            installed = [p for p in installed if p["name"] != stopped["package"]]
         count = 0
         # An installed package the repository index has no entry for cannot be
         # compared against anything. Skipping it silently made "Everything is up
@@ -4817,7 +4862,9 @@ def cmd_list(db, args):
                 emit_warn(f"cannot compare versions for {pkg['name']}: {e}")
                 continue
         if count == 0:
-            if uncomparable:
+            if stopped:
+                emit_info("No upgrades found among the completed installs.")
+            elif uncomparable:
                 emit_info("Everything the repository index carries is up to "
                           "date.")
             else:
@@ -4878,6 +4925,7 @@ def _say_the_index_could_not_be_read(exc, doing):
 
 
 def cmd_search(db, args):
+    stopped = _stopped_install_record(db)
     # Search local database
     local = db.search(args.term)
 
@@ -4893,10 +4941,11 @@ def cmd_search(db, args):
         sys.exit(1)
 
     # Merge — mark installed packages
-    installed_names = {p["name"] for p in local}
+    local_names = {p["name"] for p in local}
+    installed_names = local_names - ({stopped["package"]} if stopped else set())
     all_results = list(local)
     for r in remote:
-        if r["name"] not in installed_names:
+        if r["name"] not in local_names:
             all_results.append(r)
 
     if not all_results:
@@ -4923,7 +4972,9 @@ def cmd_search(db, args):
         return
     print(f"  Search results for '{args.term}' ({len(all_results)} matches):")
     for pkg in all_results:
-        status = _app_status(pkg["name"], installed_names)
+        status = ("[stopped install — not installed]"
+                  if stopped and pkg["name"] == stopped["package"]
+                  else _app_status(pkg["name"], installed_names))
         _print_pkg_entry(
             pkg["name"], pkg["version"], pkg.get("tier", ""),
             pkg.get("description", ""), status,
@@ -5557,9 +5608,13 @@ def cmd_depends(db, args):
                 emit_info(f"{args.package} has no tracked dependencies")
             return
         print(f"  Dependencies of {args.package} ({len(deps)}):")
+        stopped = _stopped_install_record(db)
         for d in deps:
             installed = db.get_installed(d["name"])
-            status = f" [installed: {installed['version']}]" if installed else " [not installed]"
+            status = (" [stopped install — not installed]"
+                      if stopped and d["name"] == stopped["package"]
+                      else f" [installed: {installed['version']}]" if installed
+                      else " [not installed]")
             print(f"    [{d['type']:8s}] {d['name']}{status}")
 
 

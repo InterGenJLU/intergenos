@@ -1,0 +1,318 @@
+"""Exercise row readers against the record left by an actual killed install."""
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import signal
+import subprocess
+import tarfile
+from unittest.mock import patch
+
+import pytest
+
+
+spec = importlib.util.spec_from_file_location(
+    'recovery_harness', Path(__file__).with_name(
+        'test_the_printed_recovery_commands_finish_the_stop.py'))
+harness = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(harness)
+
+
+class ReaderRecovery(harness.Recovery):
+    def __init__(self, work):
+        super().__init__(work)
+        driver = (work / 'driver.py').read_text()
+        driver = driver.replace(
+            "version='1.0', release=1, sha256=digest,",
+            "version=spec.get('versions', {}).get(name, '1.0'), release=1, sha256=digest,")
+        driver = driver.replace(
+            "description='test package', filename=Path(path).name,",
+            "description='test package', filename=Path(path).name,\n"
+            "                    payload_license=('test license' if spec.get('helper') == name else None),")
+        driver = driver.replace(
+            "lambda *a, **k: False", "lambda name, *a, **k: spec.get('helper') == name")
+        driver = driver.replace(
+            "patch.object(cli, '_save_rollback_archive', lambda *a, **k: None)",
+            "patch.object(cli, '_save_rollback_archive', lambda *a, **k: "
+            "(Path(spec['rollback'][0]), spec['rollback'][1]) if spec.get('rollback') else None)")
+        driver = driver.replace(
+            'stop_package = os.environ.get',
+            "cli.acceptance_record_exists = lambda *a: True\n"
+            "if spec.get('helper'):\n"
+            "    cli.APT_DOWNLOAD_HELPERS = frozenset({spec['helper']})\n"
+            "    installer.PackageInstaller.query_helper_version = lambda *a: (dict(version='2.0', comparison=1), None)\n"
+            'stop_package = os.environ.get')
+        driver = driver.replace(
+            '    def resolve_dependencies(self, name, db):',
+            '    def search(self, term):\n'
+            '        return [self.get_package(n) for n in spec["archives"] if term in n]\n'
+            '    def resolve_dependencies(self, name, db):')
+        driver = driver.replace(
+            "if stop_operation == 'install':",
+            "if stop_operation == 'after-files':\n"
+            "    def stop_after_files(*args, **kwargs):\n"
+            "        print('STOP SIGKILL after payload files', flush=True)\n"
+            "        os.kill(os.getpid(), signal.SIGKILL)\n"
+            "    installer.PackageInstaller._run_post_install_hook = stop_after_files\n"
+            "elif stop_operation == 'failure':\n"
+            "    original = installer._unlink_existing_file_or_link\n"
+            "    def fail_at_file(path):\n"
+            "        global seen\n"
+            "        if (str(path).startswith(('/work/root/usr/share/', '/usr/share/'))\n"
+            "                and str(path).endswith('/' + stop_package + '/f2')):\n"
+            "            raise OSError('test: payload write refused')\n"
+            "        return original(path)\n"
+            "    installer._unlink_existing_file_or_link = fail_at_file\n"
+            "elif stop_operation == 'install':")
+        (work / 'driver.py').write_text(driver)
+
+    def root_command(self, args, **kwargs):
+        """The command's /var and package payload are private writable mounts.
+
+        This exercises command surfaces unavailable under --root without
+        reaching the machine's installed database, payload or session.
+        """
+        for relative in ('var', 'usr/share'):
+            (self.root / relative).mkdir(parents=True, exist_ok=True)
+        run = subprocess.run
+
+        def private_mounts(command, *positional, **keywords):
+            command = list(command)
+            assert Path(command[0]).name == 'bwrap'
+            at = command.index('--clearenv')
+            command[at:at] = [
+                '--bind', str(self.root / 'var'), '/var',
+                '--bind', str(self.root / 'usr/share'), '/usr/share',
+            ]
+            return run(command, *positional, **keywords)
+
+        with patch.object(harness.subprocess, 'run', private_mounts):
+            return self.run(args, **kwargs)
+
+    def add_archive(self, name, version='1.0', depends=()):
+        archive = self.work / f'{name}-{version}-1.igos.tar.gz'
+        with tarfile.open(archive, 'w:gz') as stream:
+            members = {'.PKGINFO': (
+                f'pkgname = {name}\npkgver = {version}\npkgrel = 1\n'
+                'pkgdesc = test package\n'
+                + ''.join(f'depend = {d}\n' for d in depends)).encode()}
+            members.update({f'usr/share/{name}/f{i}': f'{name} {i}\n'.encode()
+                            for i in range(harness.FILES)})
+            for path, data in members.items():
+                entry = tarfile.TarInfo(path)
+                entry.mode = 0o644
+                entry.size = len(data)
+                stream.addfile(entry, io.BytesIO(data))
+        data = archive.read_bytes()
+        self.spec['archives'][name] = [
+            '/work/' + archive.name, hashlib.sha256(data).hexdigest(), len(data)]
+        self.spec.setdefault('versions', {})[name] = version
+
+
+@pytest.fixture
+def stopped(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    recovery.stop(['install', '--yes', 'app'], 'app', 'install')
+    return recovery
+
+
+def assert_record_advice(recovery, text):
+    statement = recovery.statement()
+    text = text.replace(str(recovery.root), '/work/root')
+    assert 'reinstall app' not in text
+    assert 'app is installed' not in text
+    assert 'a reinstall finishes it' not in text
+    assert 'and app is installed afresh' not in text
+    assert 'not installed' in text
+    assert recovery.printed(statement, 'Finish the install with:') in text
+    assert recovery.printed(statement, 'Or take it back out with:') in text
+
+
+@pytest.mark.parametrize('command', [
+    ['search', 'app'], ['list', 'upgradable'],
+    ['upgrade', '--dry-run', 'app'],
+    ['upgrade', '--dry-run', 'app', '--archive', '/work/app-1.0-1.igos.tar.gz'],
+])
+def test_a_read_or_preview_does_not_call_a_stopped_package_installed(stopped, command):
+    before = (stopped.work / harness.RECORD).read_bytes()
+    done = stopped.root_command(command)
+    print('SURFACE', command, done.returncode)
+    assert done.returncode in (0, 1, 75), done.stdout + done.stderr
+    assert '[installed]' not in done.stdout
+    assert 'stopped install' in done.stdout.lower()
+    assert 'Everything is up to date' not in done.stdout
+    assert 'Upgrade plan' not in done.stdout
+    assert (stopped.work / harness.RECORD).read_bytes() == before
+
+
+def test_a_stopped_dependency_is_not_labelled_installed(stopped):
+    from pkm.database import PackageDB
+
+    db = PackageDB(stopped.root / 'var/lib/igos/pkm.db', root=str(stopped.root))
+    try:
+        package = db.add_installed('seed', '1.0')
+        db.add_depends(package, [('app', 'runtime')])
+    finally:
+        db.close()
+    done = stopped.run(['--root', '/work/root', 'depends', 'seed'])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert '[installed:' not in done.stdout
+    assert 'stopped install' in done.stdout.lower()
+
+
+@pytest.mark.parametrize('archive', [False, True])
+def test_a_failed_finish_uses_the_standing_record(stopped, archive):
+    args = ['--root', '/work/root', 'install', '--yes', 'app']
+    if archive:
+        args += ['--archive', '/work/app-1.0-1.igos.tar.gz']
+    done = stopped.run(args, stop_package='app', stop_operation='failure')
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert (stopped.work / harness.RECORD).exists()
+    assert 'payload write refused' in ' '.join((done.stdout + done.stderr).split())
+    assert_record_advice(stopped, done.stdout + done.stderr)
+    assert 'app is installed, but' not in done.stdout + done.stderr
+
+
+def test_verify_without_a_standing_record_keeps_the_degraded_advice(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    done = recovery.run(['--root', '/work/root', 'install', '--yes', 'app'],
+                        stop_package='app', stop_operation='after-files')
+    assert done.returncode in (-signal.SIGKILL, 128 + signal.SIGKILL), done.stdout + done.stderr
+    assert len(list((recovery.root / 'usr/share/app').glob('f*'))) == harness.FILES
+    assert not (recovery.work / harness.RECORD).exists()
+    done = recovery.run(['--root', '/work/root', 'verify', 'app'])
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert 'reinstall app' in done.stdout
+    assert 'DEGRADED' in done.stdout
+
+
+@pytest.mark.parametrize('script_ran', [False, True])
+def test_the_hook_walk_reader_uses_the_actual_stop(stopped, monkeypatch, script_ran):
+    from pkm import cli
+    from pkm.database import PackageDB
+    from pkm.installer import PackageInstaller
+
+    monkeypatch.setattr(cli, '_INSTALL_ROOT', stopped.root)
+    db = PackageDB(stopped.root / 'var/lib/igos/pkm.db', root=str(stopped.root), read_only=True)
+    try:
+        text = PackageInstaller(db, root=str(stopped.root))._walk_stopped_line('app', script_ran)
+        print(json.dumps({'reader': 'PackageInstaller._walk_stopped_line',
+                          'script_ran': script_ran, 'output': text}), flush=True)
+        assert 'app 1.0-1 is installed' not in text
+        assert 'not installed' in text
+    finally:
+        db.close()
+
+
+def test_failed_next_step_uses_the_actual_stop(stopped, monkeypatch):
+    from pkm import cli
+    from pkm.database import PackageDB
+
+    monkeypatch.setattr(cli, '_INSTALL_ROOT', stopped.root)
+    db = PackageDB(stopped.root / 'var/lib/igos/pkm.db', root=str(stopped.root), read_only=True)
+    try:
+        text = cli._failed_install_next_step(db, 'app', False, 'write failed', 'pkm install app')
+        print(json.dumps({'reader': '_failed_install_next_step', 'output': text}), flush=True)
+        assert_record_advice(stopped, text)
+    finally:
+        db.close()
+
+
+def test_the_version_option_does_not_certify_a_stopped_package_manager(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    recovery.add_archive('pkm')
+    recovery.stop(['install', '--yes', 'pkm'], 'pkm', 'install')
+    done = recovery.root_command(['--version'])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert 'pkm 1.0-1\n' not in done.stdout
+    assert 'stopped install' in done.stdout.lower()
+
+
+def test_the_proprietary_route_resumes_its_package_before_reading_its_payload(stopped):
+    stopped.spec['helper'] = 'app'
+    done = stopped.root_command(['install', '--yes', 'app'])
+    said = done.stdout + done.stderr
+    assert 'app is already installed' not in said
+    assert 'reinstall app' not in said
+    assert 'Repair:' in said
+
+
+def test_a_vendor_preview_does_not_read_a_stopped_package_as_installed(stopped):
+    from pkm.database import PackageDB
+
+    stopped.spec['helper'] = 'app'
+    db = PackageDB(stopped.root / 'var/lib/igos/pkm.db', root=str(stopped.root))
+    try:
+        db.conn.execute("UPDATE installed SET payload_version = '1.0' WHERE name = 'app'")
+        db.conn.commit()
+    finally:
+        db.close()
+    done = stopped.root_command(['upgrade', '--dry-run', 'app'])
+    assert 'installed payload' not in done.stdout
+    assert 'stopped install' in done.stdout.lower()
+
+
+def test_an_archive_preview_does_not_count_a_stopped_dependency(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    assert recovery.run(['--root', '/work/root', 'install', '--yes', 'seed']).returncode == 0
+    recovery.stop(['install', '--yes', 'app'], 'app', 'install')
+    recovery.add_archive('seed', '2.0', depends=['app'])
+    done = recovery.root_command([
+        'upgrade', '--dry-run', 'seed', '--archive', '/work/seed-2.0-1.igos.tar.gz'])
+    assert 'Upgrade plan' not in done.stdout
+    assert 'stopped install' in done.stdout.lower()
+
+
+@pytest.mark.parametrize('rollback', [False, True])
+def test_an_upgrade_failure_does_not_describe_a_stopped_build_as_installed(tmp_path, rollback):
+    recovery = ReaderRecovery(tmp_path)
+    assert recovery.run(['--root', '/work/root', 'install', '--yes', 'app']).returncode == 0
+    old = recovery.spec['archives']['app']
+    if rollback:
+        recovery.spec['rollback'] = old[:2]
+    recovery.add_archive('app', '2.0')
+    done = recovery.root_command(['upgrade', '--yes', 'app'],
+                                 stop_package='app', stop_operation='failure')
+    said = ' '.join((done.stdout + done.stderr).split())
+    assert done.returncode == 1, said
+    assert (recovery.work / harness.RECORD).exists(), said
+    assert 'payload write refused' in said
+    assert 'app is upgraded to' not in said
+    assert 'app is back at' not in said
+    assert 'reinstall app' not in said
+    assert 'not installed' in said
+
+
+def test_a_reinstall_failure_uses_the_record_created_in_its_own_run(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    assert recovery.run(['--root', '/work/root', 'install', '--yes', 'app']).returncode == 0
+    done = recovery.root_command(['reinstall', 'app'],
+                                 stop_package='app', stop_operation='failure')
+    said = ' '.join((done.stdout + done.stderr).split())
+    assert done.returncode == 1, said
+    assert (recovery.work / harness.RECORD).exists(), said
+    assert 'payload write refused' in said
+    assert 'app is reinstalled' not in said
+    assert 'Retry it with: sudo pkm reinstall app' not in said
+    assert 'not installed' in said
+
+
+def test_the_interrupt_handler_does_not_append_reinstall_to_the_record(stopped, monkeypatch, capsys):
+    import sys
+    from pkm import cli
+    from pkm.hookrecord import WalkInterrupted
+
+    monkeypatch.setattr(cli, '_INSTALL_ROOT', stopped.root)
+    monkeypatch.setattr(sys, 'excepthook', sys.excepthook)
+
+    def interrupted():
+        raise WalkInterrupted('the hook walk stopped', 'app')
+
+    monkeypatch.setattr(cli, '_main', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main()
+    captured = capsys.readouterr()
+    print(json.dumps({'reader': 'main WalkInterrupted handler',
+                      'stdout': captured.out, 'stderr': captured.err}), flush=True)
+    assert_record_advice(stopped, captured.err)

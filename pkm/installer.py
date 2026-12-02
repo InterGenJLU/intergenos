@@ -2594,7 +2594,7 @@ class PackageInstaller:
                 reporter.phase(
                     "Repair",
                     f"the stopped install of {journal.subject(stopped)} "
-                    f"{placed} {name} is installed afresh")
+                    f"{placed} {name} is being installed afresh")
 
         resolved_locally = False
         if not archive_path:
@@ -3073,6 +3073,10 @@ class PackageInstaller:
                 reporter=reporter, counted_as="written into place",
             )
             if not ok:
+                if journal.stopped_install(self.db, self.root) == name:
+                    record = journal.standing(self.db, self.root)
+                    return False, (f"Failed to deploy: {err}.\n"
+                                   + "\n".join(journal.statement(record, self.root)))
                 return False, (
                     f"Failed to deploy: {err}. The row and its file list stay "
                     f"marked unfinished; a reinstall finishes it.")
@@ -4940,6 +4944,9 @@ class PackageInstaller:
         wrote, which therefore belongs to no package), and the system
         updates after it (the library cache, module tables, schema and icon
         caches). pkm's interrupt path leaves that state as it is."""
+        if journal.stopped_install(self.db, self.root) == name:
+            record = journal.standing(self.db, self.root)
+            return "\n".join(journal.statement(record, self.root))
         row = self.db.get_installed(name) or {}
         vr = (f"{row['version']}-{row.get('release', 1)}"
               if row.get("version") else "")
