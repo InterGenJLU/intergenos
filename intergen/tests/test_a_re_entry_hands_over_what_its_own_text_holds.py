@@ -14,7 +14,10 @@ The re-entry's operands are read from the re-entry's own text: the resolved
 text when it is drawn word for word from the conversation, and, when this turn
 gave the name, the name read again from the turn as typed. Layer 0 corrects
 the routed text ("memroy" is read as "memory"), and no correction is handed
-over: the tool gets the name the conversation or the person gave it.
+over: the tool gets the name the conversation or the person gave it. An
+install leaves the machine: where no clause of the ask is read whole as the
+call, the floor holds it and offers it, and the plain yes after it hands over
+the same name.
 
 The dispatch is captured at the registry, never run; the model is never called.
 """
@@ -51,10 +54,19 @@ def test_a_command_the_conversation_showed_is_handed_over_as_shown(router):
 
 
 def test_a_name_this_turn_gives_is_handed_over_as_typed(router):
+    # The install leaves the machine, and no clause of this ask is read whole
+    # as the call, so the floor holds it, offered with what a yes runs; the
+    # plain yes after it hands over the name as typed.
     calls = capture(router)
     said(router, "How do I install steam on this machine?", STEAM_HOWTO)
     result = router.route("can you install that package memroy for me?")
+    staged = router._conv.pending_action_offer
+    assert calls == [] and staged is not None, result.text
+    assert f"I have not run {staged[0]} yet: " in result.text, result.text
+    assert result.text.endswith(" Say yes and I will run exactly that."), result.text
+    result = router.route("yes")
     assert calls == INSTALL_MEMROY, result.text
+    assert router._conv.pending_action_offer is None
 
 
 def test_the_answer_to_the_one_question_is_handed_over_as_typed(router):

@@ -13,8 +13,10 @@ install" over a standing offer lapsed it.
 These tests hold: a staged package action is dispatched through
 manage_packages with structured arguments, never a shell line; every install
 how-to stages its action, so "how do I install steam" then "yes" installs; an
-acceptance in the person's own words ("go ahead", "do it", "run that
-install", "install it") over a live offer is the acceptance; "no" declines;
+acceptance in the person's own words over a live offer is the acceptance: one
+the floor reads whole ("go ahead", "do it") runs the act, and one it does not
+("run that install", "install it") holds the act, which leaves the machine,
+and offers it, and the plain yes after it runs exactly the act; "no" declines;
 a prefixed yes with a new ask keeps the offer armed as before. The dispatch
 is captured at the registry; the model is never called.
 """
@@ -64,14 +66,30 @@ def test_yes_to_the_install_how_to_installs(router):
     assert calls == INSTALL_STEAM, result.text
 
 
-@pytest.mark.parametrize("words", [
-    "go ahead", "do it", "please do it", "run it", "yes, go ahead and do it",
-    "run that install", "install it", "go ahead and install it",
-])
+@pytest.mark.parametrize("words", ["go ahead", "do it", "yes, go ahead and do it"])
 def test_an_acceptance_in_the_persons_own_words_is_the_acceptance(router, words):
     calls = capture(router)
     offer_steam(router)
     result = router.route(words)
+    assert calls == INSTALL_STEAM, (words, result.text)
+    assert router._conv.pending_action_offer is None
+
+
+@pytest.mark.parametrize("words", [
+    "please do it", "run it", "run that install", "install it", "go ahead and install it",
+])
+def test_an_acceptance_the_floor_does_not_read_whole_waits_for_a_plain_yes(router, words):
+    # The install leaves the machine, so the floor makes it only on an
+    # acceptance it reads whole: these hold it, offered with what a yes runs,
+    # and the plain yes after it runs exactly the install.
+    calls = capture(router)
+    offer_steam(router)
+    result = router.route(words)
+    staged = router._conv.pending_action_offer
+    assert calls == [] and staged is not None, (words, result.text)
+    assert result.text.startswith(f"I have not run {staged[0]} yet: "), result.text
+    assert result.text.endswith(" Say yes and I will run exactly that."), result.text
+    result = router.route("yes")
     assert calls == INSTALL_STEAM, (words, result.text)
     assert router._conv.pending_action_offer is None
 
