@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from pkm import cli, output, pretxn
+from pkm import cli, journal, output, pretxn
 from pkm import installer as installer_module
 from pkm.hooks import HookResult
 from pkm.installer import PackageInstaller, SIGNING_REFUSED_EXIT
@@ -60,6 +60,20 @@ def test_late_refusal_names_removal_and_restore_id(local, failure):
 
 
 RESTORE_ID = "0000000042-abcdef123456"
+
+
+def assert_stopped_record_advice(local, said):
+    record = journal.standing(local.db, local.root)
+    assert record and record["operation"] == journal.INSTALL
+    assert record["package"] == "widget"
+    assert "widget is not installed" in said
+    assert "sudo pkm reinstall widget" not in said
+    for command in (journal.finish_command(record, local.root),
+                    journal.other_command(record, local.root)):
+        assert " ".join(command.split()) in said
+    assert RESTORE_ID not in said
+    assert "Recover from Chronicle restore point" not in said
+    assert "No restore-point id was returned" not in said
 
 
 def attempt(local, monkeypatch, *, verb="upgrade", rollback=False, names=None,
@@ -167,7 +181,7 @@ def test_absent_upgrade_keeps_transaction_recovery(local, monkeypatch, points):
 
 
 @pytest.mark.parametrize("points", [(RESTORE_ID,), ()], ids=["with-id", "no-id"])
-def test_archive_install_failure_after_write_names_restore_point(local, monkeypatch, points):
+def test_archive_install_failure_after_write_names_the_stopped_record(local, monkeypatch, points):
     assert PackageRemover(local.db).remove("widget", force=True)[0]
     extract = installer_module._safe_extract_tar
     deployed = []
@@ -187,15 +201,9 @@ def test_archive_install_failure_after_write_names_restore_point(local, monkeypa
     # The row and its file list were written, marked unfinished, before the
     # deploy: what the failed deploy left on disk is recorded, and says so.
     assert local.db.get_installed("widget")["degraded"].startswith("unfinished: ")
-    assert said.count("sudo pkm reinstall widget") == 1, said
+    assert_stopped_record_advice(local, said)
     assert (local.root / "usr/bin/widget").read_bytes() == b"new\n"
     assert "test refusal after target write" in said
-    if points:
-        assert f"Recover from Chronicle restore point {RESTORE_ID}." in said
-    else:
-        assert "No restore-point id was returned" in said
-        assert RESTORE_ID not in said
-        assert "previous build" not in said
     assert "was removed" not in said
     assert "Nothing was changed" not in said
 
@@ -324,7 +332,7 @@ def test_database_failure_after_a_restored_rollback_names_no_install(local, monk
     assert RESTORE_ID not in said
 
 
-def test_archive_install_database_failure_has_one_recovery_sentence(local, monkeypatch):
+def test_archive_install_database_failure_names_the_stopped_record(local, monkeypatch):
     assert PackageRemover(local.db).remove("widget", force=True)[0]
     calls = database_fails_once(monkeypatch)
     rc, said = attempt(local, monkeypatch, verb="install")
@@ -332,13 +340,10 @@ def test_archive_install_database_failure_has_one_recovery_sentence(local, monke
     # The baselines' commit after the deploy failed; the row written before
     # the deploy stays marked unfinished.
     assert local.db.get_installed("widget")["degraded"].startswith("unfinished: ")
-    assert said.count("sudo pkm reinstall widget") == 1, said
+    assert_stopped_record_advice(local, said)
     assert "FAILED at DB transaction after deploy" in said
     for phrase in INSTALLER_ADVICE:
         assert phrase not in said
-    assert said.count("Recover from Chronicle restore point") == 1, said
-    assert ("Recovery if this attempt changed files: Recover from Chronicle "
-            f"restore point {RESTORE_ID}.") in said
 
 
 @pytest.mark.parametrize("points", [(RESTORE_ID,), ()], ids=["with-id", "no-id"])

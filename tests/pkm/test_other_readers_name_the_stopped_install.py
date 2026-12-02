@@ -55,6 +55,14 @@ class ReaderRecovery(harness.Recovery):
             "        print('STOP SIGKILL after payload files', flush=True)\n"
             "        os.kill(os.getpid(), signal.SIGKILL)\n"
             "    installer.PackageInstaller._run_post_install_hook = stop_after_files\n"
+            "elif stop_operation == 'hook-walk':\n"
+            "    def cannot_clear(*args, **kwargs):\n"
+            "        raise OSError('test: record removal refused')\n"
+            "    journal.clear = cannot_clear\n"
+            "    def interrupt_walk(*args, **kwargs):\n"
+            "        print('STOP SIGINT in hook walk with record still present', flush=True)\n"
+            "        os.kill(os.getpid(), signal.SIGINT)\n"
+            "    installer.PackageInstaller._hook_walk = interrupt_walk\n"
             "elif stop_operation == 'failure':\n"
             "    original = installer._unlink_existing_file_or_link\n"
             "    def fail_at_file(path):\n"
@@ -90,7 +98,7 @@ class ReaderRecovery(harness.Recovery):
         with patch.object(harness.subprocess, 'run', private_mounts):
             return self.run(args, **kwargs)
 
-    def add_archive(self, name, version='1.0', depends=()):
+    def add_archive(self, name, version='1.0', depends=(), hook=False):
         archive = self.work / f'{name}-{version}-1.igos.tar.gz'
         with tarfile.open(archive, 'w:gz') as stream:
             members = {'.PKGINFO': (
@@ -99,9 +107,11 @@ class ReaderRecovery(harness.Recovery):
                 + ''.join(f'depend = {d}\n' for d in depends)).encode()}
             members.update({f'usr/share/{name}/f{i}': f'{name} {i}\n'.encode()
                             for i in range(harness.FILES)})
+            if hook:
+                members['.scripts/post_install.sh'] = b'#!/bin/sh\nexit 0\n'
             for path, data in members.items():
                 entry = tarfile.TarInfo(path)
-                entry.mode = 0o644
+                entry.mode = 0o755 if path.startswith('.scripts/') else 0o644
                 entry.size = len(data)
                 stream.addfile(entry, io.BytesIO(data))
         data = archive.read_bytes()
@@ -316,3 +326,16 @@ def test_the_interrupt_handler_does_not_append_reinstall_to_the_record(stopped, 
     print(json.dumps({'reader': 'main WalkInterrupted handler',
                       'stdout': captured.out, 'stderr': captured.err}), flush=True)
     assert_record_advice(stopped, captured.err)
+
+
+def test_an_actual_hook_walk_interrupt_reports_the_record_that_could_not_be_cleared(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    recovery.add_archive('app', hook=True)
+    done = recovery.run(['--root', '/work/root', 'install', '--yes', 'app'],
+                        stop_package='app', stop_operation='hook-walk')
+    assert done.returncode in (-signal.SIGINT, 128 + signal.SIGINT), done.stdout + done.stderr
+    assert 'STOP SIGINT in hook walk with record still present' in done.stdout
+    assert (recovery.work / harness.RECORD).exists()
+    assert len(list((recovery.root / 'usr/share/app').glob('f*'))) == harness.FILES
+    assert 'app 1.0-1 is installed' not in done.stderr
+    assert_record_advice(recovery, done.stderr)

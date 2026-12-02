@@ -563,7 +563,7 @@ class ARemovalThatMakesRoomHandsItsRecordToTheInstall(_Case):
             reporter=Reporter(level=NORMAL, stream=out, err_stream=io.StringIO()))
         self.assertTrue(ok, msg)
         self.assertIn(f"the stopped install of {NAME} had placed nothing; "
-                      f"{NAME} is installed afresh", out.getvalue())
+                      f"{NAME} is being installed afresh", out.getvalue())
         self.assertIsNone(self._record())
         self._verified()
 

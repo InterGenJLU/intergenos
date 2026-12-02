@@ -10,6 +10,7 @@ with SIGKILL on entry to a named step, and then reads what a person reads: the
 row, pkm list, pkm verify --all, pkm verify <name>, and the upgrade queue
 against a stub index at the build the step was installing.
 """
+import json
 import os
 import sqlite3
 import subprocess
@@ -142,7 +143,11 @@ class _Scratch:
         self.child(QUEUE.format(version=version))
         side = self.side.read_text()
         queue = [ln[6:] for ln in side.splitlines() if ln.startswith("QUEUE ")]
+        record_path = Path(rootpaths.transaction_record_path(str(self.root)))
+        record = json.loads(record_path.read_text()) if record_path.exists() else None
         return {
+            "stopped_install_record": (record if record and record.get("operation") == "install"
+                                       and record.get("package") == name else None),
             "row": self.row(name),
             "list": self.pkm("list"),
             "verify_all": self.pkm("verify", "--all"),
@@ -175,11 +180,22 @@ class _StopCase(unittest.TestCase):
                         f"the row reads {row['degraded']!r}\n" + repr(got))
         list_rc, listed = got["list"]
         self.assertEqual(list_rc, 0, listed)
-        self.assertIn("[DEGRADED: unfinished: ", listed)
+        record = got["stopped_install_record"]
+        if record:
+            self.assertIn("[stopped install — not installed]", listed)
+            self.assertIn(f"{name} is not installed", listed)
+        else:
+            self.assertIn("[DEGRADED: unfinished: ", listed)
         for key in ("verify_all", "verify"):
             rc, said = got[key]
             self.assertEqual(rc, 1, f"{key}: {said}")
-            self.assertIn("did not finish", said, f"{key}: {said}")
+            if record and key == "verify_all":
+                self.assertIn("stopped install", said.lower())
+                self.assertIn("Finish the install with:", said)
+                self.assertIn("Or take it back out with:", said)
+                self.assertNotIn(f"sudo pkm reinstall {name}", said)
+            else:
+                self.assertIn("did not finish", said, f"{key}: {said}")
         self.assertEqual(got["queue"], repr(queue), repr(got))
 
     def assert_removal_unfinished(self, got, point):
