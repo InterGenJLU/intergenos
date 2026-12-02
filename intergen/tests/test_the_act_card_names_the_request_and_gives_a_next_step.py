@@ -30,9 +30,9 @@ from intergen import router as router_module
 from intergen.tests.routing_suite import harness
 
 SAID = "I'm not able to do that for you, so nothing on this machine was changed."
-PRINTER_STEP = ("To set up a printer yourself, open Settings and choose Printers, then Add Printer. If Printers says "
-                "the printing service isn't available, first turn on Enable Print Services on the Enable Services "
-                "page of the InterGenOS Welcomer app.")
+PRINTER_STEP = ("You can see this machine's printers in Settings under Printers, and add one there with Add Printer. If "
+                "Printers says the printing service isn't available, turn on Enable Print Services on the Enable "
+                "Services page of the InterGenOS Welcomer app.")
 PORT_STEP = ("You can ask me what ports are open to see which ones this machine accepts connections on. The SSH "
              "server's port, 22, is opened and closed by the Enable SSH Server switch on the Enable Services page of "
              "the InterGenOS Welcomer app.")
@@ -42,6 +42,8 @@ GENERAL_STEP = "You can make this change yourself in Settings or in a terminal."
 EXCHANGES = (
     ("can you set up the printer", f'You asked: "can you set up the printer". {SAID} {PRINTER_STEP}'),
     ("set up the printer", f'You asked: "set up the printer". {SAID} {PRINTER_STEP}'),
+    # A request of the printer that sets nothing up: the printer's step holds for it too.
+    ("can you turn off the printer", f'You asked: "can you turn off the printer". {SAID} {PRINTER_STEP}'),
     ("close port 22", f'You asked: "close port 22". {SAID} {PORT_STEP}'),
     ("quick one: port 22 is open, close it", f'You asked: "quick one: port 22 is open, close it". {SAID} {PORT_STEP}'),
     # No entry of the list fits: the plain general step.

@@ -7278,10 +7278,10 @@ _ACT_CARD_SAID = ('You asked: "{request}". I\'m not able to do that for you, '
                   'so nothing on this machine was changed.')
 _ACT_CARD_STEPS = (
     ("part:device", frozenset({"printer", "printers"}),
-     "To set up a printer yourself, open Settings and choose Printers, then "
-     "Add Printer. If Printers says the printing service isn't available, "
-     "first turn on Enable Print Services on the Enable Services page of the "
-     "InterGenOS Welcomer app."),
+     "You can see this machine's printers in Settings under Printers, and add "
+     "one there with Add Printer. If Printers says the printing service isn't "
+     "available, turn on Enable Print Services on the Enable Services page of "
+     "the InterGenOS Welcomer app."),
     ("part:security", frozenset({"port", "ports"}),
      "You can ask me what ports are open to see which ones this machine "
      "accepts connections on. The SSH server's port, 22, is opened and closed "
