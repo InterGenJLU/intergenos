@@ -741,8 +741,10 @@ from installer.backend.integrity import verify_manifest_signature
 ok = verify_manifest_signature(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
 print("accepted" if ok else "refused")
 ' "$PWD" "$good/intergenos-archive-manifest.txt" "$good/intergenos-release-key.asc" "$fpr" 2>&1)"
-    if [ -z "$fpr" ] || [ "$out" != "accepted" ]; then
-        check_skip "integrity/absent-failclosed" "the staging gate's verifier did not accept a good signature here (python3 running installer/backend/integrity.py), so the gate's refusals would prove nothing"
+    rc=$?
+    # The verifier's word counts only from a run that succeeded.
+    if [ -z "$fpr" ] || [ "$rc" -ne 0 ] || [ "$out" != "accepted" ]; then
+        check_skip "integrity/absent-failclosed" "the staging gate's verifier did not accept a good signature here (python3 running installer/backend/integrity.py, exit $rc), so the gate's refusals would prove nothing"
         return
     fi
     out="$(bash "$gate" --install-dir "$good" 2>&1)"

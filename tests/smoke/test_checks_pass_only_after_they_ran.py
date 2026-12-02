@@ -213,6 +213,14 @@ class IntegrityAbsentFailclosedTests(unittest.TestCase):
         status, message = self.result({"python3": "echo 'python3: not found' >&2; exit 127"})
         self.assertEqual(status, "SKIP", message)
 
+    def test_a_verifier_that_prints_accepted_and_fails_is_a_skip_not_a_pass(self):
+        # The check's own python3 call prints accepted and then exits 127;
+        # every other python3 call, the gate's verifier step included, is the
+        # real one. Its words without its success prove nothing.
+        failing = 'if [ "$1" = "-I" ]; then echo accepted; exit 127; fi\nexec /usr/bin/python3 "$@"'
+        status, message = self.result({"python3": failing})
+        self.assertEqual(status, "SKIP", message)
+
     def test_a_gate_whose_verifier_accepts_any_key_fails(self):
         # A broken gate: its verifier step (python3 reading the program on
         # stdin) reports success whatever signed the triplet; every other
