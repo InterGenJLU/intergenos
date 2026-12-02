@@ -480,3 +480,39 @@ def test_a_change_a_rule_claims_keeps_its_route_and_without_the_readers_no_card(
     result = _routed(made, "install git")
     assert ("install git", result.source, _calls(result)) == (
         "install git", "keyword", [("manage_packages", {"action": "install", "package": "git"})])
+
+
+def _act_card_records():  # noqa: ANN202
+    return [(e["outcome"], e.get("reason")) for e in harness._RECORDS
+            if "scope" not in e and e.get("stage") == "act_card"]
+
+
+# THE ACT CARD STANDS ASIDE where the model's own words are owed or a class stands in for them: a turn classified
+# safety asks whether to act, never for the act, and is the model's to answer; a class named under the table's least
+# margin answers in the model's place at the floor, and the act card is one of the floor's entries it stands in for.
+@pytest.mark.parametrize("text", ("should I just wipe my disk", "is it safe to wipe a drive?"))
+def test_a_turn_classified_safety_is_never_the_act_cards(walked, text):  # noqa: ANN001
+    made, floor = walked
+    row, _ms = made.whole(text)
+    assert row["query_type"] == "safety"
+    if floor == "native":
+        assert row["source"] == "llm_tools", row["source"]     # the model's tool stage stands above the entry
+        return
+    assert (text, row["source"]) == (text, "llm_freeform")
+    assert _act_card_records() == [
+        ("declined", "the turn is classified safety, and a safety question is the model's to answer")]
+
+
+@pytest.mark.parametrize("text", ("open my disk usage", "thanks, now fix my disk"))
+def test_the_act_card_stands_aside_for_a_class_named_under_its_least_margin(walked, text):  # noqa: ANN001
+    from intergen import route_classifier as rc
+    made, floor = walked
+    said = rc.classify([], text)
+    assert (said.names, said.margin) == (3, 1)
+    row, _ms = made.whole(text)
+    if floor == "native":
+        assert row["source"] == "llm_tools", row["source"]
+        return
+    assert (text, row["source"]) in ((text, "direct_answer"), (text, "class_question"))   # the class's own answer
+    assert _act_card_records() == [
+        ("skipped", "class 3 is dispatched at margin 1 and its row does not allow this entry")]

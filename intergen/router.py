@@ -8063,9 +8063,10 @@ class ConversationRouter(RouterInterface):
 
         A CLASS NAMED UNDER THE TABLE'S LEAST MARGIN, by a row that states a
         smaller one of its own, takes no entry that answers by code above
-        the floor: the entries passed over for it are the two at the floor,
-        the subject's reading and the model's own-words stage, and the class
-        stands in for them there. Every other entry acts as it does today."""
+        the floor: the entries passed over for it are the three at the floor,
+        the subject's reading, the act card and the model's own-words stage,
+        and the class stands in for them there. Every other entry acts as it
+        does today."""
         if any(claim.stage == ahead.entry
                and ahead.answerer in (None, claim.answerer)
                for ahead in route_classifier.AHEAD_OF_THE_COUNT):
@@ -8079,7 +8080,7 @@ class ConversationRouter(RouterInterface):
             return False
         if (dispatch.margin < route_dispatch.LEAST_MARGIN
                 and claim.stage not in (THE_MODELS_OWN_WORDS,
-                                        THE_SUBJECTS_READING)):
+                                        THE_SUBJECTS_READING, THE_ACT_CARD)):
             return False
         reason = (f"class {row.number} is dispatched at margin "
                   f"{dispatch.margin} and its row does not allow this entry")
@@ -11155,9 +11156,10 @@ class ConversationRouter(RouterInterface):
         kind beside the assistant's own words), is told by the honest act
         card that nothing on the machine was changed: the model's own words
         could describe the change as made. A subject whose reader is absent
-        or raises claims nothing, as without the entry; a split request and a
-        request beside a remember are left to the model's stage. The claim
-        reads the turn and the readers, and writes nothing."""
+        or raises claims nothing, as without the entry; a split request, a
+        request beside a remember and a turn classified safety (it asks
+        whether to act, never for the act) are left to the model's stage.
+        The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
         if turn.remember_beside:
             return Claim("act_card", why=("skipped", _s, (
@@ -11165,6 +11167,10 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
+        if self._current_query_type == "safety":
+            return Claim("act_card", why=("declined", _s, (
+                ("reason", "the turn is classified safety, and a safety "
+                           "question is the model's to answer"),)))
         found, why = self._subject_of_the_turn(turn)
         if found is None:
             return Claim("act_card", why=("declined", _s, (("reason", why),)))

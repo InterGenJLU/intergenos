@@ -364,7 +364,7 @@ def test_a_class_dispatched_under_the_least_margin_keeps_its_floor(walked, monke
         dispatch.asked, dispatch.row, dispatch.margin = True, row, 1
         if made.router._passes_over(None, router_module.Claim(stage, "firm"), dispatch):
             passed.add(stage)
-    assert passed == {MODELS_OWN_WORDS, SUBJECT_READING}
+    assert passed == {MODELS_OWN_WORDS, ACT_CARD, SUBJECT_READING}      # the floor's three entries
     # Walked: a turn the walk names the class at margin 1, handed a subject the entry would read.
     text = LEAST_MARGIN_TEXT
     said = rc.classify([], text)
