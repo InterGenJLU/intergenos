@@ -185,3 +185,62 @@ def test_binding_a_result_on_a_reused_worker_restores_the_conversations_reading(
     with ThreadPoolExecutor(max_workers=1) as workers:
         workers.submit(work).result(timeout=WAIT)
         workers.submit(work).result(timeout=WAIT)
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_read_only_question_preserves_the_requests_note_until_committed(raises):
+    """The merged ladder reads notes speculatively, then commits them once."""
+    router = _router(locked=True)
+    router._howto = router._reference = router._wiki_retrieval = None
+    checked = []
+
+    def chat(messages, **_kwargs):
+        router._last_semantic_score = 0.25
+
+        def question():
+            router._last_semantic_score = 0.75
+            if raises:
+                raise ValueError("the reading failed")
+            return "read"
+
+        if raises:
+            with pytest.raises(ValueError, match="the reading failed"):
+                router._asked_as_a_reading(question)
+            assert router._last_semantic_score == 0.25
+        else:
+            answer, records, notes = router._asked_as_a_reading(question)
+            assert answer == "read" and records == ()
+            assert router._last_semantic_score == 0.25
+            assert notes == (("_last_semantic_score", 0.75),)
+            router._set_notes(notes)
+            assert router._last_semantic_score == 0.75
+        checked.append(True)
+        return LLMResponse(text=ANSWERS[FIRST], model="test")
+
+    router._llm.chat = chat
+    result = router.route(FIRST)
+    assert checked == [True]
+    assert ANSWERS[FIRST] in result.text, (FIRST, result.text)
+    assert result.route_confidence == (0.25 if raises else 0.75), (FIRST, result)
+    print("REQUEST_REPLY " + json.dumps({"request": FIRST, "reply": result.text}))
+
+
+@pytest.mark.parametrize("field", READINGS)
+def test_the_ladder_observer_detects_a_change_to_each_request_reading(field):
+    from intergen.tests.test_the_ladder_claims_then_acts import _digest
+    router = _router(locked=True)
+    router._howto = router._reference = router._wiki_retrieval = None
+    checked = []
+
+    def chat(messages, **_kwargs):
+        before = _digest(router)
+        setattr(router, field, READINGS[field][1])
+        assert _digest(router) != before, (field, "the observer missed a write")
+        checked.append(True)
+        return LLMResponse(text=ANSWERS[FIRST], model="test")
+
+    router._llm.chat = chat
+    result = router.route(FIRST)
+    assert checked == [True]
+    assert ANSWERS[FIRST] in result.text, (FIRST, result.text)
+    print("REQUEST_REPLY " + json.dumps({"request": FIRST, "reply": result.text}))

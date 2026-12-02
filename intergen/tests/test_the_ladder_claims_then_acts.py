@@ -134,9 +134,29 @@ def _canon(value, depth=0):
     return repr(value)
 
 
+def _observed_turn_notes(router) -> dict:
+    """Read each note where the router reads it, including a private request."""
+    notes = dict(router._conv.turn)
+    for owner in reversed(type(router).__mro__):
+        for name, descriptor in vars(owner).items():
+            if isinstance(descriptor, router_mod._TurnNote):
+                try:
+                    value = getattr(router, name)
+                    # Reading a default does not mean a note was written.
+                    # Preserve absent keys while observing the active store.
+                    if name in descriptor._notes(router):
+                        notes[name] = value
+                    else:
+                        notes.pop(name, None)
+                except AttributeError:
+                    notes.pop(name, None)
+    return notes
+
+
 def _digest(router) -> str:
-    """Every field of the conversation the router is serving, the turn's notes among them."""
+    """Every conversation field and the active request's working notes."""
     fields = {name: _canon(value) for name, value in sorted(vars(router._conv).items())}
+    fields["active_request_notes"] = _canon(_observed_turn_notes(router))
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -3058,7 +3078,7 @@ def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after:
 
     def next_entry(turn):
         if not asking:
-            after.append((len(written), dict(router._conv.turn), turn))
+            after.append((len(written), _observed_turn_notes(router), turn))
         return real_next(turn)
 
     _trace_writes(monkeypatch, written)

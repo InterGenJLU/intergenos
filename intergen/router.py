@@ -7912,27 +7912,43 @@ class ConversationRouter(RouterInterface):
         error, never a change dropped in silence."""
         conv = self._conv
         kept = conv.turn
-        scratch = dict(kept)
+        local = getattr(self, "_request_readings", None)
+        active = getattr(local, "state", None)
+        has_request = active is not None and active[0] is conv
+        before = dict(kept)
+        if has_request:
+            # The active request may differ from the conversation's last
+            # completed request. Its speculative copy must read its own notes.
+            for name in _REQUEST_READINGS:
+                before.pop(name, None)
+            before.update(active[1])
+        scratch = dict(before)
         scratch["_held_records"] = records = []
         conv.turn = scratch
         try:
-            answer = ask(*args)
+            scope = (self._request_reading_scope(scratch) if has_request
+                     else contextlib.nullcontext())
+            with scope:
+                answer = ask(*args)
         finally:
             conv.turn = kept
-        removed = [name for name in kept if name not in scratch]
+        removed = [name for name in before if name not in scratch]
         if removed:
             raise RuntimeError(
                 f"a question asked as a reading removed the turn's notes {removed!r}")
         notes = tuple((name, value) for name, value in scratch.items()
                       if name != "_held_records"
-                      and (name not in kept or kept[name] != value))
+                      and (name not in before or before[name] != value))
         return answer, tuple(records), notes
 
     def _set_notes(self, notes: tuple) -> None:
         """Set the turn's working notes a question asked as a reading set
         (_asked_as_a_reading), for the caller that acts on its answer."""
         for name, value in notes:
-            self._conv.turn[name] = value
+            if name in _REQUEST_READINGS:
+                setattr(self, name, value)
+            else:
+                self._conv.turn[name] = value
 
     def _set_readings(self, turn: "_LadderTurn", readings: tuple) -> None:
         """Set on the turn the readings an entry shares with the entries below
