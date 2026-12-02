@@ -151,7 +151,10 @@ class _RoutedExchange(unittest.TestCase):
         recorder = _DispatchRecorder()
         router = _router()
         results = []
-        with mock.patch.object(ToolRegistry, "execute", recorder):
+        # Offers are exercised with an available route; the recorder owns
+        # every dispatch, so the test needs no host network connection.
+        with mock.patch.object(ToolRegistry, "execute", recorder), \
+                mock.patch("intergen.router.web_search_route_notice", return_value=None):
             for turn in turns:
                 results.append(router.route(turn))
         return results, recorder
