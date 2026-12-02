@@ -3994,21 +3994,24 @@ def _asks_about_the_own_account(text: str) -> bool:
     return own_account_arm(asked) is not None or names_own_account_facts(asked)
 
 
-def _first_named(text: str, checks) -> "tuple[str, str] | None":
+def _first_named(text: str, checks, *, texts=None) -> "tuple[str, str] | None":
     """The first of ``checks`` that holds for ``text``, as (name, the matched
     text), or None. Each check is (name, a compiled pattern or a predicate),
     tried in order and stopping at the first that holds — what an ``or`` chain
     of the same checks does — so a gate written with it decides exactly as the
-    chain did and can also say which check decided (the decision path)."""
+    chain did and can also say which check decided (the decision path).
+    ``texts`` names a check that reads another text than ``text`` (its name:
+    that text), in the same order."""
     for name, check in checks:
+        read = texts.get(name, text) if texts else text
         # A compiled pattern is asked to search; anything else is called, as
         # the chain called it. Decided by type, never by the presence of a
         # "search" attribute: a stand-in for a predicate has every attribute.
         if isinstance(check, re.Pattern):
-            match = check.search(text)
+            match = check.search(read)
             if match:
                 return name, match.group()
-        elif check(text):
+        elif check(read):
             return name, ""
     return None
 
@@ -6874,6 +6877,14 @@ def _is_asked(sentence: str) -> bool:
     words = s.lower().replace("’", "'").split()
     return bool(words) and (re.sub(r"[^a-z']", "", words[0]).split("'")[0] in _QUESTION_WORDS
                             or re.sub(r"[^a-z]", "", words[0]) in _YES_NO_OPENERS)
+
+
+def _asked_sentences(text: str) -> "list[str]":
+    """The sentences of ``text`` that are questions (_is_asked), in order;
+    empty where it holds none. A sentence beside them says why the person
+    asks, and its words are not the question's."""
+    return [s for s in _STATE_SENTENCE_END_RE.split((text or "").strip())
+            if s.strip() and _is_asked(s)]
 
 
 def _asks_about_this_machine(text: str) -> bool:
@@ -12075,8 +12086,7 @@ class ConversationRouter(RouterInterface):
         Empty where the subject holds none, and where a reader of the subject
         is absent or raises: the entries then act as they do without the
         reading (why is in the log). It writes nothing."""
-        sentences = [s for s in _STATE_SENTENCE_END_RE.split((typed or "").strip()) if s.strip()]
-        asked = [s for s in sentences if _is_asked(s)]
+        asked = _asked_sentences(typed)
         kinds: "set[str]" = set()
         for read in asked or [typed]:
             if asked and (_SERVICE_ASK_RE.search(read) or _SKY_WORD_RE.search(read)):
@@ -12925,14 +12935,19 @@ class ConversationRouter(RouterInterface):
         # imply it can't (static knowledge / recommendation / explicit dispatch), or
         # it is a system action / current-state ask, not an external live-data question.
         # Each check is named so the decision path says which one decided; they
-        # are tried in the order the `or` chain they replace tried them.
+        # are tried in the order the `or` chain they replace tried them. The two
+        # that read this machine in the text (_SYSTEM_SCOPE_RE, _MACHINE_STATE_RE)
+        # read its asked sentences only, where it holds one: a part named in a
+        # sentence beside a live-data question says why the person asks ("how
+        # much is bitcoin worth right now? I use my cpu for it").
+        _asked = " ".join(_asked_sentences(text)) or text
         _fail_outs = (
             ("_STATIC_KNOWLEDGE_RE", _STATIC_KNOWLEDGE_RE),
             ("_RECOMMENDATION_RE", _RECOMMENDATION_RE),
             ("_WEB_DISPATCH_RE", _WEB_DISPATCH_RE),
             ("_LIVE_ACTION_RE", _LIVE_ACTION_RE),
             ("_SYSTEM_SCOPE_RE", _SYSTEM_SCOPE_RE))
-        _out = _first_named(text, _fail_outs)
+        _out = _first_named(text, _fail_outs, texts={"_SYSTEM_SCOPE_RE": _asked})
         if _out:
             return ("declines", _fields(
                 failed_out=_out[0], matched_text=_out[1],
@@ -12957,14 +12972,11 @@ class ConversationRouter(RouterInterface):
             ("_asks_about_this_machine", _asks_about_this_machine),
             ("_is_dated_history", _is_dated_history),
             ("_asks_about_the_own_account", _asks_about_the_own_account))
-        _out = None
-        for name, check in _machine_outs:
-            # Read machine-part names in the question, not in a restriction
-            # beside it. Other machine questions remain in subject_text.
-            checked_text = subject_text if name == "_THIS_MACHINE_PART_RE" else text
-            _out = _first_named(checked_text, ((name, check),))
-            if _out:
-                break
+        # The machine-part check reads the question, not a restriction beside
+        # it (subject_text); _MACHINE_STATE_RE reads the asked sentences; the
+        # other checks read the whole input.
+        _out = _first_named(text, _machine_outs, texts={
+            "_MACHINE_STATE_RE": _asked, "_asks_about_this_machine": subject_text})
         if _out:
             return ("declines", _fields(
                 failed_out=_out[0], matched_text=_out[1],

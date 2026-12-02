@@ -168,6 +168,9 @@ FORMS_BESIDE = (
 # fail-outs do not read as a question about this machine (a storage or
 # security word after "my" is one there: _SYSTEM_SCOPE_RE).
 LIVE_PRICE_BESIDE = ("gpu", "printer", "wifi", "firefox", "a service")
+# A live price beside each part those fail-outs read (_SYSTEM_SCOPE_RE,
+# _MACHINE_STATE_RE): they read the asked sentences only, as the gate does.
+LIVE_PRICE_BESIDE_A_SYSTEM_WORD = ("cpu", "memory", "disk", "ssd", "firewall")
 OWN_SENTENCE_BARE = (
     "is port 8080 still open after I restarted the service?",
     "where can I see my cpu temperature?",
@@ -210,6 +213,16 @@ class APartNamedBesideAnotherSubjectKeepsItsAnswer(unittest.TestCase):
         rows = [form.format(part) for form in FORMS_BESIDE for part in PARTS_BESIDE] + [
             f"how much is bitcoin worth right now? I use my {part} for it"
             for part in LIVE_PRICE_BESIDE]
+        for question, locked, route in _cells(rows):
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                result = whole_exchange(question, INVENTED, locked=locked, route=route)
+                self.assertNotEqual(result.text.strip(), INVENTED)
+                self.assertIn(result.source, EXTERNAL, result.text)
+
+    def test_a_live_price_beside_a_system_word_is_still_offered(self):
+        rows = [f"how much is bitcoin worth right now? I use my {part} for it"
+                for part in LIVE_PRICE_BESIDE_A_SYSTEM_WORD]
         for question, locked, route in _cells(rows):
             with self.subTest(question=question, floor="locked" if locked else "native",
                               route=route):
