@@ -397,11 +397,18 @@ HELD_COMMAND_SENTENCE = (
     "files or settings, or start a program its options or settings name, so it "
     "asks you first.")
 
+#: What every code offer says of where its act runs: an approval starts the
+#: act on this machine, whatever other machine the request named ("install
+#: steam for my son's pc" is offered as an install here, and says so). The
+#: card's footer and the router's offer lines each carry it.
+RUNS_ON_THIS_MACHINE = "It runs on this machine."
+
 #: The footer of a card whose act needs no administrator (tier_needs_admin
 #: false), and of one whose act does.
-USER_CARD_FOOTER = "This runs without administrator rights — no password needed."
-ADMIN_CARD_FOOTER = ("When you approve, InterGenOS will ask for your administrator "
-                     "password before anything runs.")
+USER_CARD_FOOTER = ("It runs on this machine, without administrator rights — "
+                    "no password needed.")
+ADMIN_CARD_FOOTER = (f"{RUNS_ON_THIS_MACHINE} When you approve, InterGenOS will ask "
+                     "for your administrator password before anything runs.")
 
 
 def card_footer(tier: "ToolRiskTier") -> str:

@@ -72,8 +72,8 @@ PERSON, ROOT, NONE = "the person's own process", "the privileged runner", "none"
 NO_CARD = "no card"
 PLAIN = "a card without the administrator footer"
 ADMIN = "a card with the administrator footer"
-ADMIN_FOOTER = ("When you approve, InterGenOS will ask for your administrator "
-                "password before anything runs.")
+ADMIN_FOOTER = ("It runs on this machine. When you approve, InterGenOS will ask "
+                "for your administrator password before anything runs.")
 CONTENT = "hello\n"
 _REAL_RUN, _REAL_POPEN = subprocess.run, subprocess.Popen
 #: The account's own home, where no case may run the person's program.

@@ -14310,15 +14310,18 @@ class ConversationRouter(RouterInterface):
         〈U+XXXX〉 badge. Its tier is read from the command itself, and the
         staged act is the command itself, untouched."""
         from intergen.consent_dialog_sanitize import sanitize_for_display
+        from intergen.tool_registry import RUNS_ON_THIS_MACHINE
         shown = sanitize_for_display(command)
         filler = getattr(self, "_filler", None)
         if filler is not None:
             readonly = classify_command(command) == SafetyTier.AUTO
             line = filler.offer(shown, readonly=readonly)
             if line:
-                return line
+                # A yes starts the act here, whatever machine the request
+                # named: every offer says so.
+                return f"{line} {RUNS_ON_THIS_MACHINE}"
         return (f"Want me to run `{shown}` for you? Say yes and I'll do it — "
-                f"you'll get the usual confirmation first.")
+                f"you'll get the usual confirmation first. {RUNS_ON_THIS_MACHINE}")
 
     def _try_bare_affirmative_guard(self, user_input: str, t0: float
                                     ) -> "RouteResult | None":
@@ -14905,10 +14908,11 @@ class ConversationRouter(RouterInterface):
         .sanitize_for_display): a character that reorders, hides or does not
         print is shown as its 〈U+XXXX〉 badge; the staged act is untouched."""
         from intergen.consent_dialog_sanitize import sanitize_for_display
+        from intergen.tool_registry import RUNS_ON_THIS_MACHINE
         label = sanitize_for_display(label) if label else label
         lead = label[0].lower() + label[1:] if label else "do that"
         return (f"I can {lead} for you. Say yes and I'll go ahead — you'll get the "
-                f"usual confirmation first.")
+                f"usual confirmation first. {RUNS_ON_THIS_MACHINE}")
 
     def _try_file_lifecycle(self, user_input: str, t0: float
                             ) -> "RouteResult | None":

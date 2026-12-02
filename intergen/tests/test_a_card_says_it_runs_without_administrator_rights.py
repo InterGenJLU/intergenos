@@ -36,9 +36,12 @@ ROOT = ToolRiskTier.PRIVILEGED_STATE_CHANGING
 HELD = ("This runs as you, without administrator rights: it can change your own "
         "files or settings, or start a program its options or settings name, so it "
         "asks you first.")
-USER_FOOTER = "This runs without administrator rights — no password needed."
-ADMIN_FOOTER = ("When you approve, InterGenOS will ask for your administrator "
-                "password before anything runs.")
+# Each footer says first that the act runs on this machine
+# (test_every_code_offer_says_it_runs_on_this_machine).
+USER_FOOTER = ("It runs on this machine, without administrator rights — "
+               "no password needed.")
+ADMIN_FOOTER = ("It runs on this machine. When you approve, InterGenOS will ask "
+                "for your administrator password before anything runs.")
 
 
 def test_the_web_card_says_it():
