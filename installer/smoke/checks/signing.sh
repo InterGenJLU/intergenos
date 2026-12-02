@@ -129,6 +129,12 @@ check_signing_manifest_signature() {
     status="$(gpgv --keyring "$kr" --status-fd=1 "$sig" "$manifest" 2>/dev/null)"
     rc=$?
     rm -f "$kr"
+    # gpgv's own refusal (a bad signature, a signature over other bytes, a
+    # key it does not have) fails the check whether or not the reading can run.
+    if [ "$rc" -ne 0 ]; then
+        check_fail "sign/manifest" "signature does NOT validate to the pinned master $SMOKE_MASTER_FPR (gpgv exited $rc)"
+        return
+    fi
     if ! command -v python3 >/dev/null 2>&1; then
         check_skip "sign/manifest" "python3 is not in PATH, so gpgv's answer could not be read (pkm.signature_reading)"
         return

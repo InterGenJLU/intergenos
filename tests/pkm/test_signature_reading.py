@@ -256,13 +256,16 @@ class TheAssistantsManifestLoad(unittest.TestCase):
         self.assertIn("pkm.signature_reading", "\n".join(logs.output))
 
 
-def _sign_manifest_check(where, master, reading=READING):
-    """sign/manifest over the triplet in <where>, as the runner calls it: (status, message)."""
+def _sign_manifest_check(where, master, reading=READING, path=None):
+    """sign/manifest over the triplet in <where>, as the runner calls it: (status, message). <path>, when given,
+    is the whole PATH the check runs with."""
     smoke = REPO / "installer" / "smoke"
     script = (f'set -uo pipefail; SMOKE_JSON=1; . "{smoke}/lib.sh"; . "{smoke}/checks/signing.sh"; '
               'check_signing_manifest_signature; for r in "${SMOKE_RESULTS[@]}"; do printf "%s\\n" "$r"; done')
     env = dict(os.environ, SMOKE_MANIFEST_DIR=str(where), SMOKE_MASTER_FPR=master,
                SMOKE_SIGNATURE_READING=str(reading))
+    if path is not None:
+        env["PATH"] = path
     done = subprocess.run(["/usr/bin/bash", "-c", script], capture_output=True, text=True, env=env,
                           timeout=120, check=False)
     for line in done.stdout.splitlines():
@@ -307,6 +310,33 @@ class TheSmokeChecksManifestSignature(unittest.TestCase):
     def test_a_reading_that_cannot_run_is_a_skip(self):
         status, message = self.check("GOOD", KEYS.m, reading=KEYS.root / "no-such-reading.py")
         self.assertEqual(status, "SKIP", message)
+
+    def refused_by_gpgv(self, label):
+        """A triplet whose manifest is not the bytes the good signature covers: gpgv reports BADSIG and exits 1."""
+        where = KEYS.root / f"smoke-{label}"
+        where.mkdir(exist_ok=True)
+        manifest = where / "intergenos-archive-manifest.txt"
+        manifest.write_bytes(KEYS.bad_data.read_bytes())
+        Path(str(manifest) + ".sig").write_bytes(KEYS.sig["GOOD"].read_bytes())
+        (where / "intergenos-release-key.asc").write_bytes(
+            KEYS._gpg("--armor", "--export", KEYS.m, KEYS.r, KEYS.e, KEYS.o).stdout)
+        return where
+
+    def test_a_signature_gpgv_refuses_fails_where_the_reading_cannot_run(self):
+        status, message = _sign_manifest_check(self.refused_by_gpgv("BAD-no-reading"), KEYS.m,
+                                               reading=KEYS.root / "no-such-reading.py")
+        self.assertEqual(status, "FAIL", message)
+        self.assertIn("gpgv exited 1", message)
+
+    def test_a_signature_gpgv_refuses_fails_where_python3_is_not_in_path(self):
+        tools = KEYS.root / "tools-without-python3"
+        tools.mkdir(exist_ok=True)
+        for tool in ("gpg", "gpgv", "mktemp", "rm", "id"):
+            if not (tools / tool).exists():
+                (tools / tool).symlink_to(shutil.which(tool))
+        status, message = _sign_manifest_check(self.refused_by_gpgv("BAD-no-python3"), KEYS.m, path=str(tools))
+        self.assertEqual(status, "FAIL", message)
+        self.assertIn("gpgv exited 1", message)
 
 
 class TheReleaseKeysRealSignaturesPass(unittest.TestCase):
