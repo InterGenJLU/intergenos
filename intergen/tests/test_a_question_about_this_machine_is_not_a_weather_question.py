@@ -42,8 +42,8 @@ DRAFTS = {
     "printer": "There is an HP LaserJet printer on your network near you.",
     "devices": "Five devices are on your network: a router, two phones, a TV and this laptop.",
 }
-# The reader's table (igosc2-f1-f2-table.tsv, its F1 rows): (subject, question,
-# taken by the external class or the offer at the base).
+# Each row: (subject, question, taken by the external class or the offer at
+# the base).
 ROWS = (
     ("temperature", "what is the cpu temperature", True),
     ("temperature", "how hot is my cpu", True),
