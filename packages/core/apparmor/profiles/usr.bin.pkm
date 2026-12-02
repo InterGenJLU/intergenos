@@ -49,6 +49,14 @@ profile pkm /usr/bin/pkm flags=(complain) {
   /var/cache/pkm/** rwk,
   /etc/pkm/keys/ r,
   /etc/pkm/keys/** r,
+  # Where pkm unpacks an archive before it installs it: on disk, under its
+  # own cache. The two rules restate what the cache rule above already
+  # allows, so the staging directory is named here. The system's temporary
+  # directory is used only by an account that cannot write the staging
+  # directory (a dry run). A directory named with --staging-dir is outside
+  # this profile and needs a rule of its own before the profile is enforced.
+  /var/cache/pkm/staging/ rw,
+  /var/cache/pkm/staging/** rwk,
   /tmp/pkm-*/ rw,
   /tmp/pkm-*/** rwk,
   /usr/bin/gpg ix,
