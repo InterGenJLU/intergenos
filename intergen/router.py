@@ -10311,8 +10311,12 @@ class ConversationRouter(RouterInterface):
         _da_runs, self._probe_runs = (self._probe_runs or []), None
         _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
         if _da is not None:
+            # The verdict of each class that matched and declined before the
+            # answer, as the declined row carries it.
             self._stage("direct_answer", "matched", since, _da,
-                        **_row_tool_calls(_da))
+                        **_row_tool_calls(_da),
+                        **({"verdicts": [dict(v) for v in _da_verdicts]}
+                           if _da_verdicts else {}))
             return _da
         self._stage("direct_answer", "declined", since,
                     **_probe_decline(_da_runs, _da_verdicts))
@@ -13001,6 +13005,14 @@ class ConversationRouter(RouterInterface):
         _out = _first_named(text, _machine_outs, texts={
             "_MACHINE_STATE_RE": _asked, "_asks_about_this_machine": subject_text})
         if _out:
+            # One reason per decline: a question about this machine that the part
+            # gate of the claim declines as well (_this_machine_named) is declined
+            # with the gate's reason and the subject's kinds.
+            named = (self._this_machine_named(text)
+                     if _out[0] == "_asks_about_this_machine" else ())
+            if named:
+                return ("declines", _fields(
+                    reason="the subject names this machine", kinds=list(named)), ())
             return ("declines", _fields(
                 failed_out=_out[0], matched_text=_out[1],
                 reason="a shape the machine answers itself"), ())
@@ -13852,9 +13864,17 @@ class ConversationRouter(RouterInterface):
         if part and _asks_about_this_machine(text):
             # A question about this machine: its own readers answer it. A part
             # named beside another subject leaves the question to this class.
-            glass.emit("decision", "direct_answer", detail={
-                "class": "external", "verdict": "yields_to_this_machine",
-                "matched_text": part.group(0)})
+            # One reason per decline: where the part gate below declines the
+            # same question, the class's verdict is the gate's, and this
+            # machine's own reader answers the question as before.
+            named = self._this_machine_named(original_input or user_input)
+            if named:
+                self._direct_declined({"class": "external", "kinds": list(named),
+                                       "verdict": "declined_this_machine"})
+            else:
+                glass.emit("decision", "direct_answer", detail={
+                    "class": "external", "verdict": "yields_to_this_machine",
+                    "matched_text": part.group(0)})
             return self._this_machine_answers(user_input, text, part.group(0), t0)
         # A web-search DISPATCH ("search the web for the weather") or a system ACTION
         # is not this class; and an explicit place makes it a plain search — leave all
