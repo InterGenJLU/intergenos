@@ -917,7 +917,8 @@ def _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search:
     events: list = []
     _trace_writes(monkeypatch, events)
     monkeypatch.setattr(matcher, "_match_keywords", lambda query: (
-        match(intent_id=None, score=0.0, layer="keyword") if query.startswith("web search for ")
+        match(intent_id=None, score=0.0, layer="keyword")
+        if query.startswith(("web search for ", "do a web search for "))
         else real_keywords(query)))
 
     def embedding(query):
@@ -1003,7 +1004,7 @@ def test_the_capability_claim_leaves_the_embedding_to_its_act_and_is_made_again_
 
 DOW = "what is the dow trading at right now?"
 NO_ROUTE = "a stand-in notice: this machine has no route to the internet"
-SEARCH_NAMED = "web search for the weather in paris"
+SEARCH_NAMED = "do a web search for the weather in paris"
 OFFER_MADE = ("emit", ("decision", "current_data_offer"))
 RUN_NOT_OFFERED = ("emit", ("decision", "current_data_offer_declined_for_dispatch"))
 # The fail-out checks an offer's reason names: thirteen, this machine's own
@@ -1179,8 +1180,8 @@ def test_the_current_data_claim_leaves_the_embedding_to_its_act_and_is_made_agai
 # ----------------------------------------------------------------------------- the explicit web search
 
 TARGET = "the weather in paris"
-SPLITS = "web search for the weather in paris and what is the news in london"
-FORBIDS = "web search for the weather in paris, without using any tools"
+SPLITS = "do a web search for the weather in paris and what is the news in london"
+FORBIDS = "do a web search for the weather in paris, without using any tools"
 ANALYSED = ("emit", ("decision", "decompose"))
 SIMPLE = {"is_compound": False, "needs_decomposition": False}
 

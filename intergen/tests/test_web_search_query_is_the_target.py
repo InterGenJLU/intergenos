@@ -43,7 +43,7 @@ from intergen.semantic import SemanticMatcher
 NAMED_TARGETS = (
     ("can you web search and see how much a chippendale dining table sells for?",
      "how much a chippendale dining table sells for"),
-    ("web search for the average price of a trilogy mill hill bead kit",
+    ("run a web search for the average price of a trilogy mill hill bead kit",
      "the average price of a trilogy mill hill bead kit"),
     ("please look up the boiling point of nitrogen",
      "the boiling point of nitrogen"),

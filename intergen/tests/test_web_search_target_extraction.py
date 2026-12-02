@@ -34,8 +34,9 @@ class WebSearchTargetExtraction(unittest.TestCase):
         "web search and see how much a chippendale dining table sells for?":
             "how much a chippendale dining table sells for",
         "websearch to find that picture for me?": "picture",
+        # The bare form names its whole wording (router.py, _BARE_FOR_FORM_RE).
         "web search for the average price of a trilogy mill hill bead kit":
-            "the average price of a trilogy mill hill bead kit",
+            "web search for the average price of a trilogy mill hill bead kit",
         "do a web search for the average price of a trilogy mill hill bead kit":
             "the average price of a trilogy mill hill bead kit",
         "yes, do a web search for the average price of a trilogy mill hill bead kit":

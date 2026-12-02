@@ -66,7 +66,7 @@ CONVERSATIONAL = "who won the world cup in 1998?"
 #: _recognised_web_dispatch and _web_search_target).
 EXPLICIT_ASKS = (
     ("search the web for the weather in Paris", "the weather in Paris"),
-    ("web search for the weather in Paris", "the weather in Paris"),
+    ("run a web search for the weather in Paris", "the weather in Paris"),
     ("do a web search for the weather in Paris", "the weather in Paris"),
     ("yes, do a web search for the weather in Paris", "the weather in Paris"),
     ("can you search the web for how much a chippendale dining table sells for?",

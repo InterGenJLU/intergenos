@@ -10,6 +10,11 @@ by closed forms (the section above _PERSONS_WORD_RE):
 * the person's word, on which a search runs at once: a search phrase followed
   at once by "for", and look up on the web X where X opens with a function
   word or follows a colon;
+* the bare form "web search for X", with no verb before it: an ask and a
+  statement about the machine are typed alike in it ("web search for images
+  keeps failing"), so it is no form of the person's word; the search is held
+  and offered under the request's whole wording, and one yes sends exactly
+  that;
 * a search the request names in another form (google the X, web search why X,
   go online and find X): built, held and offered for one yes;
 * every other sentence that begins with a search word names no search: no
@@ -29,7 +34,9 @@ import re
 import pytest
 
 from intergen.interfaces.types import HardwareTierLevel
-from intergen.router import _reads_as_a_statement, _web_search_target
+from intergen.router import (
+    _is_the_persons_word as _is_a_form_of_the_persons_word,
+    _reads_as_a_statement, _web_search_target)
 from intergen.semantic import SemanticMatcher
 from intergen.tests.test_a_search_the_code_built_runs_only_on_the_persons_word import (  # noqa: F401,E501 — the fixtures are used by name
     NOTHING_SENT, OFFER_WORDS, POSTURES, _Turns, _a_route,
@@ -117,9 +124,9 @@ CLOSED_FORMS = (
     ("search the net for a cheap laptop", "a cheap laptop"),
     ("search on the internet for rust tutorials", "rust tutorials"),
     ("search online for the weather in Paris", "the weather in Paris"),
-    ("web search for the release notes", "the release notes"),
-    ("websearch for the release notes", "the release notes"),
     ("do a web search for the rust release notes", "the rust release notes"),
+    ("do another web search for cheap flights", "cheap flights"),
+    ("make a web search for python tutorials", "python tutorials"),
     ("run a web search for cheap flights to Denver",
      "cheap flights to Denver"),
     ("perform a web search for cheap flights", "cheap flights"),
@@ -142,7 +149,7 @@ CLOSED_FORMS = (
      "what is the capital of France"),
     ("search the web for is it safe to eat raw eggs",
      "is it safe to eat raw eggs"),
-    ("web search for a laptop that is good for video editing",
+    ("search online for a laptop that is good for video editing",
      "a laptop that is good for video editing"),
     ("search the web for things to do in Paris", "things to do in Paris"),
     # An ask that opens like a question, and one whose verb follows "to" or
@@ -173,6 +180,45 @@ HELD_FOR_ONE_YES = (
     ("can you web search and see how much a chippendale dining table sells "
      "for", "how much a chippendale dining table sells for"),
 )
+#: The bare form, "web search for X" with no verb before it, each with what
+#: the offer names and one yes sends: the request's whole wording, the search
+#: phrase kept, without the lead, the frame or the sentence the reader removes.
+THE_BARE_FORM = (
+    # A statement about the machine whose verb is in no list.
+    ("web search for images keeps failing",
+     "web search for images keeps failing"),
+    ("web search for images will never load",
+     "web search for images will never load"),
+    ("websearch for images returns nothing",
+     "websearch for images returns nothing"),
+    # An ask.
+    ("web search for the release notes", "web search for the release notes"),
+    ("websearch for the release notes", "websearch for the release notes"),
+    ("web search for how do I reset my password",
+     "web search for how do I reset my password"),
+    ("web search for a laptop that is good for video editing",
+     "web search for a laptop that is good for video editing"),
+    # Behind a lead, a frame or a sentence the reader removes.
+    ("please web search for cheap flights to Denver",
+     "web search for cheap flights to Denver"),
+    ("can you web search for cheap flights to Denver",
+     "web search for cheap flights to Denver"),
+    ("yes, web search for cheap flights to Denver",
+     "web search for cheap flights to Denver"),
+    ("hmm. web search for cheap flights to Denver",
+     "web search for cheap flights to Denver"),
+)
+#: The bare form with a tail the reader removes from what it names.
+THE_BARE_FORM_WITH_A_TAIL = (
+    ("web search for cheap flights to Denver, thanks",
+     "web search for cheap flights to Denver"),
+    ("web search for the release notes and tell me about it",
+     "web search for the release notes"),
+)
+#: The bare words in a whole-sentence reference to a prior question: another
+#: closed form, where the search word can only be a verb.
+A_REFERENCE_IN_THE_BARE_WORDS = (
+    "web search for that", "web search for it", "websearch for this")
 #: Words of a request that only frame it; an offer need not repeat them.
 _FRAMING = frozenset({"can", "could", "you", "i", "need", "to", "for", "me",
                       "hmm", "hi", "please"})
@@ -218,7 +264,8 @@ def test_a_request_that_only_begins_with_a_search_word_sends_nothing(
         "the offer named words the person did not use", sent, request_text)
 
 
-@pytest.mark.parametrize("request_text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL)
+@pytest.mark.parametrize("request_text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL
+                         + tuple(text for text, _named in THE_BARE_FORM))
 def test_the_models_own_search_on_such_a_request_is_held_and_offered(
         request_text, state):
     """The native floor's model path: the model emits its own web_search on
@@ -251,7 +298,8 @@ def test_a_closed_form_runs_at_once_on_the_persons_word(
 
 
 @POSTURES
-@pytest.mark.parametrize("request_text,named", HELD_FOR_ONE_YES)
+@pytest.mark.parametrize("request_text,named",
+                         HELD_FOR_ONE_YES + THE_BARE_FORM)
 def test_a_search_named_in_another_form_is_held_and_offered_for_one_yes(
         request_text, named, lane, locked, state, endpoint):
     turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
@@ -277,7 +325,8 @@ def test_the_recogniser_reads_a_closed_form_as_the_persons_word(
 
 
 @pytest.mark.parametrize("text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL + tuple(
-    sentence for sentence, _named in HELD_FOR_ONE_YES))
+    sentence for sentence, _named in HELD_FOR_ONE_YES + THE_BARE_FORM
+    + THE_BARE_FORM_WITH_A_TAIL))
 def test_the_recogniser_reads_no_other_form_as_the_persons_word(
         text, state, endpoint):
     turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
@@ -290,9 +339,25 @@ def test_a_sentence_in_no_form_names_no_search(text):
     assert _web_search_target(SemanticMatcher._normalize_input(text)) is None
 
 
-@pytest.mark.parametrize("text,named", HELD_FOR_ONE_YES)
+@pytest.mark.parametrize("text,named", HELD_FOR_ONE_YES + THE_BARE_FORM
+                         + THE_BARE_FORM_WITH_A_TAIL)
 def test_a_search_in_another_form_is_still_named(text, named):
     assert _web_search_target(SemanticMatcher._normalize_input(text)) == named
+
+
+@pytest.mark.parametrize("text", tuple(
+    text for text, _named in THE_BARE_FORM + THE_BARE_FORM_WITH_A_TAIL))
+def test_the_bare_form_is_no_form_of_the_persons_word(text):
+    assert not _is_a_form_of_the_persons_word(
+        SemanticMatcher._normalize_input(text))
+
+
+@pytest.mark.parametrize("text", tuple(
+    sentence for sentence, _target in CLOSED_FORMS)
+    + A_REFERENCE_IN_THE_BARE_WORDS)
+def test_every_other_closed_form_is_a_form_of_the_persons_word(text):
+    assert _is_a_form_of_the_persons_word(
+        SemanticMatcher._normalize_input(text))
 
 
 #: The forms that mark a statement after a for-form, typed here on their own:

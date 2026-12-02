@@ -3059,9 +3059,11 @@ _WEB_SEARCH_OBJECT_OPENERS = (
     r"the|a|an|my|our|your|his|her|their|some|any|this|that|these|those"
     r"|how|what|why|who|whose|when|where|which|whether|if|for|about")
 # THE PERSON'S WORD, on which a search runs at once: a search phrase followed
-# at once by "for" (search the web for X, search online for X, web search for
-# X, do a web search for X, browse the web for X), and look up on the web X,
-# where X opens with one of the words above or follows a colon.
+# at once by "for" (search the web for X, search online for X, do a web
+# search for X, browse the web for X), and look up on the web X, where X
+# opens with one of the words above or follows a colon. The bare form "web
+# search for X" matches here too and is no form of the person's word: it is
+# held for one yes (_BARE_FOR_FORM_RE, read by _is_the_persons_word).
 _PERSONS_WORD_RE = re.compile(
     r"^\s*(?:(?:" + _WEB_SEARCH_PHRASES + r")\s+for\b"
     r"|" + _WEB_LOOK_UP_ON + r"(?:\s*:|(?=\s+(?:" + _WEB_SEARCH_OBJECT_OPENERS
@@ -3126,6 +3128,20 @@ _ASK_WORDS = frozenset({
     "how", "what", "why", "who", "whose", "when", "where", "which",
     "whether", "if", "that",
 })
+# THE BARE FORM IS HELD FOR ONE YES (2026-12-02). "Web search for X", with no
+# verb before it, is the one for-form whose search phrase can be the subject
+# of a sentence: "web search for images keeps failing" says a thing about the
+# machine in the very words of an ask, and no list of verbs tells the two
+# apart. A request in this form is therefore no form of the person's word
+# (_is_the_persons_word), and what it names to look up is its own whole
+# wording (_web_search_target): the search built from it is held, and offered
+# under the person's own words, so nothing is sent before one yes and that
+# yes sends exactly what the offer quotes. The for-forms that open with a
+# verb (do a web search for X, search the web for X, search online for X,
+# browse the web for X) stay the person's word, and so do the whole-sentence
+# references to a prior question ("web search for that",
+# _WEB_SEARCH_REFERENCE_RE).
+_BARE_FOR_FORM_RE = re.compile(r"^\s*web\s*search\s+for\b", re.IGNORECASE)
 
 
 def _reads_as_a_statement(target: str) -> bool:
@@ -3283,6 +3299,11 @@ def _web_search_target(normalized: str, *, for_query: bool = False
         return None
     if _FOR_FORM_RE.match(verb.string) and _reads_as_a_statement(text):
         return None
+    if _BARE_FOR_FORM_RE.match(verb.string):
+        # The bare form names its whole wording, the search phrase kept: an
+        # ask and a statement are typed alike in it (_BARE_FOR_FORM_RE).
+        whole = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", verb.string)
+        return _WEB_SEARCH_TAIL_RE.sub("", whole).strip()
     return text
 
 
@@ -3314,12 +3335,14 @@ def _goes_on_after_a_search_word(normalized: str) -> bool:
 
 def _is_the_persons_word(normalized: str) -> bool:
     """Whether a Layer-0 normalised request asks for a web search in a form of
-    the person's word (_PERSONS_WORD_RE), or is one of the whole-sentence forms
-    that refer to a prior question ("google it", "look that up on the web"),
-    where the search word can only be a verb."""
+    the person's word (_PERSONS_WORD_RE, the bare form excepted:
+    _BARE_FOR_FORM_RE), or is one of the whole-sentence forms that refer to a
+    prior question ("google it", "look that up on the web"), where the search
+    word can only be a verb."""
     request = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub(
         "", _web_request_text(normalized or ""))
-    return bool(_PERSONS_WORD_RE.match(request)
+    return bool((_PERSONS_WORD_RE.match(request)
+                 and not _BARE_FOR_FORM_RE.match(request))
                 or _WEB_SEARCH_REFERENCE_RE.fullmatch(request))
 
 
