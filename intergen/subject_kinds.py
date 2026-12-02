@@ -116,8 +116,13 @@ def read_subject_kinds(
 
 
 def _under(root: Path, relative: str | Path) -> Path:
+    """The resolved path of ``relative`` under the resolved ``root``; a path that
+    resolves outside it raises. Containment is a plain string-prefix test on the
+    two resolved paths (the root itself, or the root and a separator before
+    anything else), not a walk of the path's parents."""
     path = (root / relative).resolve()
-    if not path.is_relative_to(root):
+    held, inside = str(path), str(root)
+    if held != inside and not held.startswith(inside.rstrip(os.sep) + os.sep):
         raise ValueError("a subject-name source resolves outside the supplied root")
     return path
 

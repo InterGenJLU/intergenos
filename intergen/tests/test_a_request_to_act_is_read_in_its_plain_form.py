@@ -459,6 +459,28 @@ def test_a_change_no_rule_claims_is_given_the_honest_act_card(walked, monkeypatc
     assert _calls(result) == [] and made.model_calls["n"] == 0
 
 
+# ONE READ OF THE MACHINE'S NAMES A TURN: the subject-reading claim and the act card both read the turn's subject, and
+# the turn reads the machine's names once for both, held on the turn; the next turn reads them again, so a name
+# installed during the conversation is read on the next turn. On the native floor the model's tool stage stands above
+# both claims, so neither reads the subject and nothing reads the machine's names.
+def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypatch):  # noqa: ANN001
+    import sys
+    made, floor = walked
+    _stand_in_the_subjects_readers(monkeypatch, {"part:security": ("port",)}, "A")
+    reads, subjects_read = [], []
+    sys.modules["intergen.subject_kinds"].read_subject_names = lambda root: reads.append(root) or {}
+    of_the_turn = made.router._subject_of_the_turn
+    monkeypatch.setattr(made.router, "_subject_of_the_turn",
+                        lambda turn: subjects_read.append(turn) or of_the_turn(turn))
+    _routed(made, CHANGE_NO_RULE_CLAIMS)
+    if floor == "native":
+        assert (len(subjects_read), reads) == (0, [])
+        return
+    assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (2, 1, ["/"])
+    _routed(made, CHANGE_NO_RULE_CLAIMS)
+    assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (4, 2, ["/", "/"])
+
+
 @pytest.mark.parametrize("request_text, kinds, asked", (
     # Nothing asked to change, and a change asked of the assistant alone, are the model's own words, as before.
     (CHANGE_NO_RULE_CLAIMS, {"part:security": ("port",)}, ""),

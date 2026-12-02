@@ -7798,7 +7798,11 @@ class _LadderTurn:
     readings the steps take on the way. A step reads what an earlier step set;
     an attribute read before the step that sets it has run is an error.
     ``dispatch`` is the dispatch's state for the turn (_DispatchTurn), which
-    the walk sets where a class may be dispatched; None where none is."""
+    the walk sets where a class may be dispatched; None where none is.
+    ``subject_names`` is the machine's names and the fault of their read
+    (ConversationRouter._names_of_the_turn), read by the first reader of the
+    turn's subject that asks and held for the turn's other readers; None
+    until one asks."""
 
     __slots__ = (
         "user_input", "decide_only", "review_callback", "carried_subject",
@@ -7806,7 +7810,7 @@ class _LadderTurn:
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
         "refused_offer", "remember_beside", "route_compound_whole", "span",
-        "system_noun_teach", "t0", "web_clauses",
+        "subject_names", "system_noun_teach", "t0", "web_clauses",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -7815,6 +7819,7 @@ class _LadderTurn:
         self.decide_only = decide_only
         self.review_callback = review_callback
         self.dispatch = None
+        self.subject_names = None
 
 
 def _linkage_detail(result: "RouteResult | None") -> "dict | None":
@@ -10652,7 +10657,7 @@ class ConversationRouter(RouterInterface):
             # The offer's reading already separated the question from its
             # other clauses. A network restriction is not its subject.
             subject_text = str(reading[3][0])
-        named = self._this_machine_named(subject_text)
+        named = self._this_machine_named(subject_text, turn)
         if named:
             return Claim("current_data_offer", why=("declined", _s, (
                 ("reason", "the subject names this machine"),
@@ -12249,12 +12254,13 @@ class ConversationRouter(RouterInterface):
     def _subject_names(self) -> "tuple[dict, str]":
         """The names the machine lists, for the turn's subject
         (intergen.subject_kinds.read_subject_names under /), and the fault of
-        a read that raised (empty where none did). They are read for each
-        turn that asks and kept nowhere: the entry that asks is a claim, and a
-        claim writes nothing, so a name installed during the conversation is
-        read on the next turn. A read that raises gives no names for that
-        turn: the subject is read without them, the failure is in the log,
-        and the claim carries the fault to the turn's decision path."""
+        a read that raised (empty where none did). Each call reads them
+        afresh and keeps them nowhere; a turn reads them once and holds them
+        for that turn alone (_names_of_the_turn), so a name installed during
+        the conversation is read on the next turn. A read that raises gives no
+        names for that turn: the subject is read without them, the failure is
+        in the log, and the claim carries the fault to the turn's decision
+        path."""
         from intergen.subject_kinds import read_subject_names
         try:
             return read_subject_names("/"), ""
@@ -12263,6 +12269,20 @@ class ConversationRouter(RouterInterface):
             logger.error("the machine's names could not be read, and the "
                          "turn's subject is read without them: %s", fault)
             return {}, fault
+
+    def _names_of_the_turn(self, turn: "_LadderTurn | None"
+                           ) -> "tuple[dict, str]":
+        """The machine's names and the fault of their read for ``turn``: read
+        once (_subject_names) by the first reader of the turn's subject that
+        asks, held on the turn and handed to every other reader of the same
+        turn, so a turn two claims read reads the machine once. Never held
+        across turns: the next turn is a new _LadderTurn and reads them
+        again. Read afresh where no turn is given."""
+        if turn is None:
+            return self._subject_names()
+        if turn.subject_names is None:
+            turn.subject_names = self._subject_names()
+        return turn.subject_names
 
     def _subject_of_the_turn(self, turn: "_LadderTurn"
                              ) -> "tuple[_TurnSubject | None, str]":
@@ -12282,7 +12302,8 @@ class ConversationRouter(RouterInterface):
         well (intergen.request_asked.asks_for_an_act); where that reader is
         absent or raises, the requests are those the patterns read, the
         raise is logged, and the subject's own read below names an absent or
-        raising reader as before. It writes nothing."""
+        raising reader as before. It writes nothing but the machine's names
+        held on the turn (_names_of_the_turn)."""
         try:
             from intergen.request_asked import asks_for_an_act
         except ImportError:
@@ -12294,12 +12315,15 @@ class ConversationRouter(RouterInterface):
                          "turn's requests are those the patterns read",
                          type(error).__name__, error)
             typed = _the_asks_and_requests(turn.original_input)
-        return self._subject_of(typed)
+        return self._subject_of(typed, turn)
 
-    def _subject_of(self, typed: str) -> "tuple[_TurnSubject | None, str]":
+    def _subject_of(self, typed: str, turn: "_LadderTurn | None" = None
+                    ) -> "tuple[_TurnSubject | None, str]":
         """The subject of ``typed``, the text as the person typed it, as
-        _subject_of_the_turn reads a turn's; (None, why) where a reader is
-        absent or raises. It writes nothing."""
+        _subject_of_the_turn reads a turn's, with the machine's names of
+        ``turn`` where one is given (_names_of_the_turn); (None, why) where a
+        reader is absent or raises. It writes nothing but those names held
+        on the turn."""
         try:
             from intergen.request_asked import (read_request_asked,
                                                 read_what_form)
@@ -12309,7 +12333,7 @@ class ConversationRouter(RouterInterface):
             logger.warning("the turn's subject is not read: %s", why)
             return None, why
         try:
-            names, names_fault = self._subject_names()
+            names, names_fault = self._names_of_the_turn(turn)
             words = {kind: frozenset(found) for kind, found
                      in read_subject_kinds(typed, names=names).items()}
             kinds = set(words) | _product_subject_kinds(
@@ -12324,7 +12348,9 @@ class ConversationRouter(RouterInterface):
         return _TurnSubject(subject, types.MappingProxyType(words),
                             names_fault), ""
 
-    def _this_machine_named(self, typed: str) -> "tuple[str, ...]":
+    def _this_machine_named(self, typed: str,
+                            turn: "_LadderTurn | None" = None
+                            ) -> "tuple[str, ...]":
         """The kinds of THIS_MACHINES_PARTS that the subject of ``typed``
         holds, in order: the external entries (the external-data answer and
         the current-data offer) decline a turn where one stands, since it
@@ -12341,9 +12367,13 @@ class ConversationRouter(RouterInterface):
         reads it as a question about this machine, and is then read whole: a
         request to buy or a live price worded without a question ("I need to
         buy a printer near me", "tell me the bitcoin price right now, I mine
-        on my gpu") names none. Empty where the subject holds none, and where
-        a reader of the subject is absent or raises: the entries then act as
-        they do without the reading (why is in the log). It writes nothing."""
+        on my gpu") names none.
+        Empty where the subject holds none, and where a reader of the subject
+        is absent or raises: the entries then act as they do without the
+        reading (why is in the log). The machine's names are those of
+        ``turn`` where one is given (_names_of_the_turn), the same for each
+        asked sentence. It writes nothing but those names held on the
+        turn."""
         asked = _asked_sentences(typed)
         if not asked and not _asks_about_this_machine(typed):
             return ()
@@ -12351,7 +12381,7 @@ class ConversationRouter(RouterInterface):
         for read in asked or [typed]:
             if asked and _SERVICE_ASK_RE.search(read):
                 continue
-            found, _why = self._subject_of(read)
+            found, _why = self._subject_of(read, turn)
             if found is None:
                 continue
             kinds.update(
