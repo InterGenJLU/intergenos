@@ -3225,6 +3225,27 @@ def _unfinished_advice(name, reason):
     return f"Retry it with: sudo pkm reinstall {name}"
 
 
+def _stopped_install_record(db, name=None):
+    """Read the transaction before presenting an unfinished package row."""
+    root = install_root()
+    stopped = journal.stopped_install(db, root)
+    if stopped is None or (name is not None and stopped != name):
+        return None
+    record = journal.standing(db, root)
+    if (record and not record.get("unreadable")
+            and record.get("package") == stopped
+            and record.get("operation") == journal.INSTALL):
+        return record
+    return None
+
+
+def _stopped_install_advice(record):
+    """Keep the recorded command's arguments and its other way out."""
+    root = install_root()
+    return (f"Finish the install with: {journal.finish_command(record, root)}\n"
+            f"  Or take it back out with: {journal.other_command(record, root)}")
+
+
 def _failed_install_next_step(db, name, ok, message, retry):
     """The one next step after install() failed, for a caller with no outcome
     of its own to report: the finish advice when the package landed degraded,
@@ -4686,7 +4707,19 @@ def _print_open_removals(records):
 
 def cmd_list(db, args):
     if args.what == "installed":
+        stopped = _stopped_install_record(db)
         packages = db.list_installed(tier=args.tier)
+        if stopped:
+            unfinished = [p for p in packages if p["name"] == stopped["package"]]
+            packages = [p for p in packages if p["name"] != stopped["package"]]
+            if unfinished:
+                print(f"  Stopped installs ({len(unfinished)}):")
+                for pkg in unfinished:
+                    _print_pkg_entry(
+                        pkg["name"], _vr_str(pkg["version"], pkg.get("release", 1)),
+                        pkg.get("tier", ""), pkg.get("description", ""),
+                        "[stopped install — not installed]",
+                    )
         # A removal that stopped before its post-remove hook had ended has no
         # row left to carry a mark; its own record says it, here and in
         # `pkm verify`, whether or not anything is still installed.
@@ -4910,6 +4943,11 @@ def cmd_info(db, args):
     The only failure is a name with no installed record and nothing in the
     index, and that is the case a script actually needs to tell apart.
     """
+    stopped = _stopped_install_record(db, args.package)
+    if stopped:
+        emit_info(f"Package '{args.package}' has a stopped install and is not installed.")
+        print(f"  {_stopped_install_advice(stopped)}")
+        return 0
     pkg = db.get_installed(args.package)
     if not pkg:
         # Not installed is not the same as nothing to say. The repository index
@@ -5240,6 +5278,7 @@ def cmd_verify(db, args):
     #       code would make those two outcomes indistinguishable to it.
     # API-level EXIT_SUPERSEDED=2 is a dict-level informational code and is
     # NEVER propagated as sys.exit; CLI translates it to message + exit 0.
+    stopped = _stopped_install_record(db)
     verifier = PackageVerifier(db)
     mode = getattr(args, "verify_mode", "strict")
 
@@ -5255,8 +5294,9 @@ def cmd_verify(db, args):
         # working, and what the answer was. The opening and closing lines
         # survive -q; the per-package detail does not.
         _installed_total = len(db.list_installed())
+        _scope = "recorded" if stopped else "installed"
         _op = progress.LongOperation(
-            f"Verifying installed packages ({mode})",
+            f"Verifying {_scope} packages ({mode})",
             detail=(f"{_installed_total:,} packages to check — a strict "
                     f"verify reads and hashes every file each one owns."),
             parts=(progress.PART_SCAN,),
@@ -5282,6 +5322,12 @@ def cmd_verify(db, args):
         file_problem_names = set()
         unreadable_seen = False       # a file this user could not read
         for name, version, result in results:
+            if stopped and name == stopped["package"]:
+                problem_count += 1
+                file_problem_names.add(name)
+                print(f"  ✗ {name} {version} — stopped install, not installed.")
+                print(f"  {_stopped_install_advice(stopped)}")
+                continue
             _merge_expected_absent_classes(
                 expected_absent_classes, result.get("expected_absent_by_class"))
             generated_total += len(result.get("generated", []))
