@@ -6804,12 +6804,6 @@ _THIS_MACHINE_PART_RE = re.compile(
 _SENSOR_PART_RE = re.compile(
     r"\b(?:machine|computer|laptop|notebook|desktop|pc|system|cpu|gpu|processor|fans?|"
     r"disks?|hard\s+drive|ssd|nvme)$", re.IGNORECASE)
-# The sky's words: a temperature asked beside one is the weather's ("is it too
-# hot outside today for my laptop"), never a reading of this machine.
-_SKY_WORD_RE = re.compile(
-    r"\b(?:weather|forecast|outside|outdoors?|rain(?:s|y|ing)?|snow(?:s|y|ing)?|"
-    r"umbrella|sun|sunny|sunset|sunrise|sunlight|sunshine|daylight|dark|cloudy|humid|"
-    r"chilly|freezing|windy)\b|\b(?:hot|cold|warm)\s+out\b", re.IGNORECASE)
 # What is around this machine or open on it, as its own readers read it: a
 # wifi or wireless network, a bluetooth device or a printer to find nearby,
 # the apps that are open or running, the devices on its network.
@@ -6823,34 +6817,31 @@ _DEVICES_ON_THE_NETWORK_RE = re.compile(
 # purchase, for a shop or store, or for a price is a business's question
 # whatever part it names ("where can I buy a printer near me", "can I buy a
 # printer near me", "is there a repair shop near me that can fix my laptop",
-# "how much does a new printer cost"). Such a word that says what the person
+# "how much does a new printer cost"), in a question or not, and in a modal or
+# an intent form ("could I order a printer nearby", "I want to buy a printer
+# near me", "is it possible to rent a printer around here", "who sells a
+# printer near me", "is there anywhere to buy a printer close by"). The forms
+# are an opener, a verb and a place around a part word, so the openers, the
+# verbs and the places are closed lists that one pattern joins; "get" counts
+# only with a thing and a place after it, so that "can I get the cpu
+# temperature?" stays this machine's. Such a word that says what the person
 # did or why they ask is no such question: "is port 8080 still open after I
 # restarted the service?", "where can I see my cpu temperature?".
 _SERVICE_ASK_RE = re.compile(
     r"\bwhere\b[^.?!]*\b(?:buy|purchase|order|rent|sell|recycle|repair|mend)\b"
     r"|\bwhere\b[^.?!]*\b(?:get|find)\s+(?:a|an|any|some)\b"
     r"|\bwhere\b[^.?!]*\b(?:get|have|take)\b[^.?!]*\b(?:fixed|repaired|mended|serviced)\b"
-    r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to)\s+(?:i\s+|we\s+|you\s+)?"
-    r"(?:buy|purchase|rent)\b"
+    r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to|possible\s+to)\s+"
+    r"(?:i\s+|we\s+|you\s+)?(?:buy|purchase|rent|order|sell)\b"
+    r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to|possible\s+to)\s+"
+    r"(?:i\s+|we\s+|you\s+)?get\s+(?:a|an|any|some)\s+(?:\w+\s+)?\w+\s+"
+    r"(?:near\s+me|nearby|around\s+here|close\s+by)\b"
+    r"|\bwho\s+(?:sells?|buys?|rents?|repairs?)\b"
+    r"|\banywhere\b[^.?!]*\b(?:buy|purchase|rent|order|sell|get)\b"
     r"|\b(?:shops?|stores?)\s+(?:near|nearby|around|close\s+by|that|which|open)\b"
     r"|\bfor\s+(?:sale|rent)\b"
     r"|\bhow\s+much\b[^.?!]*\bcosts?\b|\bwhat\s+(?:does|do|would|will)\b[^.?!]*\bcost\b"
     r"|\bwhat(?:'s|\s+is|\s+are)\s+the\s+(?:\w+\s+)?prices?\b", re.IGNORECASE)
-# The words of an external or live-data question that a part of this machine
-# accounts for when the question asks about it: a temperature of a part with
-# sensors; what is around this machine or open on it (a wifi or wireless
-# network, a bluetooth device, a printer to find, the devices on its network,
-# its apps); a numbered port open or listening; and when ("right now", "today").
-_PART_EXPLAINS = {
-    "sensor": re.compile(r"\btemp\w*|\b(?:how\s+)?(?:hot|warm|cold)\b", re.IGNORECASE),
-    "presence": re.compile(
-        r"\b(?:near\s+me|around\s+here|around|nearby|in\s+range|open|running)\b",
-        re.IGNORECASE),
-    "port": re.compile(r"\b(?:open|listening)\b", re.IGNORECASE),
-}
-_WHEN_WORD_RE = re.compile(
-    r"\b(?:right\s+now|now|today|tonight|tomorrow|currently|at\s+the\s+moment|still)\b",
-    re.IGNORECASE)
 # A temperature question that asks what it should be or how far it may go is
 # knowledge the model answers, never a reading of now: "what temperature
 # should my cpu be", "how hot can my gpu get before it is damaged", "what is a
@@ -6919,15 +6910,13 @@ def _asks_about_this_machine(text: str) -> bool:
     question to its class: "how much is bitcoin worth right now? I mine on my
     gpu".
 
-    In its own sentence the question asks about the part only where the part
-    accounts for every external or live-data word it holds (_PART_EXPLAINS,
-    _WHEN_WORD_RE): a question for a place, a purchase, a repair or a price
-    (_SERVICE_ASK_RE), a word of the sky beside a temperature (_SKY_WORD_RE),
-    or any other word the external class or the current-data offer reads
-    ("umbrella", "daylight", "bitcoin", "who won") leaves it to them, as one
-    that names no part: "where can I buy a printer near me", "is it too hot
-    outside today for my laptop", "do I need an umbrella today to keep a
-    printer dry"."""
+    In its own sentence a question for a place, a purchase, a repair or a
+    price (_SERVICE_ASK_RE) names the part as the thing it asks for and leaves
+    the question to the external class, as one that names no part: "where can
+    I buy a printer near me", "can I get a printer near me". Any other word in
+    that sentence leaves it this machine's question: "why is my laptop fan so
+    loud when it's hot out?", "do I need an umbrella today to keep a printer
+    dry?"."""
     sentences = [s for s in _STATE_SENTENCE_END_RE.split((text or "").strip()) if s.strip()]
     named = [s for s in sentences if _THIS_MACHINE_PART_RE.search(s)]
     asked = [s for s in sentences if _is_asked(s)]
@@ -6945,12 +6934,7 @@ def _asks_about_this_machine(text: str) -> bool:
         kind = "sensor"
     else:
         return False
-    if _SERVICE_ASK_RE.search(own) or (kind == "sensor" and _SKY_WORD_RE.search(own)):
-        return False
-    rest = _WHEN_WORD_RE.sub(" ", _PART_EXPLAINS[kind].sub(" ", own))
-    return not any(rx.search(rest) for rx in (
-        _DA_EXTERNAL_RE, _DA_STORE_OPEN_RE, _EXTERNAL_LIVE_SUBJECT_RE, _IMPLICIT_LIVE_RE,
-        _CURRENCY_CONVERT_RE))
+    return not _SERVICE_ASK_RE.search(own)
 
 
 # ── D6 — SEMANTIC-FLAG CONSUMPTION (rung 1 of the reaction ladder) ─────────────
@@ -12120,16 +12104,20 @@ class ConversationRouter(RouterInterface):
         worth right now? I mine on my gpu"); and an asked sentence that asks
         for a place, a purchase, a repair or a price (_SERVICE_ASK_RE) names
         its part as the thing it asks for, not as this machine ("where can I
-        buy a printer near me?"), as one that holds a word of the sky
-        (_SKY_WORD_RE) asks about the weather ("do I need an umbrella today
-        to keep a printer dry?"). A text with no asked sentence is read whole.
-        Empty where the subject holds none, and where a reader of the subject
-        is absent or raises: the entries then act as they do without the
-        reading (why is in the log). It writes nothing."""
+        buy a printer near me?", "can I get a printer near me?"). A text with
+        no asked sentence names a part only where _asks_about_this_machine
+        reads it as a question about this machine, and is then read whole: a
+        request to buy or a live price worded without a question ("I need to
+        buy a printer near me", "tell me the bitcoin price right now, I mine
+        on my gpu") names none. Empty where the subject holds none, and where
+        a reader of the subject is absent or raises: the entries then act as
+        they do without the reading (why is in the log). It writes nothing."""
         asked = _asked_sentences(typed)
+        if not asked and not _asks_about_this_machine(typed):
+            return ()
         kinds: "set[str]" = set()
         for read in asked or [typed]:
-            if asked and (_SERVICE_ASK_RE.search(read) or _SKY_WORD_RE.search(read)):
+            if asked and _SERVICE_ASK_RE.search(read):
                 continue
             found, _why = self._subject_of(read)
             if found is None:

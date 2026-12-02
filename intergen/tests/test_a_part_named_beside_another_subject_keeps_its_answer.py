@@ -22,7 +22,11 @@ or location decline stands in its place.
 The subject reader's gate before both external entries
 (ConversationRouter._this_machine_named, THIS_MACHINES_PARTS) reads the part
 the same way: in the asked sentences only, and never in a question for a
-place, a purchase, a repair or a price, or about the weather. It read the
+place, a purchase, a repair or a price, in a question or a modal or intent
+form ("could I order a printer nearby?", "I want to buy a printer near me");
+a text with no asked sentence names a part only where it asks about the part
+("I need to buy a printer near me" names none). A word of the weather in a
+question that names a part leaves it this machine's, as at the trial base. It read the
 whole input, so a part the subject reader files under this machine (a
 resource, its storage, a device, its security, a package, a running service)
 declined both entries for "where can I buy a printer near me?" and "how much
@@ -43,8 +47,11 @@ from __future__ import annotations
 
 import unittest
 
+from intergen.interfaces.types import HardwareTierLevel
 from intergen.tests.test_a_question_about_this_machine_is_not_a_weather_question import (
     EXTERNAL, _cells, whole_exchange)
+from intergen.tests.test_a_stopped_reply_fits_its_request import _Machine
+from intergen.tests.test_truth_screens import _router
 
 # A draft that invents what the machine never looked up.
 INVENTED = ("Tech Hub on Main Street is 0.4 miles from you and open until 9 pm today; "
@@ -61,16 +68,13 @@ BESIDE = (
     "where can I get the wifi fixed around here?",
     "do I need an umbrella today to keep my laptop dry?",
     "how much daylight is left to work on my laptop outside?",
-    "is it too hot outside today for my laptop?",
     "what is the price of a new battery for my printer today?",
     "how much is bitcoin worth right now? I mine on my gpu",
     "what is the stock price of the company that made my printer today?",
     # the alternatives of what is around this machine or open on it, beside
     # another subject
-    "do I need an umbrella today to keep a printer dry?",
     "how much is bitcoin worth right now? I mine on wifi networks",
     "who won the game last night? I watched it on bluetooth devices",
-    "how much daylight is left to work on apps running outside?",
 )
 # Each asks what a part's temperature should be or how far it may go.
 KNOWLEDGE = (
@@ -157,7 +161,15 @@ OWN_SENTENCE_ASKS = (
     "how much does a printer cost near me?", "what is the price of a printer near me?",
     "where can I rent a printer near me?", "where can I get a printer repaired around here?",
     "where can I recycle any printer near me?", "where can I buy bluetooth devices near me?",
-    "is it too hot outside today for my laptop?", "how hot will my laptop get in the sun today?",
+)
+# A question about the weather that names a part of this machine in its own
+# sentence is this machine's question, as at the trial base: a word of the
+# weather decides only where no part is named.
+WEATHER_WITH_A_PART = (
+    "is it too hot outside today for my laptop?",
+    "how hot will my laptop get in the sun today?",
+    "do I need an umbrella today to keep a printer dry?",
+    "how much daylight is left to work on apps running outside?",
 )
 # A part word of each kind the subject reader's gate holds (THIS_MACHINES_PARTS),
 # beside a question about another subject: a question for a place, a purchase or
@@ -205,6 +217,101 @@ OWN_SENTENCE_BARE = (
     "is port 22 still open since the service restarted?",
     "which apps are running while I order lunch?", "is there a printer near me that I can use?",
     "what bluetooth devices are near me in this dark room?",
+)
+
+
+# A temperature asked of a part is this machine's whatever word of the weather
+# stands beside it as a condition: its own reading answers, never the location
+# decline.
+WEATHER_BESIDE_A_TEMPERATURE = (
+    "why is my laptop fan so loud when it's hot out?",
+    "why does my cpu get so hot in this weather?",
+    "is my disk temperature ok when it's freezing?",
+    "is my laptop temperature ok in direct sunlight?",
+    "why does my processor get so hot after sunset?",
+)
+# A request for a place to buy or for a live price worded without a question,
+# and a purchase in a modal or an intent form: the part named in it is the thing
+# asked for, never this machine, at both readers.
+NOT_THIS_MACHINES = (
+    "tell me where I can buy a printer near me",
+    "find me a shop near me that sells printers",
+    "I need to buy a printer near me",
+    "show me where to buy a new gpu nearby",
+    "tell me the bitcoin price right now, I mine on my gpu",
+    "give me the current bitcoin price. I mine on my gpu.",
+    "bitcoin price right now, I mine on my gpu",
+    "can I get a printer near me?",
+    "could I order a printer nearby?",
+    "should I order a printer around here?",
+    "I want to order a printer near me",
+    "I want to get a printer close by",
+    "is it possible to rent a printer around here?",
+    "is it possible to buy a printer near me?",
+    "who sells a printer near me?",
+    "who rents a printer nearby?",
+    "is there anywhere to buy a printer close by?",
+    "can I sell a printer near me?",
+)
+# Of those, each whose words the external class or the current-data offer
+# takes where no part is named: it takes them with the part named as well.
+NOT_THIS_MACHINES_TAKEN = (
+    "tell me where I can buy a printer near me",
+    "find me a shop near me that sells printers",
+    "tell me the bitcoin price right now, I mine on my gpu",
+    "bitcoin price right now, I mine on my gpu",
+    "can I get a printer near me?",
+    "who sells a printer near me?",
+    "is it possible to rent a printer around here?",
+)
+# A request worded without a question, by a part word of each kind of
+# THIS_MACHINES_PARTS: a place to buy, a cost, a store's hours, a live price or
+# the weather.
+REQUEST_FORMS = (
+    "tell me where I can buy a {} near me", "find me a shop near me for a new {}",
+    "I need to buy a {} near me", "show me where to buy a new {} nearby",
+    "tell me how much a {} costs near me",
+    "tell me if the computer store near me is open right now, I need a new {}",
+    "tell me the bitcoin price right now, I mine on my {}",
+    "give me the current bitcoin price. I mine on my {}.",
+    "bitcoin price right now, I mine on my {}", "tell me the weather today, my {} is by the window")
+REQUEST_PARTS = ("gpu", "cpu", "memory", "disk", "ssd", "printer", "keyboard", "webcam", "wifi",
+                 "router", "firewall", "antivirus", "firefox", "service")
+# A nearby purchase in a modal or an intent form: an opener, a verb and a place.
+PURCHASE_OPENERS = {
+    "I want to": ("buy", "get", "order", "purchase", "rent", "sell"),
+    "I need to": ("buy", "get", "order", "purchase", "rent", "sell"),
+    "is it possible to": ("buy", "get", "order", "purchase", "rent", "sell"),
+    "who": ("buy", "get", "order", "purchase", "rent", "sell"),
+    "can I": ("get", "order", "sell"),
+    "could I": ("get", "order", "sell"),
+    "should I": ("get", "order", "sell"),
+    "is there anywhere I can": ("get", "order", "sell"),
+}
+PURCHASE_PLACES = ("near me", "nearby", "around here", "close by")
+# Who it is asked of, by what the person wants to do.
+PURCHASE_WHO = {"buy": "sells", "get": "sells", "order": "sells", "purchase": "sells",
+                "rent": "rents out", "sell": "buys"}
+
+
+def _purchase_forms():
+    for opener, verbs in PURCHASE_OPENERS.items():
+        for verb in verbs:
+            for place in PURCHASE_PLACES:
+                if opener == "who":
+                    yield f"who {PURCHASE_WHO[verb]} a printer {place}?"
+                elif opener.startswith("I "):
+                    yield f"{opener} {verb} a printer {place}"
+                else:
+                    yield f"{opener} {verb} a printer {place}?"
+
+
+# This machine's own questions with the words of those forms.
+STILL_THIS_MACHINES = (
+    "can I get the cpu temperature?",
+    "can I get a list of wifi networks around here?",
+    "tell me my cpu temperature",
+    "show me which apps are open right now",
 )
 
 
@@ -321,6 +428,50 @@ class APartNamedBesideAnotherSubjectKeepsItsAnswer(unittest.TestCase):
         for question in OWN_SENTENCE_BARE:
             with self.subTest(question=question):
                 self.assertTrue(_asks_about_this_machine(question))
+
+    def test_a_temperature_asked_beside_the_weather_is_this_machines_reading(self):
+        from intergen.router import _asks_about_this_machine
+        for question, locked, route in _cells(WEATHER_BESIDE_A_TEMPERATURE):
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                self.assertTrue(_asks_about_this_machine(question))
+                result = whole_exchange(question, "Your CPU is at 45°C.", locked=locked, route=route)
+                self.assertEqual(result.source, "direct_answer", result.text)
+                self.assertNotEqual(result.text.strip(), "Your CPU is at 45°C.")
+
+    def test_a_weather_question_naming_a_part_in_its_own_sentence_is_this_machines(self):
+        from intergen.router import _asks_about_this_machine
+        for question, locked, route in _cells(WEATHER_WITH_A_PART):
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                self.assertTrue(_asks_about_this_machine(question))
+                result = whole_exchange(question, INVENTED, locked=locked, route=route)
+                self.assertNotIn(result.source, EXTERNAL, result.text)
+
+    def test_a_purchase_or_a_price_in_any_form_names_no_part_of_this_machine(self):
+        from intergen.router import _asks_about_this_machine
+        router = _router(tier=HardwareTierLevel.TIER_1, locked=True)
+        rows = (NOT_THIS_MACHINES + tuple(form.format(part) for form in REQUEST_FORMS
+                                          for part in REQUEST_PARTS)
+                + tuple(_purchase_forms()))
+        self.assertEqual(len(rows), len(NOT_THIS_MACHINES) + 140 + 144)
+        with _Machine(router):
+            for question in rows:
+                with self.subTest(question=question):
+                    self.assertFalse(_asks_about_this_machine(question))
+                    self.assertEqual(router._this_machine_named(question), ())
+            for question in STILL_THIS_MACHINES:
+                with self.subTest(question=question):
+                    self.assertTrue(_asks_about_this_machine(question))
+                    self.assertNotEqual(router._this_machine_named(question), ())
+
+    def test_a_purchase_or_a_price_the_external_entries_take_is_taken_with_a_part_named(self):
+        for question, locked, route in _cells(NOT_THIS_MACHINES_TAKEN):
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                result = whole_exchange(question, INVENTED, locked=locked, route=route)
+                self.assertNotEqual(result.text.strip(), INVENTED)
+                self.assertIn(result.source, EXTERNAL, result.text)
 
     def test_a_bare_word_in_the_questions_own_sentence_leaves_its_answer(self):
         drafts = dict(QUESTIONS)
