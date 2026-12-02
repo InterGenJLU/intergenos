@@ -50,11 +50,16 @@
 #  12. A bundle signed by two subkeys of the master, the master key itself
 #      not signing — fails; exit 1.
 #
+#  13. A bundle signed by the master key itself and by one of its subkeys
+#      that is revoked after it signed, the key file carrying the
+#      revocation — fails: the revoked subkey's signature is no
+#      cosignature; exit 1.
+#
 # All cases run in tmpdir; no real archives or chroot needed. Build VM
 # integration test for the full phase_manifest path lives separately.
 #
 # Run: bash tests/manifest/test_manifest_phase.sh
-# Exit 0 = all 12 cases behaved as expected; exit 1 = at least one regression.
+# Exit 0 = all 13 cases behaved as expected; exit 1 = at least one regression.
 
 set -euo pipefail
 
@@ -577,6 +582,24 @@ make_bundle "$BUNDLE12" "${HMASTER_SUBS[0]}!" "${HMASTER_SUBS[1]}!" -- "$HMASTER
 check_with_master 12 "0x${HMASTER_ID,,}" "$BUNDLE12"
 expect_master_fail 12 "two signatures by subkeys of the master fail when the master key itself did not sign (the master named by 0x and its long key id)" \
     "FAIL: no good signature by the master key" "a subkey of $HMASTER_FPR"
+
+echo ""
+echo "=== test 13: check-manifest-signature.sh FAIL the master and a subkey revoked after it signed ==="
+BUNDLE13="$WORK/case13-bundle"
+make_bundle "$BUNDLE13" "${HMASTER_SUBS[1]}!" "$HMASTER_FPR!" -- "$HMASTER_FPR"
+# The master's second signing subkey is revoked after it signed (no case after
+# this one uses it), and the key file ships the revocation.
+printf 'key 2\nrevkey\ny\n1\n\ny\nsave\n' > "$WORK/case13-revoke.cmds"
+gpg --batch --yes --pinentry-mode loopback --passphrase '' --command-file "$WORK/case13-revoke.cmds" \
+    --edit-key "$HMASTER_FPR" >/dev/null 2>&1 \
+    || { echo "FAIL: could not revoke the test master's second signing subkey" >&2; exit 1; }
+gpg --batch --list-keys --with-colons "$HMASTER_FPR" \
+    | awk -F: -v want="${HMASTER_SUBS[1]}" '/^sub/ {r = ($2 == "r"); next} /^fpr/ && $10 == want {found = r} END {exit !found}' \
+    || { echo "FAIL: the test master's second signing subkey is not marked revoked" >&2; exit 1; }
+gpg --batch --yes --armor --export "$HMASTER_FPR" > "$BUNDLE13/intergenos-release-key.asc"
+check_with_master 13 "$HMASTER_FPR" "$BUNDLE13"
+expect_master_fail 13 "a signature by the master and one by a subkey revoked after it signed fail: the revoked subkey's signature is no cosignature" \
+    "FAIL: the master key .* is the only signer"
 
 echo ""
 echo "==============================================================="
