@@ -89,15 +89,43 @@ ANSWERED_BY_THE_ROUTE = [
     ("I want to know what is the biggest thing on the disk now",
      ("cache:disk_usage", "disk", "part:storage"), "S", "is", {"part:storage": ("disk",)}, 3),
 ]
+# THE CARD'S WORDS (router._CARD_NO_READING, _CARD_WHY, _CARD_COMMAND, _CARD_STEPS and _CARD_GENERAL_STEP): the
+# person's request named as typed, that there is no reading of the subject and that nothing was guessed, why where the
+# map says, and ONE next step: the map's command where its binaries are installed, else the entry of the closed list
+# whose words hold the card's word under its kind, else the general step.
+CARD_SAID = "I have no reading of {word} on this machine, and I haven't guessed at one."
+CARD_WHY_SESSION = "It lives in your desktop session, which I don't read."
+CARD_STEP_PRINTER = ("You can see your printers in Settings, under Printers; if it says the print service isn't "
+                     "available, Enable Print Services on the Enable Services page of the InterGenOS Welcomer app "
+                     "turns printing on.")
+CARD_STEP_WINDOWS = "You can see your open windows on your desktop."
+CARD_STEP_GENERAL = "You can check it yourself in Settings or in a terminal."
+#: THE RULED-OUT PHRASES, a closed list: no part of the card holds one (compared without regard to case).
+CARD_RULED_OUT = ("I won't guess", "won't guess", "I won't", "release", "coming soon", "not yet", "someday",
+                  "in the future", "obviously", "simply")
+
+
+def _card(request_text, word, *rest):
+    """The card a person gets for ``request_text``: the request named as typed (whitespace closed up, a closing mark
+    of the sentence left off), the card's own words, then what follows them in order (the why, then ONE step)."""
+    closed = " ".join(request_text.split())
+    return " ".join((f'You asked: "{closed.rstrip(".?!") or closed}".', CARD_SAID.format(word=word)) + rest)
+
+
+def _card_own_words(text):
+    """The card's own words: what follows the person's request it names."""
+    return text.split('". ', 1)[1] if text.startswith('You asked: "') else text
+
+
 # Rows whose subject a row of the map holds unread, with the card they are given.
-WINDOWS_CARD = ("I have no reading of window on this machine, so I won't guess at it. "
-                "It lives in your desktop session, which I don't read.")
 GIVEN_THE_CARD = [
     ("Hey, is any window running in the background?", ("part:run",), "S", "",
-     {"part:run": ("background", "window")}, 2, WINDOWS_CARD),
+     {"part:run": ("background", "window")}, 2,
+     _card("Hey, is any window running in the background?", "window", CARD_WHY_SESSION, CARD_STEP_WINDOWS)),
     # Named class 8 by the assistant's own words alone: the map is read by every kind of the subject.
     ("can you check is any window open in the background", ("assistant", "part:run"), "S", "",
-     {"assistant": ("you",), "part:run": ("background", "window")}, 8, WINDOWS_CARD),
+     {"assistant": ("you",), "part:run": ("background", "window")}, 8,
+     _card("can you check is any window open in the background", "window", CARD_WHY_SESSION, CARD_STEP_WINDOWS)),
 ]
 # A turn named class 2 by another kind of its subject, whose subject a reader under intergen/readings reads
 # (the fourth family names no class by a sensor's kind). A question with the word temperature is taken
@@ -296,7 +324,7 @@ def test_a_subject_the_map_holds_and_nothing_reads_is_given_the_card(walked, mon
     assert (text, result.source, result.text) == (text, SUBJECT_READING, card)     # the request beside the card
     assert result.answer_linkage.renderer == "subject_card"
     assert made.model_calls["n"] == 0
-    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+    assert not STATE_WORDS & set(rc.tokens(_card_own_words(result.text).lower()))
 
 
 @pytest.mark.parametrize("text, kinds, asked, what, words, names", LEFT_TO_THE_MODEL)
@@ -326,7 +354,7 @@ def test_a_reading_that_reads_nothing_gives_the_card(walked, monkeypatch):
         assert result.source == TOOL_STAGE, result.source
         return
     assert (text, result.source, result.text) == (       # the request beside the card
-        text, SUBJECT_READING, "I have no reading of port on this machine, so I won't guess at it.")
+        text, SUBJECT_READING, _card(text, "port", CARD_STEP_GENERAL))
     assert result.answer_linkage.renderer == "subject_card"
 
 
@@ -562,7 +590,7 @@ def test_a_question_a_reader_reads_is_answered_by_it_and_without_it_by_the_card(
     assert _record_of(SUBJECT_READING)["readings"] == ["reader:fans"]
     # No fan speed reported is not a machine without fans, and a tree without the reader reads nothing:
     # each is the card, which says no state of the machine.
-    card = (text, SUBJECT_READING, "I have no reading of fan on this machine, so I won't guess at it.")
+    card = (text, SUBJECT_READING, _card(text, "fan", CARD_STEP_GENERAL))
     with monkeypatch.context() as patched:
         _stand_in_reader(patched, "fans", lambda root="/": {"status": "not present", "readings": [],
                                                             "errors": []})
@@ -604,7 +632,7 @@ def test_a_reader_is_shown_as_it_reads_and_reads_nothing_outside_its_interface(w
     if floor == "native":
         assert result.source == TOOL_STAGE, result.source
         return
-    told = shown or "I have no reading of thermal on this machine, so I won't guess at it."
+    told = shown or _card(text, "thermal", CARD_STEP_GENERAL)
     assert (text, result.source, result.text) == (text, SUBJECT_READING, told)     # the request beside the reply
     assert made.model_calls["n"] == 0
 
@@ -714,12 +742,12 @@ def test_a_request_the_printer_the_network_or_identity_reads_is_replied_to_with_
 @pytest.mark.parametrize("request_text, kinds, asked, what, words, names, reader, card", [
     ("can you check the printer", ("assistant", "part:device", "unit"), "", "",
      {"assistant": ("you",), "part:device": ("printer",)}, 8, "printer",
-     "I have no reading of printer on this machine, so I won't guess at it."),
+     _card("can you check the printer", "printer", CARD_STEP_PRINTER)),
     ("can you check my gateway", ("assistant", "part:network"), "", "",
      {"assistant": ("you",), "part:network": ("gateway",)}, 8, "network",
-     "I have no reading of gateway on this machine, so I won't guess at it."),
+     _card("can you check my gateway", "gateway", CARD_STEP_GENERAL)),
     ("what desktop is this", ("machine", "part:identity"), "", "noun", {"part:identity": ("desktop",)}, 6, "identity",
-     "I have no reading of desktop on this machine, so I won't guess at it."),
+     _card("what desktop is this", "desktop", CARD_STEP_GENERAL)),
 ])
 def test_a_request_whose_reader_reads_nothing_is_replied_to_with_the_card(
         walked, monkeypatch, request_text, kinds, asked, what, words, names, reader, card):
@@ -733,7 +761,7 @@ def test_a_request_whose_reader_reads_nothing_is_replied_to_with_the_card(
         return
     assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, card)  # the request beside
     assert result.answer_linkage.renderer == "subject_card"
-    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+    assert not STATE_WORDS & set(rc.tokens(_card_own_words(result.text).lower()))
 
 
 def test_a_reader_named_by_no_module_name_absent_or_raising_reads_nothing(walked, monkeypatch):
@@ -770,15 +798,14 @@ def test_a_request_to_remember_beside_and_a_split_request_are_left_to_the_model(
 CARDS_WALKED = [
     ("can you check is the volume up", ("assistant", "part:device"), "S", "",
      {"assistant": ("you",), "part:device": ("volume",)}, 8, True,
-     "I have no reading of volume on this machine, so I won't guess at it. It lives in your desktop session, which "
-     "I don't read. You can see it yourself with: pactl list sink-inputs"),
+     _card("can you check is the volume up", "volume", CARD_WHY_SESSION,
+           "You can see it yourself with: pactl list sink-inputs")),
     ("can you check is the volume up", ("assistant", "part:device"), "S", "",
      {"assistant": ("you",), "part:device": ("volume",)}, 8, False,
-     "I have no reading of volume on this machine, so I won't guess at it. It lives in your desktop session, which "
-     "I don't read."),
+     _card("can you check is the volume up", "volume", CARD_WHY_SESSION, CARD_STEP_GENERAL)),
     ("can you check is the wifi on", ("assistant", "part:device"), "S", "",
      {"assistant": ("you",), "part:device": ("wifi",)}, 8, True,
-     "I have no reading of wifi on this machine, so I won't guess at it."),
+     _card("can you check is the wifi on", "wifi", CARD_STEP_GENERAL)),
 ]
 
 
@@ -799,7 +826,7 @@ def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, tmp_path, te
         return
     assert (text, result.source, result.text) == (text, SUBJECT_READING, card)     # the request beside the card
     assert result.answer_linkage.renderer == "subject_card"
-    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+    assert not STATE_WORDS & set(rc.tokens(_card_own_words(result.text).lower()))
 
 
 # -- the external entries and a question about this machine
@@ -1171,10 +1198,10 @@ def test_a_question_form_whose_reader_reads_nothing_is_replied_to_with_the_card(
     if floor == "native":
         assert result.source == TOOL_STAGE, result.source
         return
-    card = "I have no reading of printer on this machine, so I won't guess at it."
+    card = _card(request_text, "printer", CARD_STEP_PRINTER)
     assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, card)  # the request beside
     assert result.answer_linkage.renderer == "subject_card"
-    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+    assert not STATE_WORDS & set(rc.tokens(_card_own_words(result.text).lower()))
 
 
 def test_a_question_form_a_gate_already_holds_is_answered_by_the_same_reader(walked, monkeypatch):
@@ -1446,3 +1473,28 @@ def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
         "battery": "charging"}
     assert router_module._QUESTION_FORM_READERS == {"what WORD is this": frozenset({"identity"})}
     assert set(router_module._QUESTION_STATES) | {"identity"} <= {row["reader"] for row in mapped["readers"]}
+
+
+# THE CARD'S NEXT STEP IS ONE ENTRY OF A CLOSED LIST IN CODE, OR ITS GENERAL STEP, each walked above as a whole exchange
+# beside its request: the printer's by can you check the printer and by a printer's form whose reader reads nothing,
+# the windows' by GIVEN_THE_CARD, the general step by the port, the fan, the thermal sensors, the gateway, the desktop,
+# the wifi and the volume without its command; the map's own command by the volume with pactl on this machine.
+def test_the_cards_next_step_is_one_entry_of_a_closed_list_or_its_general_step():
+    steps = getattr(router_module, "_CARD_STEPS", None)
+    assert isinstance(steps, tuple) and steps, "the router holds no closed list of the card's next steps"
+    assert [(kind, sorted(words), step) for kind, words, step in steps] == [
+        ("part:device", ["printer", "printers"], CARD_STEP_PRINTER),
+        ("part:run", ["window", "windows"], CARD_STEP_WINDOWS)]
+    assert getattr(router_module, "_CARD_GENERAL_STEP", None) == CARD_STEP_GENERAL
+
+
+def test_no_part_of_the_card_holds_a_ruled_out_phrase_or_a_state_of_the_machine():
+    said = router_module._CARD_NO_READING
+    assert "{request}" in said and "{word}" in said and "haven't guessed" in said, said     # the truth is kept
+    parts = [said, router_module._CARD_COMMAND, *router_module._CARD_WHY.values(),
+             getattr(router_module, "_CARD_GENERAL_STEP", "")]
+    parts += [step for _kind, _words, step in getattr(router_module, "_CARD_STEPS", ())]
+    ruled_out = [(part, phrase) for part in parts for phrase in CARD_RULED_OUT if phrase.lower() in part.lower()]
+    assert ruled_out == []
+    assert [part for part in parts if STATE_WORDS & set(rc.tokens(part.lower()))] == []
+    assert "I won't guess" in CARD_RULED_OUT                                   # the old card's refusal is ruled out

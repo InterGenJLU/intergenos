@@ -6526,17 +6526,51 @@ _OUTSIDE_WORLD_PART_WORDS = frozenset({"mount"})
 SUBJECT_READINGS = ("secure_boot", "encrypted_root", "firewall", "listening",
                     "apparmor", "pending_updates", "uptime", "hostname")
 
-# THE CARD, where the subject has no reading here: that there is none; why,
-# where the map says; and the command that shows it, where the map names one
-# whose binaries are installed. It says no state of the machine.
-_CARD_NO_READING = ("I have no reading of {word} on this machine, so I won't "
-                    "guess at it.")
+# THE CARD, where the subject has no reading here, composed in code with no
+# model: the person's request named in their own words, as the router holds
+# the turn's text (whitespace closed up, a closing mark of the sentence left
+# off); that there is no reading of the subject and that nothing was guessed;
+# why, where the map says; and ONE next step: the command that shows it, where
+# the map names one whose binaries are installed, else the entry of the closed
+# list below whose words hold the card's word as the subject's reader gave it
+# under the entry's kind, else the general step. It says no state of the
+# machine, and no step promises a later release.
+_CARD_NO_READING = ('You asked: "{request}". I have no reading of {word} on '
+                    "this machine, and I haven't guessed at one.")
 _CARD_WHY = {
     "session": "It lives in your desktop session, which I don't read.",
     "privilege": ("Reading it needs administrator rights, and I don't use them "
                   "to answer a question."),
 }
 _CARD_COMMAND = "You can see it yourself with: {command}"
+_CARD_STEPS = (
+    ("part:device", frozenset({"printer", "printers"}),
+     "You can see your printers in Settings, under Printers; if it says the "
+     "print service isn't available, Enable Print Services on the Enable "
+     "Services page of the InterGenOS Welcomer app turns printing on."),
+    ("part:run", frozenset({"window", "windows"}),
+     "You can see your open windows on your desktop."),
+)
+_CARD_GENERAL_STEP = "You can check it yourself in Settings or in a terminal."
+
+
+def _card_text(typed: str, word: str, why: "str | None", command: "str | None",
+               words: "types.MappingProxyType | dict") -> "tuple[str, str]":
+    """The card's words for a turn typed as ``typed`` whose subject has no
+    reading here: the request named, the card's word, the map's why and
+    command, and ONE step; with the step it gives by name (command,
+    KIND:WORD of the entry that fits, or general)."""
+    closed_up = " ".join(typed.split())
+    card = [_CARD_NO_READING.format(
+        request=closed_up.rstrip(".?!") or closed_up, word=word)]
+    if why in _CARD_WHY:
+        card.append(_CARD_WHY[why])
+    if command and _readonly_gate(command)[0]:
+        return " ".join(card + [_CARD_COMMAND.format(command=command)]), "command"
+    for kind, keys, step in _CARD_STEPS:
+        if word.lower() in keys and word in words.get(kind, ()):
+            return " ".join(card + [step]), f"{kind}:{word.lower()}"
+    return " ".join(card + [_CARD_GENERAL_STEP]), "general"
 # THE READERS under intergen/readings: each a module of one function,
 # read(root="/") -> {"status": "ok", "not present" or "unavailable",
 # "readings": [...], "errors": [...]}, named by a row of the map's readers
@@ -11098,7 +11132,7 @@ class ConversationRouter(RouterInterface):
                      act=("subject_reading_answer", _s, route, readings, word,
                           unread, command, said.names,
                           tuple(tuple(gate[:3]) for gate in said.gates),
-                          found.names_fault, form))
+                          found.names_fault, form, found.words))
 
     def _act_subject_reading_answer(self, turn: "_LadderTurn", claim: "Claim"
                                     ) -> "RouteResult":
@@ -11112,7 +11146,7 @@ class ConversationRouter(RouterInterface):
         the fault of that read beside what answered, and a turn the entry
         took by a question form of its list has the form's name."""
         (_kind, since, route, readings, word, unread, command, named,
-         gates, names_fault, form) = claim.act
+         gates, names_fault, form, words) = claim.act
         shown = {"named": named, "gates": [list(gate) for gate in gates]}
         if form:
             shown["form"] = form
@@ -11137,16 +11171,13 @@ class ConversationRouter(RouterInterface):
             self._append_history(turn.user_input, result.text)
             self._record(result, turn.t0, THE_SUBJECTS_READING)
             return result
-        card = [_CARD_NO_READING.format(word=word)]
-        if unread in _CARD_WHY:
-            card.append(_CARD_WHY[unread])
-        if command and _readonly_gate(command)[0]:
-            card.append(_CARD_COMMAND.format(command=command))
+        text, step = _card_text(turn.original_input, word, unread, command,
+                                words)
         result = RouteResult(
-            text=" ".join(card), source=THE_SUBJECTS_READING, handled=True,
+            text=text, source=THE_SUBJECTS_READING, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="subject_card"))
         self._stage("subject_reading", "matched", since, result, card=True,
-                    readings_tried=list(readings), **shown)
+                    readings_tried=list(readings), step=step, **shown)
         self._append_history(turn.user_input, result.text)
         self._record(result, turn.t0, THE_SUBJECTS_READING)
         return result
