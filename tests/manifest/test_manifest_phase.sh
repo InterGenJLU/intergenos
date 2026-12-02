@@ -95,7 +95,10 @@ cat > "$WORK/gpg-key-batch" <<'EOF'
 %no-protection
 Key-Type: rsa
 Key-Length: 2048
-Key-Usage: sign
+Key-Usage: cert
+Subkey-Type: rsa
+Subkey-Length: 2048
+Subkey-Usage: sign
 Name-Real: InterGenOS Test Manifest Signer
 Name-Email: test-mfst@example.invalid
 Expire-Date: 0
@@ -103,9 +106,11 @@ Expire-Date: 0
 EOF
 
 gpg --batch --quiet --gen-key "$WORK/gpg-key-batch" 2>&1 | head -1 || true
-# The full fingerprint: sign-release.sh refuses a key named by less.
+# Shaped like the release key (a certifying primary, a signing subkey) and
+# named by the subkey's full fingerprint: sign-release.sh signs with a subkey
+# alone and refuses a key named by less.
 TEST_KEY_ID=$(gpg --batch --list-secret-keys --with-colons \
-              | awk -F: '/^fpr/ {print $10; exit}')
+              | awk -F: '$1 == "ssb" {s = 1; next} s && $1 == "fpr" {print $10; exit}')
 [ -n "$TEST_KEY_ID" ] || { echo "FAIL: could not generate test GPG key" >&2; exit 1; }
 
 # ---- Case 1: BSD manifest format ----
