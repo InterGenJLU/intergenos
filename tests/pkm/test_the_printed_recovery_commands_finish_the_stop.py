@@ -139,7 +139,7 @@ class Recovery:
             self.spec['archives'][name] = [
                 '/work/' + archive.name, hashlib.sha256(data).hexdigest(), len(data)]
 
-    def run(self, args, *, stop_package=None, stop_operation=None):
+    def run(self, args, *, stop_package=None, stop_operation=None, program='pkm'):
         assert shutil.which('bwrap'), 'these real-stop cases require bwrap'
         (self.work / 'repo.json').write_text(json.dumps(self.spec))
         environment = {
@@ -164,8 +164,13 @@ class Recovery:
                    '--bind', str(self.work), '/work', '--clearenv']
         for key, value in environment.items():
             command += ['--setenv', key, value]
-        command += ['--chdir', '/work', '/usr/bin/python3', '-I', '-B',
-                    '/work/driver.py', *args]
+        command += ['--chdir', '/work']
+        if program == 'rm':
+            assert args == ['/work/root/var/lib/igos/pkm.transaction']
+            command += ['/usr/bin/rm', *args]
+        else:
+            assert program == 'pkm'
+            command += ['/usr/bin/python3', '-I', '-B', '/work/driver.py', *args]
         master, terminal = pty.openpty()
         try:
             os.write(master, b'y\n' * 8)
@@ -174,7 +179,7 @@ class Recovery:
         finally:
             os.close(terminal)
             os.close(master)
-        print(json.dumps({'command': ['pkm', *args], 'stop_package': stop_package,
+        print(json.dumps({'command': [program, *args], 'stop_package': stop_package,
                           'private_terminal_answers': 'yes', 'rc': done.returncode,
                           'stdout': done.stdout, 'stderr': done.stderr}), flush=True)
         return done
@@ -207,8 +212,8 @@ class Recovery:
             words = shlex.split(part)
             if words[0] == 'sudo':
                 words = words[1:]  # Already root in this command's private namespace.
-            assert words[0] == 'pkm', command
-            done = self.run(words[1:])
+            assert words[0] in ('pkm', 'rm'), command
+            done = self.run(words[1:], program=words[0])
             if done.returncode:
                 return done
         return done
@@ -293,3 +298,27 @@ def test_the_same_command_cannot_overwrite_another_packages_record(tmp_path):
     assert "Resolving 'app'" in done.stdout, 'the recorded command was not admitted'
     assert (tmp_path / RECORD).read_bytes() == before
     assert not (recovery.root / 'usr/share/extra').exists()
+
+
+def test_the_unreadable_records_check_line_runs_as_printed(tmp_path):
+    recovery = Recovery(tmp_path)
+    installed = recovery.run(['--root', '/work/root', 'install', '--yes', 'seed'])
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    recovery.stop(['install', '--yes', 'app'], 'app', 'install')
+    record = tmp_path / RECORD
+    damaged = b'{"format": 1, "operation": "install", "pack'
+    record.write_bytes(damaged)
+    statement = recovery.statement()
+    check = recovery.printed(statement, 'Check what is installed with:')
+    done = recovery.run_printed(check)
+    # The check runs as printed, never a usage error. The stopped install's
+    # row stands marked unfinished (its record cannot be read, so nothing takes
+    # it out), and the check says so, with the exit of a check that found it.
+    said = done.stdout + done.stderr
+    assert done.returncode == 1, said
+    assert 'app 1.0' in said and 'its install did not finish' in said, said
+    assert record.read_bytes() == damaged, 'the check must leave the unreadable record in place'
+    remove = recovery.printed(statement, 'Then remove the record with:')
+    done = recovery.run_printed(remove)
+    assert done.returncode == 0, done.stdout + done.stderr
+    recovery.installed(['seed'])

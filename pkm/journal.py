@@ -310,7 +310,7 @@ def statement(record, root):
         return [
             f"pkm: a record of a stopped install or removal stands at "
             f"{where}, and it cannot be read ({record['unreadable']}).",
-            f"     Check what is installed with: {_pkm(root)[5:]} verify",
+            f"     Check what is installed with: {_pkm(root)[5:]} verify --all",
             f"     Then remove the record with:  sudo rm {where}",
             "     Until then pkm installs, removes and upgrades nothing.",
         ]
