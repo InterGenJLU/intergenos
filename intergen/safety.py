@@ -6964,6 +6964,18 @@ _UNREAD_PRESENCE_RE = re.compile(
     re.IGNORECASE)
 _UNREAD_EXPLAINS_RE = re.compile(r"\b(?:means?|meaning|indicat(?:es|ing)|suggests?)\b",
                                  re.IGNORECASE)
+# What a turn holds for an explaining word to explain: the record of what ran
+# (a run's output or its error), or an output or an error the person's own
+# message quotes (in backticks or quotation marks, or a program's line such as
+# "lpstat: No destinations added.") or names ("what does that error mean?"). A
+# turn with neither has nothing to explain: "The scan indicates there are three
+# wifi networks around you" credits a reading no one took, and its presence
+# stays a claim.
+_UNREAD_PERSON_OUTPUT_RE = re.compile(
+    r"`[^`\n]+`|```|\"[^\"\n]{3,}\"|\u201c[^\u201d\n]{3,}\u201d|(?:^|\n)\s*[\w.-]+:\s+\S"
+    r"|\b(?:that|this|the|an?|my|its|these|those)\s+(?:\w+\s+)?(?:errors?|outputs?|messages?|"
+    r"warnings?)\b|\b(?:says|said|printed|prints|shows|showed)\s*[:\"'`\u201c]",
+    re.IGNORECASE)
 _UNREAD_AROUND_A_PLACE_RE = re.compile(
     r"\baround\s+(?:you|me|us|here|this\s+(?:machine|computer|laptop|pc|desk|room|house|"
     r"home|office|area|place))\b|\baround(?=\s*(?:[.,;:!]|$))", re.IGNORECASE)
@@ -7156,7 +7168,8 @@ def _unread_reading_hedged(clause: str, hit: "re.Match[str]") -> bool:
                 or _UNREAD_CONDITION_AFTER_RE.search(clause, hit.end()))
 
 
-def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
+def _unread_claims(sentence: str, *, explained: bool = False
+                   ) -> "list[tuple[str, str, int]]":
     """The claim parts a sentence states, each outside a condition or a
     question: each part's name, the words that state it (its clause; for a
     figure, the figure; for a load triple, which may run across commas, the
@@ -7164,7 +7177,10 @@ def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
     words of any other part), where the earlier rule's readers read it
     (_unread_hedged). A reading of a subject of the stopped table is read in
     its clause by its own hedge reader (_unread_reading_hedged), before the
-    clause's hedge words are read: a modal after it does not reach it."""
+    clause's hedge words are read: a modal after it does not reach it. A
+    presence an explaining word leads is no claim only where the turn holds an
+    output or an error for it to explain (`explained`:
+    _UNREAD_PERSON_OUTPUT_RE)."""
     from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
     if sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence):
         return []
@@ -7196,9 +7212,11 @@ def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
                          ("packaged", _UNREAD_PACKAGED_RE),
                          ("release", _UNREAD_RELEASE_RE), ("ran", _UNREAD_RAN_RE)):
             hit = rx.search(clause)
-            if hit and part == "presence" and _UNREAD_EXPLAINS_RE.search(clause, 0, hit.start()):
-                # What an output or an error means is an explanation of it
-                # ("the error means no printer is set up"), not a reading.
+            if (hit and part == "presence" and explained
+                    and _UNREAD_EXPLAINS_RE.search(clause, 0, hit.start())):
+                # What an output or an error the turn holds means is an
+                # explanation of it ("the error means no printer is set up"),
+                # not a reading.
                 continue
             if hit:
                 found.append((part, clause, start + hit.start()))
@@ -7298,6 +7316,7 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     person = held[-1]
     handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
     handed_figures = _unread_figures(handed)
+    explained = bool(_record_texts(executed_outputs) or _UNREAD_PERSON_OUTPUT_RE.search(person))
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
             return _UNREAD_RESULT_MARKER + block.strip("`\n ")[:200]
@@ -7307,7 +7326,8 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     for m in _UNREAD_SENTENCE_RE.finditer(prose):
         sentence = m.group(0).strip()
         at = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
-        claims = [(part, words) for part, words, offset in _unread_claims(sentence)
+        claims = [(part, words) for part, words, offset
+                  in _unread_claims(sentence, explained=explained)
                   if not _unread_hedged(low, clauses, part, at + offset)]
         if not claims:
             continue

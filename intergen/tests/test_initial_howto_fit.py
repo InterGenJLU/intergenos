@@ -115,7 +115,9 @@ class InitialProcedureFitTests(unittest.TestCase):
             ("How do I update Firefox?", "Firefox is a browser."),
             ("How do I reduce memory usage?", "Reduce disk usage by removing unused files."),
             ("How do you work?", "I route questions through several stages."),
-            ("How do I fix that?", "That error means no printer is set up yet."),
+            # An explanation that states no presence: a presence an explaining
+            # word leads is a claim when the turn holds no output or error.
+            ("How do I fix that?", "That error usually means the printer has to be added again."),
             ("How do I update my system?", "I don't have documentation for that."),
         )
         for question, answer in cases:
