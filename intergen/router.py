@@ -16395,6 +16395,15 @@ class ConversationRouter(RouterInterface):
         local = self._typed_storage()
         local.withheld = (getattr(local, "withheld", None) or ()) + ((command, residue),)
 
+    def _search_is_inferred_on_this_turn(self) -> bool:
+        """No accepted search and no clause asking for a search on this turn."""
+        if self._turn_search_ask is not None:
+            return False
+        clauses = [SemanticMatcher._normalize_input(_without_search_courtesy(clause))
+                   for clause in turn_clauses(self._turn_typed_text or "")]
+        return not any(_web_search_target(clause) and _is_the_persons_word(clause)
+                       for clause in clauses)
+
     def _offer_the_held_call(self, call: ToolCall, shown: str, residue: "str | None") -> str:
         """THE HELD CALL, OFFERED, NEVER DROPPED (the floor by clauses). The words
         for the person: what the call would send, that it leaves the machine,
@@ -16409,17 +16418,12 @@ class ConversationRouter(RouterInterface):
         chose (_model_call_held_by_the_floor)."""
         if call.name == "web_search":
             query = str((call.arguments or {}).get("query") or shown)
-            if residue is not None and self._turn_search_ask is None:
-                clauses = [SemanticMatcher._normalize_input(
-                    _without_search_courtesy(clause))
-                    for clause in turn_clauses(self._turn_typed_text or "")]
-                if not any(_web_search_target(clause) and _is_the_persons_word(clause)
-                           for clause in clauses):
-                    # A search the code inferred gets the same offer as one
-                    # held at the registry. An explicit or accepted search
-                    # keeps the explanation of its other clause below.
-                    self._stage_single_offer()
-                    return self._offer_a_held_search(query)
+            if residue is not None and self._search_is_inferred_on_this_turn():
+                # A search the code inferred gets the same offer as one
+                # held at the registry. An explicit or accepted search
+                # keeps the explanation of its other clause below.
+                self._stage_single_offer()
+                return self._offer_a_held_search(query)
             if residue is not None:
                 # A target that ran on past its clause (the search's target is
                 # free text) is cut back to its own clause's length, so the yes
@@ -22034,7 +22038,12 @@ class ConversationRouter(RouterInterface):
         # with what it would send shown, never handed down the ladder in
         # silence: its result is the refusal the caller tells (_decline_answer),
         # the call not made.
-        if call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments):
+        # An inferred search reaches the registry's existing search hold. The
+        # clause-specific offer here remains for an explicit or accepted ask.
+        inferred_search = (tool_name == "web_search"
+                           and self._search_is_inferred_on_this_turn())
+        if (call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments)
+                and not inferred_search):
             carried = tuple(part for part in (user_input, self._text_as_typed(user_input),
                                                *_clauses_made_into(
                                                    user_input, turn_clauses(self._turn_typed_text or "")),
