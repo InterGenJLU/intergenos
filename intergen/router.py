@@ -3604,6 +3604,16 @@ _DIG_EXTERNAL_V6 = ("dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::111
                     "+time=2 +tries=1")
 
 
+def _the_lookup_not_offered(family: str, residue: str) -> str | None:
+    """Name an unread negated clause without staging another address lookup."""
+    from intergen.decomposer import unattached_negator
+    if _says_it_is_not_understood(residue) or not unattached_negator(residue):
+        return None
+    return (f'I have not looked up your public {family} address: your message '
+            f'says more than the address question ("{residue}"). '
+            "Ask for the lookup on its own and I will look it up.")
+
+
 def _the_lookup_explained(family: str, address: str) -> str:
     """A held address lookup, told to a person who said they do not understand
     it (_says_it_is_not_understood): the lookup, that nothing was sent, what it
@@ -16516,6 +16526,7 @@ class ConversationRouter(RouterInterface):
         # lookup, and it is offered in the IPv6 offer's shape, its yes running
         # exactly the lookup held (_answer_external_ipv4).
         withheld = self._network_withheld()
+        declined = _the_lookup_not_offered("IPv4", withheld[0][1]) if withheld else None
         if withheld or forbidden:
             self._stage_single_offer()
             # Under the prohibition neither probe ran: the readings are said as
@@ -16523,7 +16534,9 @@ class ConversationRouter(RouterInterface):
             text = (f"I have not read your IPv4 addresses: {_NOT_AT_YOUR_WORD}, and reading "
                     "them runs ifconfig on this machine and dig, a query to 1.1.1.1 that "
                     "leaves it. Ask again without that and I will read them.")
-            if withheld:
+            if declined:
+                text = f"{first}. {declined}"
+            elif withheld:
                 self._stage_single_offer(ipv6=_ExternalIPv4Offer(user_input))
                 text = (f"{first}. {_the_lookup_explained('IPv4', '1.1.1.1')}"
                         if _says_it_is_not_understood(withheld[0][1]) else
@@ -16582,6 +16595,9 @@ class ConversationRouter(RouterInterface):
             text = (f"I have not looked up your external IPv4: {_NOT_AT_YOUR_WORD}, and the "
                     "lookup runs dig, a query to 1.1.1.1 that leaves this machine. Ask again "
                     "without that and I will look it up.")
+        elif withheld and (declined := _the_lookup_not_offered("IPv4", withheld[0][1])):
+            self._stage_single_offer()
+            text = declined
         elif withheld:
             self._stage_single_offer(ipv6=_ExternalIPv4Offer(question))
             text = (_the_lookup_explained("IPv4", "1.1.1.1")
@@ -16615,6 +16631,11 @@ class ConversationRouter(RouterInterface):
                     "them runs ifconfig on this machine and dig -6, a query to "
                     "2606:4700:4700::1111 that leaves it. Ask again without that and I will "
                     "read them.")
+        elif withheld and (declined := _the_lookup_not_offered("IPv6", withheld[0][1])):
+            self._stage_single_offer()
+            first = (f"Your internal IPv6 is {internal}" if internal
+                     else "Your internal IPv6 is unavailable")
+            text = f"{first}. {declined}"
         elif withheld:
             # A yes that says more than yes holds the lookup, and it is offered
             # again in its own slot, so the next yes runs exactly it.
