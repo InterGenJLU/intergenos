@@ -188,5 +188,33 @@ class PkmsIndexCheck(unittest.TestCase):
         self.assertIsNone(self.verify("OTHER", {KEYS.s}))
 
 
+class TheInstallersManifestCheck(unittest.TestCase):
+    """installer/backend/integrity.py verify_manifest_signature, pinned by the master's fingerprint, the key file
+    armored beside the manifest as the media carry it."""
+
+    def verify(self, label, master):
+        import installer.backend.integrity as integrity
+        where = KEYS.root / f"installer-{label}"
+        where.mkdir(exist_ok=True)
+        manifest = where / "manifest.txt"
+        manifest.write_bytes(KEYS.data.read_bytes())
+        Path(str(manifest) + ".sig").write_bytes(KEYS.sig[label].read_bytes())
+        key = where / "release-key.asc"
+        key.write_bytes(KEYS._gpg("--armor", "--export", KEYS.m, KEYS.r, KEYS.e, KEYS.o).stdout)
+        return integrity.verify_manifest_signature(manifest, key, expected_primary_fpr=master)
+
+    def test_a_pinned_masters_subkey_signature_is_accepted(self):
+        self.assertTrue(self.verify("GOOD", KEYS.m))
+
+    def test_a_revoked_subkeys_signature_is_refused(self):
+        self.assertFalse(self.verify("REVOKED", KEYS.r))
+
+    def test_an_expired_subkeys_signature_is_accepted_as_before(self):
+        self.assertTrue(self.verify("EXPIRED", KEYS.e))
+
+    def test_an_unpinned_keys_signature_is_refused(self):
+        self.assertFalse(self.verify("OTHER", KEYS.m))
+
+
 if __name__ == "__main__":
     unittest.main()

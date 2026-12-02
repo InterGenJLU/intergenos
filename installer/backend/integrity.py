@@ -327,27 +327,6 @@ def sha256_file(path: Path, _chunk_size: int = 64 * 1024) -> str:
     return h.hexdigest()
 
 
-def _validsig_primary_fpr(status_text: str) -> Optional[str]:
-    """Return the primary-key fingerprint from a gpgv ``--status-fd`` VALIDSIG line.
-
-    gpgv emits, per good signature::
-
-        [GNUPG:] VALIDSIG <signing-key-fpr> <date> <ts> <exp> <ver> <res> \\
-                 <pkalgo> <hashalgo> <class> <primary-key-fpr>
-
-    The LAST field is the PRIMARY (master) key fingerprint — identical whether
-    the signature was made by the master itself or by one of its signing
-    subkeys. Pinning it therefore accepts legitimate subkey rotation while
-    rejecting a foreign key. Returns the upper-cased fpr, or None if there is
-    no VALIDSIG line (i.e. no good signature).
-    """
-    for line in status_text.splitlines():
-        parts = line.split()
-        if len(parts) >= 3 and parts[0] == "[GNUPG:]" and parts[1] == "VALIDSIG":
-            return parts[-1].upper()
-    return None
-
-
 def verify_manifest_signature(
     manifest_path: Path,
     public_key_path: Path,
@@ -380,7 +359,9 @@ def verify_manifest_signature(
     Returns True iff gpgv reports a good signature whose PRIMARY key is the
     pinned fingerprint. False on a missing ``.sig`` (fail-closed — absent
     signature is not a skip), dearmor failure, a bad/absent signature, a good
-    signature by a NON-pinned key, a missing gpgv binary, or any error.
+    signature by a NON-pinned key, a signature by a key the keyring marks
+    revoked (REVKEYSIG), a missing gpgv binary, or any error. A signature by
+    an expired key is accepted as before.
     """
     sig_path = Path(str(manifest_path) + ".sig")
     if not sig_path.exists():
@@ -412,11 +393,16 @@ def verify_manifest_signature(
                  str(sig_path), str(manifest_path)],
                 capture_output=True, text=True, timeout=30,
             )
-            if result.returncode != 0:
-                return False
-            # Require a good signature AND that it chains to the pinned key.
-            return _validsig_primary_fpr(result.stdout) == pinned
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+            # Require a good signature by a key the keyring does not mark
+            # revoked, AND that it chains to the pinned key: gpgv exits 0 and
+            # prints VALIDSIG for a revoked key's signature too, so the whole
+            # status stream is read by pkm.signature_reading, the reading
+            # pkm's index check shares. The pinned key is the primary key
+            # (VALIDSIG's last field), whether the master or a subkey signed.
+            from pkm.signature_reading import pinned_signer
+            return pinned_signer(result.stdout, {pinned},
+                                 exit_code=result.returncode) == pinned
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ImportError):
         return False
 
 
