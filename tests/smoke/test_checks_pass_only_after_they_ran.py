@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A smoke check prints PASS only after the read it rests on succeeded.
+
+Each case runs one check module's function in bash with stand-in commands
+first on PATH, so the check's producer can be made to fail the way a real
+host fails it (a refused kernel log read, an unreadable service manager, an
+unlistable device directory, a missing verifier), and reads the check's own
+entry in the runner's result list: an input that could not be read is a
+SKIP with a plain sentence, the runner's existing could-not-run status, and
+never a PASS. A control beside each case keeps the producer working, so the
+stand-ins are shown to reach the check and the verdict it gives stands.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SMOKE_DIR = REPO_ROOT / "installer" / "smoke"
+LIB_SH = SMOKE_DIR / "lib.sh"
+
+
+def run_check(module: str, function: str, fakes: dict[str, str],
+              extra_env: dict[str, str] | None = None) -> dict[str, tuple[str, str]]:
+    """Run <function> from checks/<module>.sh, each fake command first on PATH.
+
+    Returns {check id: (status, message)} from the runner's own result list.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        fakebin = Path(tmp) / "bin"
+        fakebin.mkdir()
+        for name, body in fakes.items():
+            path = fakebin / name
+            path.write_text("#!/bin/sh\n" + body + "\n")
+            path.chmod(0o755)
+        script = textwrap.dedent(
+            f"""
+            set -uo pipefail
+            SMOKE_JSON=1
+            . "{LIB_SH}"
+            . "{SMOKE_DIR / 'checks' / (module + '.sh')}"
+            {function}
+            for r in "${{SMOKE_RESULTS[@]}}"; do printf '%s\\n' "$r"; done
+            """
+        )
+        env = dict(os.environ, PATH=f"{fakebin}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+        env.update(extra_env or {})
+        result = subprocess.run(
+            ["/usr/bin/bash", "-c", script],
+            capture_output=True, text=True, env=env, timeout=120, check=False,
+        )
+    results = {}
+    for line in result.stdout.splitlines():
+        parts = line.split("|", 2)
+        if len(parts) == 3 and parts[0] in ("PASS", "FAIL", "WARN", "SKIP"):
+            results[parts[1]] = (parts[0], parts[2])
+    return results
+
+
+class CaptureSofLoadTests(unittest.TestCase):
+    """capture/sof-load: the SOF firmware load is judged from a kernel log that was read."""
+
+    # The SOF driver is bound (lsmod lists it); the session's audio tools stand
+    # in so the module never reaches a real audio server.
+    FAKES = {
+        "lsmod": "echo 'Module Size Used by'; echo 'snd_sof 1 0'",
+        "arecord": "exit 1",
+        "wpctl": "exit 1",
+    }
+
+    def result(self, dmesg_body: str) -> tuple[str, str]:
+        got = run_check("capture", "run_capture_checks", dict(self.FAKES, dmesg=dmesg_body))
+        self.assertIn("capture/sof-load", got, got)
+        return got["capture/sof-load"]
+
+    def test_a_refused_kernel_log_is_a_skip_not_a_pass(self):
+        status, message = self.result(
+            "echo 'dmesg: read kernel buffer failed: Operation not permitted' >&2; exit 1")
+        self.assertEqual(status, "SKIP", message)
+        self.assertIn("kernel log could not be read", message)
+
+    def test_a_read_log_with_a_firmware_error_fails(self):
+        status, message = self.result("echo 'sof-audio-pci: error: sof firmware load failed'")
+        self.assertEqual(status, "FAIL", message)
+
+    def test_a_read_log_without_one_passes(self):
+        status, message = self.result("echo 'a quiet boot'")
+        self.assertEqual(status, "PASS", message)
+
+
+if __name__ == "__main__":
+    unittest.main()

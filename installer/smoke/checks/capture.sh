@@ -60,7 +60,13 @@ run_capture_checks() {
     # package closes).
     if grep -qs . /sys/module/snd_sof/initstate 2>/dev/null \
         || lsmod 2>/dev/null | grep -q '^snd_sof'; then
-        if dmesg 2>/dev/null | grep -iE 'sof.*(error|failed).*(firmware|fw)' >/dev/null; then
+        # The kernel log is read first and on its own: an unprivileged read
+        # can be refused (dmesg_restrict), and a search of a log that was
+        # never read finds no error without the load having been checked.
+        local kernel_log
+        if ! kernel_log=$(dmesg 2>/dev/null); then
+            check_skip "capture/sof-load" "SOF driver bound, but the kernel log could not be read here, so its firmware load was not checked"
+        elif grep -iE 'sof.*(error|failed).*(firmware|fw)' <<<"$kernel_log" >/dev/null; then
             check_fail "capture/sof-load" "SOF driver bound but firmware load reported an error (dmesg)"
         else
             check_pass "capture/sof-load" "SOF driver bound, no firmware load errors"
