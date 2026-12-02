@@ -6745,12 +6745,41 @@ _DA_EXTERNAL_REQUEST_RE = re.compile(
     r"|^i'?m\s+(?:flying|travelling|traveling|going|heading)\b[^.!?]*"
     r"\bwhat(?:'?s|\s+is)\s+(?:the\s+)?(?:weather|forecast)\b", re.I)
 
+# A nearby purchase is a location question in each of these request forms.
+# Keep its business verb and place in the same sentence; a remark beside a
+# question about the machine does not change that question's subject.
+_NEARBY_PURCHASE_OPENERS = (
+    "can i", "could i", "should i", "i want to", "i need to",
+    "is it possible to", "where can i", "is there anywhere i can",
+)
+_NEARBY_PURCHASE_VERBS = ("buy", "purchase", "rent", "order", "get", "sell")
+_NEARBY_PURCHASE_WHO = ("sells", "rents out", "buys", "repairs")
+_NEARBY_PURCHASE_PLACES = ("near me", "nearby", "around here", "close by")
+_NEARBY_PURCHASE_RE = re.compile(
+    r"^(?:(?:" + "|".join(re.escape(s).replace(r"\ ", r"\s+")
+                          for s in _NEARBY_PURCHASE_OPENERS)
+    + r")\s+(?:" + "|".join(_NEARBY_PURCHASE_VERBS)
+    + r")\b|who\s+(?:" + "|".join(re.escape(s).replace(r"\ ", r"\s+")
+                                  for s in _NEARBY_PURCHASE_WHO)
+    + r")\b)[^.?!]*\b(?:" + "|".join(re.escape(s).replace(r"\ ", r"\s+")
+                                      for s in _NEARBY_PURCHASE_PLACES)
+    + r")\b", re.I)
+
+
+def _nearby_purchase_question(text: str) -> str:
+    """The sentence that asks for a nearby purchase, if one is present."""
+    return next((s.strip() for s in _STATE_SENTENCE_END_RE.split(text)
+                 if _NEARBY_PURCHASE_RE.search(s.strip())), "")
+
 
 def _external_question(text: str) -> str:
     """The external stage's questions, including its corpus's terse asks."""
     text = (text or "").strip()
     if _STATE_RELAY_FRAME_RE.match(text):
         return ""
+    purchase = _nearby_purchase_question(text)
+    if purchase:
+        return purchase
     if _DA_EXTERNAL_REQUEST_RE.match(text):
         return text
     # A question after a conversational preface still belongs to this turn.
@@ -13866,7 +13895,8 @@ class ConversationRouter(RouterInterface):
         (THIS_MACHINES_PARTS) is declined with its kinds on the attempt's record:
         it asks about this machine, and a later stage reads it."""
         text = _external_question(user_input)
-        if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)):
+        if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)
+                or _nearby_purchase_question(text)):
             return None
         part = _THIS_MACHINE_PART_RE.search(text)
         if part and _asks_about_this_machine(text):
