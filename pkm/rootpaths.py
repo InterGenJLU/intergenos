@@ -39,6 +39,7 @@ system" would assume the opposite.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 # The install root a run resolves against when the operator names none. Every
@@ -136,8 +137,10 @@ def under(root, relpath):
 
 class LeavesTheRoot(Exception):
     """A path pkm would make, write or remove under an install root leads out
-    of that root through a link. Its text says, in a person's words, which path
-    leaves the root, that nothing was changed, and what to do."""
+    of that root through a link, or holds a component that could not be read
+    to prove that it does not. Its text says, in a person's words, which path
+    leaves the root or could not be read, that nothing was changed, and what
+    to do."""
 
 
 def inside(root, path, follow_the_last=True):
@@ -153,6 +156,18 @@ def inside(root, path, follow_the_last=True):
     link, or is not there yet, cannot lead out. The running system's root
     holds every path, so under / PATH is returned as given and nothing is
     read. A change of the tree between this proof and the act is not covered.
+
+    Each component is read with lstat. One that is not there, or lies under
+    something that is not a directory, is not there yet, as the database's
+    own link walk (_resolve_in_root) reads them; one that cannot be read for
+    any other reason is refused, naming it and the link whose target led
+    there, because what the walk cannot read it cannot prove. A test that
+    answers no when it cannot read, as os.path.islink does, took such a
+    component for one that is not a link: a link's target that descends far
+    enough grows the walk's path past PATH_MAX, no component beyond that
+    length can be read by its whole path, and the kernel, which follows
+    pkm's own short path a link at a time, still follows a link there out
+    of the root.
 
     A component '..' is walked as the step to its parent, and one that would
     climb above the root is refused the same way: a record in the root's tree
@@ -202,7 +217,15 @@ def inside(root, path, follow_the_last=True):
         step = step / part
         if not pending and not follow_the_last:
             break
-        if not os.path.islink(step):
+        try:
+            mode = os.lstat(step).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            # Not there yet, or under something that is not a directory: the
+            # kernel cannot pass it either, so it cannot lead out.
+            continue
+        except OSError as err:
+            raise _unreadable(given, given / step.relative_to(real_root), err, through)
+        if not stat.S_ISLNK(mode):
             continue
         named = given / step.relative_to(real_root)
         hops += 1
@@ -240,6 +263,24 @@ def _leads_out(given, named, written, on_the_way):
         f"{instead}, and run this again.")
 
 
+def _unreadable(given, named, err, through):
+    """The refusal for NAMED, a component under the root GIVEN that the walk
+    could not read (ERR, an error other than its absence), so it cannot be
+    proven to stay inside the root. THROUGH is the link whose target led
+    there, as _leads_out takes it, or None."""
+    why = err.strerror or type(err).__name__
+    if through is None:
+        return LeavesTheRoot(
+            f"pkm does not act on {given}: {named} could not be read ({why}), "
+            f"so pkm cannot prove that it stays inside {given}. Nothing was "
+            f"changed. Make that path one pkm can read, and run this again.")
+    return LeavesTheRoot(
+        f"pkm does not act on {given}: {named}, where the link {through[0]} "
+        f"leads, could not be read ({why}), so pkm cannot prove that it stays "
+        f"inside {given}. Nothing was changed. Remove that link, or make what "
+        f"it names a path pkm can read inside {given}, and run this again.")
+
+
 # The paths of the table that name a FILE; every other path of it names a
 # directory of pkm's own.
 _STATE_FILES = frozenset({"db_path", "transaction_record_path", "lock_path",
@@ -258,8 +299,9 @@ def its_state_stays_inside(root):
     makes, writes and removes there by names it chooses as it goes. The lock's
     directory is the exception: var/lock is every program's, and pkm uses one
     name there, its lock, which the table proves. Raises LeavesTheRoot for the
-    first path that leads out. Under / nothing is read. A change of the tree
-    between this proof and the act is not covered.
+    first path that leads out, or that holds a component inside could not
+    read. Under / nothing is read. A change of the tree between this proof
+    and the act is not covered.
     """
     given = _resolve(root)
     if Path(os.path.realpath(given)) == DEFAULT_ROOT:
