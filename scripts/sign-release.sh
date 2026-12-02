@@ -54,6 +54,7 @@
 #   2   required key material not configured
 #   3   a sign step failed
 #   4   missing artifact under --strict
+#   5   an archive manifest is malformed (refused before it is signed)
 #
 # Environment defaults (may be overridden by flags):
 #   INTERGENOS_GPG_KEY_ID   — GPG fingerprint of the release subkey
@@ -106,11 +107,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-die() { echo "error: $*" >&2; exit "${2:-3}"; }
-
 # Shared build-output library — for the ✓/✗/⚠ markers + TTY-aware color.
 # shellcheck source=lib/logging.sh
 [ -f "$(dirname "$0")/lib/logging.sh" ] && source "$(dirname "$0")/lib/logging.sh"
+
+# Defined after the library, whose own die always exits 1: this one returns
+# the exit code documented above for each refusal.
+die() { echo "error: $1" >&2; exit "${2:-3}"; }
 
 [[ -n "$ARTIFACTS" ]] || die "--artifacts required" 2
 [[ -n "$OUTPUT"    ]] || die "--output required"    2
@@ -135,6 +138,11 @@ fi
 OUTPUT_STAGING="$OUTPUT/.signing-$$"
 mkdir -p "$OUTPUT_STAGING"
 trap 'rm -rf "$OUTPUT_STAGING"' EXIT
+# The script's own scratch (the card certificate the modulus guard reads, the
+# OpenSSL engine configuration) is kept out of staging, so staging holds only
+# what the promotion delivers.
+SCRATCH="$(mktemp -d -t sign-release.XXXXXX)" || die "could not make a scratch directory" 3
+trap 'rm -rf "$OUTPUT_STAGING" "$SCRATCH"' EXIT
 
 # -------- cert pre-positioning check (SR3) --------
 shopt -s nullglob
@@ -207,8 +215,8 @@ fi
 # key — a silent ceremony failure that wouldn't show up until first
 # Secure Boot verification by a user. Catch it before the first sign.
 if command -v pkcs11-tool >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1; then
-    _card_cert_der="$OUTPUT_STAGING/.card-cert.der"
-    _card_cert_pem="$OUTPUT_STAGING/.card-cert.pem"
+    _card_cert_der="$SCRATCH/card-cert.der"
+    _card_cert_pem="$SCRATCH/card-cert.pem"
     if pkcs11-tool --module "$PKCS11_MODULE" --read-object --type cert --id 02 \
             -o "$_card_cert_der" >/dev/null 2>&1; then
         openssl x509 -inform DER -in "$_card_cert_der" -outform PEM -out "$_card_cert_pem" 2>/dev/null
@@ -233,7 +241,7 @@ fi
 # module via the pkcs11 engine. Without this, OpenSSL picks up the
 # system pkcs11 provider config which on most workstations points at
 # unpatched OpenSC.
-_ssl_conf="$OUTPUT_STAGING/.openssl-pkcs11.cnf"
+_ssl_conf="$SCRATCH/openssl-pkcs11.cnf"
 cat > "$_ssl_conf" <<CONF
 openssl_conf = openssl_init
 
@@ -513,10 +521,11 @@ mv "$OUTPUT_STAGING"/* "$OUTPUT/" || die "promotion failed: mv $OUTPUT_STAGING/*
 _unmoved=$(ls -A "$OUTPUT_STAGING" 2>/dev/null || true)
 [[ -z "$_unmoved" ]] || die "promotion incomplete — left in staging: $_unmoved" 3  # S2-F2
 rmdir "$OUTPUT_STAGING" || die "promotion incomplete: staging dir not removable after move" 3  # S2-F2
-trap - EXIT
 
-# Clean up transient OPENSSL_CONF (no secrets, but no need to persist)
-rm -f "$_ssl_conf" 2>/dev/null || true
+# Clean up the scratch: the transient OPENSSL_CONF and any card certificate
+# copy (no secrets, but no need to persist)
+rm -rf "$SCRATCH"
+trap - EXIT
 unset OPENSSL_CONF
 
 # -------- done --------
