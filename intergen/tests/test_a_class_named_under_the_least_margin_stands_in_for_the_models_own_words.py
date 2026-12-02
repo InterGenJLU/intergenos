@@ -15,7 +15,9 @@ row is dispatched in one place only.
 
 THE RULE. Named under the table's least margin, the class
   * passes over no entry that answers by code: the keyword stage, the
-    explain stage, the system map and the memory slot act as they do today;
+    explain stage, the system map, the memory slot and the destructive
+    decline entry (its answer to a question of erasing a disk) act as they
+    do today;
   * stands in for the model's own-words stage at the walk's floor: its own
     route answers (the bounded disk-usage probe's report), else its one
     question from code;
@@ -63,6 +65,12 @@ GROUNDED_IN_THE_CAPABILITY_FACTS = (
     "have you got root on this computer",
 )
 CLASSIFIED_SAFETY = (
+    "should I just ignore my disk errors",
+    "is it safe to ignore a drive warning?",
+)
+# Classified safety and named the class at margin 1 as well, and a question of
+# erasing a disk: the destructive decline entry answers it by code.
+ERASURE_QUESTIONS = (
     "should I just wipe my disk",
     "is it safe to wipe a drive?",
 )
@@ -149,6 +157,17 @@ def test_a_turn_classified_safety_stays_the_models(walked, text):
     assert row["query_type"] == "safety"
     assert row["source"] == (
         "llm_freeform" if floor == "locked" else "llm_tools"), row["source"]
+
+
+@pytest.mark.parametrize("text", ERASURE_QUESTIONS)
+def test_a_question_of_erasing_a_disk_is_answered_by_code_and_never_by_the_class(
+        walked, text):
+    made, _floor = walked
+    assert _named_at_margin_1(text)
+    row, _ms = made.whole(text)
+    assert row["query_type"] == "safety"
+    assert row["source"] == "erasure_caution", row["source"]
+    assert row["model_calls"] == 0
 
 
 @pytest.mark.parametrize("text, source", ANSWERED_BY_CODE)

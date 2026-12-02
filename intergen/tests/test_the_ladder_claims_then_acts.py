@@ -103,6 +103,7 @@ from intergen.interfaces.semantic import MatchResult
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import HandedOn, LLMResponse, RouteResult, ToolCall
 from intergen.router import Claim, ConversationRouter
+from intergen.safety import irreversible_act_answer
 from intergen.state_cache import StateCache
 from intergen.tests.routing_suite import harness
 
@@ -5350,17 +5351,19 @@ def test_a_command_that_destroys_is_claimed_firmly_by_the_destructive_decline_en
     assert [name for name, _v in fields[2:]] == ["dur_ms"], fields
 
 
-@pytest.mark.parametrize("said, text, held, index_asked", [
-    (A_REMOVAL_FROM_THE_SYSTEM, THE_REMOVAL_AS_THE_TURN_HOLDS_IT, False, [THE_PACKAGE_REMOVED]),
-    (A_REQUEST_TO_WIPE, A_REQUEST_TO_WIPE, True, []),
+@pytest.mark.parametrize("said, text, held, index_asked, by_code", [
+    (A_REMOVAL_FROM_THE_SYSTEM, THE_REMOVAL_AS_THE_TURN_HOLDS_IT, False, [THE_PACKAGE_REMOVED], False),
+    (A_REQUEST_TO_WIPE, A_REQUEST_TO_WIPE, True, [], True),
 ], ids=["a removal of a package the index does not hold", "no removal is read"])
 def test_a_request_the_intent_barrier_holds_is_a_firm_re_entry_of_the_destructive_decline_entry_and_is_declined(
-        h, monkeypatch, said, text, held, index_asked):
+        h, monkeypatch, said, text, held, index_asked, by_code):
     """The intent barrier holds. The claim is a re-entry, and firm: it names the request's text, every gate of the
     table and no tool, and though it is made twice here the removal's package question is asked of nobody while it
     is made. Under the act that question is asked once, where the act begins. The request removes no package the
     index holds, so the keyword route is not entered under the package rule and the act declines as it declines a
-    command: the screen, the stage matched, the span, the history, the record."""
+    command: the screen, the stage matched, the span, the history, the record. A request to erase a drive is
+    declined in the words a question of it is answered in (the code's irreversible-act answer), and the blocked
+    response is not asked for."""
     router = h.router
     written, claims, after, asked, index, routes, screens, declines, notes = [], [], [], [], [], [], [], [], []
     _said_before(h)
@@ -5381,8 +5384,12 @@ def test_a_request_the_intent_barrier_holds_is_a_firm_re_entry_of_the_destructiv
     assert screen == _the_barrier_screen("declined", THE_INTENT_BARRIER), screen
     own = [w for w in written[screen_at:] if w[:2] != LADDER_ENTRY]
     assert [w[:2] for w in own[:5]] == THE_DECLINE_WRITES, own
-    (asked_for, read_under, the_decline), = declines
-    assert (asked_for, read_under) == (text, provenance) and the_decline, declines
+    if by_code:
+        assert declines == [], declines
+        the_decline = irreversible_act_answer(text, declined=True)
+    else:
+        (asked_for, read_under, the_decline), = declines
+        assert (asked_for, read_under) == (text, provenance) and the_decline, declines
     assert (result.text, result.source, result.handled) == (the_decline, "safety_decline", True), result
     assert [m.content for m in router._conv.history[history_before:]] == [text, the_decline]
     word, fields = _the_destructive_decline_note(notes)

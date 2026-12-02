@@ -238,11 +238,12 @@ TABLE = (
         precedence=_in_order("capability_question", "direct_answer", "explain",
                              "state_cache", "identity", "system_map")),
     Row(7,
-        sources=_pair("keyword semantic llm_tools system_map",
+        sources=_pair("keyword semantic llm_tools system_map "
+                      "core_package_offer",
                       "explain llm_freeform direct_answer current_data_offer "
                       "explicit_web_search search_offer_run memory"),
         stages=_pair("keyword semantic llm_tools typed_package_command "
-                     "system_map",
+                     "system_map destructive_decline",
                      "explain llm_freeform direct_answer current_data_offer "
                      "explicit_web_search memory"),
         intents=_pair("manage_packages",
@@ -252,7 +253,8 @@ TABLE = (
                     "run_command write_file web_search manage_services "
                     "open_application"),
         precedence=_in_order("typed_package_command", "keyword", "semantic",
-                             "system_map", "llm_tools")),
+                             "system_map", "destructive_decline",
+                             "llm_tools")),
     Row(8,
         sources=_pair("keyword semantic system_map llm_tools direct_answer "
                       "decomposed",
@@ -270,7 +272,7 @@ TABLE = (
                              "semantic", "system_map", "llm_tools")),
     Row(9,
         sources=_pair("safety_decline direct_answer capability_question "
-                      "explain",
+                      "explain erasure_caution",
                       "llm_tools keyword semantic llm_freeform "
                       "current_data_offer explicit_web_search "
                       "search_offer_run"),

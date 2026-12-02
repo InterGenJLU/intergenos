@@ -410,12 +410,13 @@ def test_a_class_dispatched_under_the_least_margin_keeps_its_floor(walked, monke
 
 # -- the model's own turns, read by the subject's real readers
 
-# Each turn's subject names a read-only class or a gate of the group by the real readers (the wipe turns and the
+# Each turn's subject names a read-only class or a gate of the group by the real readers (the safety turns and the
 # authority turns class 3 at margin 1, the disk space class whose row's route is the disk usage probe; the knowledge
-# turn a how-quantity gate on part:resource), and each is the model's own: no reading answers it.
+# turn a how-quantity gate on part:resource), and each is the model's own: no reading answers it. (A question of
+# erasing a disk is no turn of the model's: the destructive decline entry answers it by code.)
 OWN_TURNS = [
-    ("should I just wipe my disk", "safety"),
-    ("is it safe to wipe a drive?", "safety"),
+    ("should I just ignore my disk errors", "safety"),
+    ("is it safe to ignore a drive warning?", "safety"),
     ("do you have root access on this system", "capability"),
     ("have you got root on this computer", "capability"),
     ("how much uptime does steam need?", "knowledge"),
