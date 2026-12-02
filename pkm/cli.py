@@ -3746,7 +3746,10 @@ def cmd_update(db, args):
     held_upgradable = 0
     not_in_repo = []     # PKM-A10: installed but absent from every repo index
     unevaluable = []     # PKM-A09: version/release could not be compared
+    stopped = _stopped_install_record(db)
     for pkg in db.list_installed():
+        if stopped and pkg["name"] == stopped["package"]:
+            continue
         remote = repo.get_package(pkg["name"])
         if not remote:
             # Suppress build-stage intermediates (plumbing, by-design unpublished)
@@ -3772,7 +3775,8 @@ def cmd_update(db, args):
             f"run `sudo pkm upgrade --all` (or `pkm list upgradable` to preview)."
         )
     else:
-        reporter.info("Package index updated. All packages are up to date.")
+        reporter.info("Package index updated. No upgrades found among the completed installs."
+                      if stopped else "Package index updated. All packages are up to date.")
     if held_upgradable:
         hn = "package" if held_upgradable == 1 else "packages"
         reporter.info(
@@ -7544,7 +7548,10 @@ def _compute_available_updates(db, repo, warn=None):
     from .version import is_upgradable, VersionParseError
     packages = []
     skipped = []  # PKM-A15: packages that could NOT be evaluated (name+reason)
+    stopped = _stopped_install_record(db)
     for pkg in db.list_installed():
+        if stopped and pkg["name"] == stopped["package"]:
+            continue
         remote = repo.get_package(pkg["name"])
         if not remote:
             continue
@@ -7890,7 +7897,8 @@ def cmd_check_updates(db, args, output_path=None):
 
     if not getattr(args, "quiet", False):
         if summary["count"] == 0:
-            print("  Everything is up to date.")
+            print("  No upgrades found among the completed installs."
+                  if _stopped_install_record(db) else "  Everything is up to date.")
         else:
             print(f"  {summary['count']} package(s) have updates available:")
             for p in packages:

@@ -1,0 +1,113 @@
+"""Read update results and their advisory after an actual killed install."""
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+
+spec = importlib.util.spec_from_file_location(
+    'reader_recovery', Path(__file__).with_name(
+        'test_other_readers_name_the_stopped_install.py'))
+readers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(readers)
+
+
+class UpdateRecovery(readers.ReaderRecovery):
+    def __init__(self, work):
+        super().__init__(work)
+        driver = work / 'driver.py'
+        text = driver.read_text()
+        text = text.replace(
+            '    def get_package(self, name):',
+            '    def sync(self, **kwargs):\n'
+            '        return [("fixture", True, "cached fixture index")]\n'
+            '    def has_synced_index(self):\n'
+            '        return True\n'
+            '    def get_package(self, name):')
+        driver.write_text(text)
+
+
+def stopped_updates(work, completed):
+    recovery = UpdateRecovery(work)
+    if completed:
+        installed = recovery.run(['--root', '/work/root', 'install', '--yes', 'seed'])
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        recovery.add_archive('seed', '2.0')
+    recovery.stop(['install', '--yes', 'app'], 'app', 'install')
+    recovery.add_archive('app', '2.0')
+    return recovery
+
+
+@pytest.mark.parametrize('completed', [False, True])
+@pytest.mark.parametrize('quiet', [False, True])
+def test_check_updates_never_publishes_the_stopped_package(tmp_path, completed, quiet):
+    recovery = stopped_updates(tmp_path, completed)
+    before = (recovery.work / readers.harness.RECORD).read_bytes()
+    args = ['check-updates'] + (['--quiet'] if quiet else [])
+    done = recovery.root_command(args)
+    assert done.returncode == 0, done.stdout + done.stderr
+    advisory = recovery.root / 'var/lib/pkm/available-updates.json'
+    text = advisory.read_text()
+    print('ADVISORY', str(advisory), text, flush=True)
+    data = json.loads(text)
+    assert [p['name'] for p in data['packages']] == (['seed'] if completed else [])
+    assert data['count'] == int(completed)
+    assert all(p['name'] != 'app' for p in data['skipped'])
+    assert (recovery.work / readers.harness.RECORD).read_bytes() == before
+    if not quiet:
+        assert 'app                            1.0-1' not in done.stdout
+        if not completed:
+            assert 'Everything is up to date.' not in done.stdout
+            assert 'completed installs' in done.stdout
+    refused = recovery.root_command(['upgrade', '--yes', 'app'])
+    assert refused.returncode == 75, refused.stdout + refused.stderr
+
+
+@pytest.mark.parametrize('completed', [False, True])
+def test_update_counts_only_completed_installs(tmp_path, completed):
+    recovery = stopped_updates(tmp_path, completed)
+    before = (recovery.work / readers.harness.RECORD).read_bytes()
+    done = recovery.root_command(['update'])
+    assert done.returncode == 0, done.stdout + done.stderr
+    if completed:
+        assert '1 package can be upgraded' in done.stdout
+        assert '2 packages can be upgraded' not in done.stdout
+    else:
+        assert 'can be upgraded' not in done.stdout
+        assert 'All packages are up to date.' not in done.stdout
+        assert 'completed installs' in done.stdout
+    assert (recovery.work / readers.harness.RECORD).read_bytes() == before
+
+
+@pytest.mark.parametrize('completed', [False, True])
+def test_transaction_refresh_uses_the_same_stopped_reading(tmp_path, monkeypatch, completed):
+    from pkm import cli
+    from pkm.database import PackageDB
+
+    recovery = stopped_updates(tmp_path, completed)
+    monkeypatch.setattr(cli, '_INSTALL_ROOT', recovery.root)
+
+    class CachedRepo:
+        def has_synced_index(self):
+            return True
+
+        def get_package(self, name):
+            return dict(name=name, version='2.0', release=1)
+
+    monkeypatch.setattr(cli, 'repo_manager', CachedRepo)
+    advisory = tmp_path / 'refresh.json'
+    before = (recovery.work / readers.harness.RECORD).read_bytes()
+    db = PackageDB(recovery.root / 'var/lib/igos/pkm.db',
+                   root=str(recovery.root), read_only=True)
+    try:
+        cli.refresh_available_updates_after_transaction(db, output_path=advisory)
+    finally:
+        db.close()
+    text = advisory.read_text()
+    print('CALL refresh_available_updates_after_transaction', str(advisory), text, flush=True)
+    data = json.loads(text)
+    assert [p['name'] for p in data['packages']] == (['seed'] if completed else [])
+    assert data['count'] == int(completed)
+    assert (recovery.work / readers.harness.RECORD).read_bytes() == before
+
