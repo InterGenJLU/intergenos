@@ -27,18 +27,34 @@
 #      (where the file content differs from what was signed); exit 1.
 #
 #   6. check-manifest-signature.sh with INTERGENOS_GPG_MASTER_KEY_ID set
-#      over a single-signature bundle — fails the master cosignature
-#      check; exit 1.
+#      over a single-signature bundle the master did not sign — fails the
+#      master cosignature check; exit 1.
 #
 #   7. check-manifest-signature.sh with INTERGENOS_GPG_MASTER_KEY_ID set
-#      over a bundle signed by two keys — every check runs and passes;
-#      exit 0, ALL CHECKS PASS.
+#      over a bundle signed by the master and another key — every check
+#      runs and passes; exit 0, ALL CHECKS PASS.
+#
+#   8. The same check over a bundle signed by two other keys, the variable
+#      naming a key that did not sign — fails; exit 1.
+#
+#   9. The same bundle, the variable naming no key — fails; exit 1.
+#
+#  10. A bundle signed twice by the master and by no other key — fails;
+#      exit 1.
+#
+#  11. A bundle in the release key's shape, signed by one of the master's
+#      subkeys and by the master key itself, the variable the master's full
+#      fingerprint in lower case and in groups of four — every check passes;
+#      exit 0.
+#
+#  12. A bundle signed by two subkeys of the master, the master key itself
+#      not signing — fails; exit 1.
 #
 # All cases run in tmpdir; no real archives or chroot needed. Build VM
 # integration test for the full phase_manifest path lives separately.
 #
 # Run: bash tests/manifest/test_manifest_phase.sh
-# Exit 0 = all 7 cases behaved as expected; exit 1 = at least one regression.
+# Exit 0 = all 12 cases behaved as expected; exit 1 = at least one regression.
 
 set -euo pipefail
 
@@ -389,9 +405,10 @@ else
     FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-# ---- Cases 6 + 7: the master cosignature check, run ----
-# A second throwaway key stands for the master key. It lives in the same
-# ephemeral keyring and is destroyed with it.
+# ---- Cases 6 to 12: the master cosignature check, run ----
+# Throwaway keys stand for the master key and the other signers, each found
+# by its uid's email. They live in the same ephemeral keyring and are
+# destroyed with it.
 cat > "$WORK/gpg-master-batch" <<'EOF'
 %no-protection
 Key-Type: rsa
@@ -403,57 +420,163 @@ Expire-Date: 0
 %commit
 EOF
 gpg --batch --quiet --gen-key "$WORK/gpg-master-batch" 2>&1 | head -1 || true
-TEST_MASTER_ID=$(gpg --batch --list-secret-keys --with-colons \
-                 | awk -F: -v s1="$TEST_KEY_ID" '/^sec/ && $5 != s1 {print $5; exit}')
-[ -n "$TEST_MASTER_ID" ] || { echo "FAIL: could not generate test master GPG key" >&2; exit 1; }
+cat > "$WORK/gpg-third-batch" <<'EOF'
+%no-protection
+Key-Type: rsa
+Key-Length: 2048
+Key-Usage: sign
+Name-Real: InterGenOS Test Third Signer
+Name-Email: test-mfst-third@example.invalid
+Expire-Date: 0
+%commit
+EOF
+gpg --batch --quiet --gen-key "$WORK/gpg-third-batch" 2>&1 | head -1 || true
+# The release key's own shape (docs/signing-key.asc): a master key that signs
+# and certifies, and signing subkeys under it, which the release signers use.
+cat > "$WORK/gpg-hmaster-batch" <<'EOF'
+%no-protection
+Key-Type: rsa
+Key-Length: 2048
+Key-Usage: sign,cert
+Subkey-Type: rsa
+Subkey-Length: 2048
+Subkey-Usage: sign
+Name-Real: InterGenOS Test Master With Subkeys
+Name-Email: test-mfst-hmaster@example.invalid
+Expire-Date: 0
+%commit
+EOF
+gpg --batch --quiet --gen-key "$WORK/gpg-hmaster-batch" 2>&1 | head -1 || true
+
+key_id_of()  { gpg --batch --list-secret-keys --with-colons "<$1>" | awk -F: '/^sec/ {print $5; exit}'; }
+key_fpr_of() { gpg --batch --list-secret-keys --with-colons "<$1>" | awk -F: '/^fpr/ {print $10; exit}'; }
+TEST_MASTER_ID=$(key_id_of test-mfst-master@example.invalid || true)
+TEST_THIRD_ID=$(key_id_of test-mfst-third@example.invalid || true)
+HMASTER_ID=$(key_id_of test-mfst-hmaster@example.invalid || true)
+HMASTER_FPR=$(key_fpr_of test-mfst-hmaster@example.invalid || true)
+[ -n "$TEST_MASTER_ID" ] && [ -n "$TEST_THIRD_ID" ] && [ -n "$HMASTER_ID" ] && [ -n "$HMASTER_FPR" ] \
+    || { echo "FAIL: could not generate the test master, third and subkeyed master GPG keys" >&2; exit 1; }
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' \
+    --quick-add-key "$HMASTER_FPR" rsa2048 sign never \
+    || { echo "FAIL: could not add a second signing subkey to the test master" >&2; exit 1; }
+mapfile -t HMASTER_SUBS < <(gpg --batch --list-secret-keys --with-colons "$HMASTER_FPR" \
+                            | awk -F: '/^ssb/ {s = 1; next} s && /^fpr/ {print $10; s = 0}')
+[ "${#HMASTER_SUBS[@]}" -eq 2 ] \
+    || { echo "FAIL: the test master has ${#HMASTER_SUBS[@]} signing subkeys, not 2" >&2; exit 1; }
+
+# A bundle of the case-1 manifest signed by each key named before "--", its
+# key file carrying the keys named after it.
+make_bundle() {   # $1 = bundle dir, then the signers, "--", the keys to export
+    local dir="$1"; shift
+    local signers=()
+    while [ "$1" != "--" ]; do signers+=(--local-user "$1"); shift; done
+    shift
+    mkdir -p "$dir"
+    cp "$MFST" "$dir/intergenos-archive-manifest.txt"
+    gpg --batch --yes --detach-sign --armor "${signers[@]}" \
+        --output "$dir/intergenos-archive-manifest.txt.sig" \
+        "$dir/intergenos-archive-manifest.txt"
+    gpg --batch --yes --armor --export "$@" > "$dir/intergenos-release-key.asc"
+}
+# Runs the check over a bundle with INTERGENOS_GPG_MASTER_KEY_ID set; its
+# output is $WORK/case<N>.log and its exit status CHECK_RC.
+check_with_master() {   # $1 = case number, $2 = the variable's value, $3 = bundle dir
+    CHECK_RC=0
+    INTERGENOS_GPG_MASTER_KEY_ID="$2" bash "$CHECK_SIG" \
+         "$3/intergenos-archive-manifest.txt" \
+         "$3/intergenos-archive-manifest.txt.sig" \
+         "$3/intergenos-release-key.asc" \
+         > "$WORK/case$1.log" 2>&1 || CHECK_RC=$?
+}
+# The case passes when the check failed (exit 1) printing every text given,
+# and nothing says every check passed.
+expect_master_fail() {  # $1 = case number, $2 = what the case shows, then the texts
+    local n="$1" what="$2" text ok=1
+    shift 2
+    [ "$CHECK_RC" -eq 1 ] || ok=0
+    for text in "$@"; do grep -q -- "$text" "$WORK/case$n.log" || ok=0; done
+    ! grep -q "ALL CHECKS PASS" "$WORK/case$n.log" || ok=0
+    if [ "$ok" -eq 1 ]; then
+        echo "  PASS: $what"
+    else
+        echo "  FAIL: expected: $what (rc=$CHECK_RC)" >&2
+        sed 's/^/        /' "$WORK/case$n.log" >&2
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+}
+# The case passes when every check ran and passed, check 3 naming the
+# master's own signature.
+expect_master_pass() {  # $1 = case number, $2 = what the case shows
+    local summary
+    summary=$(sed -n '/^=== summary ===$/,$p' "$WORK/case$1.log")
+    if [ "$CHECK_RC" -eq 0 ] && grep -q "PASS — a good signature by the master key" "$WORK/case$1.log" \
+            && grep -q "ALL CHECKS PASS" <<<"$summary" && ! grep -q "NOT RUN" <<<"$summary"; then
+        echo "  PASS: $2"
+    else
+        echo "  FAIL: expected: $2 (rc=$CHECK_RC)" >&2
+        sed 's/^/        /' "$WORK/case$1.log" >&2
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+}
 
 echo ""
 echo "=== test 6: check-manifest-signature.sh FAIL a single signature when the master cosignature is required ==="
-set +e
-INTERGENOS_GPG_MASTER_KEY_ID="$TEST_MASTER_ID" bash "$CHECK_SIG" \
-     "$BUNDLE/intergenos-archive-manifest.txt" \
-     "$BUNDLE/intergenos-archive-manifest.txt.sig" \
-     "$BUNDLE/intergenos-release-key.asc" \
-     > "$WORK/case6.log" 2>&1
-case6_rc=$?
-set -e
-if [ "$case6_rc" -eq 1 ] && grep -q "is set but only 1 signature(s) found" "$WORK/case6.log" \
-        && ! grep -q "ALL CHECKS PASS" "$WORK/case6.log"; then
-    echo "  PASS: a single-signature bundle fails the required master cosignature"
-else
-    echo "  FAIL: a single-signature bundle was not failed when the master cosignature is required (rc=$case6_rc)" >&2
-    sed 's/^/        /' "$WORK/case6.log" >&2
-    FAIL_COUNT=$((FAIL_COUNT + 1))
-fi
+check_with_master 6 "$TEST_MASTER_ID" "$BUNDLE"
+expect_master_fail 6 "a single-signature bundle the master did not sign fails the required master cosignature" \
+    "FAIL: no good signature by the master key"
 
 echo ""
-echo "=== test 7: check-manifest-signature.sh PASS a bundle signed by two keys when the master cosignature is required ==="
+echo "=== test 7: check-manifest-signature.sh PASS a bundle signed by the master and another key ==="
 BUNDLE7="$WORK/case7-bundle"
-mkdir -p "$BUNDLE7"
-cp "$MFST" "$BUNDLE7/intergenos-archive-manifest.txt"
-gpg --batch --yes --detach-sign --armor \
-    --local-user "$TEST_KEY_ID" --local-user "$TEST_MASTER_ID" \
-    --output "$BUNDLE7/intergenos-archive-manifest.txt.sig" \
-    "$BUNDLE7/intergenos-archive-manifest.txt"
-gpg --batch --yes --armor --export "$TEST_KEY_ID" "$TEST_MASTER_ID" \
-    > "$BUNDLE7/intergenos-release-key.asc"
-set +e
-INTERGENOS_GPG_MASTER_KEY_ID="$TEST_MASTER_ID" bash "$CHECK_SIG" \
-     "$BUNDLE7/intergenos-archive-manifest.txt" \
-     "$BUNDLE7/intergenos-archive-manifest.txt.sig" \
-     "$BUNDLE7/intergenos-release-key.asc" \
-     > "$WORK/case7.log" 2>&1
-case7_rc=$?
-set -e
-summary7=$(sed -n '/^=== summary ===$/,$p' "$WORK/case7.log")
-if [ "$case7_rc" -eq 0 ] && grep -q "2 signatures present" "$WORK/case7.log" \
-        && grep -q "ALL CHECKS PASS" <<<"$summary7" && ! grep -q "NOT RUN" <<<"$summary7"; then
-    echo "  PASS: a bundle signed by two keys passes every check"
-else
-    echo "  FAIL: a bundle signed by two keys did not pass every check (rc=$case7_rc)" >&2
-    sed 's/^/        /' "$WORK/case7.log" >&2
-    FAIL_COUNT=$((FAIL_COUNT + 1))
-fi
+make_bundle "$BUNDLE7" "$TEST_KEY_ID" "$TEST_MASTER_ID" -- "$TEST_KEY_ID" "$TEST_MASTER_ID"
+check_with_master 7 "$TEST_MASTER_ID" "$BUNDLE7"
+expect_master_pass 7 "a bundle signed by the master (named by its long key id) and another key passes every check"
+
+echo ""
+echo "=== test 8: check-manifest-signature.sh FAIL two signatures when the key the variable names did not sign ==="
+BUNDLE8="$WORK/case8-bundle"
+make_bundle "$BUNDLE8" "$TEST_KEY_ID" "$TEST_THIRD_ID" -- "$TEST_KEY_ID" "$TEST_THIRD_ID"
+check_with_master 8 "$TEST_MASTER_ID" "$BUNDLE8"
+expect_master_fail 8 "a bundle signed by two other keys fails when the variable names a key that did not sign" \
+    "FAIL: no good signature by the master key"
+
+echo ""
+echo "=== test 9: check-manifest-signature.sh FAIL when the variable names no key ==="
+check_with_master 9 "NO-SUCH-KEY" "$BUNDLE8"
+expect_master_fail 9 "the same bundle fails when the variable names no key" \
+    "FAIL: INTERGENOS_GPG_MASTER_KEY_ID names no key"
+
+echo ""
+echo "=== test 10: check-manifest-signature.sh FAIL the master as the only signer ==="
+BUNDLE10="$WORK/case10-bundle"
+mkdir -p "$BUNDLE10"
+cp "$MFST" "$BUNDLE10/intergenos-archive-manifest.txt"
+# Two signatures by the master alone, made with two digests so they differ,
+# joined into one detached signature file.
+for algo in SHA256 SHA512; do
+    gpg --batch --yes --detach-sign --digest-algo "$algo" --local-user "$TEST_MASTER_ID" \
+        --output "$WORK/case10-$algo.sig" "$BUNDLE10/intergenos-archive-manifest.txt"
+done
+cat "$WORK/case10-SHA256.sig" "$WORK/case10-SHA512.sig" > "$BUNDLE10/intergenos-archive-manifest.txt.sig"
+gpg --batch --yes --armor --export "$TEST_MASTER_ID" > "$BUNDLE10/intergenos-release-key.asc"
+check_with_master 10 "$TEST_MASTER_ID" "$BUNDLE10"
+expect_master_fail 10 "two signatures by the master and none by another key fail" \
+    "FAIL: the master key .* is the only signer"
+
+echo ""
+echo "=== test 11: check-manifest-signature.sh PASS the release key's shape, a subkey and the master key itself ==="
+BUNDLE11="$WORK/case11-bundle"
+make_bundle "$BUNDLE11" "${HMASTER_SUBS[0]}!" "$HMASTER_FPR!" -- "$HMASTER_FPR"
+check_with_master 11 "$(printf '%s' "${HMASTER_FPR,,}" | sed 's/..../& /g; s/ $//')" "$BUNDLE11"
+expect_master_pass 11 "a subkey's signature and the master key's own pass every check (the master named by its fingerprint in lower case, in groups of four)"
+
+echo ""
+echo "=== test 12: check-manifest-signature.sh FAIL two subkeys of the master when the master key itself did not sign ==="
+BUNDLE12="$WORK/case12-bundle"
+make_bundle "$BUNDLE12" "${HMASTER_SUBS[0]}!" "${HMASTER_SUBS[1]}!" -- "$HMASTER_FPR"
+check_with_master 12 "0x${HMASTER_ID,,}" "$BUNDLE12"
+expect_master_fail 12 "two signatures by subkeys of the master fail when the master key itself did not sign (the master named by 0x and its long key id)" \
+    "FAIL: no good signature by the master key" "a subkey of $HMASTER_FPR"
 
 echo ""
 echo "==============================================================="

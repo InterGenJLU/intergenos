@@ -21,10 +21,10 @@
 #      verify what the install-time verifier will see, using the same
 #      key material that ships in the ISO).
 #
-#   3. Master fingerprint cross-check — if INTERGENOS_GPG_MASTER_KEY_ID
-#      is set, assert the manifest was master-cosigned (release-grade
-#      build). Without that env var, S1-only is acceptable (routine
-#      build signature).
+#   3. Master cosignature — if INTERGENOS_GPG_MASTER_KEY_ID is set (the master
+#      key's long key id or full fingerprint), assert a good signature made by
+#      that master key itself, not by a subkey, and one by another key
+#      (release-grade build). Unset, S1-only is acceptable (routine build).
 #
 # Wired into:
 #   - End of scripts/sign-release.sh "Next: ... Verify with:" block (manual
@@ -119,17 +119,73 @@ fi
 echo ""
 echo "[3/3] master cosignature presence"
 if [ -n "${INTERGENOS_GPG_MASTER_KEY_ID:-}" ]; then
-    # Count signatures recorded against the manifest. gpg --verify with
-    # --status-fd emits one GOODSIG/VALIDSIG per signature in the bundle.
-    sig_count=$(gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --verify --status-fd 1 \
-                    "$SIG" "$MANIFEST" 2>/dev/null \
-                | grep -c '^\[GNUPG:\] GOODSIG' || true)
-    if [ "$sig_count" -ge 2 ]; then
-        echo "      PASS — $sig_count signatures present (release-grade)"
-    else
-        echo "      FAIL: INTERGENOS_GPG_MASTER_KEY_ID is set but only $sig_count signature(s) found"
-        echo "        (expected master + S1 = 2 signatures for release-grade build)"
+    # The variable names the master key by its long key id (16 hex digits) or
+    # its full fingerprint (40, or 64 for a v5 or v6 key), in either case,
+    # with or without spaces and a leading 0x. Anything else names no key.
+    master_spec="${INTERGENOS_GPG_MASTER_KEY_ID//[[:space:]]/}"
+    master_spec="${master_spec^^}"
+    master_spec="${master_spec#0X}"
+    # Whether a fingerprint is the key the variable names: a long key id is a
+    # v4 fingerprint's last 16 hex digits and a v5 or v6 fingerprint's first 16.
+    names_master() {
+        case "${#master_spec}:${#1}" in
+            16:64) [ "${1:0:16}" = "$master_spec" ] ;;
+            16:*)  [ "${1: -16}" = "$master_spec" ] ;;
+            *)     [ "$1" = "$master_spec" ] ;;
+        esac
+    }
+    if ! [[ "$master_spec" =~ ^([0-9A-F]{16}|[0-9A-F]{40}|[0-9A-F]{64})$ ]]; then
+        echo "      FAIL: INTERGENOS_GPG_MASTER_KEY_ID names no key: '$INTERGENOS_GPG_MASTER_KEY_ID'"
+        echo "        (expected the master key's long key id, 16 hex digits, or its full fingerprint)"
         FAIL_COUNT=$((FAIL_COUNT + 1))
+    else
+        # Each good signature's signer, as "<signing key fingerprint> <its
+        # primary key fingerprint>" from its VALIDSIG line. A VALIDSIG counts
+        # only after its own signature's GOODSIG (an expired signature, or one
+        # by an expired or revoked key, does not), and NEWSIG starts each
+        # signature afresh.
+        signers=$(gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --status-fd 1 \
+                      --verify "$SIG" "$MANIFEST" 2>/dev/null \
+                  | awk '$1 != "[GNUPG:]" { next }
+                         $2 == "NEWSIG" { good = 0; next }
+                         $2 ~ /^(GOODSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG)$/ { good = ($2 == "GOODSIG"); next }
+                         $2 == "VALIDSIG" { if (good) print toupper($3), toupper(NF >= 12 ? $12 : $3); good = 0 }' \
+                  || true)
+        # The master's own signature is one its primary key made. The release
+        # signing keys are subkeys of the master, so a signature by one of them
+        # names the master as its primary and is not the master's cosignature.
+        master_fpr=""
+        signer_list=""
+        while read -r sfpr pfpr; do
+            [ -n "$sfpr" ] || continue
+            if [ "$sfpr" = "$pfpr" ]; then
+                signer_list+="${signer_list:+, }$sfpr"
+                if names_master "$sfpr"; then
+                    master_fpr="$sfpr"
+                fi
+            else
+                signer_list+="${signer_list:+, }$sfpr (a subkey of $pfpr)"
+            fi
+        done <<<"$signers"
+        other_fprs=()
+        if [ -n "$master_fpr" ]; then
+            while read -r sfpr pfpr; do
+                if [ -n "$sfpr" ] && [ "$sfpr" != "$master_fpr" ]; then
+                    other_fprs+=("$sfpr")
+                fi
+            done <<<"$signers"
+        fi
+        if [ -z "$master_fpr" ]; then
+            echo "      FAIL: no good signature by the master key $master_spec that INTERGENOS_GPG_MASTER_KEY_ID names"
+            echo "        good signatures by: ${signer_list:-none}"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+        elif [ "${#other_fprs[@]}" -eq 0 ]; then
+            echo "      FAIL: the master key $master_fpr is the only signer"
+            echo "        (expected the master's signature and another key's, master + S1, for a release-grade build)"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+        else
+            echo "      PASS — a good signature by the master key $master_fpr and by ${other_fprs[*]} (release-grade)"
+        fi
     fi
 else
     echo "      NOT RUN — INTERGENOS_GPG_MASTER_KEY_ID unset; routine S1-only signature"
