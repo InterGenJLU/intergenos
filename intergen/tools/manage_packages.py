@@ -245,8 +245,10 @@ def summarize_package_list(content: str) -> str | None:
 class ManagePackagesTool(BaseTool):
     """Manage packages via pkm (InterGenOS package manager)."""
 
-    # install, update and search reach the package mirror; its other actions are not
-    # read apart here, so every call counts as leaving.
+    # install and update reach the package mirror (pkm sync and the package fetch);
+    # list, search, info, verify and remove act on this machine alone (search and info
+    # read the package index kept here). The actions are not read apart here, so every
+    # call counts as leaving.
     leaves_the_machine = MachineReach.ALWAYS
 
     @property

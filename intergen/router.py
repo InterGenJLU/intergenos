@@ -3535,6 +3535,48 @@ def is_model_call_hold(result: "ToolResult | None") -> bool:
             and getattr(result, "outcome", "") == MODEL_CALL_HELD)
 
 
+def _package_act_in_words(arguments: "dict | None") -> "str | None":
+    """What a package act does, in a person's words, for the actions pkm runs on
+    this machine alone: list reads the records of the installed packages,
+    search and info read those records and the package index kept on this
+    machine (pkm search loads the cached index and fetches nothing), verify
+    checks installed files and remove removes a package. None for install and
+    update, which reach the package mirror (pkm sync and the package fetch), and
+    for any other action."""
+    arguments = arguments if isinstance(arguments, dict) else {}
+    action = str(arguments.get("action") or "").strip().lower()
+    package = str(arguments.get("package") or "").strip()
+    query = str(arguments.get("query") or "").strip() or package
+    if action == "list":
+        return "lists the packages installed on this machine"
+    if action == "search":
+        return (f"looks for \"{query}\" in the package list kept on this machine" if query
+                else "looks in the package list kept on this machine")
+    if action == "info":
+        return (f"shows what this machine's package records say about {package}" if package
+                else "shows this machine's package records")
+    if action == "verify":
+        return (f"checks the installed files of {package} on this machine" if package
+                else "checks the installed packages' files on this machine")
+    if action == "remove":
+        return f"removes {package} from this machine" if package else "removes packages from this machine"
+    return None
+
+
+def _held_reach(tool: str, arguments: "dict | None") -> str:
+    """What a call the floor held does, in the words of its offer and of the
+    model's refusal (ConversationRouter._offer_the_held_call,
+    _model_call_held_by_the_floor): a package act that acts on this machine
+    alone is named and no reach is stated for it (_package_act_in_words); a
+    package install or update reaches the package mirror; any other call the
+    floor holds sends a request off this machine. The floor holds every
+    package act alike (the tool declares each call as leaving), so these words
+    tell what the act does, not why it was held."""
+    if tool == "manage_packages":
+        return _package_act_in_words(arguments) or "reaches the package mirror, off this machine"
+    return "sends a request off this machine"
+
+
 # The address answer's two outside lookups, each a fixed line.
 _DIG_EXTERNAL_V4 = "dig -4 +short txt ch whoami.cloudflare @1.1.1.1 +time=2 +tries=1"
 _DIG_EXTERNAL_V6 = ("dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::1111 "
@@ -16326,8 +16368,10 @@ class ConversationRouter(RouterInterface):
             # command line to show.
             return line or f"I have not run {shown}, and it cannot be offered here."
         what = staged[0]
-        reach = ("reaches the package mirror, off this machine" if staged[1] == "manage_packages"
-                 else "sends a request off this machine")
+        # What the act does, read from the act a yes runs: a package act that
+        # acts on this machine alone is named, and no reach is stated for it
+        # (_held_reach).
+        reach = _held_reach(staged[1], staged[3] if len(staged) > 3 else arguments)
         why = (f"your message says more than asking for it (\"{residue}\")"
                if residue is not None else "the model chose it, not your words")
         return (f"I have not run {what} yet: it {reach}, and {why}. Say yes and I will run "
@@ -18435,8 +18479,7 @@ class ConversationRouter(RouterInterface):
             return None
         what = (f"the command {arguments.get('command')}" if call.name == "run_command"
                 else f"the call {call.name}")
-        words = (f"{what} sends a request off this machine, and the model chose it, not "
-                 "your words")
+        words = f"{what} {_held_reach(call.name, arguments)}, and the model chose it, not your words"
         self._trail_note("dispatch", "rejected", tool=call.name, reason=MODEL_CALL_HELD)
         glass.emit("decision", "dispatch_declined", detail={
             "tool": call.name, "reason": MODEL_CALL_HELD, "path": "llm_tools"})
@@ -18456,23 +18499,33 @@ class ConversationRouter(RouterInterface):
         command), as exactly this call, by every argument; and every other
         clause one a code-owned carrier reads (clause_residue, with those
         clauses carried). The provenance the model declares for its call is not
-        read: it is the model's word. The read records nothing:
-        _extract_arguments' decline note is not written and the builder's
-        referent note is put back. No text, no clause read as this call, or a
+        read: it is the model's word. The clauses are read by
+        _clauses_read_as_this_call. No text, no clause read as this call, or a
         clause no carrier reads: False, and the call is held."""
         arguments = call.arguments if isinstance(call.arguments, dict) else None
         if not typed or not arguments:
             return False
+        carried = self._clauses_read_as_this_call(call.name, arguments, turn_clauses(typed))
+        return bool(carried) and clause_residue(typed, carried=carried) is None
+
+    def _clauses_read_as_this_call(self, name: str, arguments: "dict[str, Any]",
+                                   clauses: "list[str]") -> "tuple[str, ...]":
+        """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that
+        the keyword route's own argument reading reads, after Layer 0, as
+        exactly the call of tool ``name`` with ``arguments``, by every argument
+        (_action_place places it nowhere else, and _build_arguments builds
+        exactly those arguments). The read records nothing:
+        _extract_arguments' decline note is not written and the builder's
+        referent note is put back."""
         gap = getattr(self, "_referent_gap", "")
         try:
-            carried = tuple(
+            return tuple(
                 clause for clause, made in ((c, SemanticMatcher._normalize_input(c))
-                                            for c in turn_clauses(typed))
-                if self._action_place(call.name, made) is None
-                and self._build_arguments(call.name, made) == arguments)
+                                            for c in clauses)
+                if self._action_place(name, made) is None
+                and self._build_arguments(name, made) == arguments)
         finally:
             self._referent_gap = gap
-        return bool(carried) and clause_residue(typed, carried=carried) is None
 
     def offer_a_held_model_call(self, call: ToolCall) -> str:
         """The offer for a call the model made that the floor held at its
@@ -21803,6 +21856,17 @@ class ConversationRouter(RouterInterface):
                             if part)
             residue = clause_residue(self._turn_typed_text or "", carried=carried)
             if residue is not None:
+                # The clause named is the one that says more than the ask. A
+                # turn handed on whole ("install htop, i am curious") is no one
+                # clause, so its ask is not carried and would be named as the
+                # clause that holds the call; the clauses read as exactly this
+                # call (_clauses_read_as_this_call) are carried for the naming
+                # only, so "i am curious" is named. Whether the call is held is
+                # decided above, unchanged.
+                residue = clause_residue(
+                    self._turn_typed_text or "",
+                    carried=carried + self._clauses_read_as_this_call(
+                        tool_name, arguments, turn_clauses(self._turn_typed_text or ""))) or residue
                 held = ToolCall(name=tool_name, arguments=arguments,
                                 call_id=uuid.uuid4().hex[:16],
                                 source_of_request=Provenance.USER_DIRECT)
