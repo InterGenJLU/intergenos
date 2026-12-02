@@ -885,7 +885,8 @@ def _archive_kinds(archive_path, root, name):
     return kinds, supersedes
 
 
-def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None):
+def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None,
+                      reporter=None, counted_as="unpacked"):
     """Extract a .tar.gz archive to dest using the PEP 706 'data' filter
     with two pkm-specific relaxations applied via a member-rewriting wrapper.
 
@@ -952,6 +953,16 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
             to skip. Used by the deploy-extract path to drop .PKGINFO +
             package.yml (H-008 archive-metadata files) and Q4
             config-protected /etc/* paths.
+        reporter: Optional; with one, a long extract shows its count while
+            it runs (pkm.progress.CountProgress): the entries read from the
+            archive while its list is read, then how many of them are
+            written, against the archive's own total, with a bar on a
+            terminal. An extract that ends inside the heartbeat's wait
+            (pkm.progress.HEARTBEAT_AFTER) prints nothing: the caller's
+            declaration line is its whole report.
+        counted_as: The word the written entries are counted under
+            ("unpacked" for the staging tree, "written into place" for the
+            deploy).
 
     Returns:
         (success: bool, message: str). On success, message is empty. On
@@ -971,6 +982,22 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
     # symbolic link as that link and one that names a directory as a
     # directory, as the header read counts them.
     hard_link_landings = {}
+    # The two counts of a long extract (see `reporter` above); each is None
+    # for a caller with no reporter and once it has been closed.
+    listing = writing = None
+
+    def _count(label, total=None):
+        if reporter is None:
+            return None
+        from . import progress as _progress
+        meter = _progress.CountProgress(
+            label, total=total,
+            stream=getattr(reporter, "stream", None),
+            level=getattr(reporter, "level", None),
+            quiet_for=_progress.HEARTBEAT_AFTER)
+        # No heartbeat of its own: the count moves at every entry, and a
+        # repeated line could say nothing more about one very large entry.
+        return meter
 
     def _strip_dot_slash(name):
         """Strip leading './' from tar member names so prefix logic is uniform."""
@@ -994,6 +1021,8 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         return os.path.relpath(target_stripped, member_dir or ".")
 
     def member_filter(member, path):
+        if writing is not None:
+            writing.advance(1)
         # The path this member lands at, BEFORE anything else reads its name:
         # the exclusion test below, the rename, the link handling and the
         # data filter all see this one path (_member_target_path), and so do
@@ -1150,6 +1179,14 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         with tarfile.open(str(archive_path), "r:gz") as tf:
             # Capture the member objects BEFORE extractall so the correction
             # pass below sees the same (filter-remapped) names extractall used.
+            # Reading the list is a pass over the whole archive, and on a
+            # large one it is long: with a reporter it is counted as it goes.
+            listing = _count("read from the archive")
+            if listing is not None:
+                for _ in tf:
+                    listing.advance(1)
+                listing.close(listing.DONE)
+                listing = None
             members = tf.getmembers()
             landings = _member_landings(members, usrmerge_remaps)
             refused = (_hard_link_naming_nothing(landings)
@@ -1162,8 +1199,12 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
             hard_link_landings.update(
                 (id(m), (kind, link)) for m, _, kind, link in landings
                 if m.islnk())
+            writing = _count(counted_as, total=len(members))
             tf.extractall(path=str(dest), filter=member_filter)
             _restore_symlink_target_modes(members, dest)
+            if writing is not None:
+                writing.close(writing.DONE)
+                writing = None
         return True, ""
     except tarfile.FilterError as e:
         offending_member = getattr(e, "member", None)
@@ -1174,6 +1215,13 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         )
     except (tarfile.TarError, OSError) as e:
         return False, f"Failed to extract archive: {e}"
+    finally:
+        # A count still open here was stopped: by a refusal, an error, or an
+        # interrupt on its way out. Its line is closed before anything else
+        # is printed.
+        for _open in (listing, writing):
+            if _open is not None:
+                _open.close("stopped")
 
 
 def _purge_stale_bytecode(root, file_list):
@@ -2351,6 +2399,7 @@ class PackageInstaller:
                 reporter.phase("Extract", f"unpacking {name}")
             ok, err = _safe_extract_tar(
                 archive_path, staging, usrmerge_root=self.root,
+                reporter=reporter,
             )
             if not ok:
                 return False, err
@@ -2658,6 +2707,7 @@ class PackageInstaller:
                 reporter.phase("Deploy", f"writing {name} into place")
             ok, err = _safe_extract_tar(
                 archive_path, self.root, exclude_paths=deploy_excludes,
+                reporter=reporter, counted_as="written into place",
             )
             if not ok:
                 return False, (

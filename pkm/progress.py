@@ -289,6 +289,12 @@ class ByteProgress:
 
     Suppressed entirely at -q: unlike the announce/finish pair, an
     in-progress percentage has no value to a script and would flood a log.
+
+    ``quiet_for`` is a wait in seconds before the first line: a reporter
+    that names it prints nothing for work that ends inside the wait, neither
+    a count nor a closing line, so a part that is usually short adds no line
+    to a log and a long one still shows that it moves. Without it the first
+    count prints at once, as the download's always has.
     """
 
     # How often a rewritten terminal line may update, and how often a
@@ -298,11 +304,14 @@ class ByteProgress:
     TTY_INTERVAL = 0.2
     LOG_INTERVAL = 3.0
 
-    def __init__(self, label, total_bytes=None, stream=None, level=None):
+    def __init__(self, label, total_bytes=None, stream=None, level=None,
+                 quiet_for=0.0):
         self.label = label
         self.total = int(total_bytes) if total_bytes else None
         self._stream = stream
         self._level = level
+        self._quiet_for = float(quiet_for)
+        self._shown = False
         self._done = 0
         self._transferred = 0
         self._started = time.monotonic()
@@ -409,6 +418,9 @@ class ByteProgress:
     def _emit(self, stream, tty, now):
         if self._resolve_level() <= 0:      # QUIET
             return
+        if now - self._started < self._quiet_for:
+            return                          # still inside the wait
+        self._shown = True
         line = self._render(now, tty)
         if tty:
             print(f"\r{line}", end="", file=stream, flush=True)
@@ -432,6 +444,8 @@ class ByteProgress:
                 return
             stream = self._resolve_stream()
             now = time.monotonic()
+            if not self._shown and now - self._started < self._quiet_for:
+                return      # it ended inside the wait: there is no line to close
             line = self._render(now, self._is_tty(stream), outcome)
             if self._is_tty(stream) and self._wrote_tty_line:
                 print(f"\r{line}", file=stream, flush=True)
@@ -461,8 +475,9 @@ class CountProgress(ByteProgress):
     DONE = "done"
 
     def __init__(self, label, total=None, unit="entries", stream=None,
-                 level=None, upper_bound=False):
-        super().__init__(label, total_bytes=total, stream=stream, level=level)
+                 level=None, upper_bound=False, quiet_for=0.0):
+        super().__init__(label, total_bytes=total, stream=stream, level=level,
+                         quiet_for=quiet_for)
         self.unit = unit
         self.upper_bound = upper_bound
 
