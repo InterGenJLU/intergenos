@@ -9455,8 +9455,9 @@ class ConversationRouter(RouterInterface):
             return Claim("pending_ipv6_offer", "firm",
                          answerer="probe" if accepted else "code",
                          act=("ipv6_offer_reply", _s, accepted))
-        if self._ipv6_reply_asks_back(
-                turn.user_input, asks_back=self._turn_asks_back):
+        if (self._ipv6_reply_needs_explanation(turn.user_input)
+                or self._ipv6_reply_asks_back(
+                    turn.user_input, asks_back=self._turn_asks_back)):
             return Claim("pending_ipv6_offer", "firm", answerer="code",
                          act=("ipv6_offer_ask_once", _s))
         return Claim(
@@ -16636,7 +16637,8 @@ class ConversationRouter(RouterInterface):
         two in one call, with the lapse of an offer the reply did not take."""
         if self._conv.pending_ipv6_offer is None:
             return None
-        if self._ipv6_reply_asks_back(user_input):
+        if (self._ipv6_reply_needs_explanation(user_input)
+                or self._ipv6_reply_asks_back(user_input)):
             return self._ask_ipv6_offer_once(user_input, t0)
         accepted = self._pending_ipv6_reply(user_input)
         if accepted is None:
@@ -16674,6 +16676,14 @@ class ConversationRouter(RouterInterface):
             return False if MemoryManager.is_acceptance_restating_tail(tail) else None
         return None
 
+    def _ipv6_reply_needs_explanation(self, user_input: str) -> bool:
+        """An acceptance prefix whose whole tail says the lookup is unclear.
+        Keep the existing offer and explain it without routing the tail."""
+        return (self._conv.pending_ipv6_offer is not None
+                and MemoryManager.is_affirmative(user_input)
+                and _says_it_is_not_understood(
+                    MemoryManager.strip_affirmative_prefix(user_input)))
+
     def _ipv6_reply_asks_back(self, user_input: str, *,
                               asks_back: "bool | None" = None) -> bool:
         """Whether a reply to a staged IPv6 offer is a yes asked back as a
@@ -16689,14 +16699,22 @@ class ConversationRouter(RouterInterface):
             plain, asks_back=False) is True
 
     def _ask_ipv6_offer_once(self, user_input: str, t0: float) -> RouteResult:
-        """A yes asked back over a staged IPv6 offer: nothing is probed, the
-        offer stays staged and the person is asked once, yes or no."""
+        """Explain an unclear lookup or ask back a questioning yes. Nothing
+        is probed and the offer remains staged for the person's next reply."""
+        explain = self._ipv6_reply_needs_explanation(user_input)
+        if explain:
+            ipv4 = isinstance(self._conv.pending_ipv6_offer, _ExternalIPv4Offer)
+            command = _DIG_EXTERNAL_V4 if ipv4 else _DIG_EXTERNAL_V6
+            address = next(word[1:] for word in command.split() if word.startswith("@"))
+            text = _the_lookup_explained("IPv4" if ipv4 else "IPv6", address)
+        else:
+            text = (f"{self._ASK_ONCE_WHY['question']} Should I check your IPv6 "
+                    "address? Please answer yes or no.")
         glass.emit("decision", "offer_reoffer", detail={
             "offer": "ipv6", "user_msg": user_input, "dispatched": False,
-            "asked_once": True, "why": "question"})
+            "asked_once": True, "why": "not_understood" if explain else "question"})
         result = RouteResult(
-            text=(f"{self._ASK_ONCE_WHY['question']} Should I check your IPv6 "
-                  "address? Please answer yes or no."),
+            text=text,
             source="explain_offer_ask_once", handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
         self._record(result, t0, "explain_offer_ask_once")
