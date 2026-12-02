@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-import http.client
 import inspect
 import json
 import math
@@ -125,11 +124,14 @@ def _open_model_request(request, *, timeout):
     """Open a request whose socket can be interrupted even before headers.
 
     A streaming loop cannot inspect a stop flag while blocked in an HTTP
-    read. These per-request stdlib handlers retain that request's socket and
-    shut it down when its turn ends. No process-global opener is changed.
-    The monitor ends with the reply, including failed opens.
+    read. The request's sockets are held from before each connection begins,
+    and a TLS socket from before its handshake (http_deadline.HeldSockets),
+    and shut when its turn ends: a connection still being made is ended
+    there, and none of the request is sent once the stop has come. No
+    process-global opener is changed. The monitor ends with the reply,
+    including failed opens.
     """
-    from intergen import turn_wait
+    from intergen import http_deadline, turn_wait
     if turn_wait.configured():
         return turn_wait.open_http(request, timeout=timeout, label="Model request")
     stop = bound_turn_stop()
@@ -140,39 +142,14 @@ def _open_model_request(request, *, timeout):
     finished = threading.Event()
     sockets = []
     socket_lock = threading.Lock()
+    held = http_deadline.HeldSockets(socket_lock, sockets, stop.is_set, TurnStopped)
 
     def interrupt():
         with socket_lock:
             for sock in sockets:
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    # A response already closed its socket before the stop.
-                    pass
-
-    def connected(sock):
-        with socket_lock:
-            sockets.append(sock)
-        if stop.is_set():
-            interrupt()
-
-    class HTTPConnection(http.client.HTTPConnection):
-        def connect(self):
-            super().connect()
-            connected(self.sock)
-
-    class HTTPSConnection(http.client.HTTPSConnection):
-        def connect(self):
-            super().connect()
-            connected(self.sock)
-
-    class HTTPHandler(urllib.request.HTTPHandler):
-        def http_open(self, req):
-            return self.do_open(HTTPConnection, req)
-
-    class HTTPSHandler(urllib.request.HTTPSHandler):
-        def https_open(self, req):
-            return self.do_open(HTTPSConnection, req)
+                # Shut, never closed under the caller that holds it; a socket
+                # a response already closed is passed over.
+                http_deadline.shut(sock)
 
     def monitor():
         while not finished.wait(0.05):
@@ -188,8 +165,7 @@ def _open_model_request(request, *, timeout):
         watcher.join()
 
     try:
-        response = urllib.request.build_opener(HTTPHandler(), HTTPSHandler()).open(
-            request, timeout=timeout)
+        response = http_deadline.open_held(request, timeout=timeout, held=held)
     except BaseException:
         finish()
         raise

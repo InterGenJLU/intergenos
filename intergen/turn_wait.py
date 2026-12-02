@@ -14,9 +14,7 @@ abandonment.
 
 from __future__ import annotations
 
-import http.client
 import logging
-import socket
 import subprocess
 import threading
 import time
@@ -324,7 +322,13 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
 
 
 class _Transport:
-    """Only a request's sockets and response, with no model or manager state."""
+    """Only a request's sockets and response, with no model or manager state.
+
+    Its sockets are held from before each connection begins, and a TLS socket
+    from before its handshake (http_deadline.HeldSockets), so close() ends a
+    connection still being made as well as one made; close() is the
+    transport's stop. A socket is shut there, never closed under the worker
+    that holds it: its holder closes it."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -332,22 +336,10 @@ class _Transport:
         self._response = None
         self._reading = 0
         self._closed = False
-
-    def connected(self, sock):
-        with self._lock:
-            self._sockets.append(sock)
-            closed = self._closed
-        if closed:
-            self._shutdown(sock)
-
-    @staticmethod
-    def _shutdown(sock):
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        finally:
-            sock.close()
+        self._held = http_deadline.HeldSockets(
+            self._lock, self._sockets, lambda: self._closed,
+            lambda: http_deadline.ActionStopped(
+                "this request's transport is closed, so nothing more is sent"))
 
     def close(self):
         with self._lock:
@@ -357,36 +349,15 @@ class _Transport:
             if response is not None:
                 self._response = None
         for sock in sockets:
-            self._shutdown(sock)
+            http_deadline.shut(sock)
         # An in-flight read owns the buffered reader's lock. Its own finally
         # closes that reader; the turn owner never waits for that lock here.
         if response is not None:
             response.close()
 
     def open(self, request, timeout):
-        transport = self
-
-        class HTTPConnection(http.client.HTTPConnection):
-            def connect(self):
-                super().connect()
-                transport.connected(self.sock)
-
-        class HTTPSConnection(http.client.HTTPSConnection):
-            def connect(self):
-                super().connect()
-                transport.connected(self.sock)
-
-        class HTTPHandler(urllib.request.HTTPHandler):
-            def http_open(self, req):
-                return self.do_open(HTTPConnection, req)
-
-        class HTTPSHandler(urllib.request.HTTPSHandler):
-            def https_open(self, req):
-                return self.do_open(HTTPSConnection, req)
-
         try:
-            response = urllib.request.build_opener(HTTPHandler(), HTTPSHandler()).open(
-                request, timeout=timeout)
+            response = http_deadline.open_held(request, timeout=timeout, held=self._held)
         except urllib.error.HTTPError as error:
             # Its body is also a lower wait: return the resource to the owner
             # so the HTTPError handed upward reads through the same wrapper.

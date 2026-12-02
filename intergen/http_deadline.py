@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import http.client
 import io
 import math
@@ -64,7 +65,7 @@ class StartedAction:
             if not stopped:
                 self._sockets.append(sock)
         if stopped:
-            _shut(sock)
+            shut(sock)
             self.check()
 
     def begin_connect(self, sock, target) -> None:
@@ -76,11 +77,7 @@ class StartedAction:
         with self._lock:
             stopped = self.stopped()
             if not stopped:
-                sock.setblocking(False)
-                try:
-                    sock.connect(target)
-                except BlockingIOError:
-                    pass  # the connection is being made; connect_socket waits on it
+                _begin(sock, target)
         if stopped:
             self.check()
 
@@ -94,15 +91,16 @@ class StartedAction:
         with self._lock:
             self._closed = True
             sockets, self._sockets = self._sockets, []
-        shut = sum(_shut(sock) for sock in sockets)
+        shut_now = sum(shut(sock) for sock in sockets)
         with self._lock:
-            self.shut += shut
+            self.shut += shut_now
 
 
-def _shut(sock) -> bool:
+def shut(sock) -> bool:
     """Shut both directions; the socket's own holder closes it. A TLS socket
     is shut beneath its TLS layer, which its holder may be using in another
-    thread: that holder's TLS call then ends on the shut connection."""
+    thread: that holder's TLS call then ends on the shut connection. A socket
+    whose connection is still being made is ended there."""
     try:
         if isinstance(sock, ssl.SSLSocket):
             socket.socket.shutdown(sock, socket.SHUT_RDWR)
@@ -111,6 +109,62 @@ def _shut(sock) -> bool:
         return True
     except OSError:
         return False
+
+
+def _begin(sock, target) -> None:
+    """Begin `sock`'s connection to `target` without waiting for it."""
+    sock.setblocking(False)
+    try:
+        sock.connect(target)
+    except BlockingIOError:
+        pass  # the connection is being made; connect_socket waits on it
+
+
+class HeldSockets:
+    """The sockets of a request whose transport carries its own stop, held
+    as a started action holds its own (StartedAction): each socket from
+    before its connection begins and its TLS socket from before the
+    handshake, so the transport's stop shuts a connection still being made
+    as well as one made, and is looked at again before the request's first
+    bytes are sent.
+
+    `lock` and `sockets` are the transport's own record (its stop takes the
+    lock, then shuts what the record holds), `stopped` is its stop, and
+    `refused()` makes the error a refused socket raises."""
+
+    def __init__(self, lock, sockets: list, stopped: Callable[[], bool],
+                 refused: Callable[[], BaseException]):
+        self._lock = lock
+        self._sockets = sockets
+        self._stopped = stopped
+        self._refused = refused
+
+    def check(self) -> None:
+        if self._stopped():
+            raise self._refused()
+
+    def adopt(self, sock) -> None:
+        """Record `sock` (the TLS socket a wrap made, before its handshake);
+        once stopped it is shut and refused."""
+        with self._lock:
+            stopped = self._stopped()
+            if not stopped:
+                self._sockets.append(sock)
+        if stopped:
+            shut(sock)
+            raise self._refused()
+
+    def begin_connect(self, sock, target) -> None:
+        """Record `sock` and begin its connection to `target` without waiting,
+        under the record's lock: a stop that comes first refuses it before its
+        first packet, and one that comes after finds it recorded."""
+        with self._lock:
+            stopped = self._stopped()
+            if not stopped:
+                self._sockets.append(sock)
+                _begin(sock, target)
+        if stopped:
+            raise self._refused()
 
 
 _ACTION: "contextvars.ContextVar[StartedAction | None]" = contextvars.ContextVar(
@@ -158,38 +212,130 @@ def contacted(host: str) -> None:
 CONNECT_STOP_CHECK_S = 0.05
 
 
-def connect_socket(sock, target, remaining: Callable[[], float]) -> None:
+def connect_socket(sock, target, remaining: Callable[[], float], owner=None) -> None:
     """Connect `sock` to `target` within `remaining()`.
 
-    Outside a started action this is the socket's own connect, given the time
-    remaining. The socket of a started action, adopted first, has its
-    connection begun without waiting, under the action's lock
-    (StartedAction.begin_connect), then waited on with the action's stop
+    `owner` holds the socket and carries the stop: the started action in this
+    context unless a transport that carries its own stop hands in its
+    HeldSockets. With neither, this is the socket's own connect, given the
+    time remaining. Otherwise the connection is begun without waiting, under
+    the owner's lock (begin_connect), then waited on with the owner's stop
     looked at every CONNECT_STOP_CHECK_S and once more when the connection is
     made: a stop that comes before the connection begins refuses it before its
     first packet, one that comes while it is being made ends it there, and one
     that comes as it is made refuses the socket before anything is sent on it.
-    A refused socket is closed here; a connected one is left with the time
-    remaining as its timeout."""
-    action = _ACTION.get()
-    if action is None:
+    A refused socket, or one whose wait failed, is closed here; a connected
+    one is left with the time remaining as its timeout."""
+    if owner is None:
+        owner = _ACTION.get()
+    if owner is None:
         sock.settimeout(remaining())
         sock.connect(target)
         return
     try:
-        action.begin_connect(sock, target)
+        owner.begin_connect(sock, target)
         with selectors.DefaultSelector() as selector:
             selector.register(sock, selectors.EVENT_WRITE)
             while not selector.select(min(CONNECT_STOP_CHECK_S, remaining())):
-                action.check()
-        action.check()
-    except ActionStopped:
+                owner.check()
+        owner.check()
+    except BaseException:
         sock.close()
         raise
     error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
     if error:
         raise OSError(error, os.strerror(error))
     sock.settimeout(remaining())
+
+
+def _attempt(timeout):
+    """remaining() for one connection attempt of `timeout` seconds, as
+    socket.create_connection gives each address; None sets no limit."""
+    if timeout is None:
+        return lambda: CONNECT_STOP_CHECK_S
+    end = time.monotonic() + timeout
+
+    def remaining():
+        seconds = end - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("timed out")
+        return seconds
+    return remaining
+
+
+def create_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+                      source_address=None, *, held: HeldSockets):
+    """socket.create_connection for a request `held` holds: its lookup, its
+    address order, each attempt's timeout, the socket's timeout once it is
+    connected and the last error raised, with each socket connected through
+    connect_socket with `held` as its owner. A refusal ends the attempts."""
+    host, port = address
+    if timeout is socket._GLOBAL_DEFAULT_TIMEOUT:
+        timeout = socket.getdefaulttimeout()
+    failure = None
+    for family, kind, protocol, _, target in socket.getaddrinfo(
+            host, port, 0, socket.SOCK_STREAM):
+        held.check()
+        sock = socket.socket(family, kind, protocol)
+        try:
+            if source_address:
+                sock.bind(source_address)
+            connect_socket(sock, target, _attempt(timeout), held)
+            sock.settimeout(timeout)
+            return sock
+        except OSError as error:
+            failure = error
+            sock.close()
+    if failure is not None:
+        raise failure
+    raise OSError("getaddrinfo returns an empty list")
+
+
+def open_held(request, *, timeout, held: HeldSockets):
+    """Open `request` with urllib's own checks, redirects and TLS, every
+    connection made through create_connection with `held`, each TLS socket
+    recorded by `held` before its handshake, and `held`'s stop looked at
+    before each send; urllib's response is returned."""
+    connect = functools.partial(create_connection, held=held)
+
+    class HeldConnection:
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._create_connection = connect
+
+        def send(self, data):
+            held.check()
+            if self.sock is None:
+                self.connect()
+                # Making the connection takes time: the stop is looked at
+                # again before its first bytes are sent.
+                held.check()
+            return super().send(data)
+
+    class HTTPConnection(HeldConnection, http.client.HTTPConnection):
+        pass
+
+    class HTTPSConnection(HeldConnection, http.client.HTTPSConnection):
+        def connect(self):
+            http.client.HTTPConnection.connect(self)
+            host = self._tunnel_host or self.host
+            self.sock = self._context.wrap_socket(
+                self.sock, server_hostname=host, do_handshake_on_connect=False)
+            # The wrap detaches the socket `held` recorded: the TLS socket is
+            # recorded in its place before its handshake sends anything.
+            held.adopt(self.sock)
+            self.sock.do_handshake()
+
+    class HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(HTTPConnection, req)
+
+    class HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(HTTPSConnection, req, context=self._context)
+
+    return urllib.request.build_opener(HTTPHandler(), HTTPSHandler()).open(
+        request, timeout=timeout)
 
 
 # A host resolver cannot be interrupted by a socket timeout. Its worker holds

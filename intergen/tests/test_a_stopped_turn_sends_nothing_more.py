@@ -34,9 +34,21 @@ control) and end at once after it. One case stops the turn once the search
 request's connection is made and before its first bytes are sent, with the
 turn's owner held from closing the action until the far side hears something
 or a second passes, which the owner's own poll of the stop allows.
+
+The model's own connections are held the same way. A model turn ("Describe a
+quiet river in one sentence.") is served two ways: as the desktop bus serves
+an ask (the daemon's ask, the turn's waits configured, so the model request
+goes through turn_wait's transport), and as a caller that binds only a stop
+calls the model (the router's chat(), so the request goes through llm.py's own
+connection). Each is stopped while the model's connection is being made (its
+far side holds a full listen queue, emptied 0.3 s after the stop, after which
+a connection still being made would complete) and during a TLS handshake (its
+far side hears the TLS opening and never answers); the reply comes at once,
+and the connection never completes or ends at once.
 """
 
 import ipaddress
+import json
 import socket
 import threading
 import time
@@ -46,6 +58,11 @@ from types import SimpleNamespace
 import pytest
 
 from intergen import http_deadline, llm, turn_wait, turn_work
+from intergen.dbus_daemon import InterGenDaemon
+from intergen.interfaces.types import HardwareTierLevel, Message, MessageRole
+from intergen.router import ConversationRouter
+from intergen.semantic import SemanticMatcher
+from intergen.tool_registry import ToolRegistry
 from intergen.tools import web_search
 
 PAGE_HOST = "page.test"
@@ -535,3 +552,145 @@ def test_a_stop_once_a_connection_is_made_sends_none_of_the_request(services, mo
     assert far.accepted[0][1] == b"", exchange
     assert not [row for row in sent if row[1] > stop_at], exchange
     _stopped_words(seen, exchange, "127.0.0.1")
+
+
+MODEL_ASK = "Describe a quiet river in one sentence."
+SURFACES = pytest.mark.parametrize("surface", ["bus", "model"], ids=[
+    "the-bus-ask-through-turn_waits-transport", "chat-through-llms-own-connection"])
+
+
+def _model_turn(surface, far, scheme, stop_when):
+    """Serve one model turn as `surface` serves it, its model at `far` over
+    `scheme`: "bus" is the daemon's ask as the desktop bus serves it, under a
+    TurnStop bound as the bus binds one (the ask configures the turn's waits);
+    "model" is the router's chat() under a bound stop and no configured waits.
+    The person's Stop comes 0.2 s after `stop_when` is set; a far side that
+    holds a full listen queue (_SlowToAccept) has it emptied 0.3 s later."""
+    endpoint = "%s://127.0.0.1:%d/v1/chat/completions" % (scheme, far.port)
+    model = llm.LLMRouter({"endpoint": endpoint, "request_timeout": 5,
+                           "turn_budget_seconds": 300})
+    daemon = None
+    if surface == "bus":
+        daemon = InterGenDaemon()
+        daemon._llm = model
+        daemon._tools = ToolRegistry()
+        daemon._router = ConversationRouter(
+            tool_registry=daemon._tools, semantic_matcher=SemanticMatcher(embedder=None),
+            llm=model, hardware_tier=HardwareTierLevel.TIER_1, lock_dispatch=True)
+        daemon._conversation = daemon._router.new_conversation()
+        daemon._router.detach_conversation()
+        daemon._review_callback_override = lambda *args, **kwargs: "deny"
+    stop = llm.TurnStop()
+    seen = {"daemon": daemon}
+
+    def serve():
+        token = llm.bind_turn_stop(stop)
+        try:
+            if surface == "bus":
+                seen["reply"] = json.loads(daemon.ask(MODEL_ASK))
+            else:
+                seen["reply"] = model.chat([Message(role=MessageRole.USER, content=MODEL_ASK)])
+        except BaseException as error:  # the exchange records whatever ended it
+            seen["error"] = repr(error)
+        finally:
+            seen["reply_at"] = time.monotonic()
+            llm.unbind_turn_stop(token)
+
+    serving = threading.Thread(target=serve, daemon=True)
+    serving.start()
+    assert stop_when.wait(10), "the model's connection never began"
+    time.sleep(0.2)
+    stop_at = time.monotonic()
+    stop.cancel("stopped-by-user")
+    if isinstance(far, _SlowToAccept):
+        time.sleep(0.3)
+        far.open()
+    serving.join(10)
+    assert not serving.is_alive(), "no reply was given"
+    return model, seen, stop_at
+
+
+def _model_exchange(surface, seen, stop_at, far):
+    reply = seen.get("reply")
+    if isinstance(reply, llm.LLMResponse):
+        reply = {"text": reply.text, "model": reply.model}
+    far_side = (_far_side(far, stop_at) if isinstance(far, _Recording)
+                else [round(t - stop_at, 3) for t in far.accepted])
+    return {"request": MODEL_ASK, "surface": surface, "ending": "stopped-by-user",
+            "reply": reply, "error": seen.get("error"),
+            "reply_after_the_stop": round(seen.get("reply_at", stop_at) - stop_at, 3),
+            "far_side": far_side}
+
+
+def _model_stopped(model, surface, seen, stop_at, exchange):
+    # The reply came at once, and it is the person's stop with nothing of an
+    # answer: as the bus delivers it and records it, or chat()'s answer for a
+    # turn that ended, never a transport failure.
+    assert "error" not in seen, exchange
+    assert seen["reply_at"] - stop_at <= 0.5, exchange
+    if surface == "bus":
+        assert seen["reply"]["source"] == "stopped-by-user", exchange
+        assert seen["reply"]["response"] == (
+            "Stopped at your request. Any action already running finished at its "
+            "next safe boundary."), exchange
+        transcript = seen["daemon"]._conversation.transcript
+        assert transcript[-1] == (MODEL_ASK, seen["reply"]["response"]), exchange
+    else:
+        assert seen["reply"].text == "" and seen["reply"].model == "local", exchange
+        assert model.transport_error is None, exchange
+    deadline = time.monotonic() + 1.0
+    while turn_wait.worker_counts()["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert turn_wait.worker_counts()["active"] == 0, exchange
+    assert model._model_slot.acquire(blocking=False), exchange
+    model._model_slot.release()
+
+
+@SURFACES
+def test_a_stop_while_the_models_connection_is_being_made_ends_it_there(monkeypatch, surface):
+    far = _SlowToAccept()
+    connecting = threading.Event()
+    original_connect = socket.socket.connect
+
+    def connect(sock, address):
+        if address[1] == far.port:
+            connecting.set()
+        return original_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    try:
+        model, seen, stop_at = _model_turn(surface, far, "http", connecting)
+        # The queue was emptied 0.3 s after the stop: a connection still being
+        # made completes at its next try (a second, then three, after it began).
+        deadline = time.monotonic() + 3.5
+        while not far.accepted and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        far.close()
+    exchange = _model_exchange(surface, seen, stop_at, far)
+    # What the machine sent after the stop: the model's connection, still being
+    # made when the stop came, never completed.
+    assert not far.accepted, exchange
+    _model_stopped(model, surface, seen, stop_at, exchange)
+
+
+@SURFACES
+def test_a_stop_during_the_models_tls_handshake_ends_the_connection_at_once(monkeypatch, surface):
+    far = _Recording(read_timeout=6.0)
+    try:
+        model, seen, stop_at = _model_turn(surface, far, "https", far.heard)
+        deadline = time.monotonic() + 6.5
+        while not (far.accepted and far.accepted[0][2] is not None) and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        far.close()
+    exchange = _model_exchange(surface, seen, stop_at, far)
+    # The far side heard the TLS opening on the one connection, which was open
+    # when the stop came (the handshake waiting on an answer that never comes);
+    # the stop ended it at once.
+    assert len(far.accepted) == 1, exchange
+    _accepted_at, data, ended_at = far.accepted[0]
+    assert data[:1] == b"\x16", exchange
+    assert ended_at is not None and ended_at > stop_at, exchange
+    assert ended_at - stop_at <= 0.5, exchange
+    _model_stopped(model, surface, seen, stop_at, exchange)
