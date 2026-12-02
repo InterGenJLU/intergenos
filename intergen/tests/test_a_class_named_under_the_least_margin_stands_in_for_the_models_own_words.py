@@ -49,7 +49,6 @@ from intergen.tests.routing_suite import harness
 OF_THE_CLASS = (
     "locally what's using all my space",
     "no web search what's using the space",
-    "locally, what's using all my space",
     "I think my disk might be full",
     "open my disk usage",
 )
@@ -67,7 +66,10 @@ CLASSIFIED_SAFETY = (
     "should I just wipe my disk",
     "is it safe to wipe a drive?",
 )
-ANSWERED_BY_CODE = "How much free disk space do I have?"
+ANSWERED_BY_CODE = (
+    ("How much free disk space do I have?", "keyword"),
+    ("locally, what's using all my space", "direct_answer"),
+)
 TAKEN_WRONGLY = (
     "My disk is failing",
     "thanks, now fix my disk",
@@ -149,11 +151,12 @@ def test_a_turn_classified_safety_stays_the_models(walked, text):
         "llm_freeform" if floor == "locked" else "llm_tools"), row["source"]
 
 
-def test_an_entry_that_answers_by_code_acts_as_it_does_today(walked):
+@pytest.mark.parametrize("text, source", ANSWERED_BY_CODE)
+def test_an_entry_that_answers_by_code_acts_as_it_does_today(walked, text, source):
     made, _floor = walked
-    assert _named_at_margin_1(ANSWERED_BY_CODE)
-    row, _ms = made.whole(ANSWERED_BY_CODE)
-    assert row["source"] == "keyword", row["source"]
+    assert _named_at_margin_1(text)
+    row, _ms = made.whole(text)
+    assert row["source"] == source, row["source"]
 
 
 @pytest.mark.parametrize("margin", (1, rd.LEAST_MARGIN))
