@@ -43,6 +43,7 @@ from intergen.intents import register_all_intents
 from intergen.llm import LLMRouter
 from intergen.router import ConversationRouter, _DA_DISK_USAGE_RE, _DA_DISK_USAGE_FOLLOWUP_RE
 from intergen.semantic import SemanticMatcher
+from intergen.tests.held_decline import held_place
 from intergen.tool_registry import ToolRegistry
 
 CORPUS = Path(__file__).resolve().parents[1] / "data" / "howto"
@@ -259,6 +260,25 @@ def test_a_scope_follow_up_binds_to_the_usage_question_before_it(shared_router, 
 def test_a_scope_follow_up_after_another_question_is_not_the_probe(shared_router, prior, follow_up):
     result, intent, scope = _route(shared_router, follow_up, prior=prior)
     assert scope is None and intent != "disk_usage"
+
+
+@pytest.mark.parametrize("question,said", [
+    ("what is using the space on my other laptop", "on your other laptop"),
+    ("what's taking up all my disk space on the build server", "on the build server"),
+])
+def test_what_takes_the_space_on_another_machine_is_the_held_decline(shared_router, question, said):
+    # The probe reads only this machine and declines a question about another
+    # place (ConversationRouter._da_disk_usage): no reading here answers it, so
+    # the held decline does, at the direct answers and at the keyword stage
+    # alike, and the probe's reading is in neither. The same words without the
+    # place go to the probe (the rows above).
+    result, _intent, scope = _route(shared_router, question)
+    assert (scope, result.source, held_place(result.text, question)) == (
+        None, "direct_answer", said), result.text
+    shared_router._conv.transcript.clear()
+    with mock.patch.object(du, "answer", return_value="PROBE(both)"):
+        keyword = shared_router._try_keyword_match(question)
+    assert held_place(keyword.text, question) == said, keyword.text
 
 
 def test_a_probe_that_cannot_run_declines_and_the_turn_goes_on(shared_router):

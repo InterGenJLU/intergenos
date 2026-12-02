@@ -275,7 +275,7 @@ OTHER_MACHINE_WORDS = (
     "server", "servers", "machine", "machines", "computer", "computers", "pc",
     "pcs", "box", "boxes", "host", "hosts", "laptop", "laptops", "desktop",
     "desktops", "workstation", "workstations", "vm", "vms", "container",
-    "containers", "phone", "router", "device", "devices", "system", "systems")
+    "containers", "phone", "router", "device", "devices", "system", "systems", "vps")
 # The same holds for a service, a site or a place the person has an account
 # or a machine at ("am I in some group on github?", "what's my uid on
 # google.com?", "what's my login shell at home?"): asked of github, the

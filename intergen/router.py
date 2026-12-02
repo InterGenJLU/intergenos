@@ -12644,7 +12644,17 @@ class ConversationRouter(RouterInterface):
         where it has one: a temperature by its sensors (the part's own where
         the question names the GPU or a disk, else the processor's first), a
         numbered port by what listens here. Any other goes on through the
-        route (None), to this machine's readers there and the model."""
+        route (None), to this machine's readers there and the model. A
+        question that names another machine, a service, a site or a place the
+        person is at as well ("what is the cpu temperature on my other
+        laptop", names_another_account_place) asks about a machine that is
+        not this one: no reading here answers it, and the held decline says
+        so, as the disk reader declines it (_da_disk_usage)."""
+        place = another_place_named(text)
+        if place is not None and names_another_account_place(place):
+            answer, linkage = self._another_place_answer(user_input, place, None, lambda: None)
+            return self._direct_answer_result(user_input, answer, "another_place", "local", t0,
+                                              linkage=linkage)
         if _TEMPERATURE_WORD_RE.search(text):
             named = part.lower()
             sensors = ("GPU" if "gpu" in named else
@@ -13124,6 +13134,15 @@ class ConversationRouter(RouterInterface):
         clock = _clock_ask(here_q)
         if not _whole_read_question(here_q) or _place_changes_the_question(place, clock, here_q):
             return None
+        if (names_another_account_place(place)
+                and _DA_DISK_USAGE_RE.search(_disk_usage_question(here_q))):
+            # What takes the space is read for this machine only: the probe
+            # declines a question about another machine, service, site or
+            # place (_da_disk_usage), so the held decline answers it and
+            # nothing runs.
+            text, linkage = self._another_place_answer(user_input, place, None, lambda: None)
+            return self._direct_answer_result(user_input, text, "another_place", "local",
+                                              t0, linkage=linkage)
         held: list = []
 
         def here() -> "tuple[str, AnswerLinkage | None] | None":
@@ -13184,7 +13203,9 @@ class ConversationRouter(RouterInterface):
 
         def here() -> "tuple[str, AnswerLinkage | None] | None":
             if read == "disk_usage":
-                text = self._da_disk_usage(here_q)
+                # The probe declines a question about another machine,
+                # service, site or place (_da_disk_usage): no reading here.
+                text = None if names_another_account_place(place) else self._da_disk_usage(here_q)
                 return (text, AnswerLinkage(kind="code", renderer="disk_usage_probe")
                         ) if text else None
             call, result = self._execute_tool_for_intent(tool_name, here_q)

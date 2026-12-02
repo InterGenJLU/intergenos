@@ -38,6 +38,7 @@ class AnActForAnotherPlace(_Elsewhere):
         for typed, place, step in (
                 ("install nginx on that server", "on that server", ACT),
                 ("remove firefox on my other laptop", "on your other laptop", ACT),
+                ("restart nginx on my vps", "on your vps", ACT),
                 ("open firefox at work", "at work", ACT_AT),
                 ("take a screenshot on this next machine", "on this next machine", ACT),
                 ("kill firefox on this remote system", "on this remote system", ACT),

@@ -25,6 +25,7 @@ from unittest import mock
 
 from intergen import net_diagnostics
 from intergen import router as router_module
+from intergen.tests.held_decline import held_place
 from intergen.tests.test_a_stopped_reply_fits_its_request import LISTENERS, _Machine
 from intergen.tests.test_the_temperature_reads_the_processors_own_sensor import (
     READS, THIS_MACHINE, _Sysfs)
@@ -91,6 +92,18 @@ NEAR_MISSES = (
     "is the computer store still open", "is there a printer shop near me",
     "laptop repair shop near me", "how much is a gpu right now", "cpu prices today",
     "the best laptop deals near me", "free wifi near me", "is the cpu shop open today",
+)
+# A question that names a part and another machine or place asks about a
+# machine that is not this one: no reading here answers it, and the held
+# decline says so (router._elsewhere_declined), never this machine's reading.
+# One row a branch of router._this_machine_answers (a temperature, a numbered
+# port), with the place said back; the same words without the place are the
+# plain control, answered here.
+ELSEWHERE = (
+    ("temperature", "what is the cpu temperature on my other laptop", "on your other laptop",
+     "what is the cpu temperature"),
+    ("ports", "is port 22 still open on the build server", "on the build server",
+     "is port 22 still open"),
 )
 EXTERNAL = ("direct_answer_external", "current_data_offer")
 READ = router_module._read_temperature
@@ -165,6 +178,26 @@ class AQuestionAboutThisMachineIsReadHere(unittest.TestCase):
                                             locked=locked, route=route)
                     self.assertEqual((result.source, result.text),
                                      ("direct_answer", listeners))
+
+    def test_a_question_about_another_place_gets_the_held_decline(self):
+        here = {"what is the cpu temperature": PROCESSOR,
+                "is port 22 still open": router_module._posture_render_listeners(LISTENERS)}
+        for (subject, question, said, plain), locked, route in _cells(ELSEWHERE):
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                result = whole_exchange(question, DRAFTS[subject], locked=locked,
+                                        route=route)
+                self.assertEqual((result.source, held_place(result.text, question)),
+                                 ("direct_answer", said), result.text)
+                control = whole_exchange(plain, DRAFTS[subject], locked=locked, route=route)
+                self.assertEqual((control.source, control.text), ("direct_answer", here[plain]))
+        # A closing phrase that names no machine, service, site or place the
+        # person is at ("in celsius") is no other place: the reading answers.
+        for locked in (True, False):
+            with self.subTest(question="in celsius", floor="locked" if locked else "native"):
+                result = whole_exchange("what is the cpu temperature in celsius",
+                                        DRAFTS["temperature"], locked=locked, route=True)
+                self.assertEqual((result.source, result.text), ("direct_answer", PROCESSOR))
 
     def test_the_closed_list_leaves_a_business_or_a_purchase_alone(self):
         from intergen.router import _THIS_MACHINE_PART_RE
