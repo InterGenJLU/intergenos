@@ -312,5 +312,42 @@ class TestMain(unittest.TestCase):
             self.assertIn("64 hex chars", err.getvalue())
 
 
+# ----------------------------------------------------------------------
+# gpg_detach_sign() — the named key signs, by the exact-key mark
+# ----------------------------------------------------------------------
+
+
+class TestGpgDetachSign(unittest.TestCase):
+    """gpg signs with the newest usable signing subkey of a key unless the key
+    is named with the exact-key mark (a trailing !), so the SBOM is signed by
+    the key it names only when the mark is on the --local-user value."""
+
+    def signer_argument(self, key: str) -> str:
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp_:
+            spdx = Path(tmp_) / "shim.spdx.json"
+            spdx.write_text("{}")
+            original = sbom.subprocess.run
+            sbom.subprocess.run = run
+            try:
+                sbom.gpg_detach_sign(spdx, key)
+            finally:
+                sbom.subprocess.run = original
+        self.assertEqual(len(calls), 1, calls)
+        argv = calls[0]
+        return argv[argv.index("--local-user") + 1]
+
+    def test_the_named_key_carries_the_exact_key_mark(self):
+        self.assertEqual(self.signer_argument(sbom.DEFAULT_SIGN_KEY_FPR), sbom.DEFAULT_SIGN_KEY_FPR + "!")
+
+    def test_a_key_already_marked_is_not_marked_twice(self):
+        self.assertEqual(self.signer_argument(sbom.DEFAULT_SIGN_KEY_FPR + "!"), sbom.DEFAULT_SIGN_KEY_FPR + "!")
+
+
 if __name__ == "__main__":
     unittest.main()

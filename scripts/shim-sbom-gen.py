@@ -444,7 +444,9 @@ def gpg_detach_sign(spdx_path: Path, key_fpr: str) -> Path:
             "--armor",
             "--detach-sign",
             "--local-user",
-            key_fpr,
+            # The exact-key mark: without it gpg signs with the newest usable
+            # signing subkey of the key, not necessarily the one named.
+            key_fpr.rstrip("!") + "!",
             "--output",
             str(sig_path),
             str(spdx_path),
