@@ -1887,8 +1887,12 @@ def empty_the_staging_place(root="/"):
     directory staging_place accepts: this account's own, writable by nobody
     else. A directory a person named with --staging-dir may be shared with
     another root's pkm, and is left as it is.
+
+    Under a root other than /, the place is first proven to stay inside the
+    root (rootpaths.inside): where a link in the root's tree leads it out,
+    LeavesTheRoot is raised and nothing is removed.
     """
-    place = rootpaths.staging_dir(root)
+    place = rootpaths.inside(root, rootpaths.staging_dir(root))
     try:
         made = os.lstat(place)
         if not (stat.S_ISDIR(made.st_mode) and made.st_uid == os.geteuid()

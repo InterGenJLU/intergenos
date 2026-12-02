@@ -1987,7 +1987,11 @@ def _main():
             # Under the exclusive lock just taken: what a stopped pkm left
             # unpacked in this root's staging directory goes now, and is
             # said, before it can stand in the way of the next unpack.
-            _left, _held = empty_the_staging_place(install_root())
+            try:
+                _left, _held = empty_the_staging_place(install_root())
+            except rootpaths.LeavesTheRoot as refused:
+                emit_error(str(refused))
+                sys.exit(1)
             if _left:
                 emit_info(
                     f"Removed what a stopped pkm had left unpacked in "

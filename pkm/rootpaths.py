@@ -38,6 +38,7 @@ system" would assume the opposite.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 # The install root a run resolves against when the operator names none. Every
@@ -131,6 +132,60 @@ def under(root, relpath):
             f"slash, which would discard the root entirely"
         )
     return _resolve(root) / rel
+
+
+class LeavesTheRoot(Exception):
+    """A path pkm would make, write or remove under an install root leads out
+    of that root through a link. Its text says, in a person's words, which path
+    leaves the root, that nothing was changed, and what to do."""
+
+
+def inside(root, path):
+    """PATH, a path built under ROOT, proven to stay inside ROOT before pkm
+    makes, writes or removes anything through it.
+
+    The proof is the one the deploy gives its own paths (resolved, then read
+    against the resolved root), taken one component at a time from the
+    resolved root: a component that is a link is resolved, and where it leads
+    out of the root nothing is followed and LeavesTheRoot is raised, naming the
+    link. A link that leads out and back in is refused too: the way it takes
+    passes through a place the root does not hold. A component that is not a
+    link, or is not there yet, cannot lead out. The running system's root
+    holds every path, so under / PATH is returned as given and nothing is
+    read. A change of the tree between this proof and the act is not covered.
+    """
+    given = _resolve(root)
+    real_root = Path(os.path.realpath(given))
+    if real_root == DEFAULT_ROOT:
+        return Path(path)
+    # Each link is followed one hop at a time: the place it names is read
+    # against the resolved root before anything is read through it, and the
+    # walk goes on from the root along that place. Every directory walked
+    # before a link is a directory, not a link, so the hop is read exactly.
+    pending = list(Path(path).relative_to(given).parts)
+    step, hops = real_root, 0
+    while pending:
+        step = step / pending.pop(0)
+        if not os.path.islink(step):
+            continue
+        named = given / step.relative_to(real_root)
+        leads_to = Path(os.path.normpath(
+            os.path.join(step.parent, os.readlink(step))))
+        hops += 1
+        if hops > 40:
+            raise LeavesTheRoot(
+                f"pkm does not act on {given}: {named} is one of a chain of "
+                f"links that never ends. Nothing was changed. Remove that "
+                f"link, and run this again.")
+        if leads_to != real_root and real_root not in leads_to.parents:
+            raise LeavesTheRoot(
+                f"pkm does not act on {given}: {named} is a link that leads "
+                f"out of it, to {leads_to}. Nothing was changed. Remove that "
+                f"link, or make it a directory inside {given}, and run this "
+                f"again.")
+        pending = list(leads_to.relative_to(real_root).parts) + pending
+        step = real_root
+    return Path(path)
 
 
 def db_path(root=None):
