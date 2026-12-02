@@ -78,6 +78,9 @@ MACHINE_NAMES = {
 # opening clause such as "locally,", so the row asks what no listening question names.
 PORTS =("WHAT PORTS ARE EXPOSED", ("part:security",), "S", "noun",
          {"part:security": ("port",)}, 8)
+# The least-margin cases' text: no comma closes its opening, so the opening's reading keeps the sentence as typed,
+# and the classifier names it class 3 at margin 1.
+LEAST_MARGIN_TEXT = "locally what's using all my space"
 
 # READ rows whose subject a row of the map gives a reading of the walk.
 ANSWERED_BY_A_READING = [PORTS]
@@ -234,6 +237,16 @@ def test_each_row_of_the_map_names_a_reading_of_the_walk_or_why_it_is_unread():
 # -- the walk
 
 
+# THE TEXTS' PREMISE: each text above that a case walks as a turn no entry above the subject's reading answers is
+# taken by no direct answer (the state question's own answer), on either floor. An entry above that comes to take
+# one is named here, once, and not by every case that walks it.
+@pytest.mark.parametrize("text", (PORTS[0], LEAST_MARGIN_TEXT))
+def test_no_direct_answer_takes_a_text_these_cases_walk(walked, text):
+    made, floor = walked
+    row, _ms = made.whole(text)
+    assert "direct_answer" not in row["matched_stages"], (text, floor, row["winner_stage"])
+
+
 @pytest.mark.parametrize("text, kinds, asked, what, words, names", ANSWERED_BY_A_READING)
 def test_a_read_only_question_is_answered_by_its_reading(walked, monkeypatch, text, kinds, asked, what,
                                                          words, names):
@@ -353,8 +366,7 @@ def test_a_class_dispatched_under_the_least_margin_keeps_its_floor(walked, monke
             passed.add(stage)
     assert passed == {MODELS_OWN_WORDS, SUBJECT_READING}
     # Walked: a turn the walk names the class at margin 1, handed a subject the entry would read.
-    # No comma closes the opening, so the opening's reading keeps the sentence as typed and no entry above answers it.
-    text = "locally what's using all my space"
+    text = LEAST_MARGIN_TEXT
     said = rc.classify([], text)
     assert (said.names, said.margin) == (3, 1)
     _hand_in(monkeypatch, made, *PORTS[1:5])
@@ -405,8 +417,7 @@ def test_a_class_named_under_its_rows_least_margin_is_not_given_its_route(walked
     margin, the class the subject names at margin 1 is not dispatched, so the subject's reading does not serve its
     route either; the map holds no row for the subject's word, and the turn is the model's."""
     made, floor = walked
-    # No comma closes the opening, so the opening's reading keeps the sentence as typed and no entry above answers it.
-    text = "locally what's using all my space"
+    text = LEAST_MARGIN_TEXT
     assert (rc.classify([], text).names, rc.classify([], text).margin) == (3, 1)
     rows, fault = router_module._dispatch_loaded()
     least = MappingProxyType({number: row._replace(least_margin=router_module.route_dispatch.LEAST_MARGIN)
