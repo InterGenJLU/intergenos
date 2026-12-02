@@ -14,11 +14,14 @@ explicit-ask recogniser that makes the person's word read the turn on the
 native floor only, so no search the code built on the locked floor carried it.
 
 WHAT THE FIX DOES. A web_search of every origin is held unless its call carries
-the router's SearchAsk. The recogniser reads every turn on every floor, and also
-reads a request in which the person names the web in their own words ("find X
-online"). A held search is offered in the code's words, naming what would be
-searched, and staged, so one yes runs it; a request that names nothing to look
-up is asked what to look up, and nothing is staged.
+the router's SearchAsk. The recogniser reads every turn on every floor, and reads
+the person's word only in a search verb that names the web ("search the web for
+X", "google X", "look up on the web X"). A sentence that ends in online, on the
+web or on the internet is not that word, since there online can be a state
+("find out if my server is online"); nor is look up alone ("look up my wifi
+password" asks about the machine). A held search is offered in the code's words,
+naming what would be searched, and staged, so one yes runs it; a request that
+names nothing to look up is asked what to look up, and nothing is staged.
 
 THE TEST THAT FINDS THIS CLASS: each path that builds a web_search, driven
 through route() on each lane's posture with the registry's own gate and a
@@ -45,6 +48,8 @@ from intergen.interfaces.types import (
 )
 from intergen.tests.test_both_surfaces_send_the_model_the_same_request import (
     ANSWER, Case, _router, state)  # noqa: F401 — the fixture is used by name
+from intergen.tests.test_a_search_the_person_did_not_ask_for_is_offered_not_run import (
+    _model_search, _router as _model_router)
 from intergen.tests.test_glass_model_request import _Capture, _sse
 from intergen.tests.test_no_capability_question_stages_an_offer import _CURATED
 from intergen.tool_registry import CallOrigin, SearchAsk, ToolRegistry
@@ -67,18 +72,64 @@ THE_GRIDS_SIX = (
     "and partitions, what do you run",
     "who decides what runs when I ask you how much disk space I have",
 )
-#: Requests that name the web in the person's own words: their word.
-NAMES_THE_WEB = (
+#: Requests for a search whose verb does not name the web ("find X online",
+#: "look up X"): held and offered, so one yes runs them; never their word.
+NOT_THE_PERSONS_WORD = (
     "find memroy online",
     "find the InterGenOS release notes online and summarize them",
+    "find the release notes online",
+    "find a recipe for banana bread online",
+    "look up the rust 1.80 release notes",
 )
 #: Requests that do not name the web: held and offered, never their word.
 DOES_NOT_NAME_THE_WEB = (
     "search for a free sewing pattern",
     "search for a recipe for banana bread",
 )
+#: Requests about the machine, its devices or their state, worded with a search
+#: verb: eleven end in online, where online is a state, and eight look up a
+#: local subject. None asks for a web search.
+ASKS_ABOUT_THE_MACHINE = (
+    "find out if my server is online",
+    "find out whether the printer is online",
+    "find out why I can't get online",
+    "find which of my services are online",
+    "find the program that keeps going online",
+    "find out if my backup drive is online",
+    "find out when my laptop was last online",
+    "find out how this machine gets online",
+    "find out if I am online",
+    "find the devices on my network that are online",
+    "find out whether my phone is online",
+    "look up my IP address",
+    "look up which services are running",
+    "look up the disk usage on this machine",
+    "look up my wifi password",
+    "look up the error in my system log",
+    "look up what is using port 8080",
+    "look up how much memory I have",
+    "look up the files in my home directory",
+)
+#: Requests about the machine with a search verb and the web's name in them
+#: that build no search of the code's; on the native floor the model may emit
+#: its own search on such a turn.
+NO_SEARCH_OF_THE_CODES = (
+    "find out if this machine is on the internet",
+    "look for devices that are online",
+    "look for anything listening on the internet",
+    "find out if my website is on the web",
+    "search for the process that went online",
+    "look for services exposed on the internet",
+)
 #: An explicit ask the recogniser has always read (the negative control).
 EXPLICIT = "search the web for the rust 1.80 release notes"
+#: The explicit asks, each naming the web in its search verb: the controls.
+NAMES_THE_WEB = (
+    EXPLICIT,
+    "search the web for my printer's manual",
+    "google why my wifi keeps dropping",
+    "look up on the web the rust 1.80 release notes",
+)
 #: Sentences that ask for a search and name nothing to look up.
 NAMES_NOTHING = ("search the web for", "web search?", "google it")
 
@@ -260,7 +311,7 @@ def test_the_grids_cell_sends_nothing_and_offers_the_search(
 
 
 @POSTURES
-@pytest.mark.parametrize("request_text", NAMES_THE_WEB + (EXPLICIT,))
+@pytest.mark.parametrize("request_text", NAMES_THE_WEB)
 def test_a_request_that_names_the_web_runs_once_on_the_persons_word(
         request_text, lane, locked, state, endpoint):
     turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
@@ -274,12 +325,59 @@ def test_a_request_that_names_the_web_runs_once_on_the_persons_word(
 
 
 @POSTURES
-@pytest.mark.parametrize("request_text", DOES_NOT_NAME_THE_WEB)
+@pytest.mark.parametrize("request_text",
+                         DOES_NOT_NAME_THE_WEB + NOT_THE_PERSONS_WORD)
 def test_a_request_that_does_not_name_the_web_is_held_and_offered(
         request_text, lane, locked, state, endpoint):
     turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
     result = turns.say(request_text)
     _assert_held_then_offered(turns, request_text, result)
+
+
+def _is_the_persons_word(ask) -> bool:
+    return (registry_module.is_search_ask(ask)
+            and ask.how == "explicit_ask")
+
+
+@POSTURES
+@pytest.mark.parametrize("request_text",
+                         ASKS_ABOUT_THE_MACHINE + NO_SEARCH_OF_THE_CODES)
+def test_a_request_about_the_machine_sends_nothing_and_is_not_the_persons_word(
+        request_text, lane, locked, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
+    result = turns.say(request_text)
+    assert turns.search.ran == [], ("a search was sent", turns.search.ran,
+                                    result.source, result.text)
+    assert not _is_the_persons_word(turns.router.turn_search_ask()), (
+        "the turn was read as the person's word for a search",
+        turns.router.turn_search_ask())
+    searches = [c for c in turns.calls if c["tool"] == "web_search"]
+    assert not any(_is_the_persons_word(c["search_ask"]) for c in searches), (
+        searches)
+    if searches:
+        assert turns.offered, ("a held search was not offered", result.source,
+                               result.text)
+        assert NOTHING_SENT in result.text and OFFER_WORDS in result.text, (
+            result.source, result.text)
+
+
+@pytest.mark.parametrize("request_text",
+                         ASKS_ABOUT_THE_MACHINE + NO_SEARCH_OF_THE_CODES)
+def test_the_models_search_on_a_request_about_the_machine_is_held_and_offered(
+        request_text, state):
+    """The native floor's model path: the model emits its own web_search on
+    the turn (_model_search), which runs only on the person's word."""
+    router, search, model = _model_router(False, emits=_model_search)
+    result = router.route(request_text)
+    assert search.ran == [], ("a search was sent", search.ran, result.source,
+                              result.text)
+    assert not _is_the_persons_word(router.turn_search_ask()), (
+        "the turn was read as the person's word for a search",
+        router.turn_search_ask())
+    if model["offered"]:
+        assert OFFER_WORDS in result.text, (result.source, result.text)
+        assert router._conv.pending_search_offer, ("a held search was not "
+                                                   "staged", result.text)
 
 
 @POSTURES
@@ -294,18 +392,16 @@ def test_a_request_that_names_nothing_sends_nothing_and_stages_nothing(
                                turns.offered, result.text)
 
 
-# ── the recogniser's closed list ────────────────────────────────────────────
+# ── the recogniser ──────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("text,target", (
-    ("find memroy online", "memory"),
-    ("search for a sewing pattern on the web", "a sewing pattern"),
-    ("look for the rust 1.80 release notes on the internet",
+    (EXPLICIT, "the rust 1.80 release notes"),
+    ("google why my wifi keeps dropping", "why my wifi keeps dropping"),
+    ("look up on the web the rust 1.80 release notes",
      "the rust 1.80 release notes"),
-    ("can you find the InterGenOS release notes online and summarize them",
-     "the InterGenOS release notes"),
 ))
-def test_the_recogniser_reads_a_request_that_names_the_web(
+def test_the_recogniser_reads_a_search_verb_that_names_the_web(
         text, target, state, endpoint):
     turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
                    locked=True)
@@ -314,7 +410,10 @@ def test_the_recogniser_reads_a_request_that_names_the_web(
 
 @pytest.mark.parametrize("text", DOES_NOT_NAME_THE_WEB + (
     "find a pdf editor", "look for my keys", "search for online",
-    "find it online"))
+    "find it online", "search for a sewing pattern on the web",
+    "look for the rust 1.80 release notes on the internet",
+    "can you find the InterGenOS release notes online and summarize them",
+) + NOT_THE_PERSONS_WORD + ASKS_ABOUT_THE_MACHINE + NO_SEARCH_OF_THE_CODES)
 def test_the_recogniser_never_reads_the_verb_alone(text, state, endpoint):
     turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
                    locked=True)

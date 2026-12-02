@@ -2992,13 +2992,18 @@ _WEB_SEARCH_LEAD_RE = re.compile(
 # The lead is the web_search keyword pattern's own: "run / perform / make a web
 # search for X" were claimed by that pattern and handed to the tool whole, the
 # lead and all, as the query (measured 2026-11-03).
+# Look up names the web only with the web's name after it ("look up on the web
+# X"): look up alone is as often a question about the machine ("look up my IP
+# address", "look up my wifi password"), so it is no explicit ask, and the
+# search a turn builds from it is held and offered (tool_registry, the section
+# above CallOrigin).
 _WEB_SEARCH_VERB_RE = re.compile(
     r"^\s*(?:(?:do|run|perform|make)\s+(?:a|an|the|another)\s+)?(?:"
     r"web\s*search(?:es|ing)?"
     r"|search(?:es|ing)?\s+(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online|net)"
     r"|search(?:es|ing)?\s+online"
     r"|google(?:s|ing)?"
-    r"|look\s+(?:it\s+|that\s+|this\s+)?up\s+(?:on\s+(?:the\s+)?(?:web|internet|online))?"
+    r"|look\s+(?:it\s+|that\s+|this\s+)?up\s+on\s+(?:the\s+)?(?:web|internet|online)"
     r"|browse\s+(?:the\s+)?(?:web|internet)"
     r"|go\s+online"
     r")\b",
@@ -3025,17 +3030,6 @@ _WEB_SEARCH_EMPTY_WORDS = frozenset({
     "web", "internet", "online", "net", "search", "searches", "searching",
     "google", "browse", "look", "find", "see", "get", "go",
 })
-# THE PERSON NAMES THE WEB IN THEIR OWN WORDS, as one closed list: find, search
-# for or look for, then what to look up, then online, on the web or on the
-# internet ("find the release notes online"). The recogniser reads it as the
-# person's word for a search (_web_named_by_the_person). A request that names
-# the web only by its verb ("search for a recipe") is not on the list: that
-# search is held and offered (tool_registry, the section above CallOrigin),
-# never run on the verb alone.
-_WEB_NAMED_BY_THE_PERSON_RE = re.compile(
-    r"(?:find|search\s+for|look\s+for)\s+(?P<target>.+?)\s+"
-    r"(?:online|on\s+the\s+web|on\s+the\s+internet)",
-    re.IGNORECASE)
 _WEB_SEARCH_REQUEST_FRAME_RE = re.compile(
     r"^\s*(?:(?:can|could|would|will)\s+you(?:\s+please)?"
     r"|i\s+(?:want(?:ed)?|need)\s+you\s+to)\s+", re.IGNORECASE)
@@ -10717,47 +10711,16 @@ class ConversationRouter(RouterInterface):
         Capability and live-data offers step aside for this target. The explicit
         lookup route then executes it through the existing registry boundary.
 
-        Where condition 2 finds no target, a sentence that names the web in the
-        person's own words is still their ask (_web_named_by_the_person), under
-        conditions 1 and 3 as above.
+        A sentence that names the web only at its end (online, on the web, on
+        the internet) is not read as the person's word: there online can be a
+        state ("find out if my server is online"), and the search a turn builds
+        from it is held and offered (tool_registry, the section above
+        CallOrigin).
         """
         target, settled, _own = self._web_dispatch_by_keywords(user_input)
-        if settled and target is None:
-            return self._web_named_by_the_person(user_input)
         if settled or self._embedding_says_web_search(target):
             return target
         return None
-
-    def _web_named_by_the_person(self, user_input: str) -> "str | None":
-        """The target of a request that names the web in the person's own words
-        (_WEB_NAMED_BY_THE_PERSON_RE: "find the release notes online"), or None.
-
-        Read where the recogniser's own reading names no target, under its other
-        conditions: web_search is registered, and the keyword table reads "web
-        search for <target>" as web_search. A residue of framing words alone is
-        no target (_WEB_SEARCH_EMPTY_WORDS)."""
-        reg = getattr(self, "_tools", None)
-        matcher = getattr(self, "_semantic", None)
-        if (reg is None or matcher is None
-                or "web_search" not in reg.get_all_names()):
-            return None
-        try:
-            normalized = matcher._normalize_input(user_input or "")
-            request = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub(
-                "", _web_request_text(normalized))
-            request = _WEB_SEARCH_TAIL_RE.sub("", request).strip()
-            named = _WEB_NAMED_BY_THE_PERSON_RE.fullmatch(request)
-            if named is None:
-                return None
-            target = named.group("target").strip()
-            words = [w.strip(".,;:!?\"'") for w in target.lower().split()]
-            if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
-                return None
-            match = matcher._match_keywords("web search for " + target)
-        except Exception:  # noqa: BLE001 — a matcher fault must never break a turn
-            logger.debug("web-dispatch recognition failed", exc_info=True)
-            return None
-        return target if match.tool_name == "web_search" else None
 
     def _web_dispatch_by_keywords(self, user_input: str
                                   ) -> "tuple[str | None, bool, str | None]":
