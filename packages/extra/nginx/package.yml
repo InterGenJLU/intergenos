@@ -1,8 +1,8 @@
 name: nginx
-version: "1.29.8"
-release: 4  # r4: the duplicate systemd daemon-reload is removed from post_install; pkm's canonical systemd-daemon-reload hook owns that operation, is armed by this package's own unit payload, skips a root no manager owns, and records its own result.  # r3: hook-contract remainder — post_install no longer re-creates /etc/nginx or /etc/nginx/conf.d. /etc/nginx already shipped as owned payload (nginx.conf + ssl/); conf.d now ships alongside it from do_install, so neither is a manifest-invisible directory laid over a path pkm owns. The /var/log and /var/cache directories stay hook-created (machine state, daemon-owned). r2: F43 — TLS cert+key no longer generated at build; per-machine oneshot keygen unit at first service start
+version: "1.30.8"
+release: 5  # r5: update nginx to 1.30.8 with the pinned upstream release archive.  # r4: the duplicate systemd daemon-reload is removed from post_install; pkm's canonical systemd-daemon-reload hook owns that operation, is armed by this package's own unit payload, skips a root no manager owns, and records its own result.  # r3: hook-contract remainder — post_install no longer re-creates /etc/nginx or /etc/nginx/conf.d. /etc/nginx already shipped as owned payload (nginx.conf + ssl/); conf.d now ships alongside it from do_install, so neither is a manifest-invisible directory laid over a path pkm owns. The /var/log and /var/cache directories stay hook-created (machine state, daemon-owned). r2: F43 — TLS cert+key no longer generated at build; per-machine oneshot keygen unit at first service start
 content_hash: b7fc00bf92ee88fe
-description: Modern HTTP server / reverse proxy / load balancer (mainline; default-secure config — bind 127.0.0.1, server_tokens off, TLS-only sample, status locked to loopback)
+description: Modern HTTP server / reverse proxy / load balancer (default-secure config — bind 127.0.0.1, server_tokens off, TLS-only sample, status locked to loopback)
 license: BSD-2-Clause
 homepage: https://nginx.org/
 tier: extra
@@ -10,7 +10,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://nginx.org/download/nginx-${version}.tar.gz
-  sha256: 7f1b985dace8fe706dfc288b83927c928f0ae60bcb7507c2d4e0025eca7280c3
+  sha256: f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1
 dependencies:
   build:
   - openssl
