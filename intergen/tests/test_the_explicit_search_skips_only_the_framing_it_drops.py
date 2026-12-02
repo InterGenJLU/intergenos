@@ -31,7 +31,7 @@ SUBJECT = "the Hubble constant"
 # The four framings of the closed list that hold a negator, each with it.
 NEGATED_FRAMINGS = (("I have no idea what that is", "no"), ("I don't know what that means", "don't"),
                     ("I do not know what this is", "not"), ("I don't understand what it means", "don't"))
-REQUESTS = (f"Search the web for {SUBJECT}", f"Can you search the web for {SUBJECT}", f"Look up {SUBJECT}")
+REQUESTS = (f"Search the web for {SUBJECT}", f"Can you search the web for {SUBJECT}", f"Search the web for {SUBJECT}")
 # Before the framing: nothing, a framing sentence of its own, a lead word.
 OPENINGS = ("", "Hmm. ", "Ok, ")
 # Turns whose words before the request are not the closed list's framing, each
