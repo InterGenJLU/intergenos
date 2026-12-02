@@ -248,5 +248,100 @@ class APackageActsPurposeIsNoOtherPlace(unittest.TestCase):
                     self.assertEqual(result.text, DECLINE)
 
 
+
+# The other acts of the same reader: a request with a purpose phrase gets what
+# the same request gets without it, and a place where the act would run
+# elsewhere is declined as before. The launchers are stand-ins that record what
+# they were handed: no cell starts a program or captures a screen.
+OTHER_ACTS = (("restart nginx", "for the web server"), ("restart nginx", "for the server"),
+              ("open firefox", "for the web server"), ("open firefox", "for the server"),
+              ("kill the nginx process", "for the web server"),
+              ("kill the nginx process", "for the server"),
+              ("take a screenshot", "for the web server"), ("take a screenshot", "for the server"))
+OTHER_TOOLS = (("manage_services", "restart nginx"), ("open_application", "open firefox"),
+               ("run_command", "kill the nginx process"),
+               ("write_file", "write hello to notes.txt"), ("take_screenshot", "take a screenshot"))
+
+
+class _NoLaunch:
+    """The open and screenshot tools' execute, replaced by a recorder."""
+
+    def __init__(self):
+        from intergen.interfaces.types import ToolResult
+        from intergen.tools.open_application import OpenApplicationTool
+        from intergen.tools.take_screenshot import TakeScreenshotTool
+        self.handed = []
+
+        def recorded(name, content):
+            def execute(_tool, arguments):
+                self.handed.append((name, dict(arguments)))
+                return ToolResult(call_id="", name=name, content=content, success=True)
+            return execute
+        self._patches = [
+            mock.patch.object(OpenApplicationTool, "execute",
+                              recorded("open_application", "Firefox started.")),
+            mock.patch.object(TakeScreenshotTool, "execute",
+                              recorded("take_screenshot", "A screenshot was saved."))]
+
+    def __enter__(self):
+        for p in self._patches:
+            p.start()
+        return self
+
+    def __exit__(self, *exc):
+        for p in reversed(self._patches):
+            p.stop()
+
+
+class TheOtherActsOfTheReaderTakeTheSameRule(unittest.TestCase):
+
+    def test_the_reader_yields_for_a_purpose_for_every_act(self):
+        router = router_module.ConversationRouter.__new__(router_module.ConversationRouter)
+        for tool, request in OTHER_TOOLS:
+            for phrase in ("for the web server", "for the server", "for the file server", "for work"):
+                with self.subTest(tool=tool, phrase=phrase):
+                    self.assertIsNone(router._action_place(tool, f"{request} {phrase}"))
+            for phrase in ("on that server", "for the remote server", "for that server"):
+                with self.subTest(tool=tool, phrase=phrase):
+                    self.assertIsNotNone(router._action_place(tool, f"{request} {phrase}"))
+
+    def test_an_act_with_a_purpose_gets_what_it_gets_without_it(self):
+        for act, phrase in OTHER_ACTS:
+            with _NoLaunch() as with_purpose:
+                asked = _floors(f"{act} {phrase}")
+            with _NoLaunch() as without:
+                plain = _floors(act)
+            for floor in ("locked", "native"):
+                with self.subTest(typed=f"{act} {phrase}", floor=floor):
+                    self.assertNotEqual(asked[floor].text, DECLINE)
+                    self.assertEqual(asked[floor].text, plain[floor].text)
+                    self.assertEqual(asked[floor].source, plain[floor].source)
+            with self.subTest(typed=f"{act} {phrase}", handed="the launcher"):
+                self.assertEqual(with_purpose.handed, without.handed)
+
+    def test_a_write_with_a_purpose_is_never_the_decline(self):
+        # The write's own claim ends at its target, so this request is the
+        # model's on both floors, as before the reader yielded: no write is
+        # offered and no place is declined.
+        for typed in ("write hello to notes.txt for the web server",
+                      "write hello to notes.txt for the server"):
+            for floor, result in _floors(typed).items():
+                with self.subTest(typed=typed, floor=floor):
+                    self.assertNotEqual(result.text, DECLINE)
+                    self.assertNotIn("Write 5 characters", result.text)
+
+    def test_an_act_that_would_run_elsewhere_is_declined_as_before(self):
+        for typed in ("restart nginx on that server", "open firefox on that server",
+                      "kill the nginx process on that server", "take a screenshot on that server",
+                      "restart nginx for the remote server", "open firefox for that server"):
+            with _NoLaunch() as launched:
+                floors = _floors(typed)
+            for floor, result in floors.items():
+                with self.subTest(typed=typed, floor=floor):
+                    self.assertEqual(result.text, DECLINE)
+            with self.subTest(typed=typed, handed="the launcher"):
+                self.assertEqual(launched.handed, [])
+
+
 if __name__ == "__main__":
     unittest.main()
