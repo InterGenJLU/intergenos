@@ -716,7 +716,8 @@ def test_a_request_to_remember_beside_and_a_split_request_are_left_to_the_model(
 # GIVEN_THE_CARD walks the windows' card: the request, its subject as the walk's own reading gives it (the readers of
 # the subject beside the tip read these kinds and words for these texts), the class named, whether the row's command
 # is on this machine, and the card the person gets. The volume's row says why (the session) and has a command; the
-# wifi's reader reads nothing here, so its card says neither. No row of the map gives the privilege why: no case of it.
+# wifi's reader is the real one, handed a root with no interface and no radio: it reads nothing there, so its card
+# says neither. No row of the map gives the privilege why: no case of it.
 CARDS_WALKED = [
     ("can you check is the volume up", ("assistant", "part:device"), "S", "",
      {"assistant": ("you",), "part:device": ("volume",)}, 8, True,
@@ -733,11 +734,14 @@ CARDS_WALKED = [
 
 
 @pytest.mark.parametrize("text, kinds, asked, what, words, names, installed, card", CARDS_WALKED)
-def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, text, kinds, asked, what, words, names,
+def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, tmp_path, text, kinds, asked, what, words, names,
                                                installed, card):
     made, floor = walked
     _named(text, kinds, asked, what, names)
     _hand_in(monkeypatch, made, kinds, asked, what, words)
+    from intergen.readings import wifi as wifi_reader
+    real_read = wifi_reader.read
+    monkeypatch.setattr(wifi_reader, "read", lambda root="/": real_read(str(tmp_path)))
     monkeypatch.setattr(router_module.shutil, "which",
                         lambda binary: f"/usr/bin/{binary}" if installed else None)
     result = _routed(made, text)
