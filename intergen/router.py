@@ -110,7 +110,8 @@ from intergen.safety import (
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
-    STOPPED_REPLY_WORDS, _STOPPED_ACTS, _indexed_packages, is_unread_claim_marker,
+    STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _indexed_packages,
+    is_unread_claim_marker,
     capability_claim_is_the_drafts_own, _no_package_claim,
     stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
     stopped_answer_reply,
@@ -5906,6 +5907,38 @@ _NO_TEMPERATURE_SENSOR = (
     "temperature I can read here.")
 _TEMPERATURE_NOT_READ = ("This machine lists temperature sensors, but none of "
                          "them gave me a reading just now.")
+# The printers' listing of every destination this machine sees, those on the
+# network that are not set up here among them (read-only, on the AUTO tier),
+# and a plain printer name, shown in a code span of its own.
+_PRINTERS_SEEN_COMMAND = "lpstat -e"
+_PRINTER_NAME_RE = re.compile(r"[A-Za-z0-9_.@:+~%-]{1,127}")
+# The marks run_command puts after a failed command's output.
+_FAILED_RUN_MARKS = ("[exit code:", "[ended by signal")
+
+
+def _lpstat_no_destinations(output: str) -> bool:
+    """Whether a failed lpstat's output (run_command's layout) is the
+    scheduler's answer that no printer is added: its lines the default line,
+    "[stderr]", "lpstat: No destinations added." and "[exit code: 1]" and no
+    other. lpstat -p -d exits 1 there (measured on two machines)."""
+    lines = {line.strip() for line in (output or "").splitlines() if line.strip()}
+    required = {"[stderr]", "lpstat: No destinations added.", "[exit code: 1]"}
+    return required <= lines <= required | {"no system default destination"}
+
+
+def _failed_run_line(output: str) -> str:
+    """The error line of a command that ran and failed, from run_command's
+    layout (what it printed, [stderr] and its lines, then [exit code: N] or
+    [ended by signal ...]) or a boundary's own words: the first line of its
+    stderr, else the first line it printed that is not a mark, else its mark;
+    on one line, at most 160 characters, with no backtick (a code span shows
+    it)."""
+    lines = [line.strip() for line in (output or "").splitlines()]
+    after = lines[lines.index("[stderr]") + 1:] if "[stderr]" in lines else lines
+    said = [line for line in after if line and not line.startswith(_FAILED_RUN_MARKS)]
+    said = said or [line for line in lines if line.startswith(_FAILED_RUN_MARKS)]
+    line = " ".join((said[0] if said else "no output").split()).replace("`", "'")
+    return line if len(line) <= 160 else line[:159].rstrip() + "…"
 
 
 def _sysfs_word(path: Path) -> "str | None":
@@ -15401,7 +15434,8 @@ class ConversationRouter(RouterInterface):
         )
 
     def _run_fixed_command(self, command: str, *,
-                           keep_failed: bool = False) -> str | None:
+                           keep_failed: bool = False,
+                           failures: "list[str] | None" = None) -> str | None:
         """Run a FIXED, code-owned command (NO user input interpolated) through the
         safety-gated tool path and return its stdout, or None on failure/block/empty.
         Used by the IP handler for ifconfig + dig — both AUTO (AF_INET/INET6, no
@@ -15410,7 +15444,13 @@ class ConversationRouter(RouterInterface):
         ``keep_failed`` returns the output of a command that ran and exited
         non-zero, for a probe whose exit status IS its answer (systemctl
         is-active prints "inactive" and exits 3). A blocked or refused command
-        is still None: it never ran."""
+        is still None: it never ran.
+
+        ``failures``, when given, receives what a command that RAN AND FAILED
+        returned (run_command's output with its [stderr] and [exit code: N],
+        or a boundary's own words), so a reader tells a failed read from one
+        that never ran: lpstat -p -d exits 1 with no printer added. The verdict
+        is the result's own, never read from the text."""
         if getattr(self, "_tools", None) is None:
             return None
         # A FIXED command is still a command. This path does not go through
@@ -15458,8 +15498,11 @@ class ConversationRouter(RouterInterface):
         if (tr is None or getattr(tr, "blocked", False)
                 or not getattr(tr, "executed", True)):
             return None
-        if not getattr(tr, "success", False) and not keep_failed:
-            return None
+        if not getattr(tr, "success", False):
+            if failures is not None:
+                failures.append(getattr(tr, "refusal", "") or tr.content or "")
+            if not keep_failed:
+                return None
         return tr.content
 
     def _answer_ip_query(self, user_input: str, t0: float) -> RouteResult:
@@ -18434,7 +18477,10 @@ class ConversationRouter(RouterInterface):
         glass.emit("decision", "stopped_reply", detail={
             "kind": "a", "fell_from": kind if kind != "a" else None,
             "subjects": [row[0] for row in rows],
-            "readings": [row[0] for row, reading in pairs if reading is not None],
+            "readings": [row[0] for row, reading in pairs
+                         if reading is not None and reading[0] != STOPPED_READ_FAILED],
+            "failed_readings": [row[0] for row, reading in pairs
+                                if reading is not None and reading[0] == STOPPED_READ_FAILED],
             "unanswered": len(unanswered), "from_request": own})
         return stopped_state_reply(
             pairs, request=question, unanswered=unanswered, from_request=own,
@@ -18443,17 +18489,27 @@ class ConversationRouter(RouterInterface):
     def _stopped_reading(self, row: tuple, question: str = ""
                          ) -> "tuple[str, str] | None":
         """The reading this machine takes for a subject row, as (the command,
-        what it printed) or ("", the router's own sentence), or None: a
-        posture row by the router's own reader; a reading: row by the
-        router's own reading of that noun (_SYSTEM_READING_COMMANDS), its
-        command run as a command row's is and its output in the sentence
-        _system_reading_sentence makes of it, as for the noun asked outright
-        (the temperature by the router's own reader, _read_temperature);
-        what takes the space by the router's bounded probe over the person's
-        own `question` (_da_disk_usage), never in a turn that forbids tools;
-        a command row through the gated read-only path (_readonly_available,
-        _run_fixed_command), only when the command is AUTO, so the turn's
-        record holds what ran."""
+        what it printed) or ("", the router's own sentence), or
+        (STOPPED_READ_FAILED, the sentence) for a reading that ran and failed,
+        or None where nothing here took it: a posture row by the router's own
+        reader; a reading: row by the router's own reading of that noun
+        (_SYSTEM_READING_COMMANDS), its command run as a command row's is and
+        its output in the sentence _system_reading_sentence makes of it, as
+        for the noun asked outright (the temperature by the router's own
+        reader, _read_temperature); what takes the space by the router's
+        bounded probe over the person's own `question` (_da_disk_usage),
+        never in a turn that forbids tools; a command row through the gated
+        read-only path (_readonly_available, _run_fixed_command), only when
+        the command is AUTO, so the turn's record holds what ran.
+
+        A READING THAT RAN IS SAID AS IT RAN. Every None was said as a reading
+        this machine cannot take yet: asked whether the printer is connected,
+        a person with no printer added was told that, although lpstat -p -d
+        ran and answered (it exits 1 there). Now an empty answer is said as
+        one, and a reader that could not take its reading, or a command that
+        ran and failed (its error line), as a failed read."""
+        words = STOPPED_REPLY_WORDS
+        failed = (STOPPED_READ_FAILED, words["read_failed"].format(it=row[3]))
         cls = row[4]
         if not cls:
             return None
@@ -18464,35 +18520,81 @@ class ConversationRouter(RouterInterface):
                 "posture:listeners": lambda: _posture_render_listeners(
                     _read_listeners()),
             }
+            # Each reader gives None only where its reading could not be taken
+            # (no firmware variable visible, no kernel table, an advisory it
+            # cannot read): a failed read.
             shown = readers[cls]()
-            return ("", shown) if shown else None
+            return ("", shown) if shown else failed
         if cls == "probe:disk-usage":
             if getattr(self, "_turn_forbids_tools", False):
                 return None
-            shown = self._da_disk_usage(question)
-            return ("", shown) if shown else None
+            # The probe declines a question for another place or one that says
+            # not to measure (None, its verdict on the attempt's record); a
+            # probe that raised records probe_failed: a failed read.
+            kept, self._direct_verdicts = self._direct_verdicts, []
+            try:
+                shown = self._da_disk_usage(question)
+                verdicts = list(self._direct_verdicts or [])
+            finally:
+                self._direct_verdicts = None if kept is None else kept + verdicts
+            if shown:
+                return ("", shown)
+            return failed if any(v.get("verdict") == "probe_failed"
+                                 for v in verdicts) else None
         if cls == "reading:temperature":
             # The router's own reader of the kernel's sensor files, as for the
             # noun asked outright: a machine with no sensor at all is told so
-            # plainly, never sent to a command that has nothing to read there.
+            # plainly, never sent to a command that has nothing to read there;
+            # sensors that gave no reading, in its own sentence for them.
             if getattr(self, "_turn_forbids_tools", False):
                 return None
             shown, found = _read_temperature()
             if shown is None and not found:
                 shown = _NO_TEMPERATURE_SENSOR
-            return ("", shown) if shown else None
+            return ("", shown) if shown else (STOPPED_READ_FAILED, _TEMPERATURE_NOT_READ)
         noun = cls.split(":", 1)[1] if cls.startswith("reading:") else None
         command = _SYSTEM_READING_COMMANDS[noun] if noun else cls
         if (classify_command(command) != SafetyTier.AUTO
                 or not self._readonly_available(command)):
             return None
-        out = self._run_fixed_command(command)
+        ran_and_failed: "list[str]" = []
+        out = self._run_fixed_command(command, failures=ran_and_failed)
+        if ran_and_failed:
+            if row[0] == "printers" and _lpstat_no_destinations(ran_and_failed[0]):
+                return ("", self._no_printer_here(command))
+            return (STOPPED_READ_FAILED, words["run_failed"].format(
+                command=command, it=row[3], error=_failed_run_line(ran_and_failed[0])))
         if not out or not out.strip():
             return None
         if noun:
             shown = _system_reading_sentence(noun, out)
             return ("", shown) if shown else None
         return (command, out)
+
+    def _no_printer_here(self, command: str) -> str:
+        """The printers' empty answer: no printer is set up on this machine
+        (`command` said so), the printers lpstat -e sees on the network named
+        where it runs here and names any, and where Settings adds one. Each
+        name is shown in a span of its own only where it is a plain printer
+        name (_PRINTER_NAME_RE), at most eight; the rest are counted."""
+        words = STOPPED_REPLY_WORDS
+        parts = [words["no_printer"].format(command=command)]
+        seen = None
+        if (classify_command(_PRINTERS_SEEN_COMMAND) == SafetyTier.AUTO
+                and self._readonly_available(_PRINTERS_SEEN_COMMAND)):
+            seen = self._run_fixed_command(_PRINTERS_SEEN_COMMAND)
+        names = [line.strip() for line in (seen or "").splitlines()
+                 if line.strip() and line.strip() != "(no output)"]
+        if names:
+            shown = [f"`{n}`" for n in names if _PRINTER_NAME_RE.fullmatch(n)][:8]
+            other = len(names) - len(shown)
+            if other:
+                shown.append(words["printers_other" if other == 1 else "printers_others"]
+                             .format(count=other))
+            listed = (", ".join(shown[:-1]) + " and " + shown[-1]) if len(shown) > 1 else shown[0]
+            parts.append(words["printers_seen"].format(printers=listed))
+        parts.append(words["add_printer"])
+        return " ".join(parts)
 
     def _stopped_trim(self, draft: str, messages: "list[Message]") -> "str | None":
         """A kind (b) draft without the sentences the state screen stops: at most
@@ -21983,11 +22085,7 @@ class ConversationRouter(RouterInterface):
             except ValueError:
                 argv = []
             if argv and argv[0] in ("lpstat", "/usr/bin/lpstat"):
-                lines = {line.strip() for line in out.splitlines() if line.strip()}
-                required = {
-                    "[stderr]", "lpstat: No destinations added.", "[exit code: 1]",
-                }
-                if required <= lines <= required | {"no system default destination"}:
+                if _lpstat_no_destinations(out):
                     return "CUPS reports no configured printers."
 
         # No template matched (services/packages carry their own model_summary

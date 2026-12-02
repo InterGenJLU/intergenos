@@ -341,9 +341,10 @@ class TheReadingsTheRouterTakes(unittest.TestCase):
 
     def test_a_reading_that_takes_nothing_here_is_said_with_its_command(self):
         # A machine whose temperature sensors give no value just now; a probe
-        # that cannot run declines. Each reply says the reading is not taken
-        # and gives the command for a terminal (a machine with no sensor at
-        # all is told so plainly: its own suite).
+        # that raised. Each reply says the reading failed (a reading that ran
+        # is said as it ran: test_a_reading_that_ran_is_said_as_it_ran.py) and
+        # gives the command for a terminal (a machine with no sensor at all is
+        # told so plainly: its own suite).
         for n, key in (("25", "temperature"), ("14", "disk-use")):
             d, c = self._exchange(n)
             row = SUBJECTS[key]
@@ -355,12 +356,13 @@ class TheReadingsTheRouterTakes(unittest.TestCase):
                     mock.patch("intergen.router.glass.emit"):
                 reply = router._stopped_reply(_turn(user=c["question"]),
                                               _marker(d["draft"], d), d["draft"])
-                unread = (WORDS["unread"].format(it=row[3]) if n == "25" else
-                          WORDS["unread_of"].format(Ack=row[2][:1].upper() + row[2][1:],
-                                                    it=row[3]))
-                self.assertIn(unread + " " + WORDS["terminal"].format(it=row[3],
+                failed = (router_module._TEMPERATURE_NOT_READ if n == "25" else
+                          row[2][:1].upper() + row[2][1:] + ": "
+                          + WORDS["read_failed"].format(it=row[3]))
+                self.assertIn(failed + " " + WORDS["terminal"].format(it=row[3],
                                                                       command=row[5]), reply)
                 self.assertNotIn({"25": TEMPERATURE, "14": DISK_USAGE}[n], reply)
+                self.assertNotIn("being worked on", reply)
 
     def test_a_turn_that_forbids_tools_takes_no_probe(self):
         d, c = self._exchange("14")

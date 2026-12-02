@@ -239,8 +239,11 @@ class WhatThePersonGets(unittest.TestCase):
                         f"You asked about {row[2]}. {UNREAD} {HOWTO[key]}")
 
     def test_a_printers_reading_that_cannot_run_names_its_command(self):
-        # lpstat printed nothing here (no scheduler): the reading is not
-        # stated, and the person gets the command for a terminal.
+        # lpstat did not run here (the machine fixed answers no command for
+        # it): the reading is not stated, and the person gets the command for
+        # a terminal. A run that failed, and the empty answer of a machine
+        # with no printer added, are said as they ran:
+        # test_a_reading_that_ran_is_said_as_it_ran.py.
         for locked in (True, False):
             with self.subTest(floor="locked" if locked else "native"):
                 result = whole_exchange("is there a printer near me", EXCHANGES[-1][2],

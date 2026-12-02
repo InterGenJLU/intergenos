@@ -7708,7 +7708,22 @@ STOPPED_REPLY_WORDS = {
                       "index on this machine holds no package of that name, so I "
                       "have left that answer out. Tell me more about what you "
                       "need, and I'll write a new answer."),
+    # A reading that ran is said as it ran (STOPPED_READ_FAILED): a reader of
+    # the router's own that could not take its reading, a command that ran and
+    # failed with its error line, and the printers' empty answer (lpstat -p -d
+    # exits 1 with no printer added) with the printers lpstat -e sees.
+    "read_failed": "I tried to read {it} on this machine, and the reading failed.",
+    "run_failed": "I ran `{command}` to read {it} on this machine, and it failed: `{error}`",
+    "no_printer": "`{command}` shows that no printer is set up on this machine.",
+    "printers_seen": "This machine can see {printers} on the network.",
+    "printers_other": "{count} other printer",
+    "printers_others": "{count} other printers",
+    "add_printer": "In Settings, the Printers page adds a printer.",
 }
+# The source of a reading that ran and failed (ConversationRouter._stopped_reading):
+# (STOPPED_READ_FAILED, the sentence that says so). Its part names the subject
+# where the reply names each, and gives the subject's next step.
+STOPPED_READ_FAILED = "(read failed)"
 # The subjects of this machine's state a request names, each part of the
 # request read for every row whose words it holds (the stopped sentence only
 # when the request names none, and then its first row): (key, its words, what
@@ -7767,7 +7782,9 @@ _STOPPED_SUBJECTS = (
     # no tested command, so the next step is the overview; the wifi and
     # bluetooth listings are on the CONFIRM tier (classify_command), so nothing
     # here reads them and a person is given the command; the printers are read
-    # here by the read-only state map's own command for them, on the AUTO tier.
+    # here by the read-only state map's own command for them, on the AUTO tier,
+    # and its empty answer (lpstat -p -d exits 1 with no printer added) is said
+    # as one, with the printers lpstat -e sees on the network.
     ("windows", re.compile(r"\b(?:apps?|applications?)\b[^?!.,;]*\b(?:open|running)\b"
                            r"|\bwindows?\b[^?!.,;]*\bopen\b"
                            r"|\b(?:open|running)\s+(?:apps?|applications?|windows?)\b"
@@ -8042,21 +8059,26 @@ def stopped_act_without_object(row: tuple, request: str
 
 def _subject_part(row: tuple, reading: "tuple[str, str] | None", *,
                   named: bool) -> str:
-    """One subject's part of a kind (a) reply: its reading, else its terminal
-    command where its programs are here, else its how-to sentence. `named`
-    names the subject in the part (a reply over several, or one that opens on
-    the request as asked); else the pronoun follows "You asked about ...". """
+    """One subject's part of a kind (a) reply: its reading; or the sentence
+    of a reading that ran and failed (STOPPED_READ_FAILED), or that it cannot
+    be read here, each then with its terminal command where its programs are
+    here, else its how-to sentence. `named` names the subject in the part (a
+    reply over several, or one that opens on the request as asked); else the
+    pronoun follows "You asked about ...". """
     _key, _rx, ack, it, _cls, command, requires, howto = row
     words = STOPPED_REPLY_WORDS
-    if reading is not None:
+    if reading is not None and reading[0] != STOPPED_READ_FAILED:
         source, shown = reading
         if not source:
             return shown
         lead = (words["reading_of"].format(ack=ack, command=source) if named
                 else words["reading"].format(command=source))
         return f"{lead}\n\n```\n{shown.rstrip()}\n```"
-    parts = [words["unread_of"].format(Ack=ack[:1].upper() + ack[1:], it=it) if named
-             else words["unread"].format(it=it)]
+    if reading is not None:
+        parts = [f"{ack[:1].upper() + ack[1:]}: {reading[1]}" if named else reading[1]]
+    else:
+        parts = [words["unread_of"].format(Ack=ack[:1].upper() + ack[1:], it=it) if named
+                 else words["unread"].format(it=it)]
     if command and all(shutil.which(p) for p in requires):
         parts.append(words["terminal"].format(it=it, command=command))
     elif howto:
@@ -8069,7 +8091,8 @@ def stopped_state_reply(pairs: "list[tuple]", *, request: str = "",
                         cause: bool = False, left_out: bool = False) -> str:
     """Kind (a): what a person gets for the subjects of this machine's state
     their request asks about. `pairs` are (row, reading): the reading is (the
-    command or source, what it showed) when this machine took it, else None.
+    command or source, what it showed) when this machine took it,
+    (STOPPED_READ_FAILED, the sentence) when it ran and failed, else None.
     One subject the request names in its own words is answered in one
     paragraph; several, a part no row holds (`unanswered`), a question for a
     cause (`cause`), or a subject read from the stopped sentence alone open on
@@ -8102,9 +8125,11 @@ def stopped_state_reply(pairs: "list[tuple]", *, request: str = "",
         paragraphs.append(" ".join(words["unanswered"].format(part=_as_asked(p))
                                    for p in unanswered))
     if cause:
+        # A failed read's part already ends in its next step.
         steps = [words["terminal"].format(it=row[2], command=row[5])
                  for row, reading in pairs
-                 if reading is not None and row[5] and reading[0] != row[5]
+                 if reading is not None and row[5]
+                 and reading[0] not in (row[5], STOPPED_READ_FAILED)
                  and all(shutil.which(p) for p in row[6])]
         if steps:
             paragraphs.append(" ".join(steps))
