@@ -4759,11 +4759,16 @@ def _readonly_gate_asked(cmd: str) -> "tuple[bool, list[tuple[str, dict]]]":
 class _TurnSubject(NamedTuple):
     """A turn's subject as the walk reads it: the classifier's Subject, the
     person's own words that gave each kind, by kind (the subject reader's),
-    and the fault of a read of the machine's names that raised, empty where
-    none did (the subject was then read without names)."""
+    the fault of a read of the machine's names that raised, empty where
+    none did (the subject was then read without names), and the machine's
+    names it was read with and the fault of their read, as
+    ConversationRouter._names_of_the_turn gave them (None where none were
+    read): the entry that read them hands them to the walk with its claim
+    (ConversationRouter._sharing_the_names)."""
     subject: "route_classifier.Subject"
     words: "types.MappingProxyType"
     names_fault: str = ""
+    names: "tuple | None" = None
 
 
 # The kinds whose words are the person's own word for a part of the machine
@@ -7800,9 +7805,10 @@ class _LadderTurn:
     ``dispatch`` is the dispatch's state for the turn (_DispatchTurn), which
     the walk sets where a class may be dispatched; None where none is.
     ``subject_names`` is the machine's names and the fault of their read
-    (ConversationRouter._names_of_the_turn), read by the first reader of the
-    turn's subject that asks and held for the turn's other readers; None
-    until one asks."""
+    (ConversationRouter._names_of_the_turn): the walk sets it from the claim
+    of the first entry that read them, among the readings that entry shares
+    with the entries below it, so those read the machine no more that turn;
+    None until one has."""
 
     __slots__ = (
         "user_input", "decide_only", "review_callback", "carried_subject",
@@ -10657,11 +10663,11 @@ class ConversationRouter(RouterInterface):
             # The offer's reading already separated the question from its
             # other clauses. A network restriction is not its subject.
             subject_text = str(reading[3][0])
-        named = self._this_machine_named(subject_text, turn)
+        named, found = self._this_machine_read(subject_text, turn)
         if named:
-            return Claim("current_data_offer", why=("declined", _s, (
-                ("reason", "the subject names this machine"),
-                ("kinds", list(named)))))
+            return self._sharing_the_names(Claim("current_data_offer", why=(
+                "declined", _s, (("reason", "the subject names this machine"),
+                                 ("kinds", list(named))))), found)
         if reading[0] == "unsettled":
             return Claim("current_data_offer", "conditional", answerer="offer",
                          act=("current_data_offer_made", _s, reading))
@@ -12255,12 +12261,13 @@ class ConversationRouter(RouterInterface):
         """The names the machine lists, for the turn's subject
         (intergen.subject_kinds.read_subject_names under /), and the fault of
         a read that raised (empty where none did). Each call reads them
-        afresh and keeps them nowhere; a turn reads them once and holds them
-        for that turn alone (_names_of_the_turn), so a name installed during
-        the conversation is read on the next turn. A read that raises gives no
-        names for that turn: the subject is read without them, the failure is
-        in the log, and the claim carries the fault to the turn's decision
-        path."""
+        afresh and keeps them nowhere: the entry that asks is a claim, and a
+        claim writes nothing, so it hands them to the walk, which holds them
+        for that turn alone (_names_of_the_turn, _sharing_the_names); a name
+        installed during the conversation is read on the next turn. A read
+        that raises gives no names for that turn: the subject is read without
+        them, the failure is in the log, and the claim carries the fault to
+        the turn's decision path."""
         from intergen.subject_kinds import read_subject_names
         try:
             return read_subject_names("/"), ""
@@ -12272,17 +12279,29 @@ class ConversationRouter(RouterInterface):
 
     def _names_of_the_turn(self, turn: "_LadderTurn | None"
                            ) -> "tuple[dict, str]":
-        """The machine's names and the fault of their read for ``turn``: read
-        once (_subject_names) by the first reader of the turn's subject that
-        asks, held on the turn and handed to every other reader of the same
-        turn, so a turn two claims read reads the machine once. Never held
-        across turns: the next turn is a new _LadderTurn and reads them
-        again. Read afresh where no turn is given."""
-        if turn is None:
-            return self._subject_names()
-        if turn.subject_names is None:
-            turn.subject_names = self._subject_names()
-        return turn.subject_names
+        """The machine's names and the fault of their read for ``turn``: those
+        the walk holds on the turn (_LadderTurn.subject_names), which an entry
+        above read and handed to it with its claim (_sharing_the_names), else
+        a read of them now (_subject_names), so a turn two entries read reads
+        the machine once. It writes nothing. Never held across turns: the
+        next turn is a new _LadderTurn and reads them again. Read afresh
+        where no turn is given, and for a turn that holds no such reading."""
+        held = None if turn is None else getattr(turn, "subject_names", None)
+        return self._subject_names() if held is None else held
+
+    @staticmethod
+    def _sharing_the_names(claim: "Claim", found: "_TurnSubject | None"
+                           ) -> "Claim":
+        """``claim``, an entry's claim that does not claim the turn, with the
+        machine's names its entry read the turn's subject with
+        (_TurnSubject.names) among the readings it shares with the entries
+        below it ("turn:subject_names", which the walk commits for an entry
+        that does not claim), so no entry below reads the machine again that
+        turn; ``claim`` itself where no subject was read."""
+        if found is None or found.names is None:
+            return claim
+        return dataclasses.replace(claim, declining=claim.declining + (
+            ("turn:subject_names", found.names),))
 
     def _subject_of_the_turn(self, turn: "_LadderTurn"
                              ) -> "tuple[_TurnSubject | None, str]":
@@ -12302,8 +12321,8 @@ class ConversationRouter(RouterInterface):
         well (intergen.request_asked.asks_for_an_act); where that reader is
         absent or raises, the requests are those the patterns read, the
         raise is logged, and the subject's own read below names an absent or
-        raising reader as before. It writes nothing but the machine's names
-        held on the turn (_names_of_the_turn)."""
+        raising reader as before. The machine's names are the turn's
+        (_names_of_the_turn). It writes nothing."""
         try:
             from intergen.request_asked import asks_for_an_act
         except ImportError:
@@ -12317,13 +12336,16 @@ class ConversationRouter(RouterInterface):
             typed = _the_asks_and_requests(turn.original_input)
         return self._subject_of(typed, turn)
 
-    def _subject_of(self, typed: str, turn: "_LadderTurn | None" = None
+    def _subject_of(self, typed: str, turn: "_LadderTurn | None" = None,
+                    read_names: "tuple[dict, str] | None" = None
                     ) -> "tuple[_TurnSubject | None, str]":
         """The subject of ``typed``, the text as the person typed it, as
         _subject_of_the_turn reads a turn's, with the machine's names of
-        ``turn`` where one is given (_names_of_the_turn); (None, why) where a
-        reader is absent or raises. It writes nothing but those names held
-        on the turn."""
+        ``turn`` where one is given (_names_of_the_turn), or ``read_names``,
+        the names and the fault of their read that a read of another
+        sentence of the same text used, where given, carried with it for
+        the entry to share (_TurnSubject.names); (None, why) where a reader
+        is absent or raises. It writes nothing."""
         try:
             from intergen.request_asked import (read_request_asked,
                                                 read_what_form)
@@ -12333,7 +12355,8 @@ class ConversationRouter(RouterInterface):
             logger.warning("the turn's subject is not read: %s", why)
             return None, why
         try:
-            names, names_fault = self._names_of_the_turn(turn)
+            names, names_fault = (self._names_of_the_turn(turn)
+                                  if read_names is None else read_names)
             words = {kind: frozenset(found) for kind, found
                      in read_subject_kinds(typed, names=names).items()}
             kinds = set(words) | _product_subject_kinds(
@@ -12346,7 +12369,7 @@ class ConversationRouter(RouterInterface):
             logger.error("the turn's subject is not read: %s", why)
             return None, why
         return _TurnSubject(subject, types.MappingProxyType(words),
-                            names_fault), ""
+                            names_fault, (names, names_fault)), ""
 
     def _this_machine_named(self, typed: str,
                             turn: "_LadderTurn | None" = None
@@ -12371,24 +12394,46 @@ class ConversationRouter(RouterInterface):
         Empty where the subject holds none, and where a reader of the subject
         is absent or raises: the entries then act as they do without the
         reading (why is in the log). The machine's names are those of
-        ``turn`` where one is given (_names_of_the_turn), the same for each
-        asked sentence. It writes nothing but those names held on the
-        turn."""
+        ``turn`` where one is given (_names_of_the_turn), read once for every
+        asked sentence (_this_machine_read). It writes nothing."""
+        return self._this_machine_read(typed, turn)[0]
+
+    def _this_machine_read(self, typed: str,
+                           turn: "_LadderTurn | None" = None
+                           ) -> "tuple[tuple[str, ...], _TurnSubject | None]":
+        """The kinds _this_machine_named gives for ``typed``, and the subject
+        of the last sentence read for them, which carries the machine's names
+        every sentence was read with (_TurnSubject.names) for the entry to
+        share (_sharing_the_names); None where no sentence was read. The
+        first sentence's read reads the names (those of ``turn`` where one
+        is given), and each next sentence is read with them, so the text
+        reads the machine once. It writes nothing."""
         asked = _asked_sentences(typed)
         if not asked and not _asks_about_this_machine(typed):
-            return ()
+            return (), None
         kinds: "set[str]" = set()
+        read_with = None
         for read in asked or [typed]:
             if asked and _SERVICE_ASK_RE.search(read):
                 continue
-            found, _why = self._subject_of(read, turn)
+            found, _why = self._subject_of(
+                read, turn, None if read_with is None else read_with.names)
             if found is None:
                 continue
-            kinds.update(
-                kind for kind in found.subject.kinds & THIS_MACHINES_PARTS
-                if not found.words.get(kind)
-                or found.words[kind] - _OUTSIDE_WORLD_PART_WORDS)
-        return tuple(sorted(kinds))
+            read_with = found
+            kinds.update(self._machine_parts_of(found))
+        return tuple(sorted(kinds)), read_with
+
+    @staticmethod
+    def _machine_parts_of(found: "_TurnSubject | None") -> "tuple[str, ...]":
+        """The kinds of THIS_MACHINES_PARTS a read subject holds, in order, as
+        _this_machine_named gives them; empty where no subject was read."""
+        if found is None:
+            return ()
+        return tuple(sorted(
+            kind for kind in found.subject.kinds & THIS_MACHINES_PARTS
+            if not found.words.get(kind)
+            or found.words[kind] - _OUTSIDE_WORLD_PART_WORDS))
 
     def _the_models_own_turn(self, turn: "_LadderTurn") -> str:
         """Why the turn is the model's own and no reading answers it; empty
@@ -12474,15 +12519,15 @@ class ConversationRouter(RouterInterface):
                 form = _question_form(turn.original_input,
                                       _reader_words(found, listed))
             if not form:
-                return Claim("subject_reading", why=("declined", _s, (
+                return self._sharing_the_names(Claim("subject_reading", why=("declined", _s, (
                     ("reason", "the subject names no read-only class, and no "
                                "gate of the group holds a turn no class is "
                                "named for"),
-                    ("named", said.names)) + unnamed))
+                    ("named", said.names)) + unnamed)), found)
         mapped = _readonly_state_map()
         if mapped is None:
-            return Claim("subject_reading", why=("declined", _s, (
-                ("reason", "the read-only map cannot be read"),) + unnamed))
+            return self._sharing_the_names(Claim("subject_reading", why=("declined", _s, (
+                ("reason", "the read-only map cannot be read"),) + unnamed)), found)
         readings, word, unread, command, held = _subject_plan(found, mapped)
         rows, _fault = _dispatch_loaded()
         # A turn the list holds is answered by its reader, never by the
@@ -12506,17 +12551,17 @@ class ConversationRouter(RouterInterface):
             held_by = ("a gate of the group holds"
                        if said.names is route_classifier.ABSTAIN
                        else "a read-only class names")
-            return Claim("subject_reading", why=("declined", _s, (
+            return self._sharing_the_names(Claim("subject_reading", why=("declined", _s, (
                 ("reason", f"{held_by} an advice or purchase question, which "
                            "a reader's reading does not answer"),
-                ("named", said.names)) + unnamed))
+                ("named", said.names)) + unnamed)), found)
         if route is None and not held:
             # No card here: the walk may hold a reading of the subject that
             # the map does not name, and the card would deny it.
-            return Claim("subject_reading", why=("declined", _s, (
+            return self._sharing_the_names(Claim("subject_reading", why=("declined", _s, (
                 ("reason", "the class names no route and the read-only map "
                            "holds no row for the subject's kind and word"),
-                ("named", said.names)) + unnamed))
+                ("named", said.names)) + unnamed)), found)
         return Claim("subject_reading", "firm",
                      answerer="probe" if route or readings else "code",
                      act=("subject_reading_answer", _s, route, readings, word,
@@ -12638,28 +12683,30 @@ class ConversationRouter(RouterInterface):
         asked = found.subject.asked
         things = tuple(sorted(set(found.subject.kinds) - {"assistant", "none"}))
         if "A" not in asked or not things:
-            return Claim("act_card", why=("declined", _s, (
+            return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
                 ("reason", "the subject's reader names no change asked of a "
                            "thing of the machine"),
-                ("asked", asked), ("kinds", list(things)))))
+                ("asked", asked), ("kinds", list(things))))), found)
         try:
             from intergen.request_asked import asks_for_an_act
         except ImportError as error:
             why = f"a reader of the request is absent ({error.name or error})"
             logger.warning("the act card claims nothing: %s", why)
-            return Claim("act_card", why=("declined", _s, (("reason", why),)))
+            return self._sharing_the_names(Claim("act_card", why=(
+                "declined", _s, (("reason", why),))), found)
         try:
             asks = asks_for_an_act(turn.original_input)
         except Exception as error:  # noqa: BLE001 - the closed side
             why = (f"a reader of the request raised {type(error).__name__}: "
                    f"{error}")
             logger.error("the act card claims nothing: %s", why)
-            return Claim("act_card", why=("declined", _s, (("reason", why),)))
+            return self._sharing_the_names(Claim("act_card", why=(
+                "declined", _s, (("reason", why),))), found)
         if not asks:
-            return Claim("act_card", why=("declined", _s, (
+            return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
                 ("reason", "no part of the turn asks for an act: none opens "
                            "with an act word as its verb"),
-                ("asked", asked), ("kinds", list(things)))))
+                ("asked", asked), ("kinds", list(things))))), found)
         return Claim("act_card", "firm", answerer="code",
                      act=("act_card_answer", _s, asked, things, found.words))
 
