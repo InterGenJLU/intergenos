@@ -611,11 +611,31 @@ class PackageRemover:
         (rootpaths.inside). Each path is removed as it stands (a link is
         unlinked, never followed), so its last component is left as it
         stands; a climb above the root, or a link on the way that leads out
-        of it, raises LeavesTheRoot."""
+        of it, raises LeavesTheRoot.
+
+        A database row is proven and acted on by one spelling, the row as
+        pkm writes it: relative to the root, with no slash at either end
+        (PackageDB.add_files). A row that its strip changes is refused here,
+        naming it, before anything changes: joined to the root as written, a
+        row that starts with a slash names a path outside the root (pathlib
+        drops everything before an absolute part), while its strip names one
+        inside, so a proof of the one certified an act on the other. The text
+        manifest's entries keep their strip, which remove() acts on as well:
+        a directory entry ends in a slash by the manifest's format."""
         if str(self.root) == "/":
             return
         pkg = self.db.get_installed(name)
-        paths = {f["path"].strip("/") for f in self.db.get_files(name)}
+        rows = sorted(f["path"] for f in self.db.get_files(name))
+        for row in rows:
+            if row != row.strip("/"):
+                raise rootpaths.LeavesTheRoot(
+                    f"pkm does not act on {self.root}: the database row {row} "
+                    f"of {name} starts or ends with a slash, which pkm never "
+                    f"writes; joined to the root as written, a row that starts "
+                    f"with one names a path outside {self.root}. Nothing was "
+                    f"changed. Correct that row of the database under "
+                    f"{self.root}, and run this again.")
+        paths = set(rows)
         paths |= self._manifest_recorded_paths(name, pkg["version"])
         for rel in sorted(p for p in paths if p):
             rootpaths.inside(self.root, self.root / rel, follow_the_last=False)
@@ -867,9 +887,11 @@ class PackageRemover:
         # mirror-only python package's site-packages tree shipped as empty
         # dirs and read as present via namespace-package import). A symlink
         # to a directory is a FILE for removal purposes (unlink the link,
-        # never descend), hence the islink guard.
+        # never descend), hence the islink guard. Every path below is the
+        # row's stripped spelling, the one _prove_its_paths proved, never the
+        # row joined as written.
         def _on_disk_dir(f):
-            p = str(self.root / f["path"])
+            p = str(self.root / f["path"].strip("/"))
             return os.path.isdir(p) and not os.path.islink(p)
 
         file_paths = sorted(
@@ -975,7 +997,7 @@ class PackageRemover:
             if f.get("is_generated"):
                 retained_generated.append(f["path"])
                 continue
-            abs_path = str(self.root / f["path"])
+            abs_path = str(self.root / rel)
 
             # Config file protection
             if f["path"].startswith("etc/"):
@@ -1024,7 +1046,7 @@ class PackageRemover:
         # anything else would report that a directory survives only because
         # the preview declined to empty it.
         for _p in removed_paths:
-            _simulated_gone.add(os.path.normpath(str(self.root / _p)))
+            _simulated_gone.add(os.path.normpath(str(self.root / _p.strip("/"))))
 
         def _would_be_empty(abs_dir):
             entries = os.listdir(abs_dir)
@@ -1071,7 +1093,7 @@ class PackageRemover:
                 # state lives.
                 retained_generated.append(d["path"])
                 continue
-            abs_path = str(self.root / d["path"])
+            abs_path = str(self.root / rel)
             try:
                 if os.path.isdir(abs_path) and _would_be_empty(abs_path):
                     if dry_run:
