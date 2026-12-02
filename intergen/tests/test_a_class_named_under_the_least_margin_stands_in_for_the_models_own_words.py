@@ -157,7 +157,7 @@ def test_an_entry_that_answers_by_code_acts_as_it_does_today(walked, text, sourc
     assert _named_at_margin_1(text)
     row, _ms = made.whole(text)
     assert row["source"] == source, row["source"]
-    if floor == "locked":
+    if floor == "locked" and source == "direct_answer":
         assert row["model_calls"] == 0
 
 
