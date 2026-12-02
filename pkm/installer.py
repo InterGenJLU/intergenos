@@ -1979,16 +1979,19 @@ def staging_space_refusal(name, archive_path, root="/", freed=0,
     except (ArchiveReadError, tarfile.TarError, OSError, EOFError):
         return None
     unpacked = unpacked_size(sizes, _block_size(place))
-    files = 0 if unpack_only else max(
-        unpacked_size(sizes, _block_size(root)) - int(freed or 0), 0)
+    files = 0 if unpack_only else unpacked_size(sizes, _block_size(root))
+    # What a removal before the install frees comes off after the margin:
+    # once the removal is done, install() asks for all of it and a tenth.
+    freed = 0 if unpack_only else int(freed or 0)
+    less = f", less the {size(freed)} its removal frees" if freed else ""
     way_out = ("Free that much there, or unpack on another disk with "
                "--staging-dir DIR.")
     if _device(place) == _device(root):
-        need = int((unpacked + files) * SAFETY_MARGIN_MULTIPLIER)
+        need = max(int((unpacked + files) * SAFETY_MARGIN_MULTIPLIER) - freed, 0)
         free = _free_bytes(place)
         if free >= need:
             return None
-        if free < int(files * SAFETY_MARGIN_MULTIPLIER):
+        if free < int(files * SAFETY_MARGIN_MULTIPLIER) - freed:
             # Unpacking elsewhere would not be enough: the files themselves
             # do not fit, so the other disk is not offered as the way out.
             way_out = "Free that much there and try again."
@@ -1996,23 +1999,22 @@ def staging_space_refusal(name, archive_path, root="/", freed=0,
             return (f"{name} needs {size(need)} free to unpack in {place} and "
                     f"{size(free)} is free there, {size(need - free)} short. "
                     f"{way_out}")
-        for_files = f", {size(files)} for its files" if files else ""
         return (f"{name} needs {size(need)} of free disk space "
-                f"({size(unpacked)} to unpack in {place}{for_files}, and a "
-                f"margin) and {size(free)} is free there, "
-                f"{size(need - free)} short. {way_out}")
+                f"({size(unpacked)} to unpack in {place}, {size(files)} for "
+                f"its files and a margin{less}) and {size(free)} is free "
+                f"there, {size(need - free)} short. {way_out}")
     need = int(unpacked * SAFETY_MARGIN_MULTIPLIER)
     free = _free_bytes(place)
     if free < need:
         return (f"{name} needs {size(need)} free to unpack in {place} and "
                 f"{size(free)} is free there, {size(need - free)} short. "
                 f"{way_out}")
-    need = int(files * SAFETY_MARGIN_MULTIPLIER)
+    need = max(int(files * SAFETY_MARGIN_MULTIPLIER) - freed, 0)
     free = _free_bytes(root)
     if free < need:
         return (f"{name} needs {size(need)} free under {root} for its files "
-                f"and {size(free)} is free there, {size(need - free)} short. "
-                f"Free that much there.")
+                f"({size(files)} and a margin{less}) and {size(free)} is free "
+                f"there, {size(need - free)} short. Free that much there.")
     return None
 
 

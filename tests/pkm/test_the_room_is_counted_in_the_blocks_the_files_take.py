@@ -208,6 +208,26 @@ class TheRoomIsCountedInTheBlocksTheFilesTake(unittest.TestCase):
             self.assertIsNone(installer_module.staging_space_refusal(
                 NAME, self.archive, root=str(self.root)))
 
+    def test_the_room_asked_before_a_removal_is_what_the_install_asks_after_it(self):
+        taken = SMALL * _blocks(EACH, self.block)
+        after = int((taken + taken) * 1.1)       # install() once the removal is done
+        before = after - taken                    # the check while the build stands
+        free, device, block = self._stood_in(before - 1, before - 1)
+        with free, device, block:
+            said = installer_module.staging_space_refusal(
+                NAME, self.archive, root=str(self.root), freed=taken)
+        flat = " ".join((said or "").split())
+        self.assertIn(f"needs {human_size(before)}", flat)
+        self.assertIn(f"less the {human_size(taken)} its removal frees", flat)
+        free, device, block = self._stood_in(before, before)
+        with free, device, block:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, self.archive, root=str(self.root), freed=taken))
+        free, device, block = self._stood_in(after, after)
+        with free, device, block:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, self.archive, root=str(self.root)))
+
     def test_what_a_removal_frees_is_counted_by_the_blocks_its_files_hold(self):
         small = _many_small(self.tmp / f"{NAME}-1.0-2.igos.tar.gz", 2, small=200)
         ok, msg = self.installer.install(NAME, archive_path=str(small))
@@ -327,7 +347,9 @@ def scenario(command, leave, scratch):
             block = os.statvfs(root).f_frsize
             header = SMALL * EACH + BIG
             taken = SMALL * _blocks(EACH, block) + _blocks(BIG, block)
-            ask = int(taken * 1.1)       # to unpack; the removal frees the rest
+            # to unpack and for the files, a tenth on both, less what the
+            # removal frees: what install() asks once the removal is done
+            ask = int((taken + taken) * 1.1) - taken
             free = _fill(root, ask if leave == "fit" else taken - 4 * MIB)
             before = _files(root)
             if command == "reinstall":
