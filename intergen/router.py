@@ -6816,14 +6816,23 @@ _PRESENCE_PART_RE = re.compile(
 _DEVICES_ON_THE_NETWORK_RE = re.compile(
     r"\bdevices?\b[^.?!]*\b(?:on|connected\s+to)\s+(?:this|my|the|our|your)\s+"
     r"(?:own\s+)?network\b", re.IGNORECASE)
-# A question for where something is, for a place to buy, sell or mend it, or
-# for its price, is a business's question whatever part it names ("where can I
-# buy ink for my printer near me", "is there a repair shop near me that can
-# fix my laptop", "where can I buy a printer near me").
+# A question for a place to buy, sell, rent, mend or recycle something, for a
+# purchase, for a shop or store, or for a price is a business's question
+# whatever part it names ("where can I buy a printer near me", "can I buy a
+# printer near me", "is there a repair shop near me that can fix my laptop",
+# "how much does a new printer cost"). Such a word that says what the person
+# did or why they ask is no such question: "is port 8080 still open after I
+# restarted the service?", "where can I see my cpu temperature?".
 _SERVICE_ASK_RE = re.compile(
-    r"(?:^|[.?!]\s*)where\b|\b(?:buy|buying|bought|purchase|order|rent|sells?|selling|"
-    r"sold|shops?|stores?|repair\w*|fix|fixed|fixing|mend\w*|service|servicing|deals?|"
-    r"prices?|costs?|cheap\w*|recycl\w*)\b", re.IGNORECASE)
+    r"\bwhere\b[^.?!]*\b(?:buy|purchase|order|rent|sell|recycle|repair|mend)\b"
+    r"|\bwhere\b[^.?!]*\b(?:get|find)\s+(?:a|an|any|some)\b"
+    r"|\bwhere\b[^.?!]*\b(?:get|have|take)\b[^.?!]*\b(?:fixed|repaired|mended|serviced)\b"
+    r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to)\s+(?:i\s+|we\s+|you\s+)?"
+    r"(?:buy|purchase|rent)\b"
+    r"|\b(?:shops?|stores?)\s+(?:near|nearby|around|close\s+by|that|which|open)\b"
+    r"|\bfor\s+(?:sale|rent)\b"
+    r"|\bhow\s+much\b[^.?!]*\bcosts?\b|\bwhat\s+(?:does|do|would|will)\b[^.?!]*\bcost\b"
+    r"|\bwhat(?:'s|\s+is|\s+are)\s+the\s+(?:\w+\s+)?prices?\b", re.IGNORECASE)
 # The words of an external or live-data question that a part of this machine
 # accounts for when the question asks about it: a temperature of a part with
 # sensors; what is around this machine or open on it (a wifi or wireless
@@ -6856,34 +6865,61 @@ _TEMPERATURE_KNOWLEDGE_RE = re.compile(
     re.IGNORECASE)
 
 
+def _is_asked(sentence: str) -> bool:
+    """Whether a sentence is a question: it ends in a question mark, or it
+    opens, past a lead-in, with a question word or a yes-or-no opener."""
+    s = _STATE_LEAD_IN_RE.sub("", (sentence or "").strip()).strip()
+    if s.endswith("?"):
+        return True
+    words = s.lower().replace("’", "'").split()
+    return bool(words) and (re.sub(r"[^a-z']", "", words[0]).split("'")[0] in _QUESTION_WORDS
+                            or re.sub(r"[^a-z]", "", words[0]) in _YES_NO_OPENERS)
+
+
 def _asks_about_this_machine(text: str) -> bool:
     """Whether a question that names a part of this machine
     (_THIS_MACHINE_PART_RE) asks about that part as this machine's own readers
     read it: a numbered port; what is around it or open on it
     (_PRESENCE_PART_RE, the devices on its network); the temperature of the
-    machine or of a part with sensors (_SENSOR_PART_RE). It asks about the part
-    only where the part accounts for every external or live-data word the
-    question holds (_PART_EXPLAINS, _WHEN_WORD_RE): a word of the sky
-    (_SKY_WORD_RE), of a place to buy or mend something, of where something
-    is or of a price (_SERVICE_ASK_RE), or any other the external class or
-    the current-data offer reads ("umbrella", "daylight", "bitcoin", "who
-    won"), leaves the question to them, as one that names no part: "do I need
-    an umbrella today to keep a printer dry", "how much is bitcoin worth right
-    now? I mine on my laptop", "is it too hot outside today for my laptop"."""
-    text = text or ""
-    part = _THIS_MACHINE_PART_RE.search(text)
-    if not part or _SKY_WORD_RE.search(text) or _SERVICE_ASK_RE.search(text):
-        return False
-    named = part.group(0)
-    if re.fullmatch(r"port\s+\d+", named, re.IGNORECASE):
+    machine or of a part with sensors (_SENSOR_PART_RE).
+
+    The question is read in its own sentence, the one that names the part. A
+    sentence beside it says why the person asks, and its words are not the
+    question's: "which wifi networks are around here? I want to order a new
+    router", "Where would I look for that myself? is port 22 open right now?".
+    A part named only beside a question about another subject leaves that
+    question to its class: "how much is bitcoin worth right now? I mine on my
+    gpu".
+
+    In its own sentence the question asks about the part only where the part
+    accounts for every external or live-data word it holds (_PART_EXPLAINS,
+    _WHEN_WORD_RE): a question for a place, a purchase, a repair or a price
+    (_SERVICE_ASK_RE), a word of the sky beside a temperature (_SKY_WORD_RE),
+    or any other word the external class or the current-data offer reads
+    ("umbrella", "daylight", "bitcoin", "who won") leaves it to them, as one
+    that names no part: "where can I buy a printer near me", "is it too hot
+    outside today for my laptop", "do I need an umbrella today to keep a
+    printer dry"."""
+    sentences = [s for s in _STATE_SENTENCE_END_RE.split((text or "").strip()) if s.strip()]
+    named = [s for s in sentences if _THIS_MACHINE_PART_RE.search(s)]
+    asked = [s for s in sentences if _is_asked(s)]
+    own = next((s for s in named if s in asked), None)
+    if own is None:
+        if asked or not named:
+            return False
+        own = named[0]
+    part = _THIS_MACHINE_PART_RE.search(own).group(0)
+    if re.fullmatch(r"port\s+\d+", part, re.IGNORECASE):
         kind = "port"
-    elif _PRESENCE_PART_RE.fullmatch(named) or _DEVICES_ON_THE_NETWORK_RE.search(text):
+    elif _PRESENCE_PART_RE.fullmatch(part) or _DEVICES_ON_THE_NETWORK_RE.search(own):
         kind = "presence"
-    elif _SENSOR_PART_RE.search(named) and _TEMPERATURE_WORD_RE.search(text):
+    elif _SENSOR_PART_RE.search(part) and _TEMPERATURE_WORD_RE.search(own):
         kind = "sensor"
     else:
         return False
-    rest = _WHEN_WORD_RE.sub(" ", _PART_EXPLAINS[kind].sub(" ", text))
+    if _SERVICE_ASK_RE.search(own) or (kind == "sensor" and _SKY_WORD_RE.search(own)):
+        return False
+    rest = _WHEN_WORD_RE.sub(" ", _PART_EXPLAINS[kind].sub(" ", own))
     return not any(rx.search(rest) for rx in (
         _DA_EXTERNAL_RE, _DA_STORE_OPEN_RE, _EXTERNAL_LIVE_SUBJECT_RE, _IMPLICIT_LIVE_RE,
         _CURRENCY_CONVERT_RE))

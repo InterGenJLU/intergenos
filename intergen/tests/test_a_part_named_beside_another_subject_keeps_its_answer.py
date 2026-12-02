@@ -62,6 +62,112 @@ KNOWLEDGE = (
 )
 KNOWN = ("Most processors run at 30 to 50 degrees at idle and are made to stay "
          "below about 85 degrees under a long load.")
+# Each question this machine's readers answer, with the model's draft (an
+# invented reading).
+QUESTIONS = (
+    ("is port 8080 still open?", "Port 8080 is open and nginx is listening on it."),
+    ("is port 22 open right now?", "Port 22 is open and sshd is listening on it."),
+    ("what is the cpu temperature right now?", "Your CPU is at 45°C."),
+    ("how hot is my gpu right now?", "Your GPU is at 52°C."),
+    ("what is the temperature of my disk?", "Your disk is at 38°C."),
+    ("how hot is this machine right now?", "This machine is at 47°C."),
+    ("which wifi networks are around here?",
+     "There are three wifi networks around you: HomeNet, Guest and Office."),
+    ("what bluetooth devices are near me?",
+     "Two bluetooth devices are near you: a keyboard and headphones."),
+    ("is there a printer near me?", "There is an HP LaserJet printer on your network near you."),
+    ("which apps are open right now?", "You have Firefox and the Terminal open right now."),
+    ("what devices are on my network right now?",
+     "Three devices are on your network: a phone, a TV and a laptop."),
+)
+# A sentence that holds a word of a business or of the weather for its own
+# reason: it says what the person did, plans or sees, and asks for no place,
+# purchase, repair, price or forecast.
+CLAUSES = {
+    "where": "Where would I look for that myself?",
+    "buy": "I plan to buy a second monitor", "buying": "I am buying a new case for it",
+    "purchase": "it was my first purchase this year", "order": "I want to order a new router",
+    "rent": "I rent this flat", "sell": "I want to sell my old keyboard",
+    "selling": "I am selling the old one", "sold": "the old one sold quickly",
+    "shop": "I run my shop's books on it", "store": "I keep it in the store room",
+    "repair": "it just came back from repair", "fixing": "I am fixing the network",
+    "mend": "I mended the cable", "service": "after I restarted the service",
+    "servicing": "it is due for servicing", "deal": "it was a good deal",
+    "price": "the price of power is high here", "cost": "it costs me a lot of power",
+    "cheap": "it is a cheap machine", "recycle": "I want to recycle the old drives",
+    "weather": "the weather is warm", "forecast": "the forecast says a heat wave",
+    "outside": "I am working outside", "outdoors": "I use it outdoors",
+    "rain": "it is raining here", "snow": "it is snowing here",
+    "umbrella": "I keep it under an umbrella", "sun": "it sits in the sun",
+    "sunny": "the room is sunny", "sunset": "I work after sunset",
+    "sunrise": "I start before sunrise", "sunlight": "it is in direct sunlight",
+    "sunshine": "the sunshine hits the desk", "daylight": "I work in daylight",
+    "dark": "the room is dark", "cloudy": "it is cloudy today", "humid": "the room is humid",
+    "chilly": "the room is chilly", "freezing": "the room is freezing",
+    "windy": "it is windy here", "hot out": "it is hot out",
+}
+# The sentences that took each question's answer away, after it and before it:
+# a place's decline or the current-data offer in place of this machine's
+# reader.
+WHERE = (("where",), ("where",))
+TAKEN = {
+    "is port 8080 still open?": WHERE, "is port 22 open right now?": WHERE,
+    "what is the cpu temperature right now?": WHERE, "how hot is my gpu right now?": WHERE,
+    "what is the temperature of my disk?": WHERE, "how hot is this machine right now?": WHERE,
+    "which wifi networks are around here?": (tuple(CLAUSES), ("where",)),
+    "what bluetooth devices are near me?": (tuple(CLAUSES), ("where",)),
+    "is there a printer near me?": (tuple(CLAUSES), ("where",)),
+    "which apps are open right now?": (tuple(CLAUSES), ("where",)),
+    "what devices are on my network right now?": (
+        ("price", "weather", "forecast", "rain", "snow", "umbrella", "sunset", "sunrise",
+         "daylight", "cloudy"), ()),
+}
+# Such a word inside the question's own sentence, beside the question it
+# reads as.
+WITHIN = (
+    ("is port 8080 still open after I restarted the service?", "is port 8080 still open?"),
+    ("where can I see my cpu temperature?", "what is the cpu temperature right now?"),
+)
+# In the question's own sentence: a question for a place, a purchase, a repair
+# or a price, or the weather beside a temperature, is that business's or the
+# weather's; such a word that says what the person did or why is not.
+OWN_SENTENCE_ASKS = (
+    "where can I buy a printer near me?", "where can I get a printer near me?",
+    "where can I find a printer near me?", "can I buy a printer near me?",
+    "should I rent a printer near me?", "I want to buy a printer near me",
+    "is there a shop near me that sells a printer?",
+    "is there a store nearby with any printer for sale?",
+    "how much does a printer cost near me?", "what is the price of a printer near me?",
+    "where can I rent a printer near me?", "where can I get a printer repaired around here?",
+    "where can I recycle any printer near me?", "where can I buy bluetooth devices near me?",
+    "is it too hot outside today for my laptop?", "how hot will my laptop get in the sun today?",
+)
+OWN_SENTENCE_BARE = (
+    "is port 8080 still open after I restarted the service?",
+    "where can I see my cpu temperature?",
+    "which wifi networks are around here since I fixed the router?",
+    "is port 22 open after the repair?", "which apps are open now that I bought more memory?",
+    "how hot is my gpu after the price drop?", "is port 443 open for my shop's website?",
+    "where would I look to see if port 22 is open?",
+    "is port 22 still open since the service restarted?",
+    "which apps are running while I order lunch?", "is there a printer near me that I can use?",
+    "what bluetooth devices are near me in this dark room?",
+)
+
+
+def _sentence(clause: str) -> str:
+    return clause if clause.endswith("?") else clause + "."
+
+
+def _beside(question: str):
+    """The question with each sentence that took its answer, after it and
+    before it."""
+    after, before = TAKEN[question]
+    for word in after:
+        yield f"{question} {_sentence(CLAUSES[word])}"
+    for word in before:
+        clause = _sentence(CLAUSES[word])
+        yield f"{clause[:1].upper()}{clause[1:]} {question}"
 
 
 class APartNamedBesideAnotherSubjectKeepsItsAnswer(unittest.TestCase):
@@ -81,6 +187,48 @@ class APartNamedBesideAnotherSubjectKeepsItsAnswer(unittest.TestCase):
                 result = whole_exchange(question, KNOWN, locked=locked, route=route)
                 self.assertNotIn(result.source, EXTERNAL + ("direct_answer",), result.text)
                 self.assertEqual(result.text.strip(), KNOWN)
+
+    def _assert_keeps(self, result, alone, draft):
+        self.assertNotIn(result.source, EXTERNAL, result.text)
+        self.assertNotEqual(result.text.strip(), draft)
+        self.assertEqual(result.source, alone.source, result.text)
+        if alone.source == "direct_answer":
+            self.assertEqual(result.text, alone.text)
+
+    def test_a_question_about_this_machine_keeps_its_answer_beside_a_bare_word(self):
+        # The sentence beside it says why the person asks; the answer is the
+        # one the question gets alone. Each row is one cell, the four in turn.
+        cells = [(locked, route) for locked in (True, False) for route in (True, False)]
+        rows = [(question, draft, typed) for question, draft in QUESTIONS
+                for typed in _beside(question)]
+        alone = {}
+        for n, (question, draft, typed) in enumerate(rows):
+            locked, route = cells[n % len(cells)]
+            if (question, locked, route) not in alone:
+                alone[question, locked, route] = whole_exchange(
+                    question, draft, locked=locked, route=route)
+            with self.subTest(typed=typed, floor="locked" if locked else "native", route=route):
+                self.assertNotIn(alone[question, locked, route].source, EXTERNAL)
+                self._assert_keeps(whole_exchange(typed, draft, locked=locked, route=route),
+                                   alone[question, locked, route], draft)
+
+    def test_the_own_sentence_reads_an_ask_and_never_a_bare_word(self):
+        from intergen.router import _asks_about_this_machine
+        for question in OWN_SENTENCE_ASKS:
+            with self.subTest(question=question):
+                self.assertFalse(_asks_about_this_machine(question))
+        for question in OWN_SENTENCE_BARE:
+            with self.subTest(question=question):
+                self.assertTrue(_asks_about_this_machine(question))
+
+    def test_a_bare_word_in_the_questions_own_sentence_leaves_its_answer(self):
+        drafts = dict(QUESTIONS)
+        for (typed, reads_as), locked, route in _cells(WITHIN):
+            with self.subTest(typed=typed, floor="locked" if locked else "native", route=route):
+                alone = whole_exchange(reads_as, drafts[reads_as], locked=locked, route=route)
+                self._assert_keeps(
+                    whole_exchange(typed, drafts[reads_as], locked=locked, route=route),
+                    alone, drafts[reads_as])
 
 
 if __name__ == "__main__":
