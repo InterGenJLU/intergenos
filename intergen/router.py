@@ -5946,6 +5946,10 @@ _NO_TEMPERATURE_SENSOR = (
     "temperature I can read here.")
 _TEMPERATURE_NOT_READ = ("This machine lists temperature sensors, but none of "
                          "them gave me a reading just now.")
+# What a machine that exposes no battery is told (_read_battery_state's
+# "no-battery"), the battery asked outright and the stopped reply's alike.
+_NO_BATTERY = ("This system doesn't report a battery — it looks like a desktop, "
+               "or the battery isn't exposed to the OS.")
 # The printers' listing of every destination this machine sees, those on the
 # network that are not set up here among them (read-only, on the AUTO tier),
 # and a plain printer name, shown in a code span of its own.
@@ -12482,10 +12486,7 @@ class ConversationRouter(RouterInterface):
             state = self._read_battery_state()
             if state == "no-battery":
                 return self._direct_answer_result(
-                    user_input,
-                    "This system doesn't report a battery — it looks like a desktop, "
-                    "or the battery isn't exposed to the OS.",
-                    "battery", "local", t0, deliver=deliver)
+                    user_input, _NO_BATTERY, "battery", "local", t0, deliver=deliver)
             if state:
                 return self._direct_answer_result(
                     user_input, state, "battery", "local", t0,
@@ -18540,7 +18541,8 @@ class ConversationRouter(RouterInterface):
         (_SYSTEM_READING_COMMANDS), its command run as a command row's is and
         its output in the sentence _system_reading_sentence makes of it, as
         for the noun asked outright (the temperature by the router's own
-        reader, _read_temperature); what takes the space by the router's
+        reader, _read_temperature, the battery by _read_battery_state); what
+        takes the space by the router's
         bounded probe over the person's own `question` (_da_disk_usage),
         never in a turn that forbids tools; a command row through the gated
         read-only path (_readonly_available, _run_fixed_command), only when
@@ -18596,6 +18598,16 @@ class ConversationRouter(RouterInterface):
             if shown is None and not found:
                 shown = _NO_TEMPERATURE_SENSOR
             return ("", shown) if shown else (STOPPED_READ_FAILED, _TEMPERATURE_NOT_READ)
+        if cls == "reading:battery":
+            # The router's own reader of the kernel's power-supply files, as for
+            # the battery asked outright: its level and whether it charges; a
+            # machine with no battery told so; a read that failed, as one.
+            if getattr(self, "_turn_forbids_tools", False):
+                return None
+            state = self._read_battery_state()
+            if state == "no-battery":
+                return ("", _NO_BATTERY)
+            return ("", state) if state else failed
         noun = cls.split(":", 1)[1] if cls.startswith("reading:") else None
         command = _SYSTEM_READING_COMMANDS[noun] if noun else cls
         if (classify_command(command) != SafetyTier.AUTO

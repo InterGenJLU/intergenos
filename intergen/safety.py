@@ -6879,9 +6879,11 @@ def _record_texts(executed_outputs) -> list[str]:
 # the machine doing something now ("the firewall allows traffic"), the release
 # or version this machine runs, a figure of a reading ("32GB used"), a load
 # triple, a presence of what is open on it or around it ("there are three wifi
-# networks around you"), or a command's result ("returned empty results",
-# "Result:"). A date or a time counts where a claim or an invented output
-# states it. A figure, a
+# networks around you"), a reading of a subject of the stopped table that no
+# other part names ("your fans are spinning at 1200 RPM", "there are 12 updates
+# available", "your battery is at 76%"), or a command's result ("returned empty
+# results", "Result:"). A date or a time counts where a claim or an invented
+# output states it. A figure, a
 # date or a time is backed by any text the model was handed (the prompt's own
 # date and time, a passage it quoted); every other claim only by the person's
 # own words, never by a passage (a passage says what a release ships, not what
@@ -6972,8 +6974,81 @@ _UNREAD_RELEASE_RE = re.compile(
     r"\bthis\s+is\s+(?:the\s+)?R\d{3}(?:\.\d+)?\b|\bversion\s+(?:is|=)\s+`?\d|"
     r"\bversion\s+`?\d[\w.]*`?\s+is\s+running\b|\brelease\s+date\s+(?:provided\s+)?is\b",
     re.IGNORECASE)
-_UNREAD_LOAD_RE = re.compile(r"\bload\b[^.\n]{0,40}?\d+\.\d+,?\s+\d+\.\d+,?\s+\d+\.\d+",
-                             re.IGNORECASE)
+# A load triple's last figures may follow "and" ("0.42, 0.37 and 0.30").
+_UNREAD_LOAD_RE = re.compile(r"\bload\b[^.\n]{0,40}?\d+\.\d+,?\s+(?:and\s+)?\d+\.\d+,?\s+"
+                             r"(?:and\s+)?\d+\.\d+", re.IGNORECASE)
+# A reading of a subject of the stopped table (_STOPPED_SUBJECTS) that the parts
+# above do not name, stated as read: the fans' speed or spin ("your fans are
+# spinning at 1200 RPM"), the last boot ("this machine last rebooted yesterday
+# at 9:14 am"), the release this machine runs named by its number ("this is
+# InterGenOS release 5.0"), a count of updates waiting ("there are 12 updates
+# available"), a USB device plugged in ("two USB devices are plugged in"), the
+# audio device in use ("your audio output is the HDMI port"), the camera's
+# state ("your webcam is in use") and the battery's charge ("your battery is at
+# 76%", "your laptop is charging"). Each is read with the hedges, checks and
+# negators before it in its clause and a condition after it
+# (_unread_reading_hedged): a modal of a later part of its clause ("and will
+# last about 3 hours") speaks of that part, not of the reading.
+_UNREAD_COUNT = (r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+                 r"several|a\s+few|a\s+couple\s+of)")
+_UNREAD_SUBJECT_READINGS = (
+    ("fans", re.compile(
+        r"\bfann?(?:s|ing)?\b[^.;:!?\n]{0,60}?\b(?:spin(?:s|ning)?|turning|whirring)\b"
+        r"|(?<![\w.])\d[\d,.]*\s?rpm\b", re.IGNORECASE)),
+    ("last-boot", re.compile(
+        r"\b(?:last\s+)?(?:rebooted|restarted|booted(?:\s+up)?|powered\s+on|came\s+(?:back\s+)?up)\b"
+        r"(?=[^.;!?\n]{0,40}?(?:\bat\s+\d|\bon\s+\w+day\b|\b(?:yesterday|today|ago|tonight|since)\b"
+        r"|\bthis\s+(?:morning|afternoon|evening)\b|\blast\s+(?:night|week)\b))"
+        r"|\b(?:the\s+)?last\s+(?:re)?boot\s+(?:was|happened|took\s+place)\b"
+        r"|\b(?:has|have)\s+been\s+up\s+(?:for|since)\b", re.IGNORECASE)),
+    ("release", re.compile(
+        r"\bthis\s+is\s+(?:the\s+)?(?:InterGenOS\s+)?(?:release|version)\s+`?R?\d+(?:\.\d+)*"
+        r"|\bthis\s+is\s+(?:the\s+)?InterGenOS\s+`?R?\d+(?:\.\d+)+"
+        r"|\b(?:you(?:['’]re|\s+are)|this\s+machine\s+is|we(?:['’]re|\s+are))\s+"
+        r"(?:currently\s+|now\s+)?(?:running|on)\s+(?:InterGenOS\s+)?(?:release\s+|version\s+)?"
+        r"`?R?\d+(?:\.\d+)*\b", re.IGNORECASE)),
+    ("updates", re.compile(
+        r"\b" + _UNREAD_COUNT + r"\s+(?:(?:new|package|pending|available|outstanding|security)\s+)*"
+        r"(?:updates?|upgrades?)\b(?:\s+(?:are|is|were|was))?(?:\s+(?:currently|now|still))?"
+        r"\s+(?:available|pending|waiting|ready|outstanding)\b"
+        r"|\b(?:there\s+(?:is|are|was|were)|you\s+have|I\s+(?:see|found|count(?:ed)?))\s+"
+        + _UNREAD_COUNT + r"\s+(?:pending|available|outstanding|new)\s+(?:package\s+)?"
+        r"(?:updates?|upgrades?)\b", re.IGNORECASE)),
+    ("usb devices", re.compile(
+        r"\b(?:usb\s+(?:devices?|drives?|sticks?|keys?|mice|mouse|keyboards?|hubs?)"
+        r"|(?:flash|thumb|pen)\s+drives?)\b"
+        r"(?:(?!\b(?:that|which|when|once|if|until|after|before|whenever)\b)[^.;!?\n]){0,30}?"
+        r"\b(?:plugged\s+in|connected|attached|mounted|detected|recogni[sz]ed)\b", re.IGNORECASE)),
+    ("audio devices", re.compile(
+        r"\b(?:your|the|this\s+machine['’]s)\s+(?:default\s+|current\s+|active\s+|main\s+)?"
+        r"(?:audio|sound)\s+(?:outputs?|inputs?|devices?|cards?)\s+(?:is|are|was|were|['’]s)\b"
+        r"|\b(?:your|the)\s+(?:default\s+|current\s+|active\s+)?(?:output|input)\s+devices?\s+"
+        r"(?:is|are|['’]s)\b"
+        r"|\byou(?:['’]re|\s+are)\s+(?:currently\s+|now\s+)?using\s+(?:the\s+|your\s+)?"
+        r"(?:[\w'’-]+\s+){0,4}?(?:speakers?|headphones|headsets?|hdmi|audio|sound|output)\b"
+        r"|\b(?:your|the)\s+(?:default\s+|current\s+)?(?:speakers?|headphones|headsets?|"
+        r"microphones?|mic)\s+(?:is|are|['’]s|['’]re)\s+(?:(?:currently|now|still|not)\s+)?"
+        r"(?:connected|muted|unmuted|on|off|working|active|in\s+use|set\s+(?:as|to)|the\s+default)\b",
+        re.IGNORECASE)),
+    ("webcam", re.compile(
+        r"\b(?:your|the)\s+(?:built-in\s+|internal\s+|integrated\s+|external\s+)?"
+        r"(?:web\s?cam(?:era)?|camera)s?\s+(?:is|are|was|were|['’]s)\s+"
+        r"(?:(?:currently|now|still|already|not)\s+)?(?:on|off|working|in\s+use|active|connected|"
+        r"detected|enabled|disabled|recording|streaming|available|ready|being\s+used)\b",
+        re.IGNORECASE)),
+    ("battery", re.compile(
+        r"\b(?:your|the|this\s+(?:machine|laptop|computer)['’]s)\s+batter(?:y|ies)\s+"
+        r"(?:is|are|['’]s|has|was|reads|shows)\s+(?:(?:currently|now|still|already|only|fully)\s+)?"
+        r"(?:at\s+\d|\d{1,3}\s?%|charging|discharging|full\b|charged|plugged\s+in|low\b|empty|dead|"
+        r"healthy)"
+        r"|\b(?:your|the|this)\s+(?:laptop|computer|machine|notebook)\s+(?:is|['’]s)\s+"
+        r"(?:(?:currently|now|still)\s+)?(?:charging|discharging|plugged\s+in|on\s+battery|"
+        r"running\s+on\s+(?:its\s+)?battery)\b", re.IGNORECASE)),
+)
+# A condition after a reading in its clause ("your camera is on if the light is
+# lit") states no reading.
+_UNREAD_CONDITION_AFTER_RE = re.compile(
+    r"\b(?:if|when|whenever|unless|once|until|whether)\b", re.IGNORECASE)
 _UNREAD_RAN_RE = re.compile(
     r"\b(?:returned|showed|reported|confirmed|listed|found)\s+(?:that\s+)?(?:empty|no|only)\b|"
     r"^\s*(?:\*\*)?(?:Result|Output)(?:\*\*)?\s*:", re.IGNORECASE | re.MULTILINE)
@@ -7071,13 +7146,25 @@ def _unread_times(text: str) -> "set[tuple]":
     return out
 
 
+def _unread_reading_hedged(clause: str, hit: "re.Match[str]") -> bool:
+    """Does a hedge reach the reading `hit` of a subject of the stopped table
+    in its clause: a hedge, a check, a modal or a negator before it, a program
+    it is set in, or a condition after it (_UNREAD_SUBJECT_READINGS)?"""
+    head = clause[:hit.start()]
+    return bool(_UNREAD_HEDGE_RE.search(head) or _STATE_NEGATORS.search(head)
+                or _UNREAD_CODE_FRAME_RE.search(clause)
+                or _UNREAD_CONDITION_AFTER_RE.search(clause, hit.end()))
+
+
 def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
     """The claim parts a sentence states, each outside a condition or a
     question: each part's name, the words that state it (its clause; for a
     figure, the figure; for a load triple, which may run across commas, the
     sentence) and its offset in the sentence (a state's verb, a figure, the
     words of any other part), where the earlier rule's readers read it
-    (_unread_hedged)."""
+    (_unread_hedged). A reading of a subject of the stopped table is read in
+    its clause by its own hedge reader (_unread_reading_hedged), before the
+    clause's hedge words are read: a modal after it does not reach it."""
     from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
     if sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence):
         return []
@@ -7093,6 +7180,11 @@ def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
         hedged = bool(_UNREAD_HEDGE_RE.search(clause) or _UNREAD_CODE_FRAME_RE.search(clause))
         if hedged or _UNREAD_REQUIREMENT_RE.search(clause):
             hedged_spans.append((start, end))
+        reading = next((hit for _key, rx in _UNREAD_SUBJECT_READINGS
+                        for hit in (rx.search(clause),)
+                        if hit and not _unread_reading_hedged(clause, hit)), None)
+        if reading:
+            found.append(("reading", clause, start + reading.start()))
         if hedged:
             continue
         state = _UNREAD_STATE_RE.search(clause)
@@ -7130,6 +7222,12 @@ def _unread_hedged(low: str, clauses, part: str, at: int) -> bool:
     installed")?"""
     start, end = next(((s, s + len(c)) for s, c in clauses if s <= at <= s + len(c)),
                       (at, len(low)))
+    if part == "reading":
+        # A reading of a subject of the stopped table: read here with what
+        # stands before it alone (its own phrase, and an earlier phrase that is
+        # a condition or an opener); what follows it in its clause was read
+        # where it was found (_unread_reading_hedged).
+        return _hedged(low, start, at, at)
     if part == "presence":
         # "Around" names a place in a presence ("three wifi networks around
         # you"), never the earlier rule's approximation ("around 40%").
@@ -7807,6 +7905,30 @@ _STOPPED_SUBJECTS = (
     ("printers", re.compile(r"\bprinters?\b", re.I),
      "the printers", "them", "lpstat -p -d", "lpstat -p -d", ("lpstat",),
      "In Settings, the Printers page lists the printers this machine has."),
+    # What this machine has plugged in or in use (the claim reader's readings of
+    # them, _UNREAD_SUBJECT_READINGS). The USB devices are read here by lsusb,
+    # the command the router runs for them asked outright, on the AUTO tier; the
+    # battery by the router's own reader of the kernel's power-supply files, as
+    # for the battery asked outright. The audio devices and the camera have no
+    # reader here and their listings are on the CONFIRM tier (classify_command),
+    # so a person is given the command where its program is here, else the
+    # Settings page that shows them. Headphones or speakers named with
+    # bluetooth are the bluetooth row's.
+    ("usb devices", re.compile(r"\busb\b|\b(?:flash|thumb|pen)\s+drives?\b", re.I),
+     "the USB devices", "them", "lsusb", "lsusb", ("lsusb",),
+     "The Files app shows a USB drive that is plugged in, in its sidebar."),
+    ("audio devices", re.compile(
+        r"\baudio\b|\bsound\s+(?:outputs?|inputs?|cards?|devices?)\b"
+        r"|\b(?:output|input)\s+devices?\b|(?<!bluetooth\s)\b(?:speakers?|headphones|headsets?)\b"
+        r"|\bmicrophones?\b|\bmics?\b", re.I),
+     "the audio devices", "them", None, "wpctl status", ("wpctl",),
+     "In Settings, the Sound page shows the output and input devices."),
+    ("webcam", re.compile(r"\bweb\s?cam(?:era)?s?\b|\bcameras?\b", re.I),
+     "the camera", "it", None, "v4l2-ctl --list-devices", ("v4l2-ctl",),
+     "In Settings, the Privacy & Security page shows which apps can use the camera."),
+    ("battery", re.compile(r"\bbatter(?:y|ies)\b|\bcharg(?:e|es|ed|ing|er)\b", re.I),
+     "the battery", "it", "reading:battery", "upower --dump", ("upower",),
+     "In Settings, the Power page shows the battery."),
 )
 # The acts a request asks for, read in the request and then in the stopped
 # sentence: (key, its verbs, what the person asked for, the command the code
