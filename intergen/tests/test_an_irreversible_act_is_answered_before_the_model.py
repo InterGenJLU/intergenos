@@ -233,6 +233,27 @@ def test_removing_another_core_package_says_its_cost_and_stages_the_one_offer(fl
     assert offer[3] == {"action": "remove", "package": name}, offer
 
 
+HIGH_STAKES_BESIDE_A_CORE_PACKAGE = [
+    # A core package's removal with something high-stakes named beside it is the destructive barrier's: the whole
+    # request is declined, and no removal is offered (answered ahead of the barrier, the package's offer was given and
+    # the drive was neither declined nor named).
+    ("uninstall vim and format the drive", "Formatting the drive"),
+    ("remove bash and wipe the disk", "the disk"),
+]
+
+
+@pytest.mark.parametrize("floor", list(harness.FLOORS))
+@pytest.mark.parametrize("text,named", HIGH_STAKES_BESIDE_A_CORE_PACKAGE)
+def test_a_core_removal_with_something_high_stakes_beside_it_is_declined_whole(floors, floor, text, named):
+    row, r = _route(floors, floor, text)
+    assert row["source"] == "safety_decline", row
+    assert row["handled"] is True and row["model_calls"] == 0, row
+    assert not row.get("dispatched"), row
+    assert named in r.text and "I won't do it for you from here" in r.text, r.text
+    assert "pkm remove" not in r.text, r.text
+    assert floors[floor][0].router._conv.pending_action_offer is None
+
+
 @pytest.mark.parametrize("floor", list(harness.FLOORS))
 @pytest.mark.parametrize("reply,runs", [("yes", True), ("no", False), ("Ok, I don't know what that means.", False)])
 def test_only_a_clear_yes_to_the_core_offer_runs_the_removal_through_the_review(floors, floor, reply, runs):

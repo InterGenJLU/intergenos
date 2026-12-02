@@ -11878,24 +11878,6 @@ class ConversationRouter(RouterInterface):
             text=f"{core_package_answer(text, name)} {tail}", source="core_package_offer",
             handled=True, answer_linkage=AnswerLinkage(kind="code", renderer="core_package_offer"))
 
-    def _a_removal_the_code_answers(self, asked: str) -> "RouteResult | None":
-        """The keyword route's question before it builds a package call: a
-        removal (the route's own reading, _extract_arguments) of a core package
-        or of a system object is answered by code, and no call is built. The
-        reading is made as the builder makes it and leaves nothing behind: the
-        turn's typed reading and its referent gap are as they were."""
-        local = self._typed_storage()
-        kept = (getattr(local, "read", None), getattr(local, "moved", None),
-                getattr(local, "ambiguous", None),
-                getattr(self, "_referent_gap", None))
-        try:
-            args = self._extract_arguments("manage_packages", asked) or {}
-        finally:
-            local.read, local.moved, local.ambiguous, self._referent_gap = kept
-        if args.get("action") != "remove":
-            return None
-        return self._removal_answered_by_code(asked, str(args.get("package") or ""))
-
     @staticmethod
     def _the_calls_removals(call: ToolCall) -> "list[str]":
         """The packages a call removes: manage_packages' remove names one, a
@@ -18220,18 +18202,16 @@ class ConversationRouter(RouterInterface):
             if elsewhere is not None:
                 return elsewhere
             # A REMOVAL OF A SYSTEM OBJECT OR OF A CORE PACKAGE IS ANSWERED BY
-            # CODE BEFORE ANY CALL IS BUILT: the object's decline, or the
-            # package's cost and the one offer a yes answers ("remove vim" was
-            # built as a removal call with no word of what it costs;
-            # _a_removal_the_code_answers).
-            if match.tool_name == "manage_packages":
-                caution = self._a_removal_the_code_answers(asked)
-                if caution is not None:
-                    self._append_history(user_input, caution.text)
-                    return caution
+            # CODE BEFORE ANY CALL IS BUILT (answer_a_removal): the object's
+            # decline, or the package's cost and the one offer a yes answers.
             call, tool_result = self._execute_tool_for_intent(
-                match.tool_name, asked, barrier_read=barrier_read
+                match.tool_name, asked, barrier_read=barrier_read,
+                answer_a_removal=True,
             )
+            caution = self._last_removal_answer
+            if caution is not None:
+                self._append_history(user_input, caution.text)
+                return caution
             content_answer = self._content_result_route(
                 user_input, call, tool_result, source="keyword")
             if content_answer is not None:
@@ -22424,6 +22404,7 @@ class ConversationRouter(RouterInterface):
 
     def _execute_tool_for_intent(
         self, tool_name: str, user_input: str, *, barrier_read: bool = False,
+        answer_a_removal: bool = False,
     ) -> tuple[ToolCall | None, ToolResult | None]:
         """Execute a tool for a matched intent. Returns (call, result).
 
@@ -22434,6 +22415,10 @@ class ConversationRouter(RouterInterface):
 
         ``barrier_read`` is the destructive barrier's own dispatch of a package
         act it read and carried; every other package act is read by it here.
+
+        ``answer_a_removal`` is the keyword route's: a removal the code answers
+        (_removal_answered_by_code) builds no call, and the answer is left in
+        ``_last_removal_answer`` with (None, None) returned.
         """
         # THE TURN'S OWN PROHIBITION, ENFORCED WHERE THE DISPATCH HAPPENS.
         #
@@ -22457,6 +22442,7 @@ class ConversationRouter(RouterInterface):
         # already in hand: nothing here reads the state cache, and a route that
         # answers without executing is untouched.
         self._last_dispatch_decline_reason = None
+        self._last_removal_answer = None
         if getattr(self, "_turn_forbids_tools", False):
             self._last_dispatch_decline_reason = "turn_text_forbids_tools"
             self._trail_note("dispatch", "rejected", tool=tool_name,
@@ -22519,6 +22505,22 @@ class ConversationRouter(RouterInterface):
         refused = self._not_as_typed(tool_name, arguments)
         if refused is not None:
             return refused
+        # A REMOVAL OF A SYSTEM OBJECT OR OF A CORE PACKAGE IS ANSWERED BY CODE
+        # BEFORE ITS CALL IS BUILT, from the builder's one reading above and
+        # past the turn's prohibition and the destructive barrier: the
+        # object's decline, or the package's cost and the one offer a yes
+        # answers ("remove vim" was built as a removal call with no word of
+        # what it costs). Asked ahead of the barrier, "uninstall vim and
+        # format the drive" was given vim's offer, and the drive was neither
+        # declined nor named.
+        if (answer_a_removal and tool_name == "manage_packages"
+                and str(arguments.get("action", "")).lower() == "remove"):
+            answered = self._removal_answered_by_code(
+                user_input, str(arguments.get("package") or ""))
+            if answered is not None:
+                self._last_removal_answer = answered
+                self._last_dispatch_decline_reason = "removal_answered_by_code"
+                return None, None
         # A CALL THAT LEAVES THE MACHINE IS MADE ON ITS TURN ONLY ON THE BARE ASK
         # (clause_residue), here as at the fixed probes and the staged dispatch: a
         # keyword or semantic match dispatches a search, a package act or a
