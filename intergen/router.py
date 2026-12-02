@@ -10757,6 +10757,27 @@ class ConversationRouter(RouterInterface):
             return ()
         return tuple(sorted(found.subject.kinds & THIS_MACHINES_PARTS))
 
+    def _the_models_own_turn(self, turn: "_LadderTurn") -> str:
+        """Why the turn is the model's own and no reading answers it; empty
+        where it is not. Three turns are, each by the predicate the walk's
+        own stages read: one classified safety (the model's stage may refuse
+        it, and a safety question is never served from a reading); one the
+        route grounds in the capability facts (an authority question, which
+        the model's stage answers within those facts under the capability
+        guard and the claim screen); and a knowledge question, a reading's
+        name inside a definition or another subject (it asks the model, not
+        the machine). It reads the turn and writes nothing."""
+        if getattr(self, "_current_query_type", "") == "safety":
+            return ("the turn is classified safety, and a safety question is "
+                    "never served from a reading")
+        if "SYSTEM_CAPABILITY_GUARD" in self._freeform_guards(turn.user_input):
+            return ("the turn is grounded in the capability facts, which the "
+                    "model's stage answers within")
+        if _general_reading_question(turn.user_input):
+            return ("a reading's name inside a definition or another subject "
+                    "is a knowledge question, not a value ask")
+        return ""
+
     def _claim_subject_reading(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's subject_reading entry, immediately above the model's
         own words. A turn no entry above answered, for whose subject the
@@ -10774,7 +10795,10 @@ class ConversationRouter(RouterInterface):
         would deny it. The classifier is asked with the text as it was typed
         and no claim, as the walk's own class call is; a turn an entry ahead
         of the count claims does not reach here. A split request and a
-        request beside a remember are left to the model's stage. A subject
+        request beside a remember are left to the model's stage. So is a turn
+        that is the model's own (_the_models_own_turn): one classified
+        safety, one grounded in the capability facts, and a knowledge
+        question; no reading answers it. A subject
         whose reader is absent or raises, and a map that cannot be read,
         claim nothing. The claim reads the turn, the readers and the map,
         and writes nothing."""
@@ -10785,6 +10809,10 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
+        own = self._the_models_own_turn(turn)
+        if own:
+            return Claim("subject_reading", why=("declined", _s, (
+                ("reason", own),)))
         found, why = self._subject_of_the_turn(turn)
         if found is None:
             return Claim("subject_reading", why=("declined", _s, (

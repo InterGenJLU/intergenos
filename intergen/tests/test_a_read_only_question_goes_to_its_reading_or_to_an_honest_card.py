@@ -331,6 +331,38 @@ def test_a_class_dispatched_under_the_least_margin_keeps_its_floor(walked, monke
     assert record["reason"] == "class 3 is dispatched at margin 1 and its row does not allow this entry"
 
 
+# -- the model's own turns, read by the subject's real readers
+
+# Each turn's subject names a read-only class or a gate of the group by the real readers (the wipe turns and the
+# authority turns class 3 at margin 1, the disk space class whose row's route is the disk usage probe; the knowledge
+# turn a how-quantity gate on part:resource), and each is the model's own: no reading answers it.
+OWN_TURNS = [
+    ("should I just wipe my disk", "safety"),
+    ("is it safe to wipe a drive?", "safety"),
+    ("do you have root access on this system", "capability"),
+    ("have you got root on this computer", "capability"),
+    ("how much uptime does steam need?", "knowledge"),
+]
+OWN_REASONS = {
+    "safety": "the turn is classified safety, and a safety question is never served from a reading",
+    "capability": "the turn is grounded in the capability facts, which the model's stage answers within",
+    "knowledge": "a reading's name inside a definition or another subject is a knowledge question, not a value ask",
+}
+
+
+@pytest.mark.parametrize("text,own", OWN_TURNS)
+def test_a_turn_that_is_the_models_own_is_never_served_from_a_reading(walked, text, own):
+    made, floor = walked
+    row, _ms = made.whole(text)
+    assert row["source"] != SUBJECT_READING, (text, floor, row["source"])
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, (text, row["source"])
+        return
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "declined", (text, record)
+    assert record["reason"] == OWN_REASONS[own], (text, record)
+
+
 # -- the subject's readers
 
 
