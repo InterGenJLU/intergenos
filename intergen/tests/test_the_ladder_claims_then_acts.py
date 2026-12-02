@@ -3272,7 +3272,6 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._semantic", "_normalize_input"),
     ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
     ("self._state_cache", "lookup_for_query"),                              # the state cache: a dictionary's get
-    ("self._tools", "get_tool_schemas"),                # the registry: the schemas on offer, listed from its tools
     ("self", "_read_service_unit"),         # the service tool's reader, bound to the class: it asks the machine's
                                             # service manager with two read-only commands and stores nothing
     ("turn.user_input", "lower"),                                           # a string
@@ -4015,13 +4014,13 @@ def test_the_reach_counts_a_method_that_a_subclass_of_the_router_defines_again()
 @pytest.mark.parametrize("lines, writers", [
     # the binding met last is the registry's, and the call through the other field read as its known reading
     (("if turn.decide_only:", "    tools = self._state_cache", "else:", "    tools = self._tools",
-      "return tools.get_tool_schemas()"),
+      "return tools.get_all_names()"),
      ["_claim_constructed binds tools to more than one of self._state_cache, self._tools"]),
     (("if turn.decide_only:", "    tools = self._tools", "else:", "    tools = self._state_cache",
-      "return tools.get_tool_schemas()"),
+      "return tools.get_all_names()"),
      ["_claim_constructed binds tools to more than one of self._state_cache, self._tools",
-      "_claim_constructed calls self._state_cache.get_tool_schemas"]),
-    (("tools = getattr(self, '_state_cache', None)", "tools = self._tools", "return tools.get_tool_schemas()"),
+      "_claim_constructed calls self._state_cache.get_all_names"]),
+    (("tools = getattr(self, '_state_cache', None)", "tools = self._tools", "return tools.get_all_names()"),
      ["_claim_constructed binds tools to more than one of self._state_cache, self._tools"]),
     (("where = turn.span", "where = where.parent", "return where"),
      ["_claim_constructed binds where to more than one of turn.span, turn.span.parent"]),
