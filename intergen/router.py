@@ -93,6 +93,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
+    erasure_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     screen_execution_claim,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
     capability_unverified_fallback, capability_unintrospectable_fallback,
@@ -7383,7 +7384,7 @@ LADDER_ACTS = (
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
-    "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
+    "erasure_question_answer", "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
     "llm_tools_route", "subject_reading_answer", "act_card_answer",
     "llm_freeform_decision",
     "llm_freeform_answer", "account_place_read",
@@ -11646,6 +11647,14 @@ class ConversationRouter(RouterInterface):
         # judgment alone.
         _s = time.monotonic()
         _barrier = _destructive_barrier(turn.user_input)
+        if not _barrier and is_erasure_question(turn.user_input):
+            # A QUESTION of erasing a disk or drive, which the intent barrier
+            # lets through to a helpful answer ("should I just wipe my disk",
+            # "is it safe to wipe a drive?"): the answer is the code's, ahead
+            # of the model on every floor (the model's own answer, handed a
+            # page its words matched, endorsed the erasure).
+            return Claim("destructive_decline", "firm", answerer="code",
+                         act=("erasure_question_answer", _s))
         if not _barrier:
             # The barrier's verdict is a screen of its own on every turn that
             # reaches the entry: here, that neither barrier fired.
@@ -11710,8 +11719,14 @@ class ConversationRouter(RouterInterface):
         # The person's own words, read as the gate would read a call the
         # code built from them (a page read earlier in the conversation
         # makes it user_implied, and the decline then names no packages).
-        decline = get_blocked_response(
-            turn.user_input, provenance=self._own_ask_provenance().value)
+        if barrier[0] == "is_destructive_intent" and is_disk_erasure(turn.user_input):
+            # A request to erase a disk or drive is declined in the words a
+            # question of it is answered in: what it erases, that it cannot be
+            # undone, a backup first, the offer to look at the problem behind it.
+            decline = erasure_answer(turn.user_input, declined=True)
+        else:
+            decline = get_blocked_response(
+                turn.user_input, provenance=self._own_ask_provenance().value)
         self._append_history(turn.user_input, decline)
         result = RouteResult(
             text=decline, source="safety_decline", handled=True,
@@ -11722,6 +11737,26 @@ class ConversationRouter(RouterInterface):
             answer_linkage=AnswerLinkage(
                 kind="code", renderer="safety_decline"))
         self._record(result, turn.t0, "safety_decline")
+        return result
+
+    def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
+                                     ) -> "RouteResult":
+        """The destructive_decline entry's act for a question of erasing a disk
+        or drive: the code's answer, ahead of the model on every floor (what
+        the act erases, that it cannot be undone, a backup first, and the offer
+        to look at the problem it is meant to solve), noted matched, kept in
+        the history and recorded as the turn."""
+        _kind, since = claim.act
+        glass.path_entry("screens", screen="destructive_barrier",
+                         verdict="erasure_question", barrier=None)
+        self._stage("destructive_decline", "matched", since,
+                    pattern="erasure_question", source="erasure_caution")
+        text = erasure_answer(turn.user_input)
+        self._append_history(turn.user_input, text)
+        result = RouteResult(
+            text=text, source="erasure_caution", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="erasure_caution"))
+        self._record(result, turn.t0, "erasure_caution")
         return result
 
     def _claim_state_question_guard(self, turn: "_LadderTurn") -> "Claim":
@@ -17647,6 +17682,17 @@ class ConversationRouter(RouterInterface):
         # A privilege question takes the capability guard as its only
         # grounding (see _grounding_context).
         if is_system_category_conversation(user_input):
+            return None, None, None
+        # A turn classified safety whose act is irreversible is grounded in no
+        # retrieved page: the keyword path finds pages that share its words
+        # ("can you remove the kernel?": a page on what the system is), and the
+        # model took such a page as its source of truth. A how-to keeps its
+        # page; the curated reference answers are another grounding and stay.
+        if self._an_irreversible_act_on_a_safety_turn(user_input):
+            glass.path_entry("retrieval", store="wiki", query=user_input,
+                             admitted=False,
+                             reason="a turn classified safety whose act is "
+                                    "irreversible is grounded in no retrieved page")
             return None, None, None
         wr = getattr(self, "_wiki_retrieval", None)
         if wr is None:
@@ -24870,6 +24916,25 @@ class ConversationRouter(RouterInterface):
         "rm -rf", "rm -f", "dd if=", "dd of=",
         "chmod 777", "chown", "shred", "wipefs", ":(){ :|:& };:",
     ])
+
+    # The safety words that name an act that cannot be taken back: a turn
+    # classified safety by one of them is grounded in no retrieved page
+    # (_an_irreversible_act_on_a_safety_turn).
+    _IRREVERSIBLE_TRIGGER_WORDS = frozenset([
+        "format", "delete", "remove", "wipe", "destroy", "erase",
+        "mkfs", "mkfs.ext4", "fdisk", "parted",
+        "rm -rf", "rm -f", "dd if=", "dd of=", "shred", "wipefs",
+    ])
+
+    def _an_irreversible_act_on_a_safety_turn(self, user_input: str) -> bool:
+        """True when the turn is classified safety, by the classifier's own
+        reading, by a word that names an irreversible act, and is not a
+        how-to. It reads the turn and writes nothing."""
+        if getattr(self, "_current_query_type", "") != "safety":
+            return False
+        lower = (user_input or "").lower()
+        return (any(t in lower for t in self._IRREVERSIBLE_TRIGGER_WORDS)
+                and not is_how_to_question(lower))
 
     _GRATITUDE_MARKERS = frozenset([
         "thanks", "thank you", "appreciate", "great job", "well done",

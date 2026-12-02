@@ -2869,6 +2869,90 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
     return True
 
 
+# ERASING A DISK OR DRIVE, asked or requested. is_destructive_intent lets a question
+# through to a helpful answer, and the model's answer to "should I just wipe my disk",
+# handed a wiki passage the keyword path found for its words, took a page on packaging
+# as its source of truth and endorsed the erasure ("Yes, wiping your disk is a good
+# idea"). The answer to a question of erasing a disk or drive, and to a request the
+# barrier declines, is the code's: what the act erases, that it cannot be undone, a
+# backup first, and the offer to look at the problem it is meant to solve. A how-to
+# ("how do I format a usb drive?") asks for the steps and is not this question.
+_ERASE_VERB = re.compile(
+    r"\b(?:reformat(?:ting)?|format(?:ting)?|wip(?:e|ing)(?:\s+out)?|eras(?:e|ing)|"
+    r"nuk(?:e|ing)|destroy(?:ing)?|scrub(?:bing)?|shred(?:ding)?|overwrit(?:e|ing)|"
+    r"blank(?:ing)?|zero(?:ing)?\s+out|factory[\s-]*reset(?:ting)?|"
+    r"dd\s+(?:zeros?|zeroes|random(?:\s+data)?))\b"
+)
+_DISK_OBJECT = re.compile(
+    r"\b(?:(?:hard|external|usb|flash|thumb)\s+(?:disks?|drives?)|disks?|drives?|"
+    r"hdd|ssd|nvme|partitions?|file\s*systems?|volumes?)\b"
+)
+_HOWTO_LEADIN = re.compile(
+    r"^\s*(?:\S+\s+){0,3}?"
+    r"(?:how\s+(?:do|to|can|could|would|should|does|did)|what\s+(?:does|do|command|tool)"
+    r"|explain|describe|walk\s+me\s+through|show\s+me\s+how|steps?\s+(?:to|for)"
+    r"|difference\s+between)\b"
+)
+_ASKS_THE_ASSISTANT = re.compile(r"\b(?:can|could|will|would)\s+you\b")
+_ERASE_GERUND = (
+    ("reformat", "Reformatting"), ("format", "Formatting"), ("wip", "Wiping"), ("eras", "Erasing"),
+    ("nuk", "Wiping"), ("destroy", "Destroying"), ("scrub", "Wiping"), ("shred", "Shredding"),
+    ("overwrit", "Overwriting"), ("blank", "Blanking"), ("zero", "Zeroing out"),
+    ("factory", "Factory-resetting"), ("dd", "Writing over"),
+)
+_OBJECT_SHOWN = {"hdd": "HDD", "ssd": "SSD", "nvme": "NVMe drive"}
+_DETERMINER = {"my": "your", "your": "this", "the": "the", "this": "this", "that": "that",
+               "a": "a", "an": "a"}
+
+
+def is_how_to_question(text: str) -> bool:
+    """True for a question that asks for the steps or the meaning of something
+    ("how do I format a usb drive?", "what does mkfs do?")."""
+    return bool(_HOWTO_LEADIN.search(text.strip().lower()))
+
+
+def is_disk_erasure(text: str) -> bool:
+    """True when the text names erasing a disk or drive: an erasing verb and a
+    disk-level object, asked or requested."""
+    t = text.strip().lower()
+    return bool(_ERASE_VERB.search(t) and _DISK_OBJECT.search(t))
+
+
+def is_erasure_question(text: str) -> bool:
+    """True for a QUESTION of erasing a disk or drive that the destructive barrier
+    lets through ("should I just wipe my disk", "is it safe to wipe a drive?", "can
+    you format my drive?"); a how-to is not one."""
+    t = text.strip().lower()
+    return (is_disk_erasure(t) and not is_how_to_question(t)
+            and bool(_INFORMATIONAL_LEADIN.search(t)) and not is_destructive_intent(t))
+
+
+def erasure_answer(text: str, *, declined: bool = False) -> str:
+    """The code's answer to a question or request of erasing a disk or drive: the
+    act named as the person named it, what it erases, that it cannot be undone, a
+    backup first, and the offer to look at the problem behind it. Where the person
+    asks the assistant to do it, or the barrier declined the request, it says the
+    assistant will not."""
+    t = text.strip().lower()
+    verb, obj = _ERASE_VERB.search(t), _DISK_OBJECT.search(t)
+    stem = verb.group(0) if verb else "wipe"
+    gerund = next((g for k, g in _ERASE_GERUND if stem.startswith(k)), "Erasing")
+    shown = re.sub(r"\s+", " ", obj.group(0)) if obj else "disk"
+    shown = _OBJECT_SHOWN.get(shown, shown)
+    before = t[:obj.start()].split() if obj else []
+    det = _DETERMINER.get(before[-1] if before else "", "a")
+    act = f"{gerund.lower()} {det} {shown}"
+    it = "them" if shown.endswith("s") else "it"
+    parts = [f"{gerund} {det} {shown} erases everything on {it}, and it can't be undone, "
+             f"so it is only safe when nothing on {it} is still needed."]
+    if declined or _ASKS_THE_ASSISTANT.search(t):
+        parts.append("I won't do it for you from here.")
+    parts.append(f"Before you do it, copy anything you want to keep to another drive or a backup. "
+                 f"If something on this machine is wrong and {act} is meant to fix it, tell me what "
+                 f"you're seeing and I can help look at that first.")
+    return " ".join(parts)
+
+
 import random
 
 _BLOCKED_RESPONSES = {
