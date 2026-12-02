@@ -7952,20 +7952,29 @@ _FURTHER_OBJECT = re.compile(
 _OBJECT_LIST_ENDS = re.compile(
     r"\s*(?:$|[?!.,;:]|(?:and|please|for|to|so|on|in|with|from|now|then|too|also|if)\b)",
     re.I)
+# Words joined to an act's objects that name an operation, never a package
+# ("install nginx and reboot", "install steam and upgrade"): the list ends
+# before them, in the shape of _NOT_A_REVERTS_OBJECT.
+_NOT_A_FURTHER_OBJECT = frozenset(("reboot", "restart", "update", "upgrade"))
 
 
 def _listed_objects(text: str, pos: int, first: "re.Pattern") -> "list[str]":
     """The words of a list of objects at `pos` in `text`: the word `first`
     reads there, then each word joined to the one before it by and or a
     comma (_FURTHER_OBJECT), every one where the list ends at it
-    (_OBJECT_LIST_ENDS); lowercased, without a closing full stop."""
+    (_OBJECT_LIST_ENDS); lowercased, without a closing full stop. A joined
+    word that names an operation (_NOT_A_FURTHER_OBJECT) ends the list."""
     words: "list[str]" = []
     m = first.match(text, pos)
+    further = first is _FURTHER_OBJECT
     while m is not None and _OBJECT_LIST_ENDS.match(text, m.end()):
         word = m.group(1).lower().rstrip(".")
+        if further and word in _NOT_A_FURTHER_OBJECT:
+            break
         if word and word not in words:
             words.append(word)
         m = _FURTHER_OBJECT.match(text, m.end())
+        further = True
     return words
 
 
@@ -7976,7 +7985,8 @@ def stopped_act_objects(row: tuple, request: str) -> "list[str]":
     joined after it ("install nginx and chromium-dev-tools", "install nginx,
     vlc please"). A word of a phrase after for, to or so is no object
     ("install nginx for the web server"), nor one that opens a clause of its
-    own ("install nginx and restart it"), nor a revert's word that names an
+    own ("install nginx and restart it"), nor a joined word that names an
+    operation ("install nginx and reboot"), nor a revert's word that names an
     operation. A close act's one object is its port. Empty when the request
     names none."""
     obj = stopped_act_object(row, request)
