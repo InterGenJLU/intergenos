@@ -194,7 +194,8 @@ class IntegrityBadsigTests(unittest.TestCase):
 
 
 class IntegrityAbsentFailclosedTests(unittest.TestCase):
-    """integrity/absent-failclosed: only the staging gate's own refusal of an absent triplet is a PASS."""
+    """integrity/absent-failclosed: the staging gate's refusal of an absent triplet is a PASS only after
+    its verifier accepted a good signature and the gate refused one by a key that is not the release key."""
 
     def result(self, fakes: dict[str, str]) -> tuple[str, str]:
         got = run_check("signing", "check_integrity_absent_failclosed", fakes)
@@ -205,6 +206,20 @@ class IntegrityAbsentFailclosedTests(unittest.TestCase):
         status, message = self.result(
             {"bash": "echo 'bash: scripts/check-install-integrity-staging.sh: Permission denied' >&2; exit 126"})
         self.assertEqual(status, "SKIP", message)
+
+    def test_a_verifier_that_cannot_run_is_a_skip_not_a_pass(self):
+        # The gate's verifier runs in python3; without it the gate refuses every
+        # triplet, so its refusal of an absent one proves nothing.
+        status, message = self.result({"python3": "echo 'python3: not found' >&2; exit 127"})
+        self.assertEqual(status, "SKIP", message)
+
+    def test_a_gate_whose_verifier_accepts_any_key_fails(self):
+        # A broken gate: its verifier step (python3 reading the program on
+        # stdin) reports success whatever signed the triplet; every other
+        # python3 call is the real one.
+        accepts_any = 'if [ "$1" = "-" ]; then cat >/dev/null; exit 0; fi\nexec /usr/bin/python3 "$@"'
+        status, message = self.result({"python3": accepts_any})
+        self.assertEqual(status, "FAIL", message)
 
     def test_the_real_gate_refuses_the_absent_triplet(self):
         status, message = self.result({})

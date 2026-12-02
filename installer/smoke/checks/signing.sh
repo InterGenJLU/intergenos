@@ -690,27 +690,70 @@ EOF
 }
 
 # M4 — absent trust set on release media => build-side fail-closed (offline).
+# The control proves itself in the same run before it reads a refusal. First
+# the gate's own verifier (installer/backend/integrity.py, imported from the
+# same repo root through the same python3 the gate runs) accepts a good
+# signature on a throwaway triplet when handed that key as its pin. Then the
+# gate itself, pinned to the release key, refuses that triplet with the
+# verifier's own verdict, so its verifier step runs here and a key that is not
+# the release key is refused. Only then is its refusal of an absent triplet a
+# PASS. (The gate accepts only the real release key, which this check never
+# uses.)
 check_integrity_absent_failclosed() {
     local gate="scripts/check-install-integrity-staging.sh"
     if [ ! -f "$gate" ]; then
         check_skip "integrity/absent-failclosed" "$gate not reachable from CWD (run from repo root for the offline build-layer assertion)"
         return
     fi
+    local tool
+    for tool in gpg python3; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            check_skip "integrity/absent-failclosed" "$tool is not in PATH, so the staging gate's verifier could not first be shown to accept a good signature"
+            return
+        fi
+    done
     local d; d="$(mktemp -d)" || { check_skip "integrity/absent-failclosed" "mktemp failed"; return; }
     trap '[ -n "${d:-}" ] && rm -rf "$d"' RETURN
-    mkdir -p "$d/install" "$d/present"  # present dir, NO triplet; and one holding a placeholder triplet
-    local m out rc
-    for m in intergenos-archive-manifest.txt intergenos-archive-manifest.txt.sig intergenos-release-key.asc; do
-        printf 'placeholder\n' > "$d/present/$m"
-    done
-    # The gate first shows it runs here and reaches its own presence check:
-    # with a placeholder triplet present it speaks in its own voice and does
-    # not name a missing member. (It then refuses the placeholder signature;
-    # its acceptance needs the real release key, which this check never uses.)
-    out="$(bash "$gate" --install-dir "$d/present" 2>&1)"
-    if ! printf '%s\n' "$out" | grep -q '^\[check-install-integrity-staging\] ' \
-        || printf '%s\n' "$out" | grep -q 'missing or empty'; then
-        check_skip "integrity/absent-failclosed" "the staging gate could not run its own check here, so its refusal of an absent triplet was not proven"
+    local home="$d/home" good="$d/good"
+    mkdir -p "$home" "$good" "$d/install"; chmod 700 "$home"  # install: the absent triplet
+    printf '%s\n' '%no-protection' 'Key-Type: eddsa' 'Key-Curve: ed25519' 'Name-Real: igos-fixture' \
+        'Expire-Date: 0' '%commit' > "$d/key.params"
+    printf '# manifest\nSHA256 (core/x.igos.tar.gz) = %064d\n# End of manifest.\n' 0 \
+        > "$good/intergenos-archive-manifest.txt"
+    if ! GNUPGHOME="$home" gpg --batch --gen-key "$d/key.params" >/dev/null 2>&1 \
+        || ! GNUPGHOME="$home" gpg --batch --yes --pinentry-mode loopback -u "igos-fixture" \
+            --detach-sign --armor --output "$good/intergenos-archive-manifest.txt.sig" \
+            "$good/intergenos-archive-manifest.txt" >/dev/null 2>&1 \
+        || ! GNUPGHOME="$home" gpg --batch --yes --armor --export "igos-fixture" \
+            > "$good/intergenos-release-key.asc" 2>/dev/null \
+        || [ ! -s "$good/intergenos-release-key.asc" ]; then
+        check_skip "integrity/absent-failclosed" "the throwaway signed triplet could not be built here (a key generation, signing or export step failed)"
+        return
+    fi
+    local fpr out rc
+    fpr="$(GNUPGHOME="$home" gpg --batch --with-colons --list-keys "igos-fixture" 2>/dev/null \
+           | awk -F: '/^fpr/ {print $10; exit}')"
+    out="$(python3 -I -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from installer.backend.integrity import verify_manifest_signature
+ok = verify_manifest_signature(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
+print("accepted" if ok else "refused")
+' "$PWD" "$good/intergenos-archive-manifest.txt" "$good/intergenos-release-key.asc" "$fpr" 2>&1)"
+    if [ -z "$fpr" ] || [ "$out" != "accepted" ]; then
+        check_skip "integrity/absent-failclosed" "the staging gate's verifier did not accept a good signature here (python3 running installer/backend/integrity.py), so the gate's refusals would prove nothing"
+        return
+    fi
+    out="$(bash "$gate" --install-dir "$good" 2>&1)"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        check_fail "integrity/absent-failclosed" "staging gate ACCEPTED a triplet signed by a throwaway key that is not the release key — its signature pin is broken"
+        return
+    fi
+    if [ "$rc" -ne 1 ] || ! printf '%s\n' "$out" \
+        | grep -q '^\[check-install-integrity-staging\] FAIL: manifest signature does NOT verify'; then
+        check_skip "integrity/absent-failclosed" "the staging gate did not reach its own signature verdict on a complete triplet here (exit $rc), so its refusal of an absent triplet was not proven"
         return
     fi
     out="$(bash "$gate" --install-dir "$d/install" 2>&1)"
@@ -718,7 +761,7 @@ check_integrity_absent_failclosed() {
     if [ "$rc" -eq 0 ]; then
         check_fail "integrity/absent-failclosed" "staging gate PASSED with an absent trust triplet — build-side fail-closed broken (red-team R1/M4)"
     elif [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'FAIL: signed manifest missing or empty'; then
-        check_pass "integrity/absent-failclosed" "staging gate refuses to seal an absent trust triplet (build-side fail-closed)"
+        check_pass "integrity/absent-failclosed" "staging gate refuses to seal an absent trust triplet (build-side fail-closed), after its verifier accepted a good signature and the gate refused a key that is not the release key"
     else
         check_skip "integrity/absent-failclosed" "the staging gate stopped on the absent triplet without its own refusal (exit $rc), so the fail-closed refusal was not proven"
     fi
