@@ -19,6 +19,7 @@ except ImportError:
     _trace = None
     _TRACE_AVAILABLE = False
 
+from . import journal
 from .database import PackageDB, MANIFEST_DIR, _sha256, unfinished_replacement_mark
 from .hooks import HOOK_ENV_ALLOWLIST
 
@@ -466,6 +467,13 @@ class PackageRemover:
         elif not hook_runs:
             self.db.end_removal(removal, commit=False)
         self.db.conn.commit()
+        # THE COMMIT IS ON THE DISK: the transaction's record goes, and only
+        # now (see the same line in installer.install). A record that cannot
+        # be removed is a leftover the missing row disproves.
+        try:
+            journal.clear(self.root)
+        except OSError:
+            pass
         if hook_runs:
             self._run_post_remove_hook(name, version)
             self.db.end_removal(removal)
@@ -683,6 +691,15 @@ class PackageRemover:
             return False, refused
         pkg = self.db.get_installed(name)
 
+        # A TRANSACTION THAT DID NOT REACH ITS COMMIT (pkm/journal.py).
+        # Another package's stands until it is dealt with. This package's
+        # own stopped removal is finished by this one: the files already
+        # gone are skipped, the rest go, and the commit below ends it.
+        if not dry_run:
+            stopped = journal.standing(self.db, self.root)
+            if stopped is not None and stopped.get("package") != name:
+                return False, "\n".join(journal.statement(stopped, self.root))
+
         # Pre-remove hook, ahead of every filesystem change this method
         # makes. Placed after the two checks that can still refuse the
         # removal (not installed, reverse dependencies) so a refused
@@ -745,6 +762,23 @@ class PackageRemover:
         for rel in sorted(self._manifest_recorded_paths(name, pkg["version"])):
             if rel and rel not in db_recorded and rel not in kept_payload:
                 files.append({"path": rel, "is_dir": False})
+        if not dry_run:
+            # THE RECORD of this transaction, written and on the disk before
+            # the first file is removed (pkm/journal.py). From here to the
+            # database commit a stop leaves it standing, and the next pkm
+            # command says what was stopped and how to end it.
+            def _recorded(f):
+                rel = f["path"].strip("/")
+                target = str(self.root / rel)
+                is_dir = os.path.isdir(target) and not os.path.islink(target)
+                return rel + "/" if is_dir else rel
+            try:
+                journal.begin(
+                    self.root, journal.REMOVE, name, pkg["version"],
+                    [_recorded(f) for f in files], release=pkg.get("release"))
+            except journal.TransactionStands as stands:
+                return False, str(stands)
+
         if not files:
             from . import txn as _txn
             if dry_run:

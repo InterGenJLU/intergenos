@@ -603,7 +603,8 @@ def test_every_state_path_is_named_in_one_table():
     table = rootpaths.state_relpaths()
     assert "repo_state_dir" in table
     assert "staging_dir" in table
-    assert len(table) == 11, (
+    assert "transaction_record_path" in table
+    assert len(table) == 12, (
         "the install-root state table changed size; every entry must have an "
         "accessor and a consumer, and every consumer must use it: " + repr(sorted(table))
     )

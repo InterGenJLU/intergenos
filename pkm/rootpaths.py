@@ -54,6 +54,11 @@ DEFAULT_ROOT = Path("/")
 _STATE_RELPATHS = {
     # The package database itself.
     "db_path": "var/lib/igos/pkm.db",
+    # The record of a transaction that has not reached its commit: written
+    # before an install or a removal moves its first file, removed at the
+    # database commit (pkm/journal.py). Beside the database, because the two
+    # are read together.
+    "transaction_record_path": "var/lib/igos/pkm.transaction",
     # The text manifests, one per installed package. Written by the installer,
     # read by `pkm import` and by the remover.
     "manifest_dir": "var/lib/igos/packages",
@@ -131,6 +136,12 @@ def under(root, relpath):
 def db_path(root=None):
     """The package database file under `root`."""
     return under(root, _STATE_RELPATHS["db_path"])
+
+
+def transaction_record_path(root=None):
+    """The record of an install or a removal that has not reached its commit,
+    under `root`."""
+    return under(root, _STATE_RELPATHS["transaction_record_path"])
 
 
 def manifest_dir(root=None):

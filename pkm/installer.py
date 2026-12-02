@@ -55,7 +55,9 @@ from .database import (
     _parse_manifest_line,
     _parse_manifest,
     unfinished_install_mark,
+    is_unfinished_install,
 )
+from . import journal
 from . import rootpaths
 from .preflight import SAFETY_MARGIN_MULTIPLIER
 from .repo import _read_package_meta, ArchiveReadError
@@ -715,6 +717,69 @@ def _member_target_path(name, remaps):
         if rel.startswith(prefix + "/"):
             return os.path.normpath(redirect + rel[len(prefix):])
     return rel
+
+
+def _a_package_owns(db, rel, besides=None):
+    """True when an installed package's record names this root-relative
+    path, as a file or as a directory. The row of ``besides`` does not
+    count: a stopped install's own row, written with its file list before
+    its first file and marked unfinished, names what that install placed
+    and is no other package's claim on it."""
+    return db.conn.execute(
+        "SELECT 1 FROM files WHERE path IN (?, ?) AND package_id NOT IN "
+        "(SELECT id FROM installed WHERE name = ?) LIMIT 1",
+        (rel, rel + "/", besides)).fetchone() is not None
+
+
+def _a_stopped_install_of(db, root, name):
+    """True when the record standing under ``root`` is a stopped install of
+    ``name`` (pkm/journal.py)."""
+    record = journal.standing(db, root)
+    return (bool(record) and not record.get("unreadable")
+            and record.get("operation") == journal.INSTALL
+            and record.get("package") == name)
+
+
+def take_out_stopped_install(db, root, record):
+    """Remove what a stopped install placed (pkm/journal.py).
+
+    Every file its record names goes, unless it was on the disk before that
+    install began or an installed package's record owns it; then the
+    directories the install made, deepest first, where they are empty. A path
+    that climbs out of the root is never touched. Returns (removed, left):
+    the files removed, and the files the record names that stay.
+    """
+    root = Path(root)
+    name = record.get("package")
+    before = {entry.strip("/") for entry in record.get("pre_existing", [])}
+    removed = left = 0
+    directories = []
+    for entry in record.get("files", []):
+        rel = entry.strip("/")
+        if not rel or _climbs_out(rel):
+            continue
+        if entry.endswith("/"):
+            directories.append(rel)
+            continue
+        target = root / rel
+        if not os.path.lexists(target):
+            continue
+        if rel in before or _a_package_owns(db, rel, besides=name):
+            left += 1
+            continue
+        try:
+            os.remove(target)
+            removed += 1
+        except OSError:
+            left += 1
+    for rel in sorted(directories, key=lambda d: d.count("/"), reverse=True):
+        if rel in before or _a_package_owns(db, rel, besides=name):
+            continue
+        try:
+            os.rmdir(root / rel)
+        except OSError:
+            pass    # it holds something else, or is gone already
+    return removed, left
 
 
 def _climbs_out(rel):
@@ -2273,7 +2338,16 @@ class PackageInstaller:
             (success: bool, message: str)
         """
         existing = self.db.get_installed(name)
-        if existing and not existing.get("superseded_by") and not replacing:
+        # This package's own stopped install (pkm/journal.py) left its row,
+        # marked unfinished, beside the record that names what it placed:
+        # the same install run again finishes it (below), so that row is not
+        # an installed package to refuse.
+        finishing = bool(
+            existing and not replacing
+            and is_unfinished_install(existing.get("degraded"))
+            and _a_stopped_install_of(self.db, self.root, name))
+        if (existing and not existing.get("superseded_by") and not replacing
+                and not finishing):
             # ROUTING BY RELEASE, not a bare "already installed, use
             # reinstall". That line stated something true and gave advice that
             # was reasonable in general — and it is the line that invited a
@@ -2298,6 +2372,24 @@ class PackageInstaller:
                 f"To revert, run 'pkm reinstall {name}' explicitly — this will "
                 f"un-retire {name} and is not recommended without a clear reason."
             )
+
+        # A TRANSACTION THAT DID NOT REACH ITS COMMIT (pkm/journal.py).
+        # Another package's stands until it is dealt with: nothing is laid on
+        # top of a state pkm has just described as unfinished. This package's
+        # own stopped install is finished by this one, and from the state
+        # before it: what the stopped run placed is taken back out first.
+        stopped = journal.standing(self.db, self.root)
+        if stopped is not None:
+            if stopped.get("package") != name:
+                return False, "\n".join(journal.statement(stopped, self.root))
+            taken, kept = take_out_stopped_install(self.db, self.root, stopped)
+            journal.clear(self.root)
+            if reporter:
+                reporter.phase(
+                    "Repair",
+                    f"the stopped install of {journal.subject(stopped)} had "
+                    f"placed {taken:,} files; they are taken out and {name} "
+                    f"is installed afresh")
 
         resolved_locally = False
         if not archive_path:
@@ -2669,6 +2761,29 @@ class PackageInstaller:
                 _ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
                 | set(config_plan["protect"])
             )
+            # THE RECORD of this transaction, written and on the disk
+            # before the first file is placed or removed (pkm/journal.py).
+            # From here to the database commit a stop leaves it standing, and
+            # the next pkm command says what was stopped and how to end it.
+            # It names the files this install places and which of them the
+            # disk held already, so taking a stopped install back out removes
+            # what it placed and nothing that was there before.
+            try:
+                _record_release = int(pkginfo.get("release", 1))
+            except (TypeError, ValueError):
+                _record_release = 1
+            try:
+                journal.begin(
+                    self.root, journal.INSTALL, name,
+                    str(pkginfo.get("version")
+                        or self._version_from_archive(name, archive_path.name)),
+                    file_list, release=_record_release,
+                    pre_existing=[rel for rel in file_list
+                                  if os.path.lexists(self.root / rel)],
+                )
+            except journal.TransactionStands as stands:
+                return False, str(stands)
+
             # Drop stale compiled bytecode for every Python module this
             # deploy is about to replace — BEFORE the archive lands.
             #
@@ -2954,6 +3069,15 @@ class PackageInstaller:
                     f"The configuration baselines were not advanced; the row "
                     f"stays marked unfinished. Error: {e}"
                 )
+            # THE COMMIT IS ON THE DISK: the transaction's record goes, and
+            # only now. Removed before the commit, a stop between the two
+            # would leave placed files with no row and nothing saying so. A
+            # record that cannot be removed is a leftover the row disproves
+            # (journal.standing), so it does not fail a committed install.
+            try:
+                journal.clear(self.root)
+            except OSError:
+                pass
 
             # Q4 materialize: copy each staging→<live>.pkmnew for the
             # protected paths. Runs AFTER the DB commit because (a) it is
