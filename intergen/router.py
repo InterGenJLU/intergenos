@@ -3378,6 +3378,27 @@ def _says_it_is_not_understood(clause: str) -> bool:
     return _NOT_UNDERSTOOD_RE.fullmatch(_without_search_courtesy(clause)) is not None
 
 
+# A WITHDRAWAL AFTER AN ACCEPTANCE WORD DECLINES THE OFFER: "Yes, never mind."
+# says more than yes, so the lookup is held, and the person was asked for a
+# yes to the very thing they had just taken back. A bare "no" after the
+# acceptance word is one too ("Ok, no thanks" reaches the reply reader without
+# its courtesy). A hesitation ("wait", "not now") is not one of these: its
+# offer stays held for a plain yes.
+_WITHDRAWAL_RE = re.compile(
+    r"(?:no|actually,? no|never ?mind|on second thought,? do ?n[o'’]?t|no,? thanks"
+    r"|do ?n[o'’]?t do that|i(?:'ve| have)? changed my mind|no,? leave it)[.!]*", re.I)
+_ACCEPTANCE_LEAD_RE = re.compile(r"\s*(?:ok(?:ay)?|yes|yeah|sure)\s*[,.!]?\s*", re.I)
+
+
+def _withdraws(typed: str) -> bool:
+    """True when the reply as typed is an acceptance word followed by a
+    withdrawal (_WITHDRAWAL_RE). Read on the whole reply, not on its first
+    residue clause: the clauses split "no, leave it" at its comma, and the
+    courtesy is dropped from "no thanks"."""
+    lead = _ACCEPTANCE_LEAD_RE.match(typed or "")
+    return bool(lead) and _WITHDRAWAL_RE.fullmatch((typed or "")[lead.end():].strip()) is not None
+
+
 def _first_residue(clauses: "list[str]", read: "Callable[[str], bool]") -> "str | None":
     """The first of ``clauses`` that ``read`` does not read as an ask, as
     typed; None when every clause is read. A framing of the closed list asks
@@ -16610,6 +16631,10 @@ class ConversationRouter(RouterInterface):
         the slot and changes nothing."""
         if self._conv.pending_ipv6_offer is None:
             return None
+        # An acceptance word followed by a withdrawal ("Yes, never mind.") is a
+        # no: read before the yes it opens with (_withdraws).
+        if _withdraws(user_input):
+            return False
         # The action offer's own yes-table: a yes is the acceptance only when
         # nothing but its restatement follows it, and a no is the refusal on
         # the same terms. A reply that carries another ask ("yes, what time is
