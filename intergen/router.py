@@ -110,7 +110,7 @@ from intergen.safety import (
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
-    STOPPED_REPLY_WORDS, _indexed_packages, is_unread_claim_marker,
+    STOPPED_REPLY_WORDS, _STOPPED_ACTS, _indexed_packages, is_unread_claim_marker,
     capability_claim_is_the_drafts_own, _no_package_claim,
     stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
     stopped_answer_reply,
@@ -7136,6 +7136,11 @@ class ConversationRouter(RouterInterface):
     # different facts. _extract_arguments clears it on entry, so it can never
     # describe a previous call.
     _referent_gap = _TurnNote(default="")
+    # AN INSTALL WHOSE OBJECTS THE INDEX DOES NOT HOLD AS ONE, when that is why
+    # the install branch built nothing: (the act's row, the request), which the
+    # keyword stage answers as the stopped act composes it (_stopped_act).
+    # Cleared on entry with _referent_gap.
+    _install_not_held = _TurnNote(default=None)
     # M3(i) turn-scoped scratch: a prefixed reply over a live action offer
     # sets the stripped tail to route (consumed in _route_impl) and, for a
     # prefixed "yes", the one-line re-offer reminder (consumed in route()).
@@ -16619,6 +16624,18 @@ class ConversationRouter(RouterInterface):
                         text=told, source="keyword", handled=True,
                         answer_linkage=AnswerLinkage(
                             kind="code", renderer="pkm_record"))
+                # AN INSTALL WHOSE OBJECTS THE INDEX DOES NOT HOLD AS ONE
+                # (_install_not_held, set by the install branch): answered as
+                # the stopped act composes it, before any model.
+                unheld = getattr(self, "_install_not_held", None)
+                parts = self._stopped_act(*unheld) if unheld else None
+                if parts is not None:
+                    told = stopped_act_reply(*parts)
+                    self._append_history(user_input, told)
+                    return RouteResult(
+                        text=told, source="keyword", handled=True,
+                        answer_linkage=AnswerLinkage(
+                            kind="code", renderer="stopped_act"))
             # THE DISPATCH DID NOT HAPPEN, AND THAT MUST NOT LOOK LIKE SILENCE.
             # _execute_tool_for_intent yields (None, None) when the argument
             # extractor could build nothing — the deliberate fail-safe that stops
@@ -20803,6 +20820,7 @@ class ConversationRouter(RouterInterface):
         """The arguments the tool's own builder reads from ``user_input``
         (_build_arguments)."""
         self._referent_gap = ""
+        self._install_not_held = None
         request_text = user_input
         # A leading -ing form that the tool's own keyword table lists is read
         # as its verb, as the keyword stage read it to claim the request:
@@ -20940,7 +20958,27 @@ class ConversationRouter(RouterInterface):
                     if not resolved:
                         self._referent_gap = "package"
                         return None
-                    pkg = resolved
+                    return {"action": "install", "package": resolved}
+                # THE OBJECTS AGAINST THE INDEX. The word after the verb was
+                # offered whatever it was: "install a web server" offered the
+                # package web, "install the latest firefox" latest, and
+                # "install nginx and steam" nginx alone (measured 2026-12-01).
+                # The act's own object list (stopped_act_objects) is read
+                # against the index: one object it holds is the install as
+                # before; any other list is answered as the stopped act
+                # composes it (_stopped_act, at the keyword stage): the held
+                # ones offered through the code's own consent, each one the
+                # index lacks with its no_package line. With no index to read,
+                # the install is built as before.
+                index = _indexed_packages()
+                if index is not None:
+                    act = next(row for row in _STOPPED_ACTS if row[0] == "install")
+                    objects = stopped_act_objects(act, user_input)
+                    if len(objects) == 1 and objects[0] in index:
+                        return {"action": "install", "package": objects[0]}
+                    if objects:
+                        self._install_not_held = (act, user_input)
+                        return None
                 return {"action": "install", "package": pkg}
             if "remove" in parts or "uninstall" in parts:
                 # "remove the steam package" names steam, not "package" (the

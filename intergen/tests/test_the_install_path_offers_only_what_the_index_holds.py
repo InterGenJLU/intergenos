@@ -120,5 +120,80 @@ class AWordThatNamesAnOperationIsNoObject(unittest.TestCase):
                 self.assertNotIn(f"`{word}`", text)
 
 
+class TheInstallPathOffersOnlyWhatTheIndexHolds(unittest.TestCase):
+    """The keyword route's install branch, on both floors, before any draft."""
+
+    def _each_floor(self, typed, check):
+        for floor, result in _floors(typed).items():
+            with self.subTest(typed=typed, floor=floor):
+                self.assertEqual(result.source, "keyword", result.text)
+                self.assertTrue(result.handled)
+                check(result.text)
+
+    def test_an_object_the_index_lacks_is_named_never_offered(self):
+        for typed, word in (("install a web server", "web"),
+                            ("install the tools for port forwarding", "tools"),
+                            ("install chromium-dev-tools", "chromium-dev-tools"),
+                            ("install a pdf reader", "pdf")):
+            self._each_floor(typed, lambda text, word=word: self.assertEqual(
+                text, f"You asked to have {word} installed. {NOTHING_DONE} {_no_package(word)}"))
+
+    def test_two_the_index_lacks_are_each_named(self):
+        self._each_floor("install vlc and chromium-dev-tools", lambda text: self.assertEqual(
+            text, f"You asked to have vlc and chromium-dev-tools installed. {NOTHING_DONE} "
+                  f"{_no_package('vlc')} {_no_package('chromium-dev-tools')}"))
+
+    def test_the_held_ones_are_offered_and_each_lacking_one_named(self):
+        cells = (("install chromium-dev-tools and nginx", "nginx", ["chromium-dev-tools"]),
+                 ("install nginx and steam and vlc", "nginx and steam", ["vlc"]),
+                 ("install nginx, vlc please", "nginx", ["vlc"]))
+        for typed, held, lacking in cells:
+            def check(text, held=held, lacking=lacking):
+                self.assertTrue(text.startswith(
+                    f"You asked to have {held} installed. {NOTHING_DONE} "), text)
+                command = "pkm install " + held.replace(" and ", " ")
+                self.assertTrue(f"/usr/bin/{command.replace('install', 'install --yes')}`" in text
+                                or f"`sudo {command}`" in text, text)
+                self.assertTrue(text.endswith(" ".join(_no_package(w) for w in lacking)), text)
+                self.assertNotIn("Install the package", text)
+            self._each_floor(typed, check)
+
+    def test_two_held_are_both_in_the_one_step(self):
+        # The keyword route offered nginx alone and dropped steam.
+        def check(text):
+            self.assertTrue(text.startswith(
+                f"You asked to have nginx and steam installed. {NOTHING_DONE} "), text)
+            self.assertTrue("pkm install --yes nginx steam`" in text
+                            or "`sudo pkm install nginx steam`" in text, text)
+            self.assertNotIn("holds no package", text)
+        self._each_floor("install nginx and steam", check)
+
+    def test_a_held_object_after_a_word_the_index_lacks_is_the_one_offered(self):
+        self._each_floor("install the latest firefox", lambda text: (
+            self.assertTrue(text.startswith(_offered("firefox")), text),
+            self.assertIn("`sudo /usr/bin/pkm install firefox`", text)))
+
+    def test_one_held_object_is_offered_as_before(self):
+        for typed, name in (("install nginx", "nginx"), ("install the steam package", "steam"),
+                            ("install nginx please", "nginx"), ("please install htop for me", "htop"),
+                            ("install package git", "git"), ("install steam and upgrade", "steam"),
+                            ("install nginx and the vlc player", "nginx")):
+            self._each_floor(typed, lambda text, name=name: (
+                self.assertTrue(text.startswith(_offered(name)), text),
+                self.assertIn(f"`sudo /usr/bin/pkm install {name}`", text),
+                self.assertNotIn("holds no package", text)))
+
+    def test_a_pronoun_still_asks_which_package(self):
+        self._each_floor("install it", lambda text: self.assertEqual(
+            text, "I could not tell which package you meant. Nothing I found names one, so I "
+                  "have not installed anything. Which package would you like me to install?"))
+
+    def test_with_no_index_to_read_the_install_is_built_as_before(self):
+        # The named limit: with no index, nothing is read against it.
+        for floor, result in _floors("install chromium-dev-tools", index=None).items():
+            with self.subTest(floor=floor):
+                self.assertTrue(result.text.startswith(_offered("chromium-dev-tools")), result.text)
+
+
 if __name__ == "__main__":
     unittest.main()
