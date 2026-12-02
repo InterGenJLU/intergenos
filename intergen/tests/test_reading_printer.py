@@ -58,10 +58,15 @@ def test_default_can_name_a_class_without_a_printer_row():
     assert result["readings"] == [{"label": "Default destination", "destination": "group0"}]
 
 
-def test_scheduler_failure_is_unavailable_with_its_reason():
+def test_scheduler_failure_says_the_print_service_is_not_running_and_where_printing_is_turned_on():
+    # lpstat prints its default-destination line without reaching the scheduler: it is no reading, and the one
+    # reading is the print service's own state with where printing is turned on.
     result = reader().parse("no system default destination\n", "lpstat: Scheduler is not running.\n", 1)
     assert result["status"] == "unavailable"
-    assert result["errors"] == [{"path": "lpstat", "error": "lpstat: Scheduler is not running."}]
+    assert result["readings"] == [{"label": "Print service", "message": (
+        "The print service is not running, so no printer could be read. Enable Print Services on the Enable "
+        "Services page of the InterGenOS Welcomer app turns printing on.")}]
+    assert result["errors"] == []
 
 
 def test_partial_rows_are_kept_when_the_command_fails():

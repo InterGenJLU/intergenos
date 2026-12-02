@@ -1498,3 +1498,26 @@ def test_no_part_of_the_card_holds_a_ruled_out_phrase_or_a_state_of_the_machine(
     assert ruled_out == []
     assert [part for part in parts if STATE_WORDS & set(rc.tokens(part.lower()))] == []
     assert "I won't guess" in CARD_RULED_OUT                                   # the old card's refusal is ruled out
+
+
+# THE PRINTER'S READER WITH THE PRINT SERVICE NOT RUNNING (lpstat: Scheduler is not running., as on a machine where
+# printing is not turned on) says so and names where printing is turned on, read by the reader's own parse; the
+# request beside the reply.
+PRINT_SERVICE_NOT_RUNNING = ("Print service: The print service is not running, so no printer could be read. Enable "
+                             "Print Services on the Enable Services page of the InterGenOS Welcomer app turns "
+                             "printing on.")
+
+
+def test_a_printer_question_with_the_print_service_not_running_is_told_so(walked, monkeypatch):
+    from intergen.readings import printer as printer_reader
+    parsed = printer_reader.parse("no system default destination\n", "lpstat: Scheduler is not running.\n", 1)
+    made, floor = walked
+    request_text, kinds, asked, what, words = ANSWERED_BY_THE_LIST[0][:5]
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _stand_in_reader(monkeypatch, "printer", lambda root="/": parsed)
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, PRINT_SERVICE_NOT_RUNNING)
+    assert made.model_calls["n"] == 0
