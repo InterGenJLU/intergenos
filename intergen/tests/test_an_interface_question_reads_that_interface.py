@@ -43,7 +43,7 @@ def case(monkeypatch):
 def test_the_named_interface_answers(case, question, address):
     result = case._turn(case.router, question)
     assert address in result.text, result.text
-    assert "I only read this machine" not in result.text, result.text
+    assert "I only act on and read this machine" not in result.text, result.text
 
 
 def test_a_public_address_is_not_an_interfaces(case):

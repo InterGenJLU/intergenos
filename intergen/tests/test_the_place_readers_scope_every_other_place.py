@@ -110,7 +110,7 @@ def test_another_machine_stays_another_with_words_after_it(text, place):
 def test_a_question_about_this_machine_with_a_word_after_it_is_answered_here(text):
     case = _Elsewhere()
     result = case._turn(case._router(), text)
-    assert "I only read this machine" not in result.text, (text, result.text)
+    assert "I only act on and read this machine" not in result.text, (text, result.text)
     assert "I didn't look anywhere else" not in result.text, (text, result.text)
 
 
@@ -164,7 +164,7 @@ def test_an_action_with_another_place_is_not_done_here(form, action):
 def test_words_that_stay_inside_a_local_request_name_no_other_place(request_):
     case = _Elsewhere()
     result = case._asked_once(request_)
-    assert 'I only read this machine' not in result.text, result.text
+    assert 'I only act on and read this machine' not in result.text, result.text
 
 
 @pytest.mark.parametrize('request_', ("run uptime remote", "run uptime there", "install nginx there",

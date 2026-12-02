@@ -110,7 +110,7 @@ from intergen.safety import (
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
-    STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _indexed_packages,
+    STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _as_asked, _indexed_packages,
     is_unread_claim_marker,
     capability_claim_is_the_drafts_own, _no_package_claim,
     stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
@@ -5851,6 +5851,45 @@ def _to_the_person(phrase: str) -> str:
     """The person's own words said back to them: "on my other laptop" -> "on
     your other laptop"."""
     return " ".join(_FIRST_PERSON.get(w, w) for w in phrase.split())
+
+
+# THE HELD DECLINE: a request for another place that no reading here answers
+# (ConversationRouter._another_place_part_answer) names the request as typed,
+# says plainly that nothing was done there, and gives the next step by the
+# request's shape: an act runs on that machine itself; a read is asked of
+# that machine, service or site itself, by the place's last word as
+# intents.names_another_account_place reads it (a place the person is at,
+# "at work", has a machine there). Its sentence was "I only read this
+# machine, and no reading here answers this.", which named neither what was
+# asked nor what to do, and spoke of reading for an act.
+_ELSEWHERE_NOTHING_DONE = "I only act on and read this machine, so nothing was done {place}."
+_ELSEWHERE_ACT_STEP = "To do it there, run it on {target}."
+_ELSEWHERE_READ_STEP = "To read it there, ask {target}."
+_ELSEWHERE_TARGETS = {"machine": "that machine itself", "service": "that service itself",
+                      "site": "that site itself", "place": "a machine there"}
+# The words of intents.OTHER_SERVICE_WORDS that name a place the person is at.
+_ELSEWHERE_PLACE_WORDS = frozenset(("home", "work", "school", "office"))
+
+
+def _elsewhere_declined(user_input: str, place: str, *, act: bool) -> str:
+    """The held decline for `user_input`, whose closing phrase `place` names
+    another place (intents.another_place_named): the request as typed
+    (STOPPED_REPLY_WORDS["asked_as"]), that nothing was done there, and the
+    next step for an act (`act`) or a read."""
+    from intergen.intents import OTHER_MACHINE_WORDS, OTHER_SERVICE_WORDS, _SITE_RE
+    words = (place or "").lower().rstrip("?.!").split()
+    last = words[-1] if words else ""
+    kind = ("machine" if last in OTHER_MACHINE_WORDS
+            else "place" if last in _ELSEWHERE_PLACE_WORDS
+            else "service" if last in OTHER_SERVICE_WORDS
+            else "site" if _SITE_RE.fullmatch(last) else "place")
+    if act:
+        step = _ELSEWHERE_ACT_STEP.format(
+            target=_ELSEWHERE_TARGETS["machine" if kind == "machine" else "place"])
+    else:
+        step = _ELSEWHERE_READ_STEP.format(target=_ELSEWHERE_TARGETS[kind])
+    return " ".join((STOPPED_REPLY_WORDS["asked_as"].format(request=_as_asked(user_input)),
+                     _ELSEWHERE_NOTHING_DONE.format(place=_to_the_person(place)), step))
 
 
 _SYSTEM_READING_COMMANDS = {
@@ -12396,7 +12435,8 @@ class ConversationRouter(RouterInterface):
                 and (re.match(r"^(?:run|execute)\b", _without_courtesy(text), re.I)
                      or _leading_action_place(text, r"(?:run|execute)") is not None)
                 and any(pattern.search(text) for _, pattern, _, _ in _DA_LOCAL_PROBES)):
-            answer, linkage = self._another_place_answer(text, action_place, None, lambda: None)
+            answer, linkage = self._another_place_answer(text, action_place, None, lambda: None,
+                                                         act=True)
             return self._direct_answer_result(text, answer, "another_place", "local", t0,
                                               linkage=linkage, deliver=deliver)
         if _general_reading_question(text):
@@ -12971,8 +13011,8 @@ class ConversationRouter(RouterInterface):
         return ((place, clock, named),)
 
     def _another_place_answer(self, user_input: str, place: str, clock: "str | None",
-                              here: "Callable[[], tuple[str, AnswerLinkage | None] | None]"
-                              ) -> "tuple[str, AnswerLinkage]":
+                              here: "Callable[[], tuple[str, AnswerLinkage | None] | None]",
+                              *, act: bool = False) -> "tuple[str, AnswerLinkage]":
         """THE ANSWER TO A QUESTION ABOUT ANOTHER PLACE THAT A TABLE HERE
         CLAIMS, whichever stage declined it (the note at _ZONEINFO_DIR): the
         text and its linkage. ``place`` is the closing phrase that names the
@@ -12981,18 +13021,21 @@ class ConversationRouter(RouterInterface):
         machine's own answer to the question, or None where no table here
         answers it in code. No model is asked. The question's parts
         (_another_place_parts) are answered in their order and joined; the
-        linkage is the first part's."""
-        answers = [self._another_place_part_answer(user_input, part, asked, named, here)
+        linkage is the first part's. ``act`` says the request asks for an act
+        there (_action_place), which the held decline's next step follows."""
+        answers = [self._another_place_part_answer(user_input, part, asked, named, here,
+                                                   act=act)
                    for part, asked, named in self._another_place_parts(place, clock)]
         return " ".join(answer[0] for answer in answers), answers[0][1]
 
     def _another_place_part_answer(self, user_input: str, place: str, clock: "str | None",
                                    named: "tuple[str, str, int] | None",
-                                   here: "Callable[[], tuple[str, AnswerLinkage | None] | None]"
-                                   ) -> "tuple[str, AnswerLinkage]":
+                                   here: "Callable[[], tuple[str, AnswerLinkage | None] | None]",
+                                   *, act: bool = False) -> "tuple[str, AnswerLinkage]":
         """The answer to ONE part of a question about another place
         (_another_place_parts), with its decision record: the zone's clock
-        where the part names one zone, else the code's own words."""
+        where the part names one zone, else the code's own words (the held
+        decline where no reading here answers it, _elsewhere_declined)."""
         glass.emit("decision", "another_place", detail={
             "place": place, "clock": clock,
             "zone": named[0] if named else None})
@@ -13016,7 +13059,7 @@ class ConversationRouter(RouterInterface):
             return text, AnswerLinkage(kind="code", renderer="another_place")
         own = here()
         if own is None or not own[0]:
-            return ("I only read this machine, and no reading here answers this.",
+            return (_elsewhere_declined(user_input, place, act=act),
                     AnswerLinkage(kind="code", renderer="another_place"))
         text = ("This is this machine's clock; I read another place's only when the "
                 "time zone database names it: " if clock else
@@ -13087,7 +13130,8 @@ class ConversationRouter(RouterInterface):
         action_place = self._action_place(tool_name, user_input)
         place = action_place or another_place_named(user_input)
         if action_place is not None:
-            text, linkage = self._another_place_answer(user_input, place, None, lambda: None)
+            text, linkage = self._another_place_answer(user_input, place, None, lambda: None,
+                                                       act=True)
             self._append_history(user_input, text)
             return RouteResult(text=text, source=source, handled=True, answer_linkage=linkage)
         if place is None or own_account_arm(user_input) is not None:

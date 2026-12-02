@@ -98,6 +98,7 @@ import pytest
 
 from intergen import router as router_mod
 from intergen import trace as trace_mod
+from intergen.tests.held_decline import held_place
 from intergen.interfaces.semantic import MatchResult
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import HandedOn, LLMResponse, RouteResult, ToolCall
@@ -6843,7 +6844,9 @@ def test_the_llm_freeform_entry_stands_where_its_step_stood_and_the_old_step_is_
 # --------------------------------------------------------------------------------------- the account_place entry
 
 THE_ACCOUNT_ELSEWHERE = "what is my home directory and my shell on that server"
-THE_CODES_OWN_WORDS = "I only read this machine, and no reading here answers this."
+THE_CODES_OWN_WORDS = ("You asked: “what is my home directory and my shell on that server”. I only "
+                       "act on and read this machine, so nothing was done on that server. To read "
+                       "it there, ask that machine itself.")
 THE_SHARED_REPLY_ITSELF = object()                           # no stand-in: the shared reply itself answers
 ACCOUNT_PLACE_TURNS = [                  # the request as the turn holds it; the place the claim names (None: no claim)
     (THE_ACCOUNT_ELSEWHERE, "on that server"),
@@ -6966,8 +6969,8 @@ def test_a_request_the_account_place_entry_claims_is_answered_in_code_and_noted_
     (_at, recorded_result, t0, source), = recorded
     assert (t0, source) == (turn.t0, "keyword"), recorded
     assert result is answer and noted_with is answer and recorded_result is answer, "not the shared reply's answer"
-    assert (result.text, result.source, result.handled, result.tool_calls) == (
-        THE_CODES_OWN_WORDS, "keyword", True, []), result
+    assert (held_place(result.text, text) is not None, result.source, result.handled,
+            result.tool_calls) == (True, "keyword", True, []), result
     assert after == [] and beyond == [] and h.calls[calls:] == [] and h.model_calls["n"] == models, (after, beyond)
     (_stage, outcome, noted), = [note for note in notes if note[0] == "keyword"]
     assert (outcome, [field[0] for field in noted], noted[0], noted[2]) == (

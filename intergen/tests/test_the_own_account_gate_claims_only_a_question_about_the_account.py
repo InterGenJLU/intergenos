@@ -58,6 +58,7 @@ import unittest
 from unittest import mock
 
 from intergen import intents, tool_process
+from intergen.tests.held_decline import HELD, held_place
 from intergen.router import ConversationRouter
 from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
     ENTRY_READ, ID_READ, _Case, _printed, _truth)
@@ -343,8 +344,8 @@ class AQuestionAboutTwoArms(_Turns):
             with self.subTest(question=question):
                 result = self._cell(question)
                 self.assertEqual(
-                    (result.text, self.dispatched, self.asked),
-                    ("I only read this machine, and no reading here answers this.", [], []))
+                    (held_place(result.text, question), self.dispatched, self.asked),
+                    (said, [], []), result.text)
 
     def test_a_part_no_arm_reads_leaves_the_question_as_before(self) -> None:
         for question in NOT_TWO_ARMS:
@@ -511,8 +512,8 @@ class TheOwnAccountAskedOfAnotherMachine(_Turns):
                 with self.subTest(question=question):
                     result = self._cell(question)
                     self.assertEqual(
-                        (result.text, self.dispatched, self.asked),
-                        ("I only read this machine, and no reading here answers this.", [], []))
+                        (held_place(result.text, question) is not None, self.dispatched,
+                         self.asked), (True, [], []), result.text)
 
 
 #: A service, a site or a place the account could be at, each said back.
@@ -537,8 +538,8 @@ class TheOwnAccountAskedOfAServiceASiteOrAPlace(_Turns):
                 with self.subTest(question=question):
                     result = self._cell(question)
                     self.assertEqual(
-                        (result.text, self.dispatched, self.asked),
-                        ("I only read this machine, and no reading here answers this.", [], []))
+                        (held_place(result.text, question) is not None, self.dispatched,
+                         self.asked), (True, [], []), result.text)
 
     def test_a_qualifier_names_no_place(self) -> None:
         for shape, _arm_asked in SHAPES:

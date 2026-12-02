@@ -49,6 +49,7 @@ from intergen import router as router_module
 from intergen.interfaces.semantic import MatchResult
 from intergen.interfaces.types import ToolResult
 from intergen.router import ConversationRouter
+from intergen.tests.held_decline import HELD, held_place
 from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
     _Case)
 
@@ -114,8 +115,6 @@ def _zone_read(zone: str, form: str) -> str:
     return f"env TZ={zone} date {form}"
 
 
-def _the_line(said: str) -> str:
-    return "I only read this machine, and no reading here answers this."
 
 
 def _the_clock_line(clock: str, said: str) -> str:
@@ -245,7 +244,8 @@ class AnyOtherPlaceIsToldItIsNotThisMachinesToRead(_Elsewhere):
         # line stands alone, and no model renders this machine's.
         result = self._asked_once("what gpu do I have on github?")
         self.assertEqual(self.asked, [])
-        self.assertEqual(result.text, _the_line("on github"))
+        self.assertEqual(held_place(result.text, "what gpu do I have on github?"), "on github",
+                         result.text)
 
 
 class TheKeywordStageAndTheSemanticPathSayTheSame(_Elsewhere):
@@ -342,7 +342,8 @@ class TheServiceTableReadsNothingHereForAnotherPlace(_Elsewhere):
             with self.subTest(place=place):
                 result = self._router()._try_keyword_match(f"is apparmor enabled {place}?")
                 self.assertTrue(result.handled)
-                self.assertEqual(result.text, _the_line(said))
+                self.assertEqual(held_place(result.text, f"is apparmor enabled {place}?"), said,
+                                 result.text)
                 self.assertEqual(self.asked, [])
 
 
@@ -375,7 +376,7 @@ class TheDatabasesTablesAreReadNeverTrusted(unittest.TestCase):
             with self.subTest(words=words):
                 text, _linkage = r._another_place_answer(
                     f"what time is it in {words}?", f"in {words}", "time", lambda: None)
-                self.assertEqual(text, _the_line(words))
+                self.assertEqual(held_place(text, f"what time is it in {words}?"), f"in {words}", text)
         self.assertEqual(reads, [])
 
 

@@ -3,6 +3,7 @@
 """A machine noun retains its destination when an adjective also names a time."""
 import pytest
 from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code import _Elsewhere
+from intergen.tests.held_decline import HELD, held_place
 
 
 @pytest.mark.parametrize('action', ('install nginx', 'remove firefox', 'open firefox',
@@ -13,7 +14,7 @@ def test_an_action_on_the_next_machine_never_runs_here(action, machine):
     answer = case._asked_once(f'{action} on this next {machine}')
     assert case.dispatched == []
     assert case.asked == []
-    assert answer.text == 'I only read this machine, and no reading here answers this.'
+    assert held_place(answer.text, f'{action} on this next {machine}') == f'on this next {machine}', answer.text
 
 
 @pytest.mark.parametrize('adjective', ('next', 'other', 'remote'))
@@ -23,7 +24,7 @@ def test_an_account_on_another_system_is_not_guessed(adjective, machine):
     answer = case._asked_once(f'am I an admin on this {adjective} {machine}?')
     assert case.dispatched == []
     assert case.asked == []
-    assert answer.text == 'I only read this machine, and no reading here answers this.'
+    assert held_place(answer.text, f'am I an admin on this {adjective} {machine}?') == f'on this {adjective} {machine}', answer.text
 
 
 @pytest.mark.parametrize('machine', ('system', 'systems', 'server', 'machine'))

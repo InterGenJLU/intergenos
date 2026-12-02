@@ -2,6 +2,7 @@
 # Copyright (C) 2026 InterGenJLU
 """A table never executes a local action for a request naming another place."""
 from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code import _Elsewhere
+from intergen.tests.held_decline import HELD, held_place
 
 
 class PlaceActions(_Elsewhere):
@@ -21,8 +22,8 @@ class PlaceActions(_Elsewhere):
                               if action == "upgrade my packages" else self._turn(router, question))
                     self.assertEqual(self.dispatched, [])
                     self.assertEqual(self.asked, [])
-                    self.assertEqual(result.text,
-                                     "I only read this machine, and no reading here answers this.")
+                    self.assertEqual(held_place(result.text, question),
+                                     place.replace("my ", "your "), result.text)
 
     def test_a_platform_name_keeps_the_action(self):
         router = self._router()
@@ -55,7 +56,8 @@ class PlaceActions(_Elsewhere):
 
     def test_file_search_keeps_the_requested_machine(self):
         result = self._asked_once("find the hidden files on that server")
-        self.assertEqual(result.text, "I only read this machine, and no reading here answers this.")
+        self.assertEqual(held_place(result.text, "find the hidden files on that server"),
+                         "on that server", result.text)
         self.assertEqual(self.dispatched, [])
         self.assertEqual(self.asked, [])
         self._asked_once("find the hidden files in my home")

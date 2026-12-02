@@ -115,7 +115,7 @@ _READS_HERE = ("direct_answer", "ip_answer", "ip_answer_v6", "cache", "keyword")
 _ANSWERED_ELSEWHERE = ("This is this machine's answer; I didn't look anywhere else: ",
                        "This is this machine's clock; I read another place's only when the ",
                        "This is this machine's clock; I couldn't resolve ",
-                       "I only read this machine, and no reading here answers this.")
+                       "You asked: “")
 #: What each read prints in these cells.
 _PRINTS = {
     "hostname": "box", "uname -r": "6.18.0", "uname -m": "x86_64", "nproc": "16", "lscpu": "CPU(s):                               16\n",

@@ -33,5 +33,5 @@ def test_a_file_request_elsewhere_does_not_offer_a_local_file():
 def test_a_content_subject_does_not_become_an_action_destination(question):
     case = _Elsewhere()
     result = case._asked_once(question)
-    assert 'I only read this machine' not in result.text
+    assert 'I only act on and read this machine' not in result.text
     assert result.source not in ('file_lifecycle', 'direct_answer')

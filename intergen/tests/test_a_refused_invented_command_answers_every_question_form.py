@@ -61,5 +61,5 @@ def test_an_account_question_is_answered_by_its_arm(question):
     from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code import _Elsewhere
     case = _Elsewhere()
     result = case._asked_once(question)
-    assert "Nothing was run" not in result.text and "I only read this machine" not in result.text, result.text
+    assert "Nothing was run" not in result.text and "I only act on and read this machine" not in result.text, result.text
     assert any(d[1].get("command", "").startswith("id ") for d in case.dispatched), case.dispatched

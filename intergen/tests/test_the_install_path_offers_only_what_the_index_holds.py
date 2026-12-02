@@ -22,6 +22,7 @@ from unittest import mock
 
 from intergen import router as router_module
 from intergen import safety
+from intergen.tests.held_decline import HELD, held_place
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _web_turn
 
 INDEX = frozenset({"nginx", "steam", "firefox", "git", "htop"})
@@ -195,7 +196,6 @@ class TheInstallPathOffersOnlyWhatTheIndexHolds(unittest.TestCase):
                 self.assertTrue(result.text.startswith(_offered("chromium-dev-tools")), result.text)
 
 
-DECLINE = "I only read this machine, and no reading here answers this."
 # The place reader's phrases on "for" that name what a package is for (the
 # class), and the phrases that name where the act would run elsewhere (held).
 PURPOSES = ("for the web server", "for my web server", "for the server", "for the file server",
@@ -236,7 +236,7 @@ class APackageActsPurposeIsNoOtherPlace(unittest.TestCase):
             for floor, result in _floors(typed).items():
                 with self.subTest(typed=typed, floor=floor):
                     self.assertTrue(result.text.startswith(opening), result.text)
-                    self.assertNotEqual(result.text, DECLINE)
+                    self.assertNotIn(HELD, result.text)
 
     def test_a_place_where_the_act_would_run_elsewhere_is_declined_as_before(self):
         for typed in ("install nginx on that server", "install nginx in the container",
@@ -245,7 +245,7 @@ class APackageActsPurposeIsNoOtherPlace(unittest.TestCase):
                       "install nginx for web1.example.com"):
             for floor, result in _floors(typed).items():
                 with self.subTest(typed=typed, floor=floor):
-                    self.assertEqual(result.text, DECLINE)
+                    self.assertIsNotNone(held_place(result.text, typed), result.text)
 
 
 
@@ -313,7 +313,7 @@ class TheOtherActsOfTheReaderTakeTheSameRule(unittest.TestCase):
                 plain = _floors(act)
             for floor in ("locked", "native"):
                 with self.subTest(typed=f"{act} {phrase}", floor=floor):
-                    self.assertNotEqual(asked[floor].text, DECLINE)
+                    self.assertNotIn(HELD, asked[floor].text)
                     self.assertEqual(asked[floor].text, plain[floor].text)
                     self.assertEqual(asked[floor].source, plain[floor].source)
             with self.subTest(typed=f"{act} {phrase}", handed="the launcher"):
@@ -327,7 +327,7 @@ class TheOtherActsOfTheReaderTakeTheSameRule(unittest.TestCase):
                       "write hello to notes.txt for the server"):
             for floor, result in _floors(typed).items():
                 with self.subTest(typed=typed, floor=floor):
-                    self.assertNotEqual(result.text, DECLINE)
+                    self.assertNotIn(HELD, result.text)
                     self.assertNotIn("Write 5 characters", result.text)
 
     def test_an_act_that_would_run_elsewhere_is_declined_as_before(self):
@@ -338,7 +338,7 @@ class TheOtherActsOfTheReaderTakeTheSameRule(unittest.TestCase):
                 floors = _floors(typed)
             for floor, result in floors.items():
                 with self.subTest(typed=typed, floor=floor):
-                    self.assertEqual(result.text, DECLINE)
+                    self.assertIsNotNone(held_place(result.text, typed), result.text)
             with self.subTest(typed=typed, handed="the launcher"):
                 self.assertEqual(launched.handed, [])
 

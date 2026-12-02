@@ -2,6 +2,7 @@
 # Copyright (C) 2026 InterGenJLU
 """Closing words keep an account question on its account database read."""
 from intergen import intents
+from intergen.tests.held_decline import HELD, held_place
 from intergen.tests.test_the_own_account_gate_claims_only_a_question_about_the_account import (
     _Turns)
 
@@ -71,8 +72,7 @@ class AccountClosings(_Turns):
                     question = f"{first} and {second} {close}?"
                     with self.subTest(question=question):
                         result = self._cell(question)
-                        self.assertEqual(result.text,
-                                         "I only read this machine, and no reading here answers this.")
+                        self.assertIsNotNone(held_place(result.text, question), result.text)
                         self.assertEqual(self.dispatched, [])
                         self.assertEqual(self.asked, [])
 
