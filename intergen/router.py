@@ -10148,6 +10148,16 @@ class ConversationRouter(RouterInterface):
         code from the probe's measurement, with no dispatch and no model.
         None where the probe declines (the question names another place, or
         the probe cannot read): the floor's question follows."""
+        if _EXPLAIN_PRIOR_RE.search(typed):
+            command = next((command for intent, detector, command, _render in _DA_LOCAL_PROBES
+                            if intent == "disk_free" and detector.search(typed)), None)
+            if command:
+                return RouteResult(
+                    text=f"Use `{command}` to show filesystem space.",
+                    source="explain", handled=True,
+                    answer_linkage=AnswerLinkage(kind="code", renderer="command_explanation"))
+            taught, _prior = self._try_explain(typed, offer_action=False)
+            return taught
         answer = self._da_disk_usage(typed)
         if answer is None:
             return None

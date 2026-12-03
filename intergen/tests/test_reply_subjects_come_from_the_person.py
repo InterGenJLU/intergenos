@@ -110,6 +110,7 @@ def routed_conversation(turns, *, locked, history=()):
     outputs = {
         "df -h": "Filesystem Size Used Avail Use% Mounted on\n/dev/sda2 93G 68G 25G 73% /",
         "df -h /": "Filesystem Size Used Avail Use% Mounted on\n/dev/sda2 93G 68G 25G 73% /",
+        "df -h --output=size,avail /": "Size Avail\n93G 25G",
         "lpstat -p -d": "printer office is idle. enabled since today\nsystem default destination: office",
         "uname -r": "6.12.20",
         "free -h": "Mem: 16Gi 4Gi 12Gi",
@@ -169,6 +170,31 @@ def routed_conversation(turns, *, locked, history=()):
             print("GLASS_CAPTURE " + str(logger._log_file), flush=True)
             rows.append(row)
     return rows
+
+
+class InstructionalConversation(unittest.TestCase):
+    def test_a_command_question_names_the_command_before_the_follow_up_runs_it(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([
+                    ("What command checks free space on the root filesystem?", "df -h /"),
+                    ("Run that check here and explain its result.", "There are 27 GB available."),
+                ], locked=locked)
+                self.assertEqual(rows[0]["effects"], [])
+                self.assertIn("df", rows[0]["reply"])
+                self.assertEqual(len(rows[1]["effects"]), 1)
+                self.assertIn(rows[1]["effects"][0]["command"],
+                              {"df -h", "df -h /", "df -h --output=size,avail /"})
+                self.assertIn("27", rows[1]["reply"])
+
+    def test_a_current_space_question_still_takes_the_reading(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([
+                    ("How much free space is on the root filesystem?", "There are 27 GB available."),
+                ], locked=locked)
+                self.assertTrue(rows[0]["effects"], rows)
+                self.assertRegex(rows[0]["reply"], r"(?:25|27)")
 
 
 class PlainCommandReferences(unittest.TestCase):
