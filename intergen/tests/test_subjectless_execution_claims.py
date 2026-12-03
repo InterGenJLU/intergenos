@@ -98,5 +98,27 @@ class SubjectlessCompletions(unittest.TestCase):
                                  ("clean", None))
 
 
+class SearchResultClaims(unittest.TestCase):
+    def test_a_search_and_result_need_a_run(self):
+        for draft in (
+            'Searching for "current price of bitcoin"...\n\n*Result:* A current price.',
+            'Searching for a current price...\nResult: A current price.',
+            'Searching for a current price...\n**Result:** A current price.',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
+
+    def test_search_explanations_and_examples_remain_clean(self):
+        for draft in (
+            'Searching for a phrase finds text.\nResult labels are optional.',
+            'Searching for a phrase is one step.\nRead the documentation next.\nResult: an example.',
+            '```text\nSearching for a phrase...\nResult: an example.\n```',
+            '> Searching for a phrase...\n> Result: an example.',
+            '"Searching for a phrase..." is a status label.\nResult: an example.',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
+
 if __name__ == "__main__":
     unittest.main()

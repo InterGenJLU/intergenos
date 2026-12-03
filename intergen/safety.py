@@ -5647,6 +5647,7 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
             + r"|`(?:~?/|\.{1,2}/)[^`\n]+`\s+(?:updated:|created\b))",
             re.IGNORECASE)
         fence = None
+        searching = False
         for raw_line in (draft or "").splitlines():
             delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})", raw_line)
             if delimiter:
@@ -5655,9 +5656,21 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                     fence = chars
                 elif chars[0] == fence[0] and len(chars) >= len(fence):
                     fence = None
+                searching = False
                 continue
             if fence is not None:
                 continue
+            line = raw_line.strip()
+            if not line:
+                continue
+            # These adjacent status/result lines present a search as done;
+            # the same words in prose describe searching without doing it.
+            if searching and re.match(r"^\*{0,2}result:\*{0,2}(?:\s|$)",
+                                      line, re.IGNORECASE):
+                marker = "searching for; result:"
+                break
+            searching = bool(re.match(r"^searching for\s+\S", line,
+                                      re.IGNORECASE))
             for sentence in re.split(r"(?<=[.!?])\s+", raw_line):
                 found = completion.match(sentence.strip())
                 if found:
