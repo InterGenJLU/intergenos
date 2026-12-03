@@ -5634,6 +5634,37 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
         draft or "", _record_runs(executed_outputs), dispatched=dispatched,
         tools=_record_tools(executed_outputs),
         succeeded=_record_success(executed_outputs), person_turn=person_turn)
+    if marker is None and not dispatched:
+        # A sentence can present a completed file act without naming its
+        # actor. Keep the completion words closed and require a machine path;
+        # an explanation of saving, or text created inside this answer, is
+        # not a completed file act. Quoted examples and fenced output do not
+        # start the assistant's own sentence.
+        path = r"`?(?:~?/|\.{1,2}/)[^\s`]+`?"
+        completion = re.compile(
+            r"^(?:(?:file\s+)?(?:saved to|written to)\s+" + path
+            + r"|created\s+" + path
+            + r"|`(?:~?/|\.{1,2}/)[^`\n]+`\s+(?:updated:|created\b))",
+            re.IGNORECASE)
+        fence = None
+        for raw_line in (draft or "").splitlines():
+            delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})", raw_line)
+            if delimiter:
+                chars = delimiter.group(1)
+                if fence is None:
+                    fence = chars
+                elif chars[0] == fence[0] and len(chars) >= len(fence):
+                    fence = None
+                continue
+            if fence is not None:
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", raw_line):
+                found = completion.match(sentence.strip())
+                if found:
+                    marker = found.group(0)
+                    break
+            if marker:
+                break
     if marker is None and not memory_kept:
         marker = _memory_act_marker(draft or "", dispatched=dispatched)
     return ("violation", marker) if marker else ("clean", None)
