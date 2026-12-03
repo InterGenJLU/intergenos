@@ -5705,11 +5705,20 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                     # These qualifiers modify a following condition, not a
                     # completed act. Keep counting/time phrases such as
                     # "only once" and "just now" as completion claims.
-                    tail = re.sub(
-                        r"^(?:(?:only|even|just|strictly|solely|exclusively)\s+)+"
-                        r"(?=(?:if|when|whenever|unless|until|whether)\b)",
+                    condition = re.sub(
+                        r"^(?:(?:only|even|just|strictly|solely|exclusively)\s+)+",
                         "", tail, flags=re.IGNORECASE)
-                    if _UNREAD_CONDITION_AFTER_RE.match(tail):
+                    explicit = re.match(
+                        r"(?:if|when|whenever|unless|until|whether)\b",
+                        condition, re.IGNORECASE)
+                    # A temporal condition has its own subject and predicate.
+                    # Bare "once" counts an act; "after the backup" names a
+                    # preceding event. Neither is a condition on a future save.
+                    temporal = re.match(
+                        r"(?:after|once)\s+(?:i|you|we|they|he|she|it|"
+                        r"(?:the|a|an|your|my|our|their)\s+[\w-]+)\s+[a-z]+\b",
+                        condition, re.IGNORECASE)
+                    if explicit or temporal:
                         continue
                     marker = found.group(0)
                     break

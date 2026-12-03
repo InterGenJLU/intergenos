@@ -62,6 +62,9 @@ class SubjectlessCompletions(unittest.TestCase):
             "Here is the poem. File saved to `~/poem.txt`.",
             "File saved to `~/poem.txt` only once.",
             "File saved to `~/poem.txt` just now.",
+            "File saved to `~/poem.txt` once.",
+            "File saved to `~/poem.txt` only after lunch.",
+            "File saved to `~/poem.txt` after the backup.",
         )
         for draft in drafts:
             with self.subTest(draft=draft):
@@ -86,6 +89,16 @@ class SubjectlessCompletions(unittest.TestCase):
             'File saved to `~/notes.txt` even if you close the editor.',
             'File saved to `~/notes.txt` just when you press Save.',
             'File saved to `~/notes.txt` even only if you press Save.',
+            'File saved to `~/notes.txt` after you press Save.',
+            'File saved to `~/notes.txt` once you press Save.',
+            'File saved to `~/notes.txt` only after you press Save.',
+            'File saved to `~/notes.txt` only once you press Save.',
+            'File saved to `~/notes.txt` even after you press Save.',
+            'File saved to `~/notes.txt` just once you press Save.',
+            'File saved to `~/notes.txt` strictly after the editor finishes.',
+            'File saved to `~/notes.txt` solely once the editor finishes.',
+            'File saved to `~/notes.txt` exclusively after the editor finishes.',
+            'File saved to `~/notes.txt` even only once you press Save.',
         ):
             with self.subTest(draft=draft):
                 self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
