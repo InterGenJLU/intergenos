@@ -3683,17 +3683,23 @@ def is_model_call_hold(result: "ToolResult | None") -> bool:
 
 
 def _package_act_in_words(arguments: "dict | None") -> "str | None":
-    """What a package act does, in a person's words, for the actions pkm runs on
-    this machine alone: list reads the records of the installed packages,
+    """What a package act does, in a person's words: list reads installed records,
     search and info read those records and the package index kept on this
     machine (pkm search loads the cached index and fetches nothing), verify
-    checks installed files and remove removes a package. None for install and
-    update, which reach the package mirror (pkm sync and the package fetch), and
-    for any other action."""
+    checks installed files and remove removes a package. Install and update
+    name both their change and the package mirror they reach. None for an
+    action outside this closed list."""
     arguments = arguments if isinstance(arguments, dict) else {}
     action = str(arguments.get("action") or "").strip().lower()
     package = str(arguments.get("package") or "").strip()
     query = str(arguments.get("query") or "").strip() or package
+    if action == "install":
+        change = f"installs {package} and the packages it needs" if package else "installs packages"
+        return change + ", and reaches the package mirror, off this machine"
+    if action == "update":
+        change = (f"upgrades {package} if a newer build is available" if package
+                  else "upgrades every installed package with a newer build")
+        return change + ", and reaches the package mirror, off this machine"
     if action == "list":
         return "lists the packages installed on this machine"
     if action == "search":
@@ -3715,8 +3721,8 @@ def _held_reach(tool: str, arguments: "dict | None") -> str:
     model's refusal (ConversationRouter._offer_the_held_call,
     _model_call_held_by_the_floor): a package act that acts on this machine
     alone is named and no reach is stated for it (_package_act_in_words); a
-    package install or update reaches the package mirror; any other call the
-    floor holds sends a request off this machine. The floor holds every
+    package install or update names its change and the package mirror it
+    reaches; any other call the floor holds sends a request off this machine. The floor holds every
     package act alike (the tool declares each call as leaving), so these words
     tell what the act does, not why it was held."""
     if tool == "manage_packages":
@@ -19857,6 +19863,17 @@ class ConversationRouter(RouterInterface):
         else:
             from intergen.tool_registry import describe_call
             shown = describe_call(call).command_line or call.name
+        package_act = (arguments if call.name == "manage_packages"
+                       else _package_action_arguments(shown) if call.name == "run_command"
+                       else None)
+        question = self._turn_typed_text or question_text(self._conv.history)
+        kind, act = stopped_request_kind(question)
+        if (package_act and package_act.get("action") == "update"
+                and kind == "c" and act[0] == "revert"):
+            parts = self._stopped_act(act, question)
+            if parts is not None:
+                self._stage_single_offer()
+                return stopped_act_reply(*parts)
         held = ToolCall(name=call.name,
                         arguments=({"command": shown} if call.name == "run_command"
                                    else dict(arguments)),

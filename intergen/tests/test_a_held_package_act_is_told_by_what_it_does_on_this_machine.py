@@ -39,8 +39,10 @@ ACTS = (
      "checks the installed files of htop on this machine"),
     ("remove", "I don't use htop anymore", {"action": "remove", "package": "htop"},
      "removes htop from this machine"),
-    ("install", "I'd like a better process viewer", {"action": "install", "package": "htop"}, MIRROR),
-    ("update", "make sure my software is current", {"action": "update"}, MIRROR),
+    ("install", "I'd like a better process viewer", {"action": "install", "package": "htop"},
+     "installs htop and the packages it needs, and " + MIRROR),
+    ("update", "make sure my software is current", {"action": "update"},
+     "upgrades every installed package with a newer build, and " + MIRROR),
 )
 LOCAL = ("list", "search", "info", "verify", "remove")
 
@@ -96,7 +98,8 @@ def test_the_models_package_act_is_held_and_told_by_what_it_does(h, act):
 
 
 @pytest.mark.parametrize("typed, arguments, does", [
-    ("install htop, i am curious", {"action": "install", "package": "htop"}, MIRROR),
+    ("install htop, i am curious", {"action": "install", "package": "htop"},
+     "installs htop and the packages it needs, and " + MIRROR),
     ("remove htop, i am curious", {"action": "remove", "package": "htop"}, "removes htop from this machine"),
 ], ids=["install", "remove"])
 def test_a_typed_package_act_held_names_the_clause_that_says_more(h, typed, arguments, does):
