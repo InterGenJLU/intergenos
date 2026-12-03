@@ -477,7 +477,8 @@ class CommandAttributionClaims(unittest.TestCase):
 
 
 class RequestFittingExecutionReplies(unittest.TestCase):
-    def answer(self, question, draft, *, locked, memory_kept=False, history=()):
+    def answer(self, question, draft, *, locked, memory_kept=False, history=(),
+               boundary="delivery"):
         import json
         from unittest import mock
         from intergen.interfaces.types import Message, MessageRole
@@ -490,13 +491,44 @@ class RequestFittingExecutionReplies(unittest.TestCase):
         messages.append(Message(role=MessageRole.USER, content=question))
         with this_machine(router, route=True), mock.patch.object(
                 router._tools, "execute", side_effect=AssertionError("unexpected dispatch")):
-            answer, _ = router._screen_model_answer(
-                draft, messages, source="llm_freeform" if locked else "llm_tools",
-                fallbacks=[])
+            if boundary == "route":
+                answer = router.route(question).text
+            else:
+                answer, _ = router._screen_model_answer(
+                    draft, messages, source="llm_freeform" if locked else "llm_tools",
+                    fallbacks=[])
         print("WHOLE REQUEST TEST " + json.dumps(dict(
             question=question, draft=draft, answer=answer, locked=locked)))
         self.assertNotIn("I want to be accurate here", answer)
         return answer
+
+    def test_a_missing_explanation_example_is_asked_for(self):
+        requests = (
+            "Explain this editor status example; no action was run.",
+            "Explain this example.",
+            "Please explain that status message; do not save anything.",
+        )
+        for locked in (True, False):
+            for question in requests:
+                for boundary in ("delivery", "route"):
+                    with self.subTest(locked=locked, question=question, boundary=boundary):
+                        answer = self.answer(
+                            question, "File saved to `~/notes.txt` only after you pressed Save.",
+                            locked=locked, boundary=boundary)
+                        self.assertIn("paste the example", answer)
+                        self.assertNotIn("Name the reading or action", answer)
+                        self.assertNotIn("File saved to", answer)
+
+    def test_a_supplied_explanation_survives_a_repeated_save_remark(self):
+        question = 'Explain this status example: "saved".'
+        explanation = "The word describes a save as completed."
+        draft = explanation + " File saved to `~/notes.txt`."
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                answer = self.answer(question, draft, locked=locked)
+                self.assertIn(explanation, answer)
+                self.assertNotIn("paste the example", answer)
+                self.assertNotIn("File saved to", answer)
 
     def test_the_poem_survives_and_the_save_target_is_named(self):
         for locked in (True, False):

@@ -21467,6 +21467,15 @@ class ConversationRouter(RouterInterface):
                 else:
                     next_step = "You can use or revise the text above."
                 return f"{lead}\n\n{kept}\n\n{next_step}"
+        # A request pointing at an absent example needs that example, not an
+        # instruction to perform the action invented in the stopped draft.
+        # Quoted text, a colon's payload and earlier turns are not absent.
+        if not self._conv.history and re.fullmatch(
+                r"\s*(?:please\s+)?explain\s+(?:this|that)\s+"
+                r"(?:[\w-]+\s+)*(?:example|text|sentence|message)"
+                r"\s*[.!?]?(?:;\s*(?:no action was run|do not [^.;:\n]+))?\.?\s*",
+                question, re.IGNORECASE):
+            return f"{lead} Please paste the example you want explained."
         if save_target:
             target = save_target.group(1)
             return (f"{lead} No file has been saved to `{target}`. "
