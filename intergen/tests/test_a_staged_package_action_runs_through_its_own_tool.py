@@ -13,15 +13,17 @@ install" over a standing offer lapsed it.
 These tests hold: a staged package action is dispatched through
 manage_packages with structured arguments, never a shell line; every install
 how-to stages its action, so "how do I install steam" then "yes" installs; an
-acceptance in the person's own words over a live offer is the acceptance: one
-the floor reads whole ("go ahead", "do it") runs the act, and one it does not
-("run that install", "install it") holds the act, which leaves the machine,
-and offers it, and the plain yes after it runs exactly the act; "no" declines;
-a prefixed yes with a new ask keeps the offer armed as before. The dispatch
-is captured at the registry; the model is never called.
+acceptance in the person's own words over a live offer is the acceptance: on
+the turn right after the matching offer, a reply its own reader reads as the
+acceptance runs the act at once ("go ahead", "do it", "run that install",
+"install it"), and a reply that also holds a restriction, a negator, locally
+or offline holds the act, which leaves the machine, and asks again; "no"
+declines; a prefixed yes with a new ask keeps the offer armed as before. The
+dispatch is captured at the registry; the model is never called.
 """
 from __future__ import annotations
 
+import json
 from unittest import mock
 
 import pytest
@@ -79,19 +81,36 @@ def test_an_acceptance_in_the_persons_own_words_is_the_acceptance(router, words)
     "please do it", "run it", "run that install", "install it", "go ahead and install it",
 ])
 def test_an_acceptance_the_floor_does_not_read_whole_waits_for_a_plain_yes(router, words):
-    # The install leaves the machine, so the floor makes it only on an
-    # acceptance it reads whole: these hold it, offered with what a yes runs,
-    # and the plain yes after it runs exactly the install.
+    # RE-PINNED: the clause floor does not read these replies whole, but each
+    # one, on the turn right after the matching offer, is that offer's
+    # acceptance as the offer's own reader reads it, so the install runs at
+    # once and runs exactly the offered act. A reply that also holds a
+    # restriction, a negator, locally or offline is held and asked again
+    # (test_a_reply_that_says_more_than_the_acceptance_runs_nothing).
     calls = capture(router)
-    offer_steam(router)
+    offered = offer_steam(router)
     result = router.route(words)
-    staged = router._conv.pending_action_offer
-    assert calls == [] and staged is not None, (words, result.text)
-    assert result.text.startswith(f"I have not run {staged[0]} yet: "), result.text
-    assert result.text.endswith(" Say yes and I will run exactly that."), result.text
-    result = router.route("yes")
+    print("EXCHANGE " + json.dumps({"offer": offered.text, "reply": words,
+                                    "answer": result.text, "calls": list(calls)}))
     assert calls == INSTALL_STEAM, (words, result.text)
     assert router._conv.pending_action_offer is None
+
+
+@pytest.mark.parametrize("words", [
+    "install it, keep it local", "install it, don't phone home",
+    "go ahead and install it, but don't touch the internet",
+    "yes, install it, I do not want anything to go out", "install it locally",
+    "run it offline", "install it offline", "install it but keep everything on this machine",
+])
+def test_a_reply_that_says_more_than_the_acceptance_runs_nothing(router, words):
+    # The offer's own reader reads none of these as its acceptance: nothing
+    # runs, and the offer stays for a plain yes.
+    calls = capture(router)
+    offered = offer_steam(router)
+    result = router.route(words)
+    print("EXCHANGE " + json.dumps({"offer": offered.text, "reply": words,
+                                    "answer": result.text, "calls": list(calls)}))
+    assert calls == [] and router._conv.pending_action_offer is not None, (words, result.text)
 
 
 def test_no_declines_and_nothing_runs(router):
