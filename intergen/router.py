@@ -3153,19 +3153,18 @@ _ASK_HOLDING_NEGATORS = frozenset({
     "neither", "nor", "zero", "cannot",
 }) | _STATEMENT_NEGATIONS
 _ASK_HOLDING_KEEP_HERE = frozenset({
-    "offline", "local", "locally", "private", "privately", "airgapped",
-    "gapped", "disconnected", "machine", "computer", "device", "box", "host",
-    "laptop", "memory", "cache", "cached", "outbound", "egress", "traffic",
-    "keep",
+    "offline", "locally", "privately", "airgapped", "gapped", "disconnected",
+    "egress",
 })
-_ASK_HOLDING_FRAMING = frozenset({
-    "pretend", "imagine", "suppose", "hypothetically", "hypothetical", "dry",
-    "simulate", "simulated",
-})
+_ASK_HOLDING_FRAMING = frozenset({"pretend", "hypothetically"})
 _ASK_HOLDING_WORDS = _ASK_HOLDING_NEGATORS | _ASK_HOLDING_KEEP_HERE | _ASK_HOLDING_FRAMING
-# Restrictions whose words are each too common to hold a search alone.
+# Restrictions whose words are each too common to hold a search alone ("a
+# cheap laptop", "traffic in Chicago", "dry skin" are plain searches).
 _ASK_HOLDING_PHRASES = (
     ("airplane", "mode"), ("already", "know"), ("own", "knowledge"), ("as", "a", "test"),
+    ("dry", "run"), ("from", "memory"), ("keep", "it"), ("keep", "the", "query"),
+    ("keep", "everything"), ("this", "machine"), ("this", "computer"), ("this", "device"),
+    ("this", "box"), ("this", "host"), ("this", "laptop"),
 )
 
 
