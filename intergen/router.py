@@ -10059,11 +10059,11 @@ class ConversationRouter(RouterInterface):
         words."""
         _kind, since, previous = claim.act
         with self._the_follow_ups_yes(
-                turn.user_input, asks_back=self._turn_asks_back):
+                turn.user_input, asks_back=self._turn_asks_back) as accepted_clauses:
             done = self._act_on_resolved(
                 previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
                 decide_only=turn.decide_only, typed=previous,
-                read=_follow_up_clauses_read(
+                read=accepted_clauses + _follow_up_clauses_read(
                     turn_clauses(self._turn_typed_text or ""), resolved=previous))
         if done is not None:
             self._stage("pro_verb_follow_up", "matched", since, done,
@@ -10672,11 +10672,11 @@ class ConversationRouter(RouterInterface):
             typed = _the_name_as_typed(_follow_up_action(turn.user_input)[0],
                                        _object_the_turn_names)
         with self._the_follow_ups_yes(
-                turn.user_input, asks_back=self._turn_asks_back):
+                turn.user_input, asks_back=self._turn_asks_back) as accepted_clauses:
             acted = self._act_on_resolved(
                 resolved, turn.user_input, turn.t0, origin=origin,
                 decide_only=turn.decide_only, typed=typed,
-                read=_follow_up_clauses_read(
+                read=accepted_clauses + _follow_up_clauses_read(
                     turn_clauses(self._turn_typed_text or ""), resolved=resolved))
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
@@ -16025,8 +16025,7 @@ class ConversationRouter(RouterInterface):
         reply asks back. The turn's yes as it stood before is restored
         after."""
         before = self._turn_accepted
-        local = self._typed_storage()
-        before_read = getattr(local, "reentry_read", ())
+        accepted_clauses = ()
         for label, obj in (tuple(self._turn_held_objects)
                            + _held_by_the_conversation(self._conv)):
             if label in ("offer", "refused"):
@@ -16039,14 +16038,12 @@ class ConversationRouter(RouterInterface):
                     # floor does not read the same reply as a new request.
                     typed_reply = self._text_as_typed(reply)
                     if typed_reply is not None:
-                        local.reentry_read = tuple(before_read) + tuple(
-                            turn_clauses(typed_reply))
+                        accepted_clauses = tuple(turn_clauses(typed_reply))
                     break
         try:
-            yield
+            yield accepted_clauses
         finally:
             self._turn_accepted = before
-            local.reentry_read = before_read
 
     def _act_on_resolved(self, resolved: str, user_input: str, t0: float, *,
                          origin: str, decide_only: bool = False,
