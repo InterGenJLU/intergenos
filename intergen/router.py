@@ -1462,20 +1462,46 @@ _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 
 
 def _commands_shown_in(content: str) -> "list[str]":
-    """Every command a message shows, fenced blocks first (their first line),
-    then inline spans; command prefixes stripped; prose in backticks left out."""
+    """Commands shown in code spans or as a plain command line.
+
+    Plain prose can introduce a command with use, run or with. Sentence words
+    after it are not command arguments; an uncertain line supplies no command.
+    This reads a reference only: the current request still decides whether to act.
+    """
     found = []
     for block in _FENCED_RE.findall(content or ""):
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
         if lines:
             found.append(lines[0])
     found.extend(span.strip() for span in _INLINE_CODE_RE.findall(content or ""))
+    plain = _INLINE_CODE_RE.sub("", _FENCED_RE.sub("", content or ""))
+    leaders = "|".join(sorted(_SHOWN_COMMAND_LEADERS, key=len, reverse=True))
+    for line in plain.splitlines():
+        if re.search(r"\b(?:not|never|avoid|don['’]t)\b", line, re.IGNORECASE):
+            continue
+        shown = re.search(r"(?:^\s*|\b(?:use|run|with)\s+)("
+                          + leaders + r")\b(.*)$", line, re.IGNORECASE)
+        if shown is None:
+            continue
+        candidate = (shown.group(1) + shown.group(2)).strip().rstrip(".!?")
+        try:
+            words = shlex.split(candidate)
+        except ValueError:
+            continue
+        if any(word.casefold() in {"and", "or", "then", "is", "are", "does",
+                                   "shows", "checks", "searches", "will", "would"}
+               for word in words[1:]):
+            continue
+        if any(mark in candidate for mark in (";", "|", "&", "`")):
+            continue
+        found.append(candidate)
     out = []
     for cmd in found:
         cmd = re.sub(r"^\s*" + _COMMAND_PREFIX, "", cmd).strip()
         first = cmd.split(maxsplit=1)[0].lower() if cmd else ""
         if first in _SHOWN_COMMAND_LEADERS:
-            out.append(cmd)
+            if cmd not in out:
+                out.append(cmd)
     return out
 
 

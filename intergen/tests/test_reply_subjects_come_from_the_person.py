@@ -81,13 +81,115 @@ class PersonOwnedReplySubjects(unittest.TestCase):
 
 
 class CommandClarification(unittest.TestCase):
-    def test_prior_user_device_keeps_an_honest_command_clarification(self):
+    def test_prior_context_supplies_the_command_to_run(self):
         history = [Message(role=MessageRole.USER, content=PRIOR_PERSON),
                    Message(role=MessageRole.ASSISTANT, content=PRIOR_ANSWER)]
         for locked in (True, False):
             with self.subTest(locked=locked):
-                text, calls = answer(QUESTIONS[0], locked=locked, history=history)
-                self.assertNotIn("nothing in our conversation", text)
-                self.assertIn("which command", text.casefold())
-                self.assertRegex(text.casefold(), r"(?:no command|haven't run|have not run)")
-                self.assertEqual(calls, [])
+                rows = routed_conversation([
+                    (QUESTIONS[0], "The printer office is idle."),
+                ], locked=locked, history=history)
+                self.assertEqual([x["command"] for x in rows[0]["effects"]], ["lpstat -p -d"])
+                self.assertIn("office", rows[0]["reply"])
+                self.assertNotIn("which command", rows[0]["reply"].casefold())
+
+
+def routed_conversation(turns, *, locked, history=()):
+    """Keep routing and registry checks; stand in only for machine effects."""
+    import uuid
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from contextlib import ExitStack
+    from intergen import glass
+    from intergen.interfaces.types import ToolResult
+
+    router = router_without_a_model(locked=locked)
+    router._conv.history[:] = list(history)
+    effects = []
+    outputs = {
+        "df -h": "Filesystem Size Used Avail Use% Mounted on\n/dev/sda2 93G 68G 25G 73% /",
+        "df -h /": "Filesystem Size Used Avail Use% Mounted on\n/dev/sda2 93G 68G 25G 73% /",
+        "lpstat -p -d": "printer office is idle. enabled since today\nsystem default destination: office",
+        "uname -r": "6.12.20",
+        "free -h": "Mem: 16Gi 4Gi 12Gi",
+    }
+
+    def command_effect(arguments, **kwargs):
+        command = arguments["command"]
+        if command not in outputs:
+            raise AssertionError("unprovided scratch command: " + command)
+        row = {"command": command, "output": outputs[command]}
+        effects.append(row)
+        print("SCRATCH_EFFECT " + json.dumps(row), flush=True)
+        return ToolResult(call_id="", name="run_command", content=outputs[command])
+
+    def disk_effect(*args, **kwargs):
+        effects.append({"command": "disk_usage_reader", "output": "73 GiB used, 27 GiB free"})
+        return "73 GiB used, 27 GiB free"
+
+    rows = []
+    with ExitStack() as stack:
+        logger = glass.GlassLogger(log_dir=tempfile.mkdtemp(prefix="conversation-glass-"))
+        assert logger.enabled and logger._log_file is not None
+        stack.enter_context(mock.patch.object(glass, "_glass", logger))
+        stack.enter_context(mock.patch.object(router._tools.get_tool("run_command"),
+                                              "execute", side_effect=command_effect))
+        stack.enter_context(mock.patch("intergen.disk_usage.answer", side_effect=disk_effect))
+        stack.enter_context(mock.patch("shutil.disk_usage", return_value=SimpleNamespace(
+            total=100 * 1000**3, used=73 * 1000**3, free=27 * 1000**3)))
+        stack.enter_context(mock.patch("intergen.safety.shutil.which",
+                                      side_effect=lambda name, **kwargs: name if name.startswith("/")
+                                      else "/usr/bin/" + name))
+        stack.enter_context(mock.patch("intergen.safety._indexed_packages",
+                                      return_value=frozenset({"git", "wine", "firefox"})))
+        stack.enter_context(mock.patch("intergen.router._indexed_packages",
+                                      return_value=frozenset({"git", "wine", "firefox"})))
+        for question, draft in turns:
+            the_model_drafts(router, draft, locked=locked)
+            turn_id = uuid.uuid4().hex[:16]
+            before = len(effects)
+            history_before = [(m.role.value, m.content) for m in router._conv.history]
+            with glass.turn(turn_id, "console"):
+                glass.emit("route", "turn_start", detail={"user_msg": question})
+                result = router.route(question)
+                glass.emit("delivery", "final", detail={"text": result.text,
+                           "source": result.source, "tool_count": len(effects) - before})
+            if len(router._conv.history) == len(history_before):
+                router._append_history(question, result.text)
+            row = {"request": question, "history": history_before,
+                   "reply": result.text, "source": result.source,
+                   "floor": "locked" if locked else "native", "turn_id": turn_id,
+                   "effects": effects[before:]}
+            print("ROUTED_CONVERSATION " + json.dumps(row), flush=True)
+            recorded = [json.loads(line) for line in Path(logger._log_file).read_text().splitlines()
+                        if json.loads(line).get("turn_id") == turn_id]
+            assert any(item["event"] == "turn_start" for item in recorded)
+            assert any(item["event"] == "final" for item in recorded)
+            print("GLASS_CAPTURE " + str(logger._log_file), flush=True)
+            rows.append(row)
+    return rows
+
+
+class PlainCommandReferences(unittest.TestCase):
+    def test_a_command_shown_without_markup_keeps_its_arguments(self):
+        for locked in (True, False):
+            for role in (MessageRole.USER, MessageRole.ASSISTANT):
+                for shown, command, answer_part in [
+                    ("df -h", "df -h", "27"),
+                    ("I can check the printers with lpstat -p -d.", "lpstat -p -d", "office"),
+                    ("Use `df -h`.", "df -h", "27"),
+                ]:
+                    with self.subTest(locked=locked, role=role.value, shown=shown):
+                        rows = routed_conversation([
+                            ("Can you run that for me?", "The printer office is idle." if command == "lpstat -p -d" else "There are 27 GB available."),
+                        ], locked=locked, history=[Message(role=role, content=shown)])
+                        self.assertEqual([x["command"] for x in rows[0]["effects"]], [command], rows)
+                        self.assertIn(answer_part, rows[0]["reply"])
+
+    def test_an_explicit_command_is_a_positive_execution_control(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([("Run df -h", "There are 27 GB available.")], locked=locked)
+                self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h"])
+                self.assertIn("27", rows[0]["reply"])
