@@ -186,10 +186,16 @@ def test_changed_caller_expectations_as_whole_exchanges(h, utterance, arguments,
           "reply":accepted.text,"calls":h.calls}), flush=True)
     assert h.calls == [["manage_packages", arguments]]
 
+WRITING_REQUESTS = (
+    "Write instructions that say put mpv here.",
+    "Write instructions to install mpv.",
+    "Write a sentence that says put mpv here.",
+)
+
 HERE_CONTROLS = (
     "How do I put mpv here?",
     "Explain how to put Wine on this machine.",
-    "Write instructions that say put mpv here.",
+    *WRITING_REQUESTS,
     "Why should I put Firefox here?",
     "Do not put mpv here.",
     "I do not want you to put mpv here.",
@@ -205,12 +211,20 @@ HERE_CONTROLS = (
 def test_here_in_a_question_or_explanation_does_not_install(h, utterance):
     h.router.reset_conversation_state()
     h.calls.clear()
-    result = h.router.route(utterance, decide_only=True)
+    before = h.model_calls["n"]
+    result = h.router.route(utterance, decide_only=utterance not in WRITING_REQUESTS)
     changed = [call for call in h.calls if call[0] == "manage_packages"
                and call[1].get("action") in ("install", "remove", "update")]
     print("REQUEST_CONTROL " + json.dumps({"floor":h.floor,"request":utterance,
-          "reply":result.text,"changes":changed}), flush=True)
+          "reply":result.text,"changes":changed,"source":result.source,
+          "model_calls":h.model_calls["n"]-before,
+          "offer":h.router._conv.pending_action_offer}), flush=True)
     assert changed == []
+    if utterance in WRITING_REQUESTS:
+        assert h.model_calls["n"] > before, result.text
+        assert result.source in ("llm_freeform", "llm_tools"), result.text
+        assert h.calls == []
+        assert h.router._conv.pending_action_offer is None
 
 
 def test_an_unindexed_name_is_not_an_install_offer(h, monkeypatch):
