@@ -10,8 +10,10 @@ SILENTLY (a security-relevant masked failure). Fixed: a setuid/setgid restore
 failure on a member that carries those bits fails the install closed; a
 sticky-only failure stays a warning.
 
-(The other half of PKM-A24 — FS-deploy-precedes-DB-commit — is an
-install-atomicity design decision surfaced to the operator, tracked separately.)
+(The other half of PKM-A24 is the order of the deploy and the database commit:
+install() writes the row and its file list, marked unfinished, before its first
+file, so a restore that fails after the deploy leaves that row marked
+unfinished.)
 """
 
 import os
@@ -73,8 +75,12 @@ class SetuidFailClosedTest(unittest.TestCase):
             self.assertFalse(ok, "setuid restore failure must abort, not WARN")
             self.assertIn("setuid", msg.lower())
             self.assertIn("priv", msg)
-            # Not registered (aborted before the DB transaction commit).
-            self.assertIsNone(db.get_installed("priv-pkg"))
+            # The row and its file list were written, marked unfinished, before
+            # the first file: the stopped install is recorded, and says so.
+            row = db.get_installed("priv-pkg")
+            self.assertIsNotNone(row)
+            self.assertTrue(row["degraded"].startswith("unfinished: "),
+                            row["degraded"])
         finally:
             db.close()
 
