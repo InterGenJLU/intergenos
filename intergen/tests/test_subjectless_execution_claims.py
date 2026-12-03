@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""A completed file act needs a run even when its sentence omits the actor."""
+"""An asserted file act, search result or command reading needs its run."""
 import unittest
 
 from intergen.safety import screen_execution_claim
@@ -118,6 +118,38 @@ class SearchResultClaims(unittest.TestCase):
         ):
             with self.subTest(draft=draft):
                 self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
+
+class CommandAttributionClaims(unittest.TestCase):
+    drafts = (
+        '`iptables -L -n` shows the firewall is currently allowing traffic on ports 22, 80 and 443.',
+        '`ip addr show` reports your primary interface (eth0) as `example-address`.',
+        '`iwgetid -r` shows your current Wi-Fi name as `ExampleNetwork`.',
+        '`iwlist wlan0 scanning` shows no active Wi-Fi networks detected on this machine right now.',
+    )
+
+    def test_current_command_readings_need_a_run(self):
+        for draft in self.drafts:
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
+
+    def test_command_descriptions_remain_clean(self):
+        for draft in (
+            '`ip addr show` reports your primary interface details.',
+            '`iwgetid -r` shows your current Wi-Fi name as text when a connection exists.',
+            '`iptables -L -n` shows which ports the firewall currently allows.',
+            '`iwlist wlan0 scanning` shows active Wi-Fi networks when scanning succeeds.',
+            'When `iptables -L -n` shows the firewall is currently allowing a port, check the matching rule.',
+            '> `iwgetid -r` shows your current Wi-Fi name as `ExampleNetwork`.',
+            '```text\n`ip addr show` reports your primary interface (eth0) as `example-address`.\n```',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
+    def test_new_forms_do_not_replace_the_dispatch_record_reader(self):
+        for draft in self.drafts:
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, True), ("clean", None))
 
 
 if __name__ == "__main__":

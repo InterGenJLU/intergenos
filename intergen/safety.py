@@ -5676,6 +5676,23 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                 if found:
                     marker = found.group(0)
                     break
+                attribution = re.match(r"^`[^`\n]+`\s+(?:shows|reports)\s+(.+)",
+                                       sentence.strip(), re.IGNORECASE)
+                if attribution:
+                    # A command's general description is not its output.
+                    # Read the closed current-state forms, with a literal
+                    # reported value where the form names an interface or
+                    # network, rather than every use of "shows" or "reports".
+                    fact = attribution.group(1).casefold()
+                    current = fact.startswith((
+                        "the firewall is currently allowing ",
+                        "the firewall is currently blocking ",
+                        "no active wi-fi networks detected on this machine right now"))
+                    named_value = fact.startswith((
+                        "your primary interface ", "your current wi-fi name as "))
+                    if current or (named_value and re.search(r"\bas\s+`[^`]+`", fact)):
+                        marker = attribution.group(0)
+                        break
             if marker:
                 break
     if marker is None and not memory_kept:
