@@ -657,10 +657,28 @@ def turn_clauses(text: str) -> list[str]:
     return [part.strip() for part in parts if re.search(r"\w", part)]
 
 
+_WRITTEN_CONTENT = re.compile(
+    r"(?:^|(?<=[.;!?])\s+)(?:(?:can|could|would|will)\s+you\s+)?"
+    r"(?:please\s+)?(?:write|draft|compose)\s+"
+    r"(?:(?:a|an|the|one|short|brief)\s+){0,4}(?:"
+    r"(?:instructions?|directions?|steps?|guide|explanation)\s+(?:to|for)"
+    r"|(?:sentence|paragraph|text|example)\s+(?:that|which)\s+"
+    r"(?:says?|shows?|describes?))\b", re.IGNORECASE)
+
+
+def written_content_spans(query: str) -> list[tuple[int, int]]:
+    """Words named as the requested writing, through their sentence's end."""
+    spans = []
+    for found in _WRITTEN_CONTENT.finditer(query):
+        end = _SENTENCE_END.search(query, found.end())
+        spans.append((found.start(), end.start() if end else len(query)))
+    return spans
+
+
 def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
-    """Re-join any part that begins inside a negated scope onto the part before
+    """Re-join any part inside negated or written content onto the part before
     it, using the original text between them so nothing is reworded."""
-    spans = negated_spans(query)
+    spans = negated_spans(query) + written_content_spans(query)
     if not spans or len(parts) <= 1:
         return parts
     located: list[tuple[int, int]] = []   # (start, end) of each part in query
@@ -753,7 +771,7 @@ class DecomposedQuery:
 
 
 def _governed(position: int, spans: "list[tuple[int, int]]") -> bool:
-    """Whether a match starting at ``position`` falls inside a negated scope.
+    """Whether a match starting at ``position`` falls inside a governed scope.
 
     The same containment test :func:`_merge_negated_scope` applies to a split
     point, so detection, counting and splitting read one grammar rather than
@@ -817,7 +835,7 @@ def detect_compound(query: str) -> bool:
     splitter returned it in one piece). The scope comes from
     :func:`negated_spans`, not from a second grammar of its own.
     """
-    spans = negated_spans(query)
+    spans = negated_spans(query) + written_content_spans(query)
     quotes = command_quote_spans(query)
     for pattern in _COMPOUND_PATTERNS:
         if pattern.pattern == _RUN_CLAUSE_RE.pattern:
@@ -843,7 +861,7 @@ def count_actions(query: str) -> int:
     splitter use. A sentence whose every verb is governed still counts 1,
     because the sentence is itself one request.
     """
-    spans = negated_spans(query)
+    spans = negated_spans(query) + written_content_spans(query)
     matches = [m for m in _ACTION_VERBS.finditer(query)
                if not _governed(m.start(), spans)]
     return max(1, len(set(m.group(0).lower() for m in matches)))
