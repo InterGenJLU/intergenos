@@ -7511,8 +7511,13 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   ability question in another frame ("do you", "are you able to") opens with
 #   no act word, so the pattern reads no act in it.
 # * A REQUEST THAT THE ASSISTANT RUN A COMMAND: a part that holds a word of
-#   _ACT_CARD_RUN_WORDS, as "can you run that for me". The model's route
-#   answers it, with its screens: the assistant runs a command when asked.
+#   _ACT_CARD_RUN_WORDS, as "can you run that for me", where the words before
+#   its first such word ask for no act (the pattern itself reads them). The
+#   model's route answers it, with its screens: the assistant runs a command
+#   when asked. A part whose words before the run ask for an act asks for a
+#   change and names what the person runs ("delete the script I run at
+#   startup", "turn off the firewall so I can run my game server"): it is not
+#   set aside.
 _ACT_CARD_PART_MARKS = re.compile(r"[.?!;:,]+")   # the pattern's own marks
 _ACT_CARD_WORD = re.compile(r"(?:[^\W_]|')+")     # the pattern's own words
 _ACT_CARD_ABILITY_FRAMES = frozenset({
@@ -7520,11 +7525,29 @@ _ACT_CARD_ABILITY_FRAMES = frozenset({
 _ACT_CARD_RUN_WORDS = frozenset({"run"})
 
 
-def _act_card_set_aside(typed: str
+def _act_card_run_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
+    """Whether the words of ``part`` before its first word of
+    _ACT_CARD_RUN_WORDS ask for an act, as ``asks_for_an_act`` (the card's own
+    reader of a request) reads them; False where no reader is handed or no
+    word stands before the run. What the reader raises is raised."""
+    if asks_for_an_act is None:
+        return False
+    text = part.replace("’", "'")
+    for found in _ACT_CARD_WORD.finditer(text):
+        if found.group(0).lower() in _ACT_CARD_RUN_WORDS:
+            before = text[:found.start()].strip()
+            return bool(before) and bool(asks_for_an_act(before))
+    return False
+
+
+def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
                         ) -> "tuple[list[str], list[tuple[str, str]]]":
     """The parts of the turn typed as ``typed`` that the card's pattern reads,
     and the parts its closed lists set aside, each beside the name of its list
-    ("ability" or "run"), as typed."""
+    ("ability" or "run"), as typed. A part that holds a word of
+    _ACT_CARD_RUN_WORDS is set aside only where the words before its first
+    such word ask for no act (_act_card_run_asked, with ``asks_for_an_act``,
+    the reader the card hands); without a reader each such part is."""
     kept: "list[str]" = []
     aside: "list[tuple[str, str]]" = []
     for part in _ACT_CARD_PART_MARKS.split(typed):
@@ -7532,7 +7555,8 @@ def _act_card_set_aside(typed: str
         if (_ACT_CARD_ABILITY_FRAMES & set(zip(words, words[1:]))
                 and is_system_category_conversation(part.strip())):
             aside.append(("ability", part.strip()))
-        elif _ACT_CARD_RUN_WORDS & set(words):
+        elif (_ACT_CARD_RUN_WORDS & set(words)
+              and not _act_card_run_asked(part, asks_for_an_act)):
             aside.append(("run", part.strip()))
         else:
             kept.append(part)
@@ -12737,7 +12761,9 @@ class ConversationRouter(RouterInterface):
         capability facts, and each part that asks the assistant to run a
         command, which the model's route answers with its screens
         (_act_card_set_aside); a request to change the machine beside such a
-        part keeps the card. A subject or a request whose reader is
+        part keeps the card, and so does a part whose words before its run
+        ask for an act ("delete the script I run at startup"), which names
+        what the person runs. A subject or a request whose reader is
         absent or raises claims nothing, as without the entry; a split
         request and a request beside a remember are left to the model's
         stage. The subject is read in the turn's questions and the requests
@@ -12769,7 +12795,7 @@ class ConversationRouter(RouterInterface):
             return self._sharing_the_names(Claim("act_card", why=(
                 "declined", _s, (("reason", why),))), found)
         try:
-            kept, aside = _act_card_set_aside(turn.original_input)
+            kept, aside = _act_card_set_aside(turn.original_input, asks_for_an_act)
             asks = asks_for_an_act(", ".join(kept))
             only_aside = (bool(aside) and not asks
                           and asks_for_an_act(turn.original_input))

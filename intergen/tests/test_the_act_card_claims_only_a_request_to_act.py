@@ -144,12 +144,23 @@ SPLIT_ABOVE_THE_CARD = (
     "so, ok, and reboot the computer",
 )
 
+# A request to change the machine whose part holds "run" in another role, naming what the person runs: the words
+# before its first "run" ask for an act, so the card's list of a request that the assistant run a command does not set
+# the part aside, and the card claims it.
+REQUESTS_THAT_NAME_WHAT_IS_RUN = (
+    "turn off the firewall so I can run my game server",
+    "open port 8080 so I can run a web server",
+    "delete the script I run at startup",
+    "disable the service I run at boot",
+)
+
 ASKS_FOR_NONE = ORDINARY_QUESTIONS + WORD_MEANINGS + QUESTIONS_WHETHER_TO_ACT
 ASKS_FOR_AN_ACT = REQUESTS_AFTER_A_QUESTION + REQUESTS_AFTER_A_LEAD
 
 
 @pytest.mark.parametrize("text, asks", [(t, False) for t in ASKS_FOR_NONE]
-                         + [(t, True) for t in ASKS_FOR_AN_ACT + SPLIT_ABOVE_THE_CARD])
+                         + [(t, True) for t in ASKS_FOR_AN_ACT + SPLIT_ABOVE_THE_CARD
+                            + REQUESTS_THAT_NAME_WHAT_IS_RUN])
 def test_the_reader_reads_whether_a_part_of_the_turn_asks_for_an_act(text, asks):  # noqa: ANN001
     assert (text, asks_for_an_act(text)) == (text, asks)
 
@@ -182,6 +193,20 @@ def test_a_turn_that_asks_for_no_act_is_not_given_the_act_card(walked, text):  #
 
 @pytest.mark.parametrize("text", ASKS_FOR_AN_ACT)
 def test_a_request_to_act_after_a_question_or_a_lead_keeps_the_act_card(walked, text):  # noqa: ANN001
+    made, floor = walked
+    result = _routed(made, text)
+    if floor == "native":
+        assert (text, result.source) == (text, "llm_tools")
+        return
+    said = " ".join(text.split()).rstrip(".?!")
+    assert (text, result.source) == (text, "act_card"), result.text
+    assert result.text.startswith(f'You asked: "{said}". I\'m not able to do that for you, so nothing on this '
+                                  "machine was changed. "), result.text
+
+
+@pytest.mark.parametrize("text", REQUESTS_THAT_NAME_WHAT_IS_RUN)
+def test_a_request_to_change_the_machine_that_names_what_the_person_runs_keeps_the_act_card(  # noqa: ANN001
+        walked, text):
     made, floor = walked
     result = _routed(made, text)
     if floor == "native":
