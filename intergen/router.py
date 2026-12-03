@@ -3697,8 +3697,12 @@ def _package_act_in_words(arguments: "dict | None") -> "str | None":
         change = f"installs {package} and the packages it needs" if package else "installs packages"
         return change + ", and reaches the package mirror, off this machine"
     if action == "update":
-        change = (f"upgrades {package} if a newer build is available" if package
-                  else "upgrades every installed package with a newer build")
+        change = (f"refreshes the package index and upgrades {package} if eligible "
+                  "and a newer build is available; held packages and linux-kernel "
+                  "are refused" if package else
+                  "refreshes the package index and upgrades eligible installed "
+                  "packages with newer builds, leaving held packages and "
+                  "linux-kernel unchanged")
         return change + ", and reaches the package mirror, off this machine"
     if action == "list":
         return "lists the packages installed on this machine"

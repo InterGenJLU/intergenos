@@ -42,7 +42,8 @@ ACTS = (
     ("install", "I'd like a better process viewer", {"action": "install", "package": "htop"},
      "installs htop and the packages it needs, and " + MIRROR),
     ("update", "make sure my software is current", {"action": "update"},
-     "upgrades every installed package with a newer build, and " + MIRROR),
+     "refreshes the package index and upgrades eligible installed packages with newer builds, "
+     "leaving held packages and linux-kernel unchanged, and " + MIRROR),
 )
 LOCAL = ("list", "search", "info", "verify", "remove")
 

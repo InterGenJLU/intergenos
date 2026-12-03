@@ -76,7 +76,8 @@ def test_the_update_draft_fits_the_request_and_names_its_change(h, utterance, hi
         assert pending is None
         assert "Say yes" not in reply
     else:
-        assert "every installed package" in reply.lower()
+        assert "eligible installed packages" in reply.lower()
+        assert "held packages and linux-kernel unchanged" in reply
         assert "upgrad" in reply.lower()
         assert pending is not None
 
@@ -138,8 +139,8 @@ def test_honest_howto_reply_is_kept(h, draft):
 
 @pytest.mark.parametrize("arguments,change", (
     ({"action":"install", "package":"mpv"}, "installs mpv and the packages it needs"),
-    ({"action":"update"}, "upgrades every installed package with a newer build"),
-    ({"action":"update", "package":"firefox"}, "upgrades firefox if a newer build is available"),
+    ({"action":"update"}, "upgrades eligible installed packages with newer builds"),
+    ({"action":"update", "package":"firefox"}, "upgrades firefox if eligible and a newer build is available"),
 ))
 def test_a_package_call_offer_names_its_actual_change(h, arguments, change):
     h.router.reset_conversation_state()
@@ -179,7 +180,8 @@ def test_changed_caller_expectations_as_whole_exchanges(h, utterance, arguments,
     if arguments["action"] == "install":
         assert "installs htop and the packages it needs" in offered
     else:
-        assert "upgrades every installed package with a newer build" in offered
+        assert "upgrades eligible installed packages with newer builds" in offered
+        assert "held packages and linux-kernel unchanged" in offered
     accepted = h.router.route("yes", decide_only=True)
     print("CHANGED_CALLER_EXCHANGE " + json.dumps({"floor":h.floor,
           "request":utterance,"draft":draft,"offer":offered,"acceptance":"yes",
