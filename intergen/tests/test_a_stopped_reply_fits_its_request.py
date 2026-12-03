@@ -45,6 +45,7 @@ from unittest import mock
 
 from intergen import router as router_module
 from intergen import safety
+from intergen.tests.fixed_machine import FixedMachine
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _rows, _turn
 
@@ -153,7 +154,11 @@ class _Machine:
 
 
 def _reply(router, row: dict, draft: str) -> "tuple[str, list[str]]":
-    with _Machine(router) as machine, mock.patch("intergen.router.glass.emit"):
+    # The read-only map's readers read a machine with no device
+    # (fixed_machine.FixedMachine): the fans row, read by the map's reader
+    # (reader:fans), reads nothing here, and its terminal command stands.
+    with _Machine(router) as machine, FixedMachine(names=False), \
+            mock.patch("intergen.router.glass.emit"):
         reply = router._stopped_reply(_turn(user=row["question"]),
                                       _marker(draft, row), draft)
     return reply, machine.ran
@@ -554,7 +559,9 @@ class TheWholeRoute(unittest.TestCase):
         self.assertEqual(case["subject"], "fans")
         expected = safety.stopped_state_reply([(SUBJECTS["fans"], None)], request=question)
         for locked in (True, False):
+            # On a machine with no fan (fixed_machine.FixedMachine), as _reply.
             with self.subTest(floor="locked" if locked else "native"), \
+                    FixedMachine(names=False), \
                     mock.patch("intergen.safety.shutil.which",
                                side_effect=lambda n: f"/usr/bin/{n}"):
                 result, decisions, _regens, _streamed = _route_recorded(

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -46,6 +47,7 @@ from intergen import router as router_module
 from intergen import safety
 from intergen.interfaces.types import SafetyTier
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
+from intergen.tests.fixed_machine import FixedMachine
 from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _exchange
 
 UNREAD_THEM = "I can't read them on this machine yet; that reading is being worked on."
@@ -328,7 +330,12 @@ class WhatThePersonGets(unittest.TestCase):
         for (subject, question, draft, answers, kinds, _floors, gets), locked, route in _cells(rows):
             with self.subTest(subject=subject, question=question, answers=sorted(answers),
                               kinds=kinds, floor="locked" if locked else "native", route=route):
-                result, _ran = _whole(question, draft, answers, kinds, locked=locked, route=route)
+                # The fans are read by the read-only map's reader (reader:fans),
+                # here on a machine with no fan (fixed_machine.FixedMachine): it
+                # reads nothing, and the row's words stand as they are written.
+                with FixedMachine(names=False) if subject == "fans" else nullcontext():
+                    result, _ran = _whole(question, draft, answers, kinds, locked=locked,
+                                          route=route)
                 self.assertNotEqual(result.text, draft)
                 self.assertEqual(result.text, gets)
                 self.assertEqual([p for p in safety._REBUFF_PHRASES if p in result.text.lower()],
