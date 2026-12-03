@@ -243,15 +243,20 @@ def test_the_models_dispatch_refuses_every_call_on_a_turn_that_forbids_tools(h, 
     assert refused is not None and refused.executed is False and refused.outcome == "turn_forbids_tools", refused
 
 
-def test_the_explicit_searchs_reply_names_the_query_it_sent(h):
-    """THE STATED RESIDUE, PINNED: a restriction typed inside the search's target with no boundary is the target
-    and is sent, and the reply names the query that left the machine."""
+def test_a_restriction_inside_the_target_holds_the_explicit_search_and_its_yes_sends_exactly_it(h, monkeypatch):
+    """A restriction typed inside the search's target with no boundary ("locally") is one of the words that hold an
+    explicit ask (router._ask_held_by_its_words): nothing leaves on the turn, the offer shows the query as typed, and
+    one yes sends exactly that query."""
+    monkeypatch.setattr(net_diagnostics, "has_default_route", lambda *a, **k: True)
     h.router.reset_conversation_state()
     del h.calls[:]
     result = h.router.route("search the web for the latest Linux kernel release locally", decide_only=True)
     sent = [args.get("query") for name, args in h.calls if name == "web_search"]
-    assert sent == ["the latest Linux kernel release locally"], h.calls
+    assert sent == [], h.calls
     assert "\"the latest Linux kernel release locally\"" in result.text, result.text
+    h.router.route("yes", decide_only=True)
+    sent = [args.get("query") for name, args in h.calls if name == "web_search"]
+    assert sent == ["the latest Linux kernel release locally"], h.calls
 
 
 def test_a_held_clause_of_a_split_turn_is_answered_not_handed_down(h):
