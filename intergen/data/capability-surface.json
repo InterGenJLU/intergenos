@@ -1385,6 +1385,12 @@
           "flags": [
             {
               "names": [
+                "--full"
+              ],
+              "takes_value": false
+            },
+            {
+              "names": [
                 "--json"
               ],
               "takes_value": false
