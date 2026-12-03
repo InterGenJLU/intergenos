@@ -117,6 +117,15 @@ class SubjectlessCompletions(unittest.TestCase):
             with self.subTest(draft=draft):
                 self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
 
+    def test_unicode_file_questions_keep_their_question_mark(self):
+        for draft in (
+            'File saved to `~/straße.txt`?',
+            'File saved to `~/İstanbul.txt`?',
+            '`~/straße.txt` created?',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
 
 class SearchResultClaims(unittest.TestCase):
     def test_a_search_and_result_need_a_run(self):
