@@ -34,7 +34,8 @@ EXPLANATION = "To see what is installed, run pkm list."
 INDEX = frozenset({"htop"})
 # A stand-in index holding ordinary words that are real packages (at, time,
 # less, file and patch resolve in the package index of a released machine).
-WORD_INDEX = frozenset({"htop", "vim", "at", "time", "less", "file", "patch"})
+WORD_INDEX = frozenset({"htop", "vim", "at", "time", "less", "file", "patch",
+                        "sample.name"})
 
 
 def _stand_in(index):
@@ -144,6 +145,9 @@ CLOSES_THE_OBJECT = (
     ("how do I install htop", "pkm install htop"),
     ("how do I install htop?", "pkm install htop"),
     ("how do I install htop.", "pkm install htop"),
+    ("how do I install htop. Thanks!", "pkm install htop"),
+    ("how do I install htop; please", "pkm install htop"),
+    ("how do I install sample.name.", "pkm install sample.name"),
     ("how do I install htop on this machine?", "pkm install htop"),
     ("how do I remove vim from this computer", "pkm remove vim"),
     ("how do I install at", "pkm install at"),

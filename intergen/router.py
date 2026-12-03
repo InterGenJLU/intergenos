@@ -2179,6 +2179,14 @@ def _package_action_reading(normalized: str, resolves: Callable[[str], bool]
             pos = m.start(1) + 1
     if matches:
         object_text = normalized[min(m.end(1) for m in matches):]
+        # A later sentence or clause still belongs to the explanation.
+        # A period inside a package name does not close that name.
+        parts = re.split(r"[;:!?]|\.(?=\s|$)|\s[-–—]\s",
+                         object_text, maxsplit=1)
+        if len(parts) > 1 and not re.fullmatch(
+                r"\s*(?:please|thanks|thank\s+you)?[.!?;:\s]*",
+                parts[1], re.IGNORECASE):
+            return None
         # This shortcut teaches one package. A continuing object or another
         # clause belongs to the complete explanatory request, not its first name.
         if re.search(r"\s+(?:and|or|but|then|so)\s+\S"

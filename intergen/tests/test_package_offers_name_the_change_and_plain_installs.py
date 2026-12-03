@@ -294,11 +294,16 @@ def test_a_multiline_update_keeps_its_whole_system_target(h, verb):
     assert h.calls == [["manage_packages", {"action": "update"}]]
 
 
-@pytest.mark.parametrize("action", ("install", "update"))
-def test_a_package_explanation_keeps_every_named_package(h, monkeypatch, action):
+@pytest.mark.parametrize("action", ("install", "update", "remove"))
+@pytest.mark.parametrize("continuation", (
+    " and Wine.", ", and Wine.", "; also Wine.", ". Also Wine.",
+    ": also Wine.", "\nAlso Wine.", " - also Wine.", " — also Wine.",
+))
+def test_a_package_explanation_keeps_every_named_package(
+        h, monkeypatch, action, continuation):
     h.router.reset_conversation_state()
     h.calls.clear()
-    utterance = f"Explain how to {action} mpv and Wine."
+    utterance = f"Explain how to {action} mpv{continuation}"
     draft = (f"For mpv, use the package manager's {action} action. "
              f"For Wine, use its {action} action separately. Nothing has run.")
     seen = []
@@ -322,6 +327,7 @@ def test_a_package_explanation_keeps_every_named_package(h, monkeypatch, action)
           "request": utterance, "model_user_messages": seen, "draft": draft,
           "reply": answer.text, "source": answer.source, "calls": h.calls,
           "pending": h.router._conv.pending_action_offer}), flush=True)
-    assert utterance in seen
+    # Routing normalizes line breaks while retaining the complete request.
+    assert utterance.replace("\n", " ") in seen
     assert answer.text == draft
     assert h.calls == [] and h.router._conv.pending_action_offer is None
