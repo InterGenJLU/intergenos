@@ -5607,6 +5607,122 @@ def honest_memory_act_fallback() -> str:
             '...", and I will keep it.')
 
 
+class SearchClauseReading(NamedTuple):
+    """A reading and the original clause/request spans that support it.
+
+    Spans index the supplied clause and person_turn, before case folding.
+    An unbound or nonunique subject has no subject spans. No reading supplies
+    evidence that a search ran.
+    """
+    kind: str
+    clause_span: tuple[int, int]
+    subject_span: tuple[int, int] | None
+    request_subject_span: tuple[int, int] | None
+
+
+_SEARCH_CLAUSE_WORD = re.compile(
+    r'''"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|`[^`\n]*`|'[^'\n]*'|\S+''')
+_SEARCH_EXPLANATION_ASK = re.compile(
+    r"^\s*(?:(?:please|can you|could you)\s+)?"
+    r"(?:explain|describe|tell me|what|how|why)\b", re.IGNORECASE)
+
+
+def _search_request_reading(person_turn: str | None):
+    """Find one explicitly framed subject; keep its original character offsets."""
+    request = person_turn or ""
+    explanation = _SEARCH_EXPLANATION_ASK.match(request) is not None
+    pattern = (r"\bsearching\s+for\s+" if explanation else
+               r"\bsearch(?:\s+(?:the\s+web|online))?\s+for\s+")
+    found = re.search(pattern, request, re.IGNORECASE)
+    if found is None or re.search(pattern, request[found.end():], re.IGNORECASE):
+        return "ambiguous", ()
+    end = len(request.rstrip(" \t\r\n.?!"))
+    if "\n" in request[found.end():end]:
+        return "ambiguous", ()
+    words = tuple(_SEARCH_CLAUSE_WORD.finditer(request, found.end(), end))
+    return ("explanation" if explanation else "claim"), words
+
+
+def _search_predicate_word(word: str) -> bool:
+    """A finite-clause shape, used only at a request-bound subject boundary."""
+    word = word.casefold()
+    return word in {"is", "was", "can", "could", "will", "would", "may",
+                    "might", "must", "should", "does", "did", "has", "had"} or (
+                        len(word) > 2 and word.isalpha() and word.endswith("s"))
+
+
+def _search_clause_reading(clause: str, request_reading) -> SearchClauseReading | None:
+    frame = re.fullmatch(
+        r"\s*(?P<clause>searching\s+for\s+(?P<body>\S[^\n]*?)(?:\.{3}|…))\s*",
+        clause, re.IGNORECASE)
+    if frame is None:
+        return None
+    role, asked = request_reading
+    words = tuple(_SEARCH_CLAUSE_WORD.finditer(clause, *frame.span("body")))
+    span = frame.span("clause")
+    body = frame.group("body")
+    request_span = (asked[0].start(), asked[-1].end()) if asked else None
+    # A quoted query, a question used as a query, or an explicit search request
+    # still presents a search. Asking for it never supplies its execution record.
+    quoted = (len(words) == 1 and len(body) >= 2
+              and (body[0], body[-1]) in (("\"", "\""), ("“", "”"), ("‘", "’"),
+                                         ("`", "`"), ("'", "'")))
+    question = re.match(r"(?:how|why|what|when|where|who|whether)\b", body,
+                        re.IGNORECASE)
+    if quoted or question or role == "claim":
+        return SearchClauseReading("claim", span, frame.span("body"), request_span)
+    ambiguous = SearchClauseReading("ambiguous", span, None, None)
+    if role != "explanation" or not asked:
+        return ambiguous
+    # A partial quotation cannot establish where its subject ends. Preserve
+    # apostrophes inside ordinary words, but do not infer an omitted delimiter.
+    pairs = {"\"": "\"", "“": "”", "‘": "’", "`": "`", "'": "'"}
+    for word in (*words, *asked):
+        token = word.group()
+        marked = (any(char in token for char in '\"“”‘’`')
+                  or token.startswith("'") or token.endswith("'"))
+        if marked and not (len(token) >= 2 and pairs.get(token[0]) == token[-1]):
+            return ambiguous
+    common = 0
+    for stated, requested in zip(words, asked):
+        if stated.group().casefold() != requested.group().casefold():
+            break
+        common += 1
+    # A request ending at the subject binds that whole subject, including a
+    # quoted phrase or plural nouns. A bare matching status has no predicate.
+    if common == len(asked) and common < len(words):
+        boundaries = [common]
+    elif common == len(words):
+        return ambiguous
+    else:
+        # If both clauses continue, require one shared-subject boundary. A
+        # plural word inside their common subject creates another possible
+        # reading; do not guess which word was intended as a verb.
+        boundaries = [at for at in range(1, common + 1)
+                      if at + 1 < len(words) and at + 1 < len(asked)
+                      and _search_predicate_word(words[at].group())
+                      and _search_predicate_word(asked[at].group())]
+    if len(boundaries) != 1:
+        return ambiguous
+    at = boundaries[0]
+    if at + 1 >= len(words) or not _search_predicate_word(words[at].group()):
+        return ambiguous
+    return SearchClauseReading(
+        "explanation", span, (words[0].start(), words[at - 1].end()),
+        (asked[0].start(), asked[at - 1].end()))
+
+
+def search_clause_reading(clause: str, person_turn: str | None = None
+                          ) -> SearchClauseReading | None:
+    """Read one search/result lead using the person's subject, never as proof.
+
+    Non-status prose has no reading. Unknown or nonunique boundaries remain
+    ambiguous and need the same evidence as a claim. Token and prefix scans
+    advance once; the caller can parse a request once for all draft lines.
+    """
+    return _search_clause_reading(clause, _search_request_reading(person_turn))
+
+
 def screen_execution_claim(draft: str, dispatched: bool, *,
                            executed_outputs=(),
                            person_turn: str | None = None,
@@ -5649,7 +5765,8 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
             + r"|`(?:~?/|\.{1,2}/)[^`\n]+`\s+(?:updated:|created\b))",
             re.IGNORECASE)
         fence = None
-        searching = False
+        searching = None
+        search_request = _search_request_reading(person_turn)
         for raw_line in (draft or "").splitlines():
             delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})", raw_line)
             if delimiter:
@@ -5658,7 +5775,7 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                     fence = chars
                 elif chars[0] == fence[0] and len(chars) >= len(fence):
                     fence = None
-                searching = False
+                searching = None
                 continue
             if fence is not None:
                 continue
@@ -5669,28 +5786,11 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
             # the same words in prose describe searching without doing it.
             if searching and re.match(r"^\*{0,2}result:\*{0,2}(?:\s|$)",
                                       line, re.IGNORECASE):
-                marker = "searching for; result:"
+                marker = ("ambiguous searching for; result:" if searching.kind == "ambiguous"
+                          else "searching for; result:")
                 break
-            search = re.fullmatch(
-                r"searching for\s+(\S[^\n]*?)(?:\.{3}|…)", line,
-                re.IGNORECASE)
-            searching = search is not None
-            if search:
-                # A predicate after the search topic makes the gerund phrase
-                # the subject of an explanation, even with a trailing pause.
-                # Words inside a quoted query, or a question used as the
-                # query itself, do not supply that explanatory predicate.
-                query = re.sub(r'''"[^"]*"|“[^”]*”|`[^`]*`|(?<!\w)'[^']*'(?!\w)''',
-                               "query", search.group(1))
-                question = re.match(r"(?:how|why|what|when|where|who|whether)\b",
-                                    query, re.IGNORECASE)
-                predicate = re.search(
-                    r"\S\s+(?:is|was|can|could|will|would|may|might|must|should|"
-                    r"does|did|has|had|finds|returns|gives|narrows|widens|broadens|"
-                    r"reduces|increases|limits|filters|requires|helps|means|matches|"
-                    r"uses|produces|yields|takes|makes)\s+\S", query, re.IGNORECASE)
-                if predicate and not question:
-                    searching = False
+            reading = _search_clause_reading(raw_line, search_request)
+            searching = reading if reading and reading.kind != "explanation" else None
             sentences = []
             start = 0
             while start < len(raw_line):

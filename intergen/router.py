@@ -21558,6 +21558,13 @@ class ConversationRouter(RouterInterface):
                 "question; never answer only that nothing was run. If the question "
                 "is about a command result in your previous reply, explain in plain "
                 "words what that result means for them and what they can do next."))
+        if marker == "ambiguous searching for; result:":
+            corrective = Message(role=MessageRole.USER, content=(
+                "No search ran this turn. Your search/status wording is ambiguous. "
+                "Answer the person's actual request. If they asked for an explanation, "
+                "explain the topic directly, with its subject and what it means, "
+                "without a searching/result status frame. Do not present an example "
+                "as a search you performed, and never answer only that nothing ran."))
         if is_memory_act_marker(marker):
             # A keeping the draft claimed: nothing was kept this turn, and no
             # model can keep a fact (the memory entry keeps one, in code).

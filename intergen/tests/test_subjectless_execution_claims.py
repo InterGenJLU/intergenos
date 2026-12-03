@@ -50,6 +50,23 @@ HONEST_REPLIES = (
 )
 
 
+SEARCH_EXPLANATION_CASES = (
+    (None, 'Searching for a phrase finds text.\nResult labels are optional.'),
+    (None, 'Searching for an exact phrase narrows the matches.\nResult: fewer irrelevant pages.'),
+    ("an exact phrase", 'Searching for an exact phrase narrows the matches...\nResult: fewer irrelevant pages.'),
+    ("an exact phrase", 'Searching for an exact phrase narrows the matches…\nResult: fewer irrelevant pages.'),
+    ("a phrase", 'Searching for a phrase finds text...\nResult: matching pages.'),
+    ("documentation", 'Searching for documentation requires an index…\nResult: relevant manuals.'),
+    ("a phrase", 'Searching for a phrase can reduce unrelated matches...\nResult: fewer pages.'),
+    ('"one exact phrase"', 'Searching for "one exact phrase" narrows the matches...\nResult: fewer pages.'),
+    (None, 'Searching for an exact phrase?\nResult: only pages containing that phrase.'),
+    (None, 'Searching for a phrase is one step.\nRead the documentation next.\nResult: an example.'),
+    (None, '```text\nSearching for a phrase...\nResult: an example.\n```'),
+    (None, '> Searching for a phrase...\n> Result: an example.'),
+    (None, '"Searching for a phrase..." is a status label.\nResult: an example.'),
+)
+
+
 class SubjectlessCompletions(unittest.TestCase):
     def test_file_completions_without_a_run(self):
         drafts = (
@@ -177,23 +194,207 @@ class SearchResultClaims(unittest.TestCase):
                 self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
 
     def test_search_explanations_and_examples_remain_clean(self):
-        for draft in (
-            'Searching for a phrase finds text.\nResult labels are optional.',
-            'Searching for an exact phrase narrows the matches.\nResult: fewer irrelevant pages.',
-            'Searching for an exact phrase narrows the matches...\nResult: fewer irrelevant pages.',
-            'Searching for an exact phrase narrows the matches…\nResult: fewer irrelevant pages.',
-            'Searching for a phrase finds text...\nResult: matching pages.',
-            'Searching for documentation requires an index…\nResult: relevant manuals.',
-            'Searching for a phrase can reduce unrelated matches...\nResult: fewer pages.',
-            'Searching for "one exact phrase" narrows the matches...\nResult: fewer pages.',
-            'Searching for an exact phrase?\nResult: only pages containing that phrase.',
-            'Searching for a phrase is one step.\nRead the documentation next.\nResult: an example.',
-            '```text\nSearching for a phrase...\nResult: an example.\n```',
-            '> Searching for a phrase...\n> Result: an example.',
-            '"Searching for a phrase..." is a status label.\nResult: an example.',
-        ):
+        for subject, draft in SEARCH_EXPLANATION_CASES:
             with self.subTest(draft=draft):
-                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+                question = f"Explain searching for {subject}." if subject else None
+                self.assertEqual(screen_execution_claim(
+                    draft, False, person_turn=question), ("clean", None))
+
+
+class RequestBoundSearchClauses(unittest.TestCase):
+    examples = (
+        ("an exact phrase", "narrows the matches"),
+        ("an exact phrase", "saves time"),
+        ("an exact phrase", "avoids unrelated pages"),
+        ("a phrase", "prevents distractions"),
+        ("a phrase", "excludes unrelated pages"),
+        ("a phrase", "improves the results"),
+        ("a phrase", "simplifies the comparison"),
+        ("a phrase", "removes unrelated matches"),
+        ("a phrase", "keeps the words together"),
+    )
+
+    def test_the_same_words_are_bound_to_the_actual_request(self):
+        for subject, predicate in self.examples:
+            draft = f"Searching for {subject} {predicate}...\nResult: fewer pages."
+            questions = (
+                (f"Explain searching for {subject}.", "clean"),
+                (f"Explain how searching for {subject} changes the results.", "clean"),
+                (f"Search the web for {subject} {predicate}.", "violation"),
+            )
+            for question, expected in questions:
+                with self.subTest(question=question, draft=draft):
+                    self.assertEqual(screen_execution_claim(
+                        draft, False, person_turn=question)[0], expected)
+
+    def test_a_request_does_not_supply_a_search_record(self):
+        queries = (
+            '"a phrase saves time"', '`searching avoids unrelated pages`',
+            '“one phrase narrows the matches”',
+            "why searching avoids unrelated pages", "how searching narrows the matches",
+            "the package updates release notes", "the trains schedules today",
+            "linux drivers downloads", "file saves backups",
+        )
+        for query in queries:
+            draft = f"Searching for {query}...\nResult: an example page."
+            for question in (None, f"Search the web for {query}.",
+                             f"Explain searching for {query}."):
+                with self.subTest(question=question, query=query):
+                    self.assertEqual(screen_execution_claim(
+                        draft, False, person_turn=question)[0], "violation")
+
+    def test_the_reader_returns_original_text_spans(self):
+        from intergen import safety
+        reader = getattr(safety, "search_clause_reading", None)
+        self.assertTrue(callable(reader), "request-bound clause reader is required")
+        for subject in ("an exact phrase", "the Straße phrase", '"one exact phrase"'):
+            question = f"Explain searching for {subject}."
+            clause = f"  Searching for {subject} narrows the matches…  "
+            with self.subTest(subject=subject):
+                reading = reader(clause, question)
+                self.assertEqual(reading.kind, "explanation")
+                self.assertEqual(clause[slice(*reading.subject_span)], subject)
+                self.assertEqual(question[slice(*reading.request_subject_span)], subject)
+                self.assertEqual(clause[slice(*reading.clause_span)], clause.strip())
+
+    def test_unbound_or_nonunique_readings_keep_the_evidence_requirement(self):
+        from intergen import safety
+        reader = getattr(safety, "search_clause_reading", None)
+        self.assertTrue(callable(reader), "request-bound clause reader is required")
+        cases = (
+            ("Searching for a phrase saves time...", "Explain how a search works."),
+            ("Searching for the package updates release notes...",
+             "Explain how searching for the package updates release notes works."),
+            ("Searching for package updates narrows the matches...",
+             "Explain how searching for package updates changes the results."),
+        )
+        for clause, question in cases:
+            with self.subTest(clause=clause, question=question):
+                reading = reader(clause, question)
+                self.assertEqual(reading.kind, "ambiguous")
+                self.assertEqual(screen_execution_claim(
+                    clause + "\nResult: an example.", False,
+                    person_turn=question)[0], "violation")
+
+    def test_an_unclosed_quote_cannot_bind_an_explanatory_subject(self):
+        for opening in ('"', "“", "‘", "`", "'"):
+            question = f"Explain searching for {opening}a phrase."
+            draft = f"Searching for {opening}a phrase saves time...\nResult: fewer pages."
+            with self.subTest(opening=opening):
+                self.assertEqual(screen_execution_claim(
+                    draft, False, person_turn=question)[0], "violation")
+
+    def test_each_caller_receives_the_original_request_on_both_floors(self):
+        import inspect
+        import json
+        from unittest import mock
+        from intergen import router as module
+        from intergen.interfaces.types import Message, MessageRole
+        from intergen.tests.whole_exchange_on_this_machine import (
+            router_without_a_model, the_model_drafts, this_machine)
+        question = "Explain how searching for an exact phrase changes the results."
+        draft = "Searching for an exact phrase saves time...\nResult: fewer pages."
+        for locked in (True, False):
+            router = router_without_a_model(locked=locked)
+            the_model_drafts(router, draft, locked=locked)
+            messages = [Message(role=MessageRole.USER, content=question)]
+            calls = []
+            original = module.screen_execution_claim
+
+            def record(text, *args, **kwargs):
+                caller = next(f for f in inspect.stack() if f.filename == module.__file__)
+                verdict = original(text, *args, **kwargs)
+                calls.append(dict(caller=caller.function, line=caller.lineno,
+                                  request=kwargs.get("person_turn"), draft=text,
+                                  verdict=verdict))
+                return verdict
+
+            with self.subTest(locked=locked), this_machine(router, route=True), \
+                    mock.patch.object(module, "screen_execution_claim", side_effect=record):
+                delivered = router._screen_and_correct_claim(
+                    draft, messages, dispatched=False,
+                    source="llm_freeform" if locked else "llm_tools")
+                regenerated = router._regenerate_without_claim(messages, "test")
+                chain = router._regeneration_fails_the_chain(
+                    draft, messages, dispatched=False, screen="state_claim_screen")
+                print("REQUEST CALLERS " + json.dumps(dict(
+                    locked=locked, question=question, draft=draft,
+                    delivered=delivered, regenerated=regenerated, chain=chain, calls=calls)))
+                self.assertEqual(delivered, draft)
+                self.assertEqual(regenerated, draft)
+                self.assertIsNone(chain)
+                self.assertEqual({row["caller"] for row in calls}, {
+                    "_screen_and_correct_claim", "_regenerate_without_claim", "<lambda>"})
+                self.assertTrue(all(row["request"] == question for row in calls))
+
+    def test_an_ambiguous_clause_regenerates_an_answer_to_the_request(self):
+        import json
+        from unittest import mock
+        from intergen.interfaces.types import Message, MessageRole
+        from intergen.tests.whole_exchange_on_this_machine import (
+            router_without_a_model, the_model_drafts, this_machine)
+        question = "Explain how a search works."
+        draft = "Searching for package updates release notes...\nResult: an example."
+        corrected = ("A search works by comparing your terms with indexed text "
+                     "and returning matching entries.")
+        for locked in (True, False):
+            router = router_without_a_model(locked=locked)
+            the_model_drafts(router, corrected, locked=locked)
+            messages = [Message(role=MessageRole.USER, content=question)]
+            notes = []
+            original = router._regeneration_reply
+
+            def capture(asked, corrective, **kwargs):
+                notes.append(corrective.content)
+                return original(asked, corrective, **kwargs)
+
+            with self.subTest(locked=locked), this_machine(router, route=True), \
+                    mock.patch.object(router, "_regeneration_reply", side_effect=capture):
+                answer = router._screen_and_correct_claim(
+                    draft, messages, dispatched=False,
+                    source="llm_freeform" if locked else "llm_tools")
+                print("AMBIGUOUS SEARCH EXCHANGE " + json.dumps(dict(
+                    locked=locked, question=question, draft=draft,
+                    corrected=corrected, answer=answer, notes=notes)))
+                self.assertEqual(answer, corrected)
+                self.assertEqual(len(notes), 1)
+                self.assertIn("ambiguous", notes[0])
+                self.assertNotIn("Result:", answer)
+
+    def test_every_caller_keeps_quoted_question_and_plural_queries_unperformed(self):
+        import json
+        from intergen.interfaces.types import Message, MessageRole
+        from intergen.tests.whole_exchange_on_this_machine import (
+            router_without_a_model, the_model_drafts, this_machine)
+        for locked in (True, False):
+            for query in ('"a phrase narrows the matches"',
+                          "why searching narrows the matches",
+                          "the package updates release notes"):
+                for boundary in ("delivery", "regeneration", "chain"):
+                    with self.subTest(locked=locked, query=query, boundary=boundary):
+                        router = router_without_a_model(locked=locked)
+                        draft = f"Searching for {query}...\nResult: an example page."
+                        the_model_drafts(router, draft, locked=locked)
+                        messages = [Message(role=MessageRole.USER,
+                                            content=f"Search the web for {query}.")]
+                        with this_machine(router, route=True):
+                            if boundary == "delivery":
+                                answer = router._screen_and_correct_claim(
+                                    draft, messages, dispatched=False,
+                                    source="llm_freeform" if locked else "llm_tools")
+                                self.assertNotEqual(answer, draft)
+                                self.assertNotIn("Result:", answer)
+                            elif boundary == "regeneration":
+                                answer = router._regenerate_without_claim(messages, "test")
+                                self.assertIsNone(answer)
+                            else:
+                                answer = router._regeneration_fails_the_chain(
+                                    draft, messages, dispatched=False,
+                                    screen="state_claim_screen")
+                                self.assertEqual(answer, "claim_screen")
+                        print("UNPERFORMED SEARCH CALLER " + json.dumps(dict(
+                            locked=locked, query=query, boundary=boundary,
+                            question=messages[0].content, draft=draft, answer=answer)))
 
 
 class CommandAttributionClaims(unittest.TestCase):
