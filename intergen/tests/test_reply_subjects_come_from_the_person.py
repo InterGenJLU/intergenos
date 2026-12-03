@@ -172,6 +172,18 @@ def routed_conversation(turns, *, locked, history=()):
 
 
 class PlainCommandReferences(unittest.TestCase):
+    def test_the_persons_named_reading_is_used_without_an_invented_subject(self):
+        for locked in (True, False):
+            for history, question in [
+                ([Message(role=MessageRole.USER, content=PRIOR_PERSON)], QUESTIONS[0]),
+                ([], PRIOR_PERSON),
+            ]:
+                with self.subTest(locked=locked, question=question):
+                    rows = routed_conversation([(question, "The printer office is idle.")],
+                                               locked=locked, history=history)
+                    self.assertEqual([x["command"] for x in rows[0]["effects"]], ["lpstat -p -d"])
+                    self.assertIn("office", rows[0]["reply"])
+
     def test_an_execution_follow_up_keeps_the_request_to_explain_its_result(self):
         for locked in (True, False):
             with self.subTest(locked=locked):

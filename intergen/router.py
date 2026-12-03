@@ -16725,7 +16725,27 @@ class ConversationRouter(RouterInterface):
             if lapsed:
                 return _command_as_request(lapsed[0]), "lapsed_offer"
             shown = _last_shown_command(history)
-            return (_command_as_request(shown), "shown_earlier") if shown else ("", "")
+            if shown:
+                return _command_as_request(shown), "shown_earlier"
+            # The person may have named a reading, without spelling its
+            # command. Resolve that one reading through the existing selector;
+            # a lesson or a list of requests does not supply one action.
+            for message in reversed(history):
+                if message.role != MessageRole.USER:
+                    continue
+                prior = _strip_ask_frame(message.content or "")
+                if (_STATE_READING_REQUEST_RE.match(prior)
+                        and not _EXPLAIN_PRIOR_RE.search(message.content or "")
+                        and not re.search(r"\b(?:and|or|then)\b", prior, re.IGNORECASE)):
+                    command, _records = self._command_selected(prior, installed_only=False)
+                    if command is None:
+                        subjects, unanswered, own = stopped_subjects(prior)
+                        if own and not unanswered and len(subjects) == 1:
+                            command = subjects[0][5] or None
+                    if command:
+                        return message.content, "reading_asked_earlier"
+                break
+            return "", ""
         if kind == "package":
             if lapsed:
                 pkg = _package_of_command(lapsed[0])
@@ -16845,6 +16865,7 @@ class ConversationRouter(RouterInterface):
         outer_read = getattr(local, "reentry_read", ())
         local.reentry = typed
         local.reentry_read = tuple(outer_read) + tuple(read)
+        executions_before = len(getattr(self._conv, "executed_outputs", ()))
         try:
             result = self._route_single(resolved, trail_scope="follow_up",
                                         decide_only=decide_only,
@@ -16852,7 +16873,13 @@ class ConversationRouter(RouterInterface):
         finally:
             local.reentry = outer
             local.reentry_read = outer_read
-        if not result.handled or result.source == "llm_freeform":
+        # Delivery may have replaced a freeform draft with the reading it
+        # actually took. Keep that code-owned answer; rejecting it would run
+        # the same reading again when the outer request resumes.
+        answered_reading = (
+            getattr(result.answer_linkage, "kind", "") == "code"
+            and len(getattr(self._conv, "executed_outputs", ())) > executions_before)
+        if not result.handled or (result.source == "llm_freeform" and not answered_reading):
             self._trail_note("follow_up", "rejected", origin=origin,
                              resolved=resolved, route=result.source)
             return None
