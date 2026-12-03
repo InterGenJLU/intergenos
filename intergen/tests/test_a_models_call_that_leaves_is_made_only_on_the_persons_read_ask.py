@@ -90,7 +90,16 @@ def test_the_same_ask_with_a_prohibition_clause_is_held(h, reader, which):
     text = held[which]
     # The no-tools reader does not read these: the clause floor is what holds the call.
     assert not turn_forbids_tools(text), text
-    panel, stage, sent = _on_its_turn(h, text, _call(name, arguments))
+    try:
+        panel, stage, sent = _on_its_turn(h, text, _call(name, arguments))
+    except router_mod.HeldByTheDispatchGate as asked:
+        # The package act: the code-owned route held the same install on this turn
+        # and offered it, so the model's call for that object meets the dispatch
+        # gate's existing question for that offer. Nothing runs.
+        assert reader == "package act", (reader, str(asked))
+        assert "haven't run anything" in str(asked) and "yes or no" in str(asked), str(asked)
+        assert h.calls == [], h.calls
+        return
     assert router_mod.is_model_call_hold(panel), panel
     assert router_mod.is_model_call_hold(stage), stage
     assert sent == [], sent
