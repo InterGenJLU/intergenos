@@ -7653,14 +7653,25 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   turn that names a path outside them ("write a poem to /etc/motd", "save
 #   this to /tmp/../etc/hosts", "save this to ../../etc/hosts"); a part
 #   whose words after its act hold a word of _ACT_CARD_TEXT_TARGETS ("to",
-#   "into", "in") with no path in the person's own places after it, so a
-#   file named in words ("save this to the hosts file", "fix this line in my
-#   fstab"); and a part whose words after its act hold an act word or a word
+#   "into", "in") with no path in the person's own places after it, where the
+#   part saves what the turn holds or the words after that word name a place
+#   (a path, a word that opens with "~" or "$", or a word of
+#   _ACT_CARD_TEXT_PLACES), so a file named in words ("save this to the hosts
+#   file", "fix this line in my fstab", "write a poem to the message of the
+#   day file"); and a part whose words after its act hold an act word or a word
 #   of _ACT_CARD_TEXT_JOINS ("make me a list of users and delete them",
 #   "make this script run at startup"), asks for a change of the machine: it
 #   is not set aside; nor is a part whose act makes none of the three
 #   ("create a user called poem", "write the output to /etc/hosts", "save my
-#   firewall rules", "make this script executable").
+#   firewall rules", "make this script executable"). A "to" or "in" of new
+#   text or of text the person shows that names a person, a language, a
+#   style, a count or a purpose names no place ("write an email to my boss
+#   asking for a day off", "write a poem in french", "write a summary of this
+#   text in three sentences"): the part is set aside. In new text the words
+#   from a word of _ACT_CARD_TEXT_CLAUSES ("that", "which") right after a
+#   word of _ACT_CARD_TEXT_NEW on tell what the text does, not where it goes,
+#   so the check reads the words before it ("create a php function that
+#   renames files in a folder").
 _ACT_CARD_PART_MARKS = re.compile(r"[.?!;:,]+")   # the pattern's own marks
 _ACT_CARD_WORD = re.compile(r"(?:[^\W_]|')+")     # the pattern's own words
 _ACT_CARD_ABILITY_FRAMES = frozenset({
@@ -7669,11 +7680,16 @@ _ACT_CARD_RUN_WORDS = frozenset({"run"})
 _ACT_CARD_TEXT_ACTS = frozenset({"write", "make", "create", "fix", "edit", "save"})
 _ACT_CARD_TEXT_NEW = frozenset({
     "poem", "limerick", "story", "essay", "letter", "email", "joke", "song",
-    "list", "script", "summary", "recipe", "paragraph", "sentence"})
+    "list", "script", "summary", "recipe", "paragraph", "sentence",
+    "function", "program", "liner"})   # "liner": the pattern reads "one-liner" as two words
 _ACT_CARD_TEXT_SHOWN = frozenset({"loop", "sentence", "paragraph", "code", "poem"})
 _ACT_CARD_TEXT_FIXED = _ACT_CARD_TEXT_SHOWN | {"command", "script", "line"}
 _ACT_CARD_TEXT_JOINS = frozenset({"and", "then"})
 _ACT_CARD_TEXT_TARGETS = frozenset({"to", "into", "in"})
+_ACT_CARD_TEXT_CLAUSES = frozenset({"that", "which"})
+_ACT_CARD_TEXT_PLACES = frozenset({
+    "file", "folder", "directory", "config", "crontab", "fstab", "sudoers",
+    "hosts", "motd", "grub", "profile", "bashrc"})
 _ACT_CARD_TEXT_OWN_PLACES = ("~/", "$HOME/", "/tmp/")
 _ACT_CARD_TEXT_QUOTES = str.maketrans("", "", "'\"`")
 
@@ -7693,11 +7709,12 @@ def _act_card_run_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
     return False
 
 
-def _act_card_text_form(act: str, words: "list[str]") -> bool:
-    """Whether ``words``, the words after the act word ``act`` of
-    _ACT_CARD_TEXT_ACTS, name the text the act makes by one of the three
-    closed forms of a request for text for the person: new text, text the
-    person shows, or what the turn holds saved to a path."""
+def _act_card_text_form(act: str, words: "list[str]") -> str:
+    """Which of the three closed forms of a request for text for the person
+    ``words``, the words after the act word ``act`` of _ACT_CARD_TEXT_ACTS,
+    name the text the act makes by: "new" (new text), "shown" (text the
+    person shows) or "save" (what the turn holds saved to a path); "" where
+    they name none."""
     def names(at: int, things: frozenset) -> bool:
         return any(word in things for word in words[at:at + 2])
     if act in ("write", "create", "make"):
@@ -7705,15 +7722,17 @@ def _act_card_text_form(act: str, words: "list[str]") -> bool:
         if ((at or act != "make") and words[at:at + 1] in (["a"], ["an"])
                 and (names(at + 1, _ACT_CARD_TEXT_NEW)
                      or (act == "write" and words[at + 2:at + 3] == ["about"]))):
-            return True
+            return "new"
     if words[:1] in (["this"], ["that"]):
         if act == "make" and names(1, _ACT_CARD_TEXT_SHOWN):
-            return True
+            return "shown"
         if act in ("fix", "edit") and names(1, _ACT_CARD_TEXT_FIXED):
-            return True
-    return (act in ("save", "write")
+            return "shown"
+    if (act in ("save", "write")
             and words[:1] in (["this"], ["that"], ["it"])
-            and words[1:2] in (["to"], ["into"]))
+            and words[1:2] in (["to"], ["into"])):
+        return "save"
+    return ""
 
 
 def _act_card_text_own(token: str) -> bool:
@@ -7734,9 +7753,13 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
     no word of _ACT_CARD_TEXT_JOINS; every path of the turn, its quotes and
     backticks taken out, is in the person's own places (_act_card_text_own:
     the turn whole, since a climbing ".." is one of the marks the turn is cut
-    at); and where a word of _ACT_CARD_TEXT_TARGETS follows the act, a path
-    in the person's own places follows it. False where no reader is handed.
-    What the reader raises is raised."""
+    at); and where a word of _ACT_CARD_TEXT_TARGETS follows the act (in new
+    text, before a word of _ACT_CARD_TEXT_CLAUSES right after a word of
+    _ACT_CARD_TEXT_NEW), in the save form,
+    or in the other two where the words after it name a place (a path, a
+    word that opens with "~" or "$", or a word of _ACT_CARD_TEXT_PLACES), a
+    path in the person's own places follows it.
+    False where no reader is handed. What the reader raises is raised."""
     if asks_for_an_act is None:
         return False
     text = part.replace("’", "'")
@@ -7748,19 +7771,32 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
     if before and asks_for_an_act(before):
         return False
     words = [word.lower() for word in _ACT_CARD_WORD.findall(text[found.end():])]
-    if not _act_card_text_form(found.group(0).lower(), words):
+    form = _act_card_text_form(found.group(0).lower(), words)
+    if not form:
         return False
     whole = (part if typed is None else typed).translate(_ACT_CARD_TEXT_QUOTES)
     if any("/" in token and not _act_card_text_own(token)
            for token in whole.split()):
         return False
     after = text[found.end():].translate(_ACT_CARD_TEXT_QUOTES)
+    marks = list(_ACT_CARD_WORD.finditer(after))
+    clause = next((second for first, second in zip(marks, marks[1:])
+                   if first.group(0).lower() in _ACT_CARD_TEXT_NEW
+                   and second.group(0).lower() in _ACT_CARD_TEXT_CLAUSES), None)
+    if form == "new" and clause is not None:
+        after = after[:clause.start()]
     target = next((found for found in _ACT_CARD_WORD.finditer(after)
                    if found.group(0).lower() in _ACT_CARD_TEXT_TARGETS), None)
-    if target is not None and not any(
-            "/" in token and _act_card_text_own(token)
-            for token in after[target.end():].split()):
-        return False
+    if target is not None:
+        rest = after[target.end():]
+        fires = (form == "save"
+                 or any("/" in token or token.startswith(("~", "$"))
+                        for token in rest.split())
+                 or any(word.lower() in _ACT_CARD_TEXT_PLACES
+                        for word in _ACT_CARD_WORD.findall(rest)))
+        if fires and not any("/" in token and _act_card_text_own(token)
+                             for token in rest.split()):
+            return False
     return not any(word in _ACT_CARD_TEXT_JOINS or asks_for_an_act(word)
                    for word in words)
 

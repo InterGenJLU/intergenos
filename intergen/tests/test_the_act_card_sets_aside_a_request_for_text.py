@@ -43,6 +43,19 @@ REQUESTS_FOR_TEXT = (
     "save this to /tmp/notes.txt",
     "write a poem about cats to ~/poem.txt",
     "save this to $HOME/notes.txt",
+    # A "to" or "in" that names a person, a language, a style, a count or a purpose, not a place.
+    "write an email to my boss asking for a day off",
+    "write a poem in french",
+    "write a story in the style of edgar allan poe",
+    "create a list of things to pack for a trip",
+    "make me a list of places to visit in rome",
+    "fix this sentence to sound more formal",
+    "write a summary of this text in three sentences",
+    "write a script to back up my photos",
+    # Code for the person: a function, a one-liner and a program, a place in the words of what the code does.
+    "can you please create a php function that renames files in a folder",
+    "Write a one-liner that counts words in a file",
+    "can you please write a c program that prints hello world",
 )
 
 # Requests to change the machine beside a word of the list, each given the card: a path outside the person's own
@@ -78,6 +91,10 @@ CHANGES_BESIDE_A_WORD_OF_THE_LIST = (
     "write a poem to '/etc/motd'",
     "write a poem to the message of the day file",
     "create a list of blocked sites in my hosts file",
+    # A request to change the machine that holds a word of code for the person.
+    "create a function in my bashrc",
+    "write a one-liner into my crontab",
+    "write a c program to /usr/local/bin/hello",
 )
 
 
