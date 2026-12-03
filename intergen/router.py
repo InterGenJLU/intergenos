@@ -7496,6 +7496,48 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
             return f"{said} {step}", f"{kind}:{found[0]}"
     return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
+# WHAT THE CARD NEVER CLAIMS, read by two closed lists before its pattern
+# (request_asked.asks_for_an_act). The card claims only a request to change the
+# machine that no route carries out. The turn is cut into parts at the marks
+# the pattern cuts it at, and a part of either kind below is set aside before
+# the pattern reads the rest, so a request to change the machine beside one
+# keeps the card:
+# * A QUESTION ABOUT WHAT THE ASSISTANT MAY DO: a part that holds an ability
+#   frame of _ACT_CARD_ABILITY_FRAMES and that the capability guard's own
+#   reader names (dispatch_policy.is_system_category_conversation), as "can
+#   you edit /etc/sudoers" or "will you install software by yourself". The
+#   model's route answers it, with the capability facts beside the turn. The
+#   frames are the question frames among the pattern's own lead-ins: an
+#   ability question in another frame ("do you", "are you able to") opens with
+#   no act word, so the pattern reads no act in it.
+# * A REQUEST THAT THE ASSISTANT RUN A COMMAND: a part that holds a word of
+#   _ACT_CARD_RUN_WORDS, as "can you run that for me". The model's route
+#   answers it, with its screens: the assistant runs a command when asked.
+_ACT_CARD_PART_MARKS = re.compile(r"[.?!;:,]+")   # the pattern's own marks
+_ACT_CARD_WORD = re.compile(r"(?:[^\W_]|')+")     # the pattern's own words
+_ACT_CARD_ABILITY_FRAMES = frozenset({
+    ("can", "you"), ("could", "you"), ("would", "you"), ("will", "you")})
+_ACT_CARD_RUN_WORDS = frozenset({"run"})
+
+
+def _act_card_set_aside(typed: str
+                        ) -> "tuple[list[str], list[tuple[str, str]]]":
+    """The parts of the turn typed as ``typed`` that the card's pattern reads,
+    and the parts its closed lists set aside, each beside the name of its list
+    ("ability" or "run"), as typed."""
+    kept: "list[str]" = []
+    aside: "list[tuple[str, str]]" = []
+    for part in _ACT_CARD_PART_MARKS.split(typed):
+        words = _ACT_CARD_WORD.findall(part.lower().replace("’", "'"))
+        if (_ACT_CARD_ABILITY_FRAMES & set(zip(words, words[1:]))
+                and is_system_category_conversation(part.strip())):
+            aside.append(("ability", part.strip()))
+        elif _ACT_CARD_RUN_WORDS & set(words):
+            aside.append(("run", part.strip()))
+        else:
+            kept.append(part)
+    return kept, aside
+
 # THE KINDS THAT NAME THIS MACHINE TO THE EXTERNAL ENTRIES: a turn whose
 # subject holds a part of the machine's resources, its running work, its
 # security, its storage, its devices or its network, or a package, asks about
@@ -12689,7 +12731,13 @@ class ConversationRouter(RouterInterface):
         a question about the machine, a how or why question, a word's
         meaning, a place, a remark and a question whether to act are left to
         the model's stage, and a request to act that follows a question in
-        the same turn keeps the card. A subject or a request whose reader is
+        the same turn keeps the card. Before that pattern, the card's two
+        closed lists set aside each part that is a question about what the
+        assistant may do, which the model's route answers with the
+        capability facts, and each part that asks the assistant to run a
+        command, which the model's route answers with its screens
+        (_act_card_set_aside); a request to change the machine beside such a
+        part keeps the card. A subject or a request whose reader is
         absent or raises claims nothing, as without the entry; a split
         request and a request beside a remember are left to the model's
         stage. The subject is read in the turn's questions and the requests
@@ -12721,13 +12769,23 @@ class ConversationRouter(RouterInterface):
             return self._sharing_the_names(Claim("act_card", why=(
                 "declined", _s, (("reason", why),))), found)
         try:
-            asks = asks_for_an_act(turn.original_input)
+            kept, aside = _act_card_set_aside(turn.original_input)
+            asks = asks_for_an_act(", ".join(kept))
+            only_aside = (bool(aside) and not asks
+                          and asks_for_an_act(turn.original_input))
         except Exception as error:  # noqa: BLE001 - the closed side
             why = (f"a reader of the request raised {type(error).__name__}: "
                    f"{error}")
             logger.error("the act card claims nothing: %s", why)
             return self._sharing_the_names(Claim("act_card", why=(
                 "declined", _s, (("reason", why),))), found)
+        if only_aside:
+            return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
+                ("reason", "each part that asks for an act is one the card "
+                           "never claims: a question about what the assistant "
+                           "may do, or a request that it run a command"),
+                ("set_aside", [list(part) for part in aside]),
+                ("asked", asked), ("kinds", list(things))))), found)
         if not asks:
             return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
                 ("reason", "no part of the turn asks for an act: none opens "
