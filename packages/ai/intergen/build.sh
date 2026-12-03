@@ -34,6 +34,7 @@ do_install() {
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tools"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/scanner"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/cloud"
+    install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/readings"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/scenario"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/scenario/seeds"
@@ -54,6 +55,9 @@ do_install() {
     # runtime. *.py only — __pycache__ is a build artifact, excluded.
     cp -a /mnt/intergenos/intergen/scanner/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/scanner/"
     cp -a /mnt/intergenos/intergen/cloud/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/cloud/"
+    # readings/ holds the readers the router imports by name
+    # (intergen.readings.<name>); *.py only, as above.
+    cp -a /mnt/intergenos/intergen/readings/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/readings/"
     cp -a /mnt/intergenos/intergen/tests/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/"
     # judge_calibration/ is DATA the shipped tests import (known_garbage_seeds.json):
     # test_quality_judge.py was uncollectable on installed systems without it
@@ -86,6 +90,31 @@ do_install() {
           /mnt/intergenos/intergen/web/*.js /mnt/intergenos/intergen/web/*.json \
           /mnt/intergenos/intergen/web/*.svg \
           "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/web/"
+
+    # Completeness inventory for the code: every .py file under intergen/ outside
+    # tests/ must be staged at its own path under site-packages/intergen/. The
+    # copies above name each module directory by hand, and a directory they do
+    # not name installs none of its modules: readings/ was missed that way, and
+    # every reader the router imports failed to load on an installed system. A
+    # module directory added without its copy line halts do_install here, as the
+    # data inventory below does for data/; an empty or failed listing halts it too.
+    _code_src="/mnt/intergenos/intergen"
+    _code_all="$(cd "${_code_src}" && find . -path ./tests -prune -o -type f -name '*.py' -printf '%P\n')" \
+        || { echo "FATAL(intergen do_install): cannot list the modules under ${_code_src}" >&2; exit 1; }
+    if [ -z "${_code_all}" ]; then
+        echo "FATAL(intergen do_install): no module found under ${_code_src}" >&2
+        exit 1
+    fi
+    _code_miss=""
+    for _rel in ${_code_all}; do
+        test -f "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/${_rel}" \
+            || _code_miss="${_code_miss} ${_rel}"
+    done
+    if [ -n "${_code_miss}" ]; then
+        echo "FATAL(intergen do_install): intergen/ module(s) installed nowhere:${_code_miss}" >&2
+        echo "  Copy each module directory beside the others above (*.py only)." >&2
+        exit 1
+    fi
 
     # GNOME Shell extension
     install -dm755 "${DESTDIR}/usr/share/gnome-shell/extensions/intergen@intergenos.org"
