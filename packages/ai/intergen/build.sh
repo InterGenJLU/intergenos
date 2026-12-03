@@ -114,7 +114,7 @@ do_install() {
     # intergen/data/ file is accounted for (package-data, system-staged, or explicitly
     # excluded), halting do_install if a new data/ file is added without being routed.
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/data"
-    for _pkgdata in capability-surface.json readonly-state-map.json; do
+    for _pkgdata in capability-surface.json readonly-state-map.json act-plain-forms.json subject-kinds.tsv reading-openings.json; do
         install -Dm644 "/mnt/intergenos/intergen/data/${_pkgdata}" \
             "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/data/${_pkgdata}"
     done
@@ -125,7 +125,7 @@ do_install() {
     #   SYSTEM: routed to a /usr/share|/etc|... path by an install line below.
     #   EXCLUDED (with why): in the source tree but deliberately not packaged.
     _data_src="/mnt/intergenos/intergen/data"
-    _pkg_data="capability-surface.json readonly-state-map.json"
+    _pkg_data="capability-surface.json readonly-state-map.json act-plain-forms.json subject-kinds.tsv reading-openings.json"
     _sys_data="org.intergenos.intergen.policy intergen-privileged-runner \
         intergen-model-setup-runner intergen-tool-dispatch.logrotate \
         models-manifest.json models-manifest.json.asc internvl-tool-template.jinja \
