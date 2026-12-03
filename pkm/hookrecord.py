@@ -284,8 +284,8 @@ def walk_bound(root, owned_paths, exclude=(), prune=None):
         if not rel:
             continue
         top_level.add(rel.split("/", 1)[0])
-        if "/" in rel:
-            parents.add(rel.rsplit("/", 1)[0])
+        parts = rel.split("/")
+        parents.update("/".join(parts[:i]) for i in range(1, len(parts)))
     devices = {root_dev: ""}
     for parent in sorted(parents):
         if _pruned(parent, prune_set):
@@ -383,7 +383,7 @@ def fs_snapshot(root, prune=None, bound=None, progress=None):
     # Directories already walked, by (device, inode) -> the path that walked
     # them: a directory cannot be hard-linked, so meeting one again means a
     # second path to it (a bind mount).
-    seen = {(top.st_dev, top.st_ino): ""}
+    seen = {}
     # The package's own directories are walked first and any other after
     # them, so a bind mount reached by another path meets a tree already
     # walked and the path recorded is the one the files table names.
@@ -392,6 +392,19 @@ def fs_snapshot(root, prune=None, bound=None, progress=None):
     while first or later:
         rel_dir = first.pop() if first else later.pop()
         dirpath = os.path.join(root, rel_dir) if rel_dir else root
+        if bound is not None:
+            try:
+                directory = os.lstat(dirpath)
+            except OSError:
+                continue
+            key = (directory.st_dev, directory.st_ino)
+            if key in seen:
+                bound.walked_again[rel_dir] = seen[key]
+                snapshot.pop(rel_dir, None)
+                continue
+            # A queued alias must not reserve the identity before the
+            # files-table path has been selected by the priority queues.
+            seen[key] = rel_dir
         try:
             entries = os.scandir(dirpath)
         except OSError:
@@ -419,11 +432,6 @@ def fs_snapshot(root, prune=None, bound=None, progress=None):
                         if st.st_dev not in bound.devices:
                             bound.skipped_mounts.add(rel)
                             continue
-                        key = (st.st_dev, st.st_ino)
-                        if key in seen:
-                            bound.walked_again[rel] = seen[key]
-                            continue
-                        seen[key] = rel
                     snapshot[rel] = (KIND_DIR, 0, 0)
                     if bound is None or bound.is_payload(rel):
                         first.append(rel)

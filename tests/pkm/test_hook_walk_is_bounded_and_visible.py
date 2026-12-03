@@ -33,6 +33,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -162,19 +163,51 @@ def scenario_mount_without_payload(scratch):
     }
 
 
-def scenario_bind_mount(scratch):
+def scenario_bind_mount(scratch, owner="canonical", encounter="usr-first"):
     """A bind mount, under the root, of a tree the walk already walks."""
     root, db, installer = _setup(scratch)
-    _own_directories(db, "srv", "usr/share")
+    owned = {"canonical": "usr/share", "deep": "usr/share/demo-data",
+             "alias": "srv/again"}[owner]
+    _own_directories(db, "srv", owned)
     for i in range(20):
         _touch(root / f"usr/share/demo-data/file-{i}", f"{i}\n")
     (root / "srv/again").mkdir(parents=True)
     subprocess.run([MOUNT, "--bind", str(root / "usr/share"),
                     str(root / "srv/again")], check=True, capture_output=True,
                    text=True)
-    ok, msg, walks = _install_watching(installer, _archive(scratch))
+    # Keep real directory entries, inode identities and the real bind mount;
+    # control only the order in which the root's entries are encountered.
+    wanted = ["usr", "srv"] if encounter == "usr-first" else ["srv", "usr"]
+    real_scandir, orders = os.scandir, []
+
+    class Entries:
+        def __init__(self, entries):
+            self.entries = entries
+
+        def __enter__(self):
+            return iter(self.entries)
+
+        def __iter__(self):
+            return iter(self.entries)
+
+        def __exit__(self, *args):
+            return False
+
+    def ordered_scandir(path):
+        entries = real_scandir(path)
+        if path != str(root) and path != root:
+            return entries
+        with entries:
+            values = sorted(entries, key=lambda e: (
+                wanted.index(e.name) if e.name in wanted else 2, e.name))
+        orders.append([entry.name for entry in values if entry.name in wanted])
+        return Entries(values)
+
+    with mock.patch.object(os, "scandir", side_effect=ordered_scandir):
+        ok, msg, walks = _install_watching(installer, _archive(scratch))
     return {
         "ok": ok, "msg": msg,
+        "root_orders": orders,
         "walked_through_the_bind": [[p for p in w if p.startswith("srv/again/")]
                                     for w in walks],
         "walked_by_its_own_path": [[p for p in w
@@ -479,6 +512,28 @@ class TheWalkStaysOnTheSystemsOwnFilesystems(_NamespaceCase):
                       "/usr/share", f["msg"])
         self.assertIn(["demo", "var/cache/demo/index", 1],
                       f["hook_output_rows"])
+
+    def test_the_owned_bind_path_wins_under_both_encounter_orders(self):
+        for owner in ("canonical", "deep", "alias"):
+            for encounter in ("usr-first", "srv-first"):
+                with self.subTest(owner=owner, encounter=encounter):
+                    f = self.run_scenario("bind_mount", owner, encounter)
+                    self.assertTrue(f["ok"], f["msg"])
+                    wanted = (["usr", "srv"] if encounter == "usr-first"
+                              else ["srv", "usr"])
+                    self.assertTrue(f["root_orders"])
+                    self.assertTrue(all(order == wanted for order in f["root_orders"]))
+                    alias = owner == "alias"
+                    self.assertEqual([len(w) for w in f["walked_through_the_bind"]],
+                                     [21, 21] if alias else [0, 0], f["msg"])
+                    self.assertEqual([len(w) for w in f["walked_by_its_own_path"]],
+                                     [0, 0] if alias else [20, 20], f["msg"])
+                    skipped, walked = (("usr/share", "srv/again") if alias
+                                       else ("srv/again", "usr/share"))
+                    self.assertIn(f"not walked twice: /{skipped} — the same directory as "
+                                  f"/{walked}", f["msg"])
+                    self.assertIn(["demo", "var/cache/demo/index", 1],
+                                  f["hook_output_rows"])
 
     def test_the_device_set_comes_from_the_files_table_on_a_root_spanning_two_filesystems(self):
         f = self.run_scenario("two_filesystems")
