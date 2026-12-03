@@ -3495,15 +3495,27 @@ _FOLLOW_UP_CHALLENGE_TAIL_RE = re.compile(
     r"^\s*(?:but\s+)?(?:why(?:\s+not)?|how\s+come)\s*[?!.]*\s*$", re.IGNORECASE)
 
 
-def _follow_up_clauses_read(clauses: "list[str]") -> "tuple[str, ...]":
+def _follow_up_clauses_read(clauses: "list[str]", *,
+                            resolved: str = "") -> "tuple[str, ...]":
     """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that the
     follow-up action's reader reads whole (_FOLLOW_UP_CLAUSE_RE), with a
     lead-in clause and a challenge's question beside one; () when it reads none
     whole."""
-    if not any(_FOLLOW_UP_CLAUSE_RE.match(clause) for clause in clauses):
+    def reads(clause):
+        if _FOLLOW_UP_CLAUSE_RE.match(clause):
+            return True
+        # The pro-verb reader has already resolved the earlier ask and
+        # checked its object. A name after its preposition is read only
+        # when every word there belongs to that resolved object.
+        named = _PRO_VERB_PREPOSITION_RE.fullmatch(clause.strip())
+        words = set(_reply_words(named.group("rest"))) if named else set()
+        return bool(resolved and words and words <= _staged_object_words(resolved, None)
+                    and _reply_names_the_staged_object(clause, resolved, "", None))
+
+    if not any(reads(clause) for clause in clauses):
         return ()
     return tuple(clause for clause in clauses
-                 if _FOLLOW_UP_CLAUSE_RE.match(clause)
+                 if reads(clause)
                  or _FOLLOW_UP_LEAD_IN_CLAUSE_RE.match(clause)
                  or _FOLLOW_UP_CHALLENGE_TAIL_RE.match(clause))
 
@@ -10039,7 +10051,8 @@ class ConversationRouter(RouterInterface):
             done = self._act_on_resolved(
                 previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
                 decide_only=turn.decide_only, typed=previous,
-                read=_follow_up_clauses_read(turn_clauses(self._turn_typed_text or "")))
+                read=_follow_up_clauses_read(
+                    turn_clauses(self._turn_typed_text or ""), resolved=previous))
         if done is not None:
             self._stage("pro_verb_follow_up", "matched", since, done,
                         pattern="_PRO_VERB_AFFIRMATIVE_RE", resolved=previous)
@@ -15999,6 +16012,8 @@ class ConversationRouter(RouterInterface):
         reply asks back. The turn's yes as it stood before is restored
         after."""
         before = self._turn_accepted
+        local = self._typed_storage()
+        before_read = getattr(local, "reentry_read", ())
         for label, obj in (tuple(self._turn_held_objects)
                            + _held_by_the_conversation(self._conv)):
             if label in ("offer", "refused"):
@@ -16006,11 +16021,19 @@ class ConversationRouter(RouterInterface):
                                                   asks_back=asks_back)
                 if read is not None and read[0] == "run":
                     self._turn_accepted = ("action", obj[0])
+                    # The offer reader consumed this complete acceptance. Carry
+                    # only its own typed span into the resolved request, so the
+                    # floor does not read the same reply as a new request.
+                    typed_reply = self._text_as_typed(reply)
+                    if typed_reply is not None:
+                        local.reentry_read = tuple(before_read) + tuple(
+                            turn_clauses(typed_reply))
                     break
         try:
             yield
         finally:
             self._turn_accepted = before
+            local.reentry_read = before_read
 
     def _act_on_resolved(self, resolved: str, user_input: str, t0: float, *,
                          origin: str, decide_only: bool = False,
