@@ -38,6 +38,13 @@ def test_named_install_reaches_its_existing_card(h, utterance, package):
     print("EXCHANGE " + json.dumps({"floor":h.floor,"request":utterance,"draft":None,
           "reply":result.text,"calls":h.calls,"source":result.source}), flush=True)
     assert "not able" not in result.text.lower()
+    if utterance not in ("give me firefox", "from tihs machine, give me firefox"):
+        assert h.calls == []
+        assert result.text == (
+            f"I have not run /usr/bin/pkm install --yes {package} yet: it installs "
+            f"{package} and the packages it needs, and reaches the package mirror, "
+            "off this machine, and this installation needs your confirmation. "
+            "Say yes and I will run exactly that.")
     if not h.calls:
         pending = h.router._conv.pending_action_offer
         assert pending is not None and pending[1] == "manage_packages", result.text

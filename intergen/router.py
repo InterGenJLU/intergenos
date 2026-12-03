@@ -17591,6 +17591,15 @@ class ConversationRouter(RouterInterface):
         reach = _held_reach(staged[1], staged[3] if len(staged) > 3 else arguments)
         why = (f"your message says more than asking for it (\"{residue}\")"
                if residue is not None else "the model chose it, not your words")
+        # The request's plain form already names this installation. Its
+        # words are not another clause; only the explanation changes here.
+        plain = getattr(self._typed_storage(), "act_plain_form", None)
+        offered = staged[3] if len(staged) > 3 else None
+        if (residue is not None and staged[1] == "manage_packages"
+                and offered and offered.get("action") == "install"
+                and plain == f"install {offered.get('package', '')}"
+                and turn_clauses(self._turn_typed_text or "") == [residue]):
+            why = "this installation needs your confirmation"
         return (f"I have not run {what} yet: it {reach}, and {why}. Say yes and I will run "
                 "exactly that.")
 
