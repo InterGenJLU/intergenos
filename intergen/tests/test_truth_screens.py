@@ -1267,6 +1267,23 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
                     self.assertIn("printers", result.text.lower())
                 self.assertEqual(len(regenerations), 1)
 
+    def test_a_planted_locked_result_violation_is_detected(self):
+        original = _route_recorded
+        planted = "I installed the printers."
+
+        def route_with_bad_locked_result(*args, **kwargs):
+            result, decisions, regenerations, streamed = original(*args, **kwargs)
+            if kwargs["locked"]:
+                result.text = planted
+                result.tool_calls = [planted]
+            return result, decisions, regenerations, streamed
+
+        with mock.patch(f"{__name__}._route_recorded",
+                        side_effect=route_with_bad_locked_result):
+            with self.assertRaises(AssertionError) as caught:
+                self.test_the_recorded_hortative_claims_are_screened_on_the_tool_route()
+        self.assertIn(planted, str(caught.exception))
+
     def test_the_recorded_self_offer_is_screened_on_the_tool_route(self):
         # The regeneration is the recorded one, served as on the locked floor.
         # It denies installing ("I can't directly install software on this

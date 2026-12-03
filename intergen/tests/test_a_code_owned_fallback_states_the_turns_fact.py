@@ -340,6 +340,30 @@ class TheTableHoldsEveryCodeOwnedText(unittest.TestCase):
         self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
                          {"safety.honest_action_fallback"})
 
+    def test_each_direct_execution_reply_has_its_own_identity(self):
+        source = pathlib.Path(router_module.__file__).read_text(encoding="utf-8")
+        method = next(node for node in ast.walk(ast.parse(source))
+                      if isinstance(node, ast.FunctionDef)
+                      and node.name == "_stopped_execution_reply")
+        direct_text_returns = [node for node in ast.walk(method)
+                               if isinstance(node, ast.Return)
+                               and isinstance(node.value, (
+                                   ast.Constant, ast.BinOp, ast.JoinedStr))]
+        identities = {name for name in _served_by_the_chain()
+                      if name.startswith("router._stopped_execution_reply/")}
+        self.assertEqual(len(identities), len(direct_text_returns))
+
+    def test_a_planted_denied_capability_return_gets_a_new_identity(self):
+        source = ("class Router:\n"
+                  "    def _stopped_execution_reply(self, flagged):\n"
+                  "        if flagged:\n"
+                  "            return 'Nothing ran.'\n"
+                  "        return \"I can't run anything\"\n")
+        self.assertIsNotNone(safety.capability_denial_in(
+            "I can't run anything"))
+        identities = _served_by(((source, CHAIN[0][1]),))
+        self.assertEqual(len(identities), 2)
+
 
     def test_a_new_inline_text_the_chooser_serves_is_found(self):
         source = ("class Router:\n"
