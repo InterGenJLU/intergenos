@@ -33,8 +33,10 @@ more are. So under the constant the row takes no entry that answers by
 code. The one entry passed over for it is the model's own-words stage,
 which holds no reading of the disk and answered 147 questions of the class
 in the measure; the class stands in for that stage at the walk's floor.
-Two turns stay the walk's there: a turn the route grounds in the
-capability facts, and a turn classified safety. Neither margin
+Three turns stay the walk's there: a turn the route grounds in the
+capability facts, a turn classified safety, and a general question that
+names a reading inside a definition or another subject ("how much disk
+space does steam need?"). Neither margin
 is a constant of the classifier, whose own MARGIN stays unset. The table's
 check holds the constant and each row's own margin to the count it was
 decided at: a table loaded with another count fails.

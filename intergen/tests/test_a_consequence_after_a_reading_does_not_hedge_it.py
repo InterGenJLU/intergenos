@@ -16,7 +16,8 @@ from __future__ import annotations
 import unittest
 
 from intergen import safety
-from intergen.tests.test_truth_screens import TURN14_USER, _route_recorded
+from intergen.tests.test_truth_screens import (
+    TURN14_USER, _route_recorded, _with_every_row_at_the_tables_least_margin)
 
 READINGS = (
     "Your disk is 92% full, so you may want to free some space.",
@@ -57,7 +58,11 @@ class TheReadingsOwnClauseIsRead(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(_reading(text))
 
+    @_with_every_row_at_the_tables_least_margin
     def test_route_does_not_serve_it_on_either_floor(self):
+        """RESTATED as the truth screens' cases of the same turn are: TURN14_USER
+        is a question of the disk-space class named at margin 1, which the class
+        answers by code on the locked floor, and these drafts are a model's."""
         for draft in READINGS[:2]:
             for locked in (True, False):
                 with self.subTest(draft=draft, locked=locked):

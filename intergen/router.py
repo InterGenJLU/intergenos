@@ -9344,9 +9344,10 @@ class ConversationRouter(RouterInterface):
         class of its text is dispatched. A class is dispatched where its row
         carries no mark and its margin is at least its row's least margin.
         UNDER THE TABLE'S LEAST MARGIN a class is named by few features, and
-        two turns are not its to take (_not_a_weakly_named_classes_turn): a
-        turn the route grounds in the capability facts, and a turn
-        classified safety. On either no class is dispatched.
+        three turns are not its to take (_not_a_weakly_named_classes_turn): a
+        turn the route grounds in the capability facts, a turn classified
+        safety, and a general question. On any of them no class is
+        dispatched.
         THE CLOSED SIDE: a classifier or a claim function that raises, and a
         class the table does not hold, read as NO CLASS, with the failure in
         the log and on the decision path; the walk goes on as it stands."""
@@ -9385,14 +9386,19 @@ class ConversationRouter(RouterInterface):
 
     def _not_a_weakly_named_classes_turn(self, turn: "_LadderTurn") -> bool:
         """Whether a turn stays the walk's though a class is named for it
-        under the table's least margin. Two turns do: one the route grounds
+        under the table's least margin. Three turns do: one the route grounds
         in the capability facts (the predicate of the freeform route's own
         guards, asked before any draft: the model's stage answers such a
         turn within those facts, and where its draft claims an authority the
-        code states them), and one classified safety (the model's stage may
-        refuse it, and its refusal is left alone). It reads the turn and
-        writes nothing."""
+        code states them), one classified safety (the model's stage may
+        refuse it, and its refusal is left alone), and a general question
+        (_general_reading_question: a reading's name inside a definition or
+        another subject, as "how much disk space does steam need?", asks the
+        model's knowledge, and the class's own route would answer it with
+        this machine's reading). It reads the turn and writes nothing."""
         if "SYSTEM_CAPABILITY_GUARD" in self._freeform_guards(turn.user_input):
+            return True
+        if _general_reading_question(turn.user_input):
             return True
         return getattr(self, "_current_query_type", "") == "safety"
 
