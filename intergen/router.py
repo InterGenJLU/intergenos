@@ -13005,9 +13005,6 @@ class ConversationRouter(RouterInterface):
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
             ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
             ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))]
-        subject_text = (" ".join(c for c in _clauses
-                                  if c in _asks or _clause_read_as_an_ask(c))
-                        if _asks else text)
         _machine_outs = (
             ("_UNIT_CONVERSION_RE", _UNIT_CONVERSION_RE),
             ("_EXPLAIN_PRIOR_RE", _EXPLAIN_PRIOR_RE),
@@ -13017,11 +13014,13 @@ class ConversationRouter(RouterInterface):
             ("_asks_about_this_machine", _asks_about_this_machine),
             ("_is_dated_history", _is_dated_history),
             ("_asks_about_the_own_account", _asks_about_the_own_account))
-        # The machine-part check reads the question, not a restriction beside
-        # it (subject_text); _MACHINE_STATE_RE reads the asked sentences; the
-        # other checks read the whole input.
-        _out = _first_named(text, _machine_outs, texts={
-            "_MACHINE_STATE_RE": _asked, "_asks_about_this_machine": subject_text})
+        # _MACHINE_STATE_RE reads the asked sentences; the other checks read the
+        # whole input. _asks_about_this_machine reads each sentence itself, so a
+        # restriction beside a live question names no part of the machine, and
+        # a question about this machine keeps its fail-out beside a clause read
+        # as a live-data ask ("what devices are on my network right now? the
+        # price of power is high here.").
+        _out = _first_named(text, _machine_outs, texts={"_MACHINE_STATE_RE": _asked})
         if _out:
             # One reason per decline: a question about this machine that the part
             # gate of the claim declines as well (_this_machine_named) is declined
