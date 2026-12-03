@@ -7888,6 +7888,7 @@ class _LadderTurn:
     def __init__(self, user_input: str, *, decide_only: bool,
                  review_callback: "Callable[..., str] | None") -> None:
         self.user_input = user_input
+        self.original_input = user_input
         self.decide_only = decide_only
         self.review_callback = review_callback
         self.dispatch = None
