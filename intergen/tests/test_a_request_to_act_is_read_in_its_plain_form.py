@@ -461,8 +461,10 @@ def test_a_change_no_rule_claims_is_given_the_honest_act_card(walked, monkeypatc
 
 # ONE READ OF THE MACHINE'S NAMES A TURN: the subject-reading claim and the act card both read the turn's subject, and
 # the turn reads the machine's names once for both, held on the turn; the next turn reads them again, so a name
-# installed during the conversation is read on the next turn. On the native floor the model's tool stage stands above
-# both claims, so neither reads the subject and nothing reads the machine's names.
+# installed during the conversation is read on the next turn. The current-data entry, above both claims, reads the
+# subject of this question about this machine (a numbered port: router._asks_about_this_machine) with the same one read
+# and hands the names on. On the native floor the model's tool stage stands above both claims, so neither reads the
+# subject, and the current-data entry's read is the turn's one read.
 def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypatch):  # noqa: ANN001
     import sys
     made, floor = walked
@@ -473,19 +475,26 @@ def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypat
     monkeypatch.setattr(made.router, "_subject_of_the_turn",
                         lambda turn: subjects_read.append(turn) or of_the_turn(turn))
     _routed(made, CHANGE_NO_RULE_CLAIMS)
+    record = next((e for e in harness._RECORDS if e.get("stage") == "current_data_offer"), {})
+    assert (record.get("outcome"), record.get("reason")) == ("declined", "the subject names this machine"), record
     if floor == "native":
-        assert (len(subjects_read), reads) == (0, [])
+        assert (len(subjects_read), reads) == (0, ["/"])
         return
     assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (2, 1, ["/"])
     _routed(made, CHANGE_NO_RULE_CLAIMS)
     assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (4, 2, ["/", "/"])
 
 
-# The text names a part of this machine by a word the closed list of a question about this machine leaves alone
-# (router._THIS_MACHINE_PART_RE, "a part word that names a business"), so the external class reads its subject and
-# declines it on both floors; a part the closed list names is yielded to this machine's readers before any read.
-@pytest.mark.parametrize("text", ("is the cpu shop open today",))
-def test_a_turn_the_check_of_an_outside_question_declines_reads_the_machines_names_once(walked, monkeypatch, text):  # noqa: ANN001
+# Each text asks about a part of this machine that the closed list of a question about this machine names
+# (router._THIS_MACHINE_PART_RE) and no reader of this machine's answers here (what a temperature should be; the
+# networks around it), so the external class reads its subject, declines it on both floors, and the turn goes on to the
+# entries below.
+@pytest.mark.parametrize("text, part_kinds", (
+    ("what temperature should my gpu be?", ["part:resource"]),
+    ("which wifi networks are around here?", ["part:device", "part:network"]),
+))
+def test_a_turn_the_check_of_an_outside_question_declines_reads_the_machines_names_once(  # noqa: ANN001
+        walked, monkeypatch, text, part_kinds):
     """The direct-answer check of an outside question reads the turn's subject with the machine's names; where the
     subject names a part of this machine it declines and leaves the names on the turn, so the entries below read the
     machine no more that turn. The check's decline is read first, on both floors."""
@@ -495,8 +504,30 @@ def test_a_turn_the_check_of_an_outside_question_declines_reads_the_machines_nam
     monkeypatch.setattr(kinds, "read_subject_names", lambda root: reads.append(root) or {})
     _routed(made, text)
     verdicts = [v for e in harness._RECORDS if e.get("stage") == "direct_answer" for v in (e.get("verdicts") or [])]
-    declined = {"class": "external", "kinds": ["part:resource"], "verdict": "declined_this_machine"}
+    declined = {"class": "external", "kinds": part_kinds, "verdict": "declined_this_machine"}
     assert declined in verdicts, (text, verdicts)
+    assert reads == ["/"], (text, reads)
+
+
+# Each text asks about a part of this machine in a shape the current-data entry's reading fails out on as a question
+# about this machine (router._asks_about_this_machine), which the part gate declines with the subject's kinds.
+@pytest.mark.parametrize("text, part_kinds", (
+    ("what devices are on my network right now? the price of power is high here.", ["part:network"]),
+    ("Don't search the web, what apps are open right now", ["part:run"]),
+))
+def test_a_question_about_this_machine_the_current_data_reading_declines_reads_the_machines_names_once(  # noqa: ANN001
+        walked, monkeypatch, text, part_kinds):
+    """The current-data entry's reading declines a question about this machine with the subject it read, and the
+    entry hands the machine's names that subject was read with to the entries below, so they read the machine no more
+    that turn. The entry's decline is read first, on both floors."""
+    import intergen.subject_kinds as kinds
+    made, _floor = walked
+    reads = []
+    monkeypatch.setattr(kinds, "read_subject_names", lambda root: reads.append(root) or {})
+    _routed(made, text)
+    record = next((e for e in harness._RECORDS if e.get("stage") == "current_data_offer"), {})
+    assert (record.get("outcome"), record.get("reason"), record.get("kinds")) == (
+        "declined", "the subject names this machine", part_kinds), (text, record)
     assert reads == ["/"], (text, reads)
 
 

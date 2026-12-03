@@ -10649,12 +10649,15 @@ class ConversationRouter(RouterInterface):
             return Claim("current_data_offer", why=("skipped", _s, (("reason", (
                 "the request carries a forget" if turn.forget_in_compound
                 else "the turn asks for a web search")),)))
-        reading = self._current_data_reading(turn.original_input, embedding_says)
+        reading = self._current_data_reading(turn.original_input, embedding_says,
+                                             turn)
         if reading is None:
             return Claim("current_data_offer", why=("declined", _s, ()))
         if reading[0] == "declines":
-            return Claim("current_data_offer", notes=reading[2],
-                         why=("declined", _s, reading[1]))
+            return self._sharing_the_names(
+                Claim("current_data_offer", notes=reading[2],
+                      why=("declined", _s, reading[1])),
+                reading[3] if len(reading) > 3 else None)
         # A subject that names a part of this machine or a package is a
         # question about this machine, not the outside world's (THIS_MACHINES_PARTS).
         subject_text = turn.original_input
@@ -13279,14 +13282,19 @@ class ConversationRouter(RouterInterface):
         return self._make_current_data_offer(user_input, reading, t0)
 
     def _current_data_reading(self, user_input: str,
-                              embedding_says: "bool | None" = None) -> tuple:
+                              embedding_says: "bool | None" = None,
+                              turn: "_LadderTurn | None" = None) -> tuple:
         """What the current-data entry knows about a request, read without writing
         anything. One of:
 
           ("declines", why, notes)   not an offer: `why` is the reason its path-stage
                                      note carries, and `notes` holds the decision
                                      record it owes where an explicit search is run,
-                                     not offered;
+                                     not offered; a question about this machine
+                                     that the part gate declines carries a fourth
+                                     member, the subject read for it, with the
+                                     machine's names of `turn` where one is given
+                                     (_this_machine_read), for the entry to share;
           ("unsettled", target)      the keyword table finds no intent for the target
                                      the request names, so only the embedding can say
                                      whether it is a search (`embedding_says` is its
@@ -13346,11 +13354,12 @@ class ConversationRouter(RouterInterface):
             # One reason per decline: a question about this machine that the part
             # gate of the claim declines as well (_this_machine_named) is declined
             # with the gate's reason and the subject's kinds.
-            named = (self._this_machine_named(text)
-                     if _out[0] == "_asks_about_this_machine" else ())
+            named, found = (self._this_machine_read(text, turn)
+                            if _out[0] == "_asks_about_this_machine" else ((), None))
             if named:
                 return ("declines", _fields(
-                    reason="the subject names this machine", kinds=list(named)), ())
+                    reason="the subject names this machine", kinds=list(named)), (),
+                        found)
             return ("declines", _fields(
                 failed_out=_out[0], matched_text=_out[1],
                 reason="a shape the machine answers itself"), ())
@@ -14210,8 +14219,12 @@ class ConversationRouter(RouterInterface):
             # named beside another subject leaves the question to this class.
             # One reason per decline: where the part gate below declines the
             # same question, the class's verdict is the gate's, and this
-            # machine's own reader answers the question as before.
-            named = self._this_machine_named(original_input or user_input)
+            # machine's own reader answers the question as before. The subject
+            # is read with the turn's names, and the names it was read with are
+            # left on the turn, as the part gate below leaves them.
+            named, found = self._this_machine_read(original_input or user_input,
+                                                   turn)
+            self._holding_the_names(turn, None if found is None else found.names)
             if named:
                 self._direct_declined({"class": "external", "kinds": list(named),
                                        "verdict": "declined_this_machine"})

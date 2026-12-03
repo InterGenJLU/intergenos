@@ -1179,6 +1179,13 @@ def test_the_current_data_claim_leaves_the_embedding_to_its_act_and_is_made_agai
         assert events[noted[0]][1][1] == ("matched" if second.outcome == "firm" else "declined"), events[noted[0]]
 
 
+# A search the keyword table cannot settle whose subject the claim reads: SEARCH_NAMED opens with "do", so it is read
+# as an asked sentence, and the claim reads that sentence for this machine's parts; the same search typed without "do"
+# holds no asked sentence and is no question about this machine (router._asks_about_this_machine), so the claim reads
+# no subject for it.
+READ_UNSETTLED = SEARCH_NAMED
+
+
 @SAYS
 def test_the_unsettled_current_data_claim_and_its_act_read_the_machines_names_once(h, monkeypatch, says_search):
     """The claim reads the turn's subject with the machine's names and hands them on with what it claims, so its act's
@@ -1187,7 +1194,7 @@ def test_the_unsettled_current_data_claim_and_its_act_read_the_machines_names_on
     reads: list = []
     monkeypatch.setattr(kinds, "read_subject_names", lambda root: reads.append(root) or {})
     monkeypatch.setattr(router_mod, "web_search_route_notice", lambda: None)
-    _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search, SEARCH_NAMED)
+    _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search, READ_UNSETTLED)
     assert reads == ["/"], reads
 
 
