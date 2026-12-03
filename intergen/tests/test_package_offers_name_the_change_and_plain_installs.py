@@ -192,6 +192,14 @@ WRITING_REQUESTS = (
     "Write instructions that say put mpv here.",
     "Write instructions to install mpv.",
     "Write a sentence that says put mpv here.",
+    "Write instructions to install mpv and Wine.",
+    "Write instructions to install mpv then Wine.",
+    "Write instructions to update mpv and Wine.",
+    "Write instructions to update mpv then Wine.",
+    "Write a sentence that says install mpv and Wine.",
+    "Write a sentence that says update mpv and Wine.",
+    "Write a short guide to installing mpv and Wine.",
+    "Write a poem about cats and dogs.",
 )
 
 HERE_CONTROLS = (

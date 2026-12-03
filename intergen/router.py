@@ -7746,7 +7746,7 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   _ACT_CARD_TEXT_PLACES), so a file named in words ("save this to the hosts
 #   file", "fix this line in my fstab", "write a poem to the message of the
 #   day file"); and a part whose words after its act hold an act word outside
-#   the clause describing new text, or a word of _ACT_CARD_TEXT_JOINS
+#   the clause describing new text, or a join followed by another act
 #   ("make me a list of users and delete them",
 #   "make this script run at startup"), asks for a change of the machine: it
 #   is not set aside; nor is a part whose act makes none of the three
@@ -7757,7 +7757,7 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   asking for a day off", "write a poem in french", "write a summary of this
 #   text in three sentences"): the part is set aside. In new text the words
 #   from a word of _ACT_CARD_TEXT_CLAUSES ("that", "which") right after a
-#   word of _ACT_CARD_TEXT_NEW, or "to" after "instructions", tell what the
+#   word of _ACT_CARD_TEXT_NEW, or "to" after "instructions" or "guide", tell what the
 #   text does, so the check reads
 #   the words before it ("create a php function that renames files in a
 #   folder"); the clause itself is read for a place: a word of
@@ -7773,7 +7773,7 @@ _ACT_CARD_TEXT_ACTS = frozenset({"write", "make", "create", "fix", "edit", "save
 _ACT_CARD_TEXT_NEW = frozenset({
     "poem", "limerick", "story", "essay", "letter", "email", "joke", "song",
     "list", "script", "summary", "recipe", "paragraph", "sentence",
-    "function", "program", "liner", "instructions"})   # "liner": the pattern reads "one-liner" as two words
+    "function", "program", "liner", "instructions", "guide"})   # "liner": the pattern reads "one-liner" as two words
 _ACT_CARD_TEXT_SHOWN = frozenset({"loop", "sentence", "paragraph", "code", "poem"})
 _ACT_CARD_TEXT_FIXED = _ACT_CARD_TEXT_SHOWN | {"command", "script", "line"}
 _ACT_CARD_TEXT_JOINS = frozenset({"and", "then"})
@@ -7844,14 +7844,14 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
     _act_card_set_aside): the words before its first word of
     _ACT_CARD_TEXT_ACTS ask for no act, as ``asks_for_an_act`` reads them;
     the words after it name what it makes by one of the three closed forms
-    (_act_card_text_form), hold no word of _ACT_CARD_TEXT_JOINS and outside
+    (_act_card_text_form), join no independent act and outside
     the clause describing new text hold no word read as an act;
     every path of the turn, its quotes and
     backticks taken out, is in the person's own places (_act_card_text_own:
     the turn whole, since a climbing ".." is one of the marks the turn is cut
     at); and where a word of _ACT_CARD_TEXT_TARGETS follows the act (in new
     text, before a word of _ACT_CARD_TEXT_CLAUSES right after a word of
-    _ACT_CARD_TEXT_NEW, or "to" right after "instructions"), in the save form,
+    _ACT_CARD_TEXT_NEW, or "to" right after "instructions" or "guide"), in the save form,
     or in the other two where the words after it name a place (a path, a
     word that opens with "~" or "$", or a word of _ACT_CARD_TEXT_PLACES), a
     path in the person's own places follows it; and in new text a place word
@@ -7881,7 +7881,7 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
     clause = next((second for first, second in zip(marks, marks[1:])
                    if first.group(0).lower() in _ACT_CARD_TEXT_NEW
                     and (second.group(0).lower() in _ACT_CARD_TEXT_CLAUSES
-                         or (first.group(0).lower() == "instructions"
+                         or (first.group(0).lower() in {"instructions", "guide"}
                              and second.group(0).lower() == "to"))), None)
     if form == "new" and clause is not None:
         said = [word.lower() for word in _ACT_CARD_WORD.findall(after[clause.end():])]
@@ -7903,7 +7903,9 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
         if fires and not any("/" in token and _act_card_text_own(token)
                              for token in rest.split()):
             return False
-    return (not any(word in _ACT_CARD_TEXT_JOINS for word in words)
+    return (not any(word in _ACT_CARD_TEXT_JOINS
+                    and any(asks_for_an_act(later) for later in words[at + 1:])
+                    for at, word in enumerate(words))
             and not any(asks_for_an_act(word)
                         for word in _ACT_CARD_WORD.findall(after.lower())))
 
