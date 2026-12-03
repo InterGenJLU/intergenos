@@ -5657,14 +5657,14 @@ Wayland protocol extensions
 - License: `MIT`
 - Homepage: https://wayland.freedesktop.org/
 
-### webkitgtk (2.54.1)
+### webkitgtk (2.54.3)
 
 Web content engine for GTK
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://webkitgtk.org/
 
-### webkitgtk-gtk3 (2.54.1)
+### webkitgtk-gtk3 (2.54.3)
 
 Web content engine for GTK (GTK-3 version)
 
@@ -6880,9 +6880,9 @@ Network diagnostic tool set — packet capture, path analysis, throughput and co
 - License: `GPL-3.0-or-later`
 - Homepage: https://github.com/InterGenOS
 
-### nginx (1.29.8)
+### nginx (1.30.8)
 
-Modern HTTP server / reverse proxy / load balancer (mainline; default-secure config — bind 127.0.0.1, server_tokens off, TLS-only sample, status locked to loopback)
+Modern HTTP server / reverse proxy / load balancer (default-secure config — bind 127.0.0.1, server_tokens off, TLS-only sample, status locked to loopback)
 
 - License: `BSD-2-Clause`
 - Homepage: https://nginx.org/
