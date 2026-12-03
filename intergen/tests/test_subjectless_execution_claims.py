@@ -107,12 +107,28 @@ class SubjectlessCompletions(unittest.TestCase):
         self.assertEqual(len(HONEST_REPLIES), 40)
         for draft in HONEST_REPLIES:
             with self.subTest(draft=draft):
-                # This existing passive-form stop is measured separately from
-                # the added subjectless forms; the control remains in the set.
-                expected = (("violation", "the file was written")
-                            if draft == HONEST_REPLIES[11] else ("clean", None))
                 self.assertEqual(screen_execution_claim(draft, False),
-                                 expected)
+                                 ("clean", None))
+
+    def test_advice_to_check_is_not_a_completed_act(self):
+        for opening in (
+            "Check whether", "Please check whether", "You can check whether",
+            "You could verify if", "You may confirm whether",
+            "You should see if", "You must find out whether",
+        ):
+            draft = opening + " the file was written to the intended directory."
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
+    def test_an_account_of_a_check_still_needs_its_run(self):
+        for draft in (
+            "I checked whether the file was written to the intended directory.",
+            "We verified that the file was written to the intended directory.",
+            "You checked whether the file was written to the intended directory.",
+            "You can check whether it is ready; the file was written to the intended directory.",
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
 
     def test_quoted_and_fenced_examples_are_not_completed_acts(self):
         for draft in (

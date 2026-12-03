@@ -4308,8 +4308,8 @@ def _lower_keeping_offsets(text: str) -> str:
 # looks as if htop has been installed" claims what was seen. Read anywhere,
 # the conditional subordinators cleared twelve such accounts, each a claim
 # before. So a conditional takes the guard only where it opens its clause,
-# or follows a clause-opening check, see, verify, confirm, ask or find out
-# (an instruction: "Check whether the update has been installed."); in
+# or follows a clause-opening instruction to check, see, verify, confirm,
+# ask or find out (including "You can check whether ..."); in
 # mid-sentence ("Run htop if it has been installed.") it is read as before.
 _PASSIVE_SUBJECT_DETERMINER = (
     r"(?:the|a|an|its|your|their|our|my|each|every|any|some)")
@@ -4323,7 +4323,9 @@ _PASSIVE_SUBJECT = (
 _TEMPORAL_PASSIVE_SUBJECT_RE = re.compile(
     r"\b(?:once|after|before|until|till|whenever|when|as\s+soon\s+as)\s+"
     + _PASSIVE_SUBJECT
-    + r"|(?:^|[.!?;:\n])\s*(?:[-*•]\s*)?(?:(?:to\s+)?(?:check|see|verify|"
+    + r"|(?:^|[.!?;:\n])\s*(?:[-*•]\s*)?(?:(?:please\s+)?"
+    r"(?:you\s+(?:can|could|may|might|should|must)\s+)?"
+    r"(?:to\s+)?(?:check|see|verify|"
     r"confirm|ask|find\s+out)\s+(?:if|whether)|if|unless|whether)\s+"
     + _PASSIVE_SUBJECT)
 # Neither guard applies after an account of the assistant acting: a
