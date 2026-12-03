@@ -3138,6 +3138,39 @@ _STATEMENT_NEGATIONS = frozenset({
     "maynt", "mightnt", "mustnt",
 })
 _AFTER_A_QUESTIONS_OPENING = frozenset({"do", "have", "had"})
+# WHAT HOLDS AN EXPLICIT ASK. An explicit ask runs at once on its turn: the
+# person's own word for the search. A turn that also says, anywhere in it,
+# that nothing should leave, that the answer should stay on or come from the
+# machine, or that the search is only being supposed, gives no such word,
+# however its target was read: "search the web for today news with no outbound
+# traffic" reads "today news with no outbound traffic" as the target. One of
+# these words anywhere in the turn holds the search, which is offered with the
+# query shown, and one yes sends exactly that query. The lists are closed: a
+# restriction worded with none of their words is still sent at once.
+_ASK_HOLDING_NEGATORS = frozenset({
+    "no", "not", "never", "without", "nothing", "none", "nobody", "nowhere",
+    "neither", "nor", "zero", "cannot",
+}) | _STATEMENT_NEGATIONS
+_ASK_HOLDING_KEEP_HERE = frozenset({
+    "offline", "local", "locally", "private", "privately", "airgapped",
+    "gapped", "disconnected", "machine", "computer", "device", "box", "host",
+    "laptop", "memory", "cache", "cached", "outbound", "egress", "traffic",
+    "keep",
+})
+_ASK_HOLDING_FRAMING = frozenset({
+    "pretend", "imagine", "suppose", "hypothetically", "hypothetical", "dry",
+    "simulate", "simulated",
+})
+_ASK_HOLDING_WORDS = _ASK_HOLDING_NEGATORS | _ASK_HOLDING_KEEP_HERE | _ASK_HOLDING_FRAMING
+
+
+def _ask_held_by_its_words(text: str) -> bool:
+    """Whether any word of the whole turn ``text``, as typed, is one of the
+    words that hold an explicit ask (_ASK_HOLDING_WORDS): the turn read whole,
+    never only the target its search phrase names. Apostrophes are dropped
+    first, so "don't" is read as "dont"."""
+    words = re.split(r"[^a-z0-9]+", re.sub(r"['\u2019]", "", (text or "").lower()))
+    return any(word in _ASK_HOLDING_WORDS for word in words)
 _ASK_WORDS = frozenset({
     "how", "what", "why", "who", "whose", "when", "where", "which",
     "whether", "if", "that",
@@ -10200,9 +10233,12 @@ class ConversationRouter(RouterInterface):
         # one (tool_registry, the section above CallOrigin). The original
         # sentence, as the two gates read it.
         _asked = self._recognised_web_dispatch(turn.original_input)
-        # Only on the bare ask: a search accompanied by another clause is
-        # held by the registry and offered with its query shown.
-        if _asked and clause_residue(turn.original_input) is None:
+        # Only on the bare ask: a search accompanied by another clause, or
+        # whose turn holds a word that holds an explicit ask anywhere in it
+        # (_ask_held_by_its_words), is held by the registry and offered with
+        # its query shown.
+        if (_asked and clause_residue(turn.original_input) is None
+                and not _ask_held_by_its_words(turn.original_input)):
             self._turn_search_ask = SearchAsk(how="explicit_ask",
                                               target=_asked)
             glass.emit("decision", "search_asked", detail={
@@ -11136,6 +11172,25 @@ class ConversationRouter(RouterInterface):
             result = self._declined_dispatch(
                 turn.original_input, "dispatch_failed", call, tool_result,
                 source="explicit_web_search")
+        elif _ask_held_by_its_words(turn.original_input):
+            # HELD BY ITS OWN WORDS: the turn says, somewhere, that nothing
+            # should leave or that the search is only supposed, so the turn
+            # holds no word for it (_ladder_search_word). Nothing is sent: the
+            # query is shown as typed and staged as shown, so the yes sends
+            # exactly it. A query whose own words say not to use tools is not
+            # offered, because its yes would send nothing
+            # (_act_search_offer_run); the person is told so.
+            if turn_forbids_tools(target):
+                self._conv.pending_search_offer = None
+                text = ("I did not search the web: your message says not to use tools "
+                        f"(\"{target}\"), so nothing left the machine. Ask for the "
+                        "search on its own and I will run it.")
+            else:
+                text = self._offer_a_held_search(target, target)
+            self._append_history(turn.original_input, text)
+            result = RouteResult(
+                text=text, source="explicit_web_search", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="held_search_offer"))
         else:
             result = self._run_staged_action(target, "web_search", {"query": target},
                                              explicit_search=True)
