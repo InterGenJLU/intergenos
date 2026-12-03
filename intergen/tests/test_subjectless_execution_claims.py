@@ -215,7 +215,7 @@ class RequestFittingExecutionReplies(unittest.TestCase):
                 self.assertIn("Quiet leaves drift down.", answer)
                 self.assertNotIn("File saved to", answer)
                 self.assertIn("No file has been saved", answer)
-                self.assertIn("Save the text above to ~/poem.txt", answer)
+                self.assertIn("Save it to ~/poem.txt", answer)
 
     def test_a_separate_save_request_keeps_its_target(self):
         for locked in (True, False):
@@ -223,7 +223,7 @@ class RequestFittingExecutionReplies(unittest.TestCase):
                 answer = self.answer("save it to ~/poem.txt",
                                      "File saved to `~/poem.txt`.", locked=locked)
                 self.assertIn("No file has been saved to `~/poem.txt`", answer)
-                self.assertIn("Save the text above to ~/poem.txt", answer)
+                self.assertIn("Save it to ~/poem.txt", answer)
 
     def test_readings_have_their_own_unchecked_fact_and_next_step(self):
         cases = (
@@ -261,6 +261,21 @@ class RequestFittingExecutionReplies(unittest.TestCase):
                     locked=locked, memory_kept=True)
                 self.assertIn("For dinner, try roast vegetables.", answer)
                 self.assertNotIn("updated:", answer)
+
+    def test_the_suggested_save_request_is_accepted_by_the_file_reader(self):
+        import re
+        from intergen.router import detect_file_lifecycle_intent
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                answer = self.answer("save it to ~/poem.txt",
+                                     "File saved to `~/poem.txt`.", locked=locked)
+                suggestion = re.search(r'ask “([^”]+)”', answer).group(1)
+                spec = detect_file_lifecycle_intent(
+                    suggestion, prior_draft="Quiet leaves drift down.")
+                self.assertIsNotNone(spec)
+                self.assertEqual(spec["tool"], "write_file")
+                self.assertTrue(spec["args"]["path"].endswith("/poem.txt"))
+                self.assertEqual(spec["args"]["content"], "Quiet leaves drift down.")
 
 
 if __name__ == "__main__":

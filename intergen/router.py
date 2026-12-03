@@ -20929,8 +20929,8 @@ class ConversationRouter(RouterInterface):
                     kept, messages, dispatched=False, screen="refusal_screen"):
                 if _GENERATE_AND_SAVE_RE.search(question):
                     path = save_target.group(1) if save_target else ""
-                    save = (f"Save the text above to {path}" if path
-                            else "Save the text above to a file")
+                    save = (f"Save it to {path}" if path
+                            else "Save it to a file")
                     next_step = ("No file has been saved. To save this answer, "
                                  f"ask “{save}”.")
                 elif self._memory_kept:
@@ -20941,7 +20941,7 @@ class ConversationRouter(RouterInterface):
         if save_target:
             target = save_target.group(1)
             return (f"{lead} No file has been saved to `{target}`. "
-                    f"To save the text, ask “Save the text above to {target}”.")
+                    f"To save the text, ask “Save it to {target}”.")
         if marker == "searching for; result:":
             query = None
             for message in reversed(messages or ()):
