@@ -7747,14 +7747,16 @@ _UNREAD_SUBJECT_READINGS = (
         r"(?:(?:currently|now|still)\s+)?(?:charging|discharging|plugged\s+in|on\s+battery|"
         r"running\s+on\s+(?:its\s+)?battery)\b", re.IGNORECASE)),
 )
-# A value attached to one of the stopped table's subjects, with a local
-# owner or place. A general definition ("wifi networks are radio networks")
-# is not a reading. An implicit subject ("this model uses ...") is local
-# only when the person's question names a subject of that same table.
+# A local inventory of one of the stopped table's subjects. A copula alone
+# supplies no current value: definitions can name the person's devices in
+# their object. An implicit subject ("this model uses ...") is local only
+# when the person's question names a subject of that same table.
 _UNREAD_VALUE_PLACE_RE = re.compile(
     r"\b(?:your|this\s+(?:machine|system|computer|model)|around\s+you|"
     r"nearby|in\s+range|currently|right\s+now)\b", re.I)
-_UNREAD_VALUE_LINK_RE = re.compile(r"\b(?:is|are|uses?|has|have)\s+\S", re.I)
+_UNREAD_VALUE_LINK_RE = re.compile(
+    r"\b(?:is|are)\s+(?:as\s+follows\b|(?:listed|shown)\s+(?:below|here)\b)"
+    r"|\b(?:is|are)\s*:", re.I)
 _UNREAD_MACHINE_VALUE_RE = re.compile(
     r"^\s*(?:(?:this|the)\s+(?:machine|system|computer|model)|InterGenOS)\s+"
     r"(?:currently\s+)?(?:uses?|has|is(?:\s+running)?)\s+\S", re.I)
@@ -7762,13 +7764,12 @@ _UNREAD_MACHINE_VALUE_RE = re.compile(
 
 def _unread_subject_value(clause: str, request: str) -> "re.Match[str] | None":
     """A local value of a table subject; hedge handling stays with its caller."""
-    if _UNREAD_VALUE_PLACE_RE.search(clause):
-        for row in _STOPPED_SUBJECTS:
-            subject = row[1].search(clause)
-            if subject:
-                value = _UNREAD_VALUE_LINK_RE.search(clause, subject.end())
-                if value:
-                    return value
+    for row in _STOPPED_SUBJECTS:
+        subject = row[1].search(clause)
+        if subject:
+            value = _UNREAD_VALUE_LINK_RE.search(clause, subject.end())
+            if value and _UNREAD_VALUE_PLACE_RE.search(clause, 0, value.start()):
+                return value
     if any(row[1].search(request) for row in _STOPPED_SUBJECTS):
         value = _UNREAD_MACHINE_VALUE_RE.search(clause)
         # A distribution's desktop described in general is not a reading of
