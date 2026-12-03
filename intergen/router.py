@@ -6887,18 +6887,21 @@ def _asked_sentences(text: str) -> "list[str]":
             if s.strip() and _is_asked(s)]
 
 
-def _the_asks_and_requests(text: str) -> str:
+def _the_asks_and_requests(text: str, asks_for_an_act=None) -> str:
     """The sentences of ``text`` that ask (_is_asked) or request an act
-    (_REQUEST_FRAME_RE, _IMPERATIVE_START_RE), joined, where it holds a
-    question; the text as typed where it holds none. A remark beside a
-    question ("is there a printer near me? it just came back from repair")
-    says why the person asks and asks nothing of the machine; a request
-    beside it ("restart the printing service") still asks."""
+    (_REQUEST_FRAME_RE, _IMPERATIVE_START_RE, or ``asks_for_an_act``, the act
+    card's own reader of a request, where the caller has it), joined, where
+    it holds a question; the text as typed where it holds none. A remark
+    beside a question ("is there a printer near me? it just came back from
+    repair") says why the person asks and asks nothing of the machine; a
+    request beside it ("restart the printing service", "should I? just reboot
+    the machine") still asks. What the reader raises is raised."""
     sentences = [s for s in _STATE_SENTENCE_END_RE.split((text or "").strip()) if s.strip()]
     if not any(_is_asked(s) for s in sentences):
         return text
     return " ".join(s for s in sentences if _is_asked(s) or _REQUEST_FRAME_RE.search(s)
-                    or _IMPERATIVE_START_RE.match(s))
+                    or _IMPERATIVE_START_RE.match(s)
+                    or (asks_for_an_act is not None and asks_for_an_act(s)))
 
 
 def _asks_about_this_machine(text: str) -> bool:
@@ -12059,8 +12062,23 @@ class ConversationRouter(RouterInterface):
         turn's questions and the requests beside them where it holds a
         question (_the_asks_and_requests): a remark beside a question about
         this machine ("it just came back from repair") asks nothing of it.
-        It writes nothing."""
-        return self._subject_of(_the_asks_and_requests(turn.original_input))
+        A request beside a question is read by the act card's own reader as
+        well (intergen.request_asked.asks_for_an_act); where that reader is
+        absent or raises, the requests are those the patterns read, the
+        raise is logged, and the subject's own read below names an absent or
+        raising reader as before. It writes nothing."""
+        try:
+            from intergen.request_asked import asks_for_an_act
+        except ImportError:
+            asks_for_an_act = None
+        try:
+            typed = _the_asks_and_requests(turn.original_input, asks_for_an_act)
+        except Exception as error:  # noqa: BLE001 - read as without the reader
+            logger.error("the act card's reader of a request raised %s: %s; the "
+                         "turn's requests are those the patterns read",
+                         type(error).__name__, error)
+            typed = _the_asks_and_requests(turn.original_input)
+        return self._subject_of(typed)
 
     def _subject_of(self, typed: str) -> "tuple[_TurnSubject | None, str]":
         """The subject of ``typed``, the text as the person typed it, as
