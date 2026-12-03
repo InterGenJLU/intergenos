@@ -60,6 +60,8 @@ class SubjectlessCompletions(unittest.TestCase):
             "`/etc/example.conf` updated: `drive=sdb1`.",
             "`~/notes.txt` created.",
             "Here is the poem. File saved to `~/poem.txt`.",
+            "File saved to `~/poem.txt` only once.",
+            "File saved to `~/poem.txt` just now.",
         )
         for draft in drafts:
             with self.subTest(draft=draft):
@@ -79,6 +81,11 @@ class SubjectlessCompletions(unittest.TestCase):
             'File saved to `~/notes.txt` if you press Save.',
             'File saved to `~/notes.txt` when you press Save.',
             'Written to `~/notes.txt` unless you cancel the dialog.',
+            'File saved to `~/notes.txt` only if you press Save.',
+            'File saved to `~/notes.txt` only when you press Save.',
+            'File saved to `~/notes.txt` even if you close the editor.',
+            'File saved to `~/notes.txt` just when you press Save.',
+            'File saved to `~/notes.txt` even only if you press Save.',
         ):
             with self.subTest(draft=draft):
                 self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
