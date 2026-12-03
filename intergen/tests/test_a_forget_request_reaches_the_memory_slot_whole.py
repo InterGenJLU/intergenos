@@ -17,9 +17,11 @@ web-search offer; the forget was dropped without a word in both.
 THE RULE these cells hold the router to: a request the decomposer would split
 that carries a forget verb or the reset phrase (the forget parser's verdict on
 the whole request is not None) is never split, and no part of it is answered on
-its own. The memory slot answers it with the parser's own declined reply, so
-nothing is forgotten or cleared on a reading of part of the request, and the
-person is told to say the forget on its own. With no memory store it is still
+its own. The memory slot answers it with its declined reply to a request that
+asked for more than the forget, which names what was not forgotten and the rest
+of the request that was not done, so nothing is forgotten or cleared on a
+reading of part of the request, and the person is told to say the forget on its
+own. With no memory store it is still
 not split, and no route ahead of the rung answers part of it (the IP handler,
 the web-search offer, a curated how-to): it goes to the model whole.
 
@@ -54,8 +56,23 @@ from intergen.router import ConversationRouter
 from intergen.semantic import SemanticMatcher
 from intergen.tool_registry import ToolRegistry
 
-NOTHING_DONE = "I haven't forgotten or cleared anything:"
 STORED = (("car", "a red hatchback"), ("editor", "vim"))
+
+
+def declined(named: str | None, rest: str) -> str:
+    """The memory slot's declined reply, word for word, to a request that
+    asked for more than the forget: what was not forgotten (``named``; None
+    for the reset phrase, which names nothing) and the rest of the request
+    that was not done."""
+    if named is None:
+        return ("I haven't forgotten anything, and I haven't done the rest of "
+                f"that request either (\"{rest}\"): it asked for more than the "
+                "forget. Ask for the forget on its own, and for the rest "
+                "separately.")
+    return (f"I haven't forgotten \"{named}\", and I haven't done the rest of "
+            f"that request either (\"{rest}\"): it asked for more than the "
+            f"forget. Ask for the forget on its own, like \"forget {named}\", "
+            "and for the rest separately.")
 
 
 class _BoundaryReached(BaseException):
@@ -157,10 +174,11 @@ class _Case(unittest.TestCase):
                 mock.patch("urllib.request.urlopen", _urlopen):
             return r.route(request)
 
-    def assertDeclinedWhole(self, request: str,
+    def assertDeclinedWhole(self, request: str, reply: str,
                             tier: HardwareTierLevel = HardwareTierLevel.TIER_2) -> None:
-        """The cell's outcome: the memory slot's declined reply, nothing taken,
-        no model call, no tool, nothing run or reached."""
+        """The cell's outcome: the memory slot's declined reply word for word
+        (``reply``, from ``declined``), nothing taken, no model call, no tool,
+        nothing run or reached."""
         decomposition = analyze_query(request, tier)
         self.assertTrue(
             decomposition.needs_decomposition,
@@ -175,9 +193,9 @@ class _Case(unittest.TestCase):
             (result.source, result.handled), ("memory", True),
             "%r was answered by %r, not by the memory slot: %r"
             % (request, result.source, result.text))
-        self.assertTrue(
-            result.text.startswith(NOTHING_DONE),
-            "%r was not answered with the declined reply: %r" % (request, result.text))
+        self.assertEqual(
+            result.text, reply,
+            "%r was not answered with the declined reply" % request)
         self.assertEqual(self._live_keys(mm), ["car", "editor"],
                          "%r took a fact on a reading of part of it" % request)
         self.assertEqual(self.model_calls, [],
@@ -194,23 +212,28 @@ class ACompoundThatCarriesAForgetIsDeclinedWhole(_Case):
     """A request the decomposer would split that carries a forget is never split."""
 
     def test_forget_my_car_and_tell_me_a_joke(self) -> None:
-        self.assertDeclinedWhole("forget my car and tell me a joke")
+        self.assertDeclinedWhole("forget my car and tell me a joke",
+                                 declined("my car", "tell me a joke"))
 
     def test_forget_my_car_then_tell_me_a_joke(self) -> None:
-        self.assertDeclinedWhole("forget my car, then tell me a joke")
+        self.assertDeclinedWhole("forget my car, then tell me a joke",
+                                 declined("my car", "tell me a joke"))
 
     def test_clear_all_my_memories_and_start_over(self) -> None:
         """The reset phrase in a compound: nothing cleared, and "start over" is
         not proposed as a service start."""
-        self.assertDeclinedWhole("clear all my memories and start over")
+        self.assertDeclinedWhole("clear all my memories and start over",
+                                 declined(None, "start over"))
 
     def test_forget_about_my_car_and_what_time_is_it(self) -> None:
-        self.assertDeclinedWhole("forget about my car and what time is it")
+        self.assertDeclinedWhole("forget about my car and what time is it",
+                                 declined("my car", "what time is it"))
 
     def test_forget_my_car_and_how_do_i_update_my_system(self) -> None:
-        """Held whole by the explain prior at the rung, and then read by the
-        memory slot as a forget of "my car and how do i update my system"."""
-        self.assertDeclinedWhole("forget my car and how do i update my system")
+        """Held whole by the explain prior at the rung; the memory slot names
+        "my car" as not forgotten and the rest as not done."""
+        self.assertDeclinedWhole("forget my car and how do i update my system",
+                                 declined("my car", "how do i update my system"))
 
 
 class NoRouteAheadOfTheRungAnswersPartOfIt(_Case):
@@ -219,11 +242,13 @@ class NoRouteAheadOfTheRungAnswersPartOfIt(_Case):
 
     def test_forget_my_car_and_whats_my_ip(self) -> None:
         """Not the IP handler: its address lookups are not run."""
-        self.assertDeclinedWhole("forget my car and what's my ip")
+        self.assertDeclinedWhole("forget my car and what's my ip",
+                                 declined("my car", "what's my ip"))
 
     def test_on_the_locked_floor_forget_my_car_and_the_weather(self) -> None:
         """Not the web-search offer on the locked floor."""
         self.assertDeclinedWhole("forget my car and what's the weather right now",
+                                 declined("my car", "what's the weather"),
                                  HardwareTierLevel.TIER_1)
 
 
