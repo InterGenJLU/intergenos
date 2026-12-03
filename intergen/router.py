@@ -3436,6 +3436,27 @@ def _first_residue(clauses: "list[str]", read: "Callable[[str], bool]") -> "str 
     return None
 
 
+def _no_clause_asks_for_a_search(typed: str) -> bool:
+    """True when no clause of the turn as typed asks for a web search by the
+    clause reader (_web_search_target, the person's word): one of the two
+    readers a search must escape to count as inferred at the code-owned
+    dispatch. A search the clause reader reads ("search the web for the latest
+    linux kernel, I do not want anything to go out") meets the clause floor
+    there, so a turn saying more than the ask holds the call and offers the
+    bare query."""
+    clauses = [SemanticMatcher._normalize_input(_without_search_courtesy(clause))
+               for clause in turn_clauses(typed or "")]
+    return not any(_web_search_target(clause) and _is_the_persons_word(clause)
+                   for clause in clauses)
+
+
+# The clauses that ask for the search itself in another form ("go online and
+# find the weather in Paris"): a held search whose residue is one of these is
+# offered as the registry offers a search the person did not ask for in the
+# closed form, not as a search beside a clause that says more.
+_THE_SEARCH_ASKED_IN_ANOTHER_FORM = frozenset({"go online"})
+
+
 def clause_residue(text: str, *, carried: "tuple[str, ...]" = ()) -> "str | None":
     """The first clause of ``text`` (decomposer.turn_clauses) that no
     code-owned carrier reads as an ask, as typed; None when every clause is
@@ -17400,8 +17421,9 @@ class ConversationRouter(RouterInterface):
         request reader's decision; the offer does not reinterpret the turn."""
         if call.name == "web_search":
             query = str((call.arguments or {}).get("query") or shown)
-            if (residue is not None and not explicit_search
-                    and self._turn_search_ask is None):
+            if residue is not None and (
+                    (not explicit_search and self._turn_search_ask is None)
+                    or _clause_key(residue) in _THE_SEARCH_ASKED_IN_ANOTHER_FORM):
                 # A search the code inferred gets the same offer as one
                 # held at the registry. An explicit or accepted search
                 # keeps the explanation of its other clause below.
@@ -23091,6 +23113,7 @@ class ConversationRouter(RouterInterface):
         # clause-specific offer here remains for an explicit or accepted ask.
         inferred_search = (tool_name == "web_search"
                            and self._turn_search_ask is None
+                           and _no_clause_asks_for_a_search(self._turn_typed_text or "")
                            and self._web_dispatch_by_keywords(user_input)[0] is None)
         if (call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments)
                 and not inferred_search):
