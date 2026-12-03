@@ -95,6 +95,11 @@ CHANGES_BESIDE_A_WORD_OF_THE_LIST = (
     "create a function in my bashrc",
     "write a one-liner into my crontab",
     "write a c program to /usr/local/bin/hello",
+    # A place named in the clause that tells what the text does.
+    "write a one-liner that goes into my crontab",
+    "write a poem that goes in the message of the day file",
+    "create a function that loads in my bashrc",
+    "write a program which runs from my crontab",
 )
 
 

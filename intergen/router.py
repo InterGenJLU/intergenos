@@ -7669,9 +7669,12 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   asking for a day off", "write a poem in french", "write a summary of this
 #   text in three sentences"): the part is set aside. In new text the words
 #   from a word of _ACT_CARD_TEXT_CLAUSES ("that", "which") right after a
-#   word of _ACT_CARD_TEXT_NEW on tell what the text does, not where it goes,
-#   so the check reads the words before it ("create a php function that
-#   renames files in a folder").
+#   word of _ACT_CARD_TEXT_NEW on tell what the text does, so the check reads
+#   the words before it ("create a php function that renames files in a
+#   folder"); the clause itself is read for a place: a word of
+#   _ACT_CARD_TEXT_PLACES in it keeps the card ("write a one-liner that goes
+#   into my crontab"), but a word of _ACT_CARD_TEXT_ACTED_ON right after "a"
+#   or "an" names what the text acts on ("counts words in a file").
 _ACT_CARD_PART_MARKS = re.compile(r"[.?!;:,]+")   # the pattern's own marks
 _ACT_CARD_WORD = re.compile(r"(?:[^\W_]|')+")     # the pattern's own words
 _ACT_CARD_ABILITY_FRAMES = frozenset({
@@ -7687,6 +7690,7 @@ _ACT_CARD_TEXT_FIXED = _ACT_CARD_TEXT_SHOWN | {"command", "script", "line"}
 _ACT_CARD_TEXT_JOINS = frozenset({"and", "then"})
 _ACT_CARD_TEXT_TARGETS = frozenset({"to", "into", "in"})
 _ACT_CARD_TEXT_CLAUSES = frozenset({"that", "which"})
+_ACT_CARD_TEXT_ACTED_ON = frozenset({"file", "folder", "directory"})
 _ACT_CARD_TEXT_PLACES = frozenset({
     "file", "folder", "directory", "config", "crontab", "fstab", "sudoers",
     "hosts", "motd", "grub", "profile", "bashrc"})
@@ -7758,7 +7762,9 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
     _ACT_CARD_TEXT_NEW), in the save form,
     or in the other two where the words after it name a place (a path, a
     word that opens with "~" or "$", or a word of _ACT_CARD_TEXT_PLACES), a
-    path in the person's own places follows it.
+    path in the person's own places follows it; and in new text no word of
+    _ACT_CARD_TEXT_PLACES stands in such a clause but a word of
+    _ACT_CARD_TEXT_ACTED_ON right after "a" or "an".
     False where no reader is handed. What the reader raises is raised."""
     if asks_for_an_act is None:
         return False
@@ -7784,6 +7790,11 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
                    if first.group(0).lower() in _ACT_CARD_TEXT_NEW
                    and second.group(0).lower() in _ACT_CARD_TEXT_CLAUSES), None)
     if form == "new" and clause is not None:
+        said = [word.lower() for word in _ACT_CARD_WORD.findall(after[clause.end():])]
+        if any(word in _ACT_CARD_TEXT_PLACES
+               and not (word in _ACT_CARD_TEXT_ACTED_ON and said[at - 1:at] in (["a"], ["an"]))
+               for at, word in enumerate(said)):
+            return False
         after = after[:clause.start()]
     target = next((found for found in _ACT_CARD_WORD.finditer(after)
                    if found.group(0).lower() in _ACT_CARD_TEXT_TARGETS), None)
