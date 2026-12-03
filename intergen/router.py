@@ -20972,7 +20972,19 @@ class ConversationRouter(RouterInterface):
         if wifi_name:
             return (f"{lead} I haven't checked your connected Wi-Fi network's name. "
                     "Open the Wi-Fi page in Settings to see which network is connected.")
-        rows, _unanswered, _own = stopped_subjects(question, draft)
+        rows, _unanswered, own = stopped_subjects(question, draft)
+        if not own:
+            rows = []
+            # Conversation history contains the person's actual turns; model
+            # context messages and prior model answers do not name their subject.
+            if _acts_on_a_referent(question):
+                for message in reversed(self._conv.history or []):
+                    if message.role != MessageRole.USER:
+                        continue
+                    prior_rows, _unanswered, prior_own = stopped_subjects(message.content)
+                    if prior_own:
+                        rows = prior_rows
+                        break
         parts = []
         for row in rows:
             ack, command, requires, howto = row[2], row[5], row[6], row[7]
@@ -20986,8 +20998,8 @@ class ConversationRouter(RouterInterface):
             parts.append(part)
         if parts:
             return lead + "\n\n" + "\n\n".join(parts)
-        return (f"{lead} No command has run and I haven't checked the claimed result. "
-                "Name the reading or action to carry out as a single request.")
+        return (f"{lead} I haven't run a command or checked a device for this request. "
+                "Which action or device do you mean?")
 
     def _stopped_reply(self, messages: "list[Message]", marker: str | None,
                        draft: str) -> str:
