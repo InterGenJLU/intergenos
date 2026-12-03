@@ -240,3 +240,30 @@ def test_an_unindexed_name_is_not_an_install_offer(h, monkeypatch):
           "calls":h.calls,"offer":h.router._conv.pending_action_offer}), flush=True)
     assert h.calls == []
     assert h.router._conv.pending_action_offer is None
+
+
+@pytest.mark.parametrize("utterance,package", (
+    ("update all packages, I am curious", None),
+    ("update packages, I am curious", None),
+    ("update all my packages, I am curious", None),
+    ("upgrade everything, I am curious", None),
+    ("update wine, I am curious", "wine"),
+    ("update package wine, I am curious", "wine"),
+))
+def test_an_update_keeps_the_target_of_its_action_clause(h, utterance, package):
+    h.router.reset_conversation_state()
+    h.calls.clear()
+    result = h.router.route(utterance, decide_only=True)
+    pending = h.router._conv.pending_action_offer
+    expected = {"action": "update"}
+    if package:
+        expected["package"] = package
+    before = list(h.calls)
+    accepted = h.router.route("yes", decide_only=True) if pending else None
+    print("UPDATE_TARGET_EXCHANGE " + json.dumps({"floor": h.floor,
+          "request": utterance, "reply": result.text, "pending": pending,
+          "calls_before_yes": before, "answer": getattr(accepted, "text", None),
+          "calls_after_yes": h.calls}), flush=True)
+    assert before == []
+    assert pending is not None and pending[3] == expected, result.text
+    assert h.calls == [["manage_packages", expected]]

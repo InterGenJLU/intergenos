@@ -23999,9 +23999,11 @@ class ConversationRouter(RouterInterface):
         """Given the tokens after an update/upgrade verb, return the package NAME
         to update, or "" for a whole-system update. "update firefox" -> firefox;
         "update this system for me?" / "update all my packages" -> ""."""
-        toks = [t.strip(",.!?") for t in tail]
+        # A later clause explains the request; it does not name its package.
+        clause = re.split(r"[,;!?]", " ".join(tail), maxsplit=1)[0]
+        toks = [t.strip(".") for t in clause.split()]
         toks = [t for t in toks
-                if t and t not in cls._UPDATE_TARGET_STOP
+                if t and (t == "all" or t not in cls._UPDATE_TARGET_STOP)
                 and t not in ("package", "packages")]
         if not toks:
             return ""
