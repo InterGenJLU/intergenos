@@ -43,6 +43,7 @@ from pathlib import Path
 from unittest import mock
 
 import gi
+import pytest
 
 gi.require_version("Pango", "1.0")
 from gi.repository import GLib, Pango  # noqa: E402
@@ -385,6 +386,21 @@ def _ed25519_line():
     return "ssh-ed25519 " + base64.b64encode(blob).decode("ascii") + " a test key"
 
 
+def _mok_descriptions():
+    """Read the rendered descriptions over every firmware state, without probing firmware."""
+    from installer.backend import secureboot
+    from installer.frontend.gui.screens import user as user_screen
+
+    authorities = [None] + [{"2011": old, "2023": new}
+                            for old in (False, True) for new in (False, True)]
+    descriptions = []
+    for authority in authorities:
+        with mock.patch.object(secureboot, "microsoft_uefi_ca_state", return_value=authority):
+            descriptions.extend(user_screen._mok_group_description(state)
+                                for state in (True, False, None))
+    return descriptions
+
+
 def test_the_recorded_sources_hold_neither_character():
     """Each record whose reason names text the installer holds itself is read for either character: the language,
     keyboard and timezone names locale_data gives over this machine's tables, the software row's group names, the
@@ -419,8 +435,9 @@ def test_the_recorded_sources_hold_neither_character():
         "a key's fingerprint": keys[0].fingerprint,
         "_luks_passphrase_strength": " ".join(_strings(_function(DISK, "_luks_passphrase_strength"))),
         "_password_strength_warning": " ".join(_strings(_function(USER, "_password_strength_warning"))),
-        "the MOK group's description": " ".join(_arg_strings(build_body, "mok_group", "set_description")
-                                                 + [mok_guidance.MOK_WINDOW_ADVISORY]),
+        "the MOK group's description": " ".join(_mok_descriptions()),
+        "the MOK first-boot line": " ".join(mok_guidance.mok_first_boot_line(state)
+                                          for state in (True, False, None)),
         "PRIOR_KEY_KEEP_LINE": mok_guidance.PRIOR_KEY_KEEP_LINE,
         "prior_key_advisory": " ".join(mok_guidance.prior_key_advisory(n) for n in range(1, 6)),
         "the prior-key listing's title": " ".join(_arg_strings(build_body, "listing", "set_title")),
@@ -431,6 +448,16 @@ def test_the_recorded_sources_hold_neither_character():
     for validate in (_validators.validate_hostname, _validators.validate_username):
         for value in ("cafe&bar", "cafe<bar"):
             assert validate(value) is not None, f"{validate.__name__} accepts {value!r}"
+
+
+@pytest.mark.parametrize("character", ["&", "<"])
+@pytest.mark.parametrize("producer", ["mok_first_boot_line", "firmware_ca_line"])
+def test_the_recorded_mok_sources_reject_markup_characters(producer, character):
+    from installer.frontend.gui.screens import user as user_screen
+
+    with mock.patch.object(user_screen, producer, return_value=f"a {character} b"):
+        with pytest.raises(AssertionError, match="a recorded source holds"):
+            test_the_recorded_sources_hold_neither_character()
 
 
 def test_no_markup_property_is_written_in_a_form_the_census_does_not_read():
