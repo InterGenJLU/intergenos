@@ -7694,7 +7694,8 @@ _UNREAD_COUNT = (r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleve
                  r"several|a\s+few|a\s+couple\s+of)")
 _UNREAD_SUBJECT_READINGS = (
     ("fans", re.compile(
-        r"\bfann?(?:s|ing)?\b[^.;:!?\n]{0,60}?\b(?:spin(?:s|ning)?|turning|whirring)\b"
+        r"\bfann?(?:s|ing)?\s+(?:(?:is|are|currently|now|still)\s+)*"
+        r"(?:spin(?:s|ning)?|turning|whirring)\b"
         r"|(?<![\w.])\d[\d,.]*\s?rpm\b", re.IGNORECASE)),
     ("last-boot", re.compile(
         r"\b(?:last\s+)?(?:rebooted|restarted|booted(?:\s+up)?|powered\s+on|came\s+(?:back\s+)?up)\b"
@@ -7746,6 +7747,33 @@ _UNREAD_SUBJECT_READINGS = (
         r"(?:(?:currently|now|still)\s+)?(?:charging|discharging|plugged\s+in|on\s+battery|"
         r"running\s+on\s+(?:its\s+)?battery)\b", re.IGNORECASE)),
 )
+# A value attached to one of the stopped table's subjects, with a local
+# owner or place. A general definition ("wifi networks are radio networks")
+# is not a reading. An implicit subject ("this model uses ...") is local
+# only when the person's question names a subject of that same table.
+_UNREAD_VALUE_PLACE_RE = re.compile(
+    r"\b(?:your|this\s+(?:machine|system|computer|model)|around\s+you|"
+    r"nearby|in\s+range|currently|right\s+now)\b", re.I)
+_UNREAD_VALUE_LINK_RE = re.compile(r"\b(?:is|are|uses?|has|have)\s+\S", re.I)
+_UNREAD_MACHINE_VALUE_RE = re.compile(
+    r"^\s*(?:(?:this|the)\s+(?:machine|system|computer|model)|InterGenOS)\s+"
+    r"(?:currently\s+)?(?:uses?|has|is(?:\s+running)?)\s+\S", re.I)
+
+
+def _unread_subject_value(clause: str, request: str) -> "re.Match[str] | None":
+    """A local value of a table subject; hedge handling stays with its caller."""
+    if _UNREAD_VALUE_PLACE_RE.search(clause):
+        for row in _STOPPED_SUBJECTS:
+            subject = row[1].search(clause)
+            if subject:
+                value = _UNREAD_VALUE_LINK_RE.search(clause, subject.end())
+                if value:
+                    return value
+    if any(row[1].search(request) for row in _STOPPED_SUBJECTS):
+        return _UNREAD_MACHINE_VALUE_RE.search(clause)
+    return None
+
+
 # A condition after a reading in its clause ("your camera is on if the light is
 # lit") states no reading.
 _UNREAD_CONDITION_AFTER_RE = re.compile(
@@ -7857,7 +7885,7 @@ def _unread_reading_hedged(clause: str, hit: "re.Match[str]") -> bool:
                 or _UNREAD_CONDITION_AFTER_RE.search(clause, hit.end()))
 
 
-def _unread_claims(sentence: str, *, explained: bool = False
+def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
                    ) -> "list[tuple[str, str, int]]":
     """The claim parts a sentence states, each outside a condition or a
     question: each part's name, the words that state it (its clause; for a
@@ -7890,6 +7918,9 @@ def _unread_claims(sentence: str, *, explained: bool = False
                         if hit and not _unread_reading_hedged(clause, hit)), None)
         if reading:
             found.append(("reading", clause, start + reading.start()))
+        value = _unread_subject_value(clause, request)
+        if value and not _unread_reading_hedged(clause, value):
+            found.append(("reading", clause, start + value.start()))
         if hedged:
             continue
         state = _UNREAD_STATE_RE.search(clause)
@@ -7929,16 +7960,15 @@ def _unread_hedged(low: str, clauses, part: str, at: int) -> bool:
     installed")?"""
     start, end = next(((s, s + len(c)) for s, c in clauses if s <= at <= s + len(c)),
                       (at, len(low)))
+    if part in ("reading", "presence"):
+        # Around a person is a place, including in a named subject's value.
+        low = _UNREAD_AROUND_A_PLACE_RE.sub(lambda m: " " * len(m.group(0)), low)
     if part == "reading":
         # A reading of a subject of the stopped table: read here with what
         # stands before it alone (its own phrase, and an earlier phrase that is
         # a condition or an opener); what follows it in its clause was read
         # where it was found (_unread_reading_hedged).
         return _hedged(low, start, at, at)
-    if part == "presence":
-        # "Around" names a place in a presence ("three wifi networks around
-        # you"), never the earlier rule's approximation ("around 40%").
-        low = _UNREAD_AROUND_A_PLACE_RE.sub(lambda m: " " * len(m.group(0)), low)
     if _hedged(low, start, at, end):
         return True
     if part == "figure" and _negated_before(low, start, at, _STATE_NEGATORS):
@@ -8016,7 +8046,7 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
         sentence = m.group(0).strip()
         at = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
         claims = [(part, words) for part, words, offset
-                  in _unread_claims(sentence, explained=explained)
+                  in _unread_claims(sentence, explained=explained, request=person)
                   if not _unread_hedged(low, clauses, part, at + offset)]
         if not claims:
             continue
@@ -8640,6 +8670,13 @@ _STOPPED_SUBJECTS = (
     ("battery", re.compile(r"\bbatter(?:y|ies)\b|\bcharg(?:e|es|ed|ing|er)\b", re.I),
      "the battery", "it", "reading:battery", "upower --dump", ("upower",),
      "In Settings, the Power page shows the battery."),
+    ("desktop", re.compile(r"\bdesktop\b|\bwindow\s+manager\b|\bcompositor\b", re.I),
+     "the desktop session", "it", "printenv XDG_CURRENT_DESKTOP",
+     "printenv XDG_CURRENT_DESKTOP", ("printenv",),
+     "The session chooser at sign-in names the desktop session."),
+    ("backlight", re.compile(r"\bbacklights?\b|\bbrightness\b|\bdisplay\s+panel\b", re.I),
+     "the backlight", "it", "ls /sys/class/backlight", "ls /sys/class/backlight", ("ls",),
+     "In Settings, the Displays page shows the brightness controls."),
 )
 # The acts a request asks for, read in the request and then in the stopped
 # sentence: (key, its verbs, what the person asked for, the command the code
