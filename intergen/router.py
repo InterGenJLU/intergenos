@@ -17141,6 +17141,25 @@ class ConversationRouter(RouterInterface):
         held = self._gate_the_dispatch(call, CallOrigin.CODE)
         if held is not None:
             raise HeldByTheDispatchGate(held)
+        # A CALL THAT LEAVES ON A TURN THAT DID NOT ACCEPT ITS OFFER meets the
+        # clause floor as at the base, after the gate has asked where an offer
+        # waits: the acceptance read above stands only on the turn that
+        # accepted this very offer, so a staged call reached on any other turn
+        # is held and offered when the turn says more than the ask.
+        if (not (explicit_search or accepted_search)
+                and self._turn_accepted != ("action", command)
+                and call_leaves_the_machine(declared_tool(self._tools, call.name),
+                                            call.arguments)):
+            residue = clause_residue(self._turn_typed_text or "",
+                                     carried=self._reentry_clauses_read())
+            if residue is not None:
+                self._withhold_network_call(display, residue, path="staged_action",
+                                            tool=call.name)
+                return RouteResult(
+                    text=self._offer_the_held_call(call, display, residue),
+                    source="explain_offer_run", handled=True,
+                    answer_linkage=AnswerLinkage(
+                        kind="code", renderer="held_call_offer"))
         try:
             # Built here from what the person was shown and accepted: the
             # code's call, with the turn's word for a search beside it.
