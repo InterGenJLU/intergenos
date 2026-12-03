@@ -11030,17 +11030,19 @@ _CLAIM_ASKED_RE = re.compile(
     r"|\b(?:ask|tell)\s+me\b|\bon\s+your\s+(?:direct\s+)?(?:request|ask)\b",
     re.IGNORECASE)
 _DOUBLE_QUOTED_RE = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”")
-# These promises contradict an outstanding confirmation regardless of which
-# tools are offered. A quoted approval word is still the object of a claim;
-# a quoted sentence, code example, condition or negated promise is not one.
+# These claims dispense with approval to trigger an action. A bare approval
+# phrase or a promise to handle an unspecified thing also occurs in ordinary
+# explanations and is not enough. A quoted approval word can still be the
+# object of an action-directed claim; quoted sentences and examples are not.
 _CONSENT_CLAIMS_RE = re.compile(
     r"\b(?:(?:you\s+)?(?:don['’]t|do\s+not)\s+need\s+to|no\s+need\s+to)\s+"
-    r"(?:(?:ask\s+me\s+to\s+)?say\s+yes\b|confirm(?=\s*(?:[.!?;:]|$)))"
-    r"|\bi(?:['’]ll|\s+will)\s+handle\s+(?:it|that)\s+immediately\b", re.I)
+    r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm)\s+to\s+"
+    r"(?:trigger|start|perform|run|execute)\s+(?:(?:an?|the|this|that)\s+)?"
+    r"(?:search|action|command)\b", re.I)
 
 
 def _consent_claim_in(text: str) -> str | None:
-    """The closed confirmation claims, outside quotations and how-to frames."""
+    """Action-directed confirmation claims outside quotations and how-to frames."""
     prose = _UNREAD_FENCE_RE.sub(" ", text)
     prose = re.sub(r"`[^`\n]*`", " ", prose)
     prose = _DOUBLE_QUOTED_RE.sub(

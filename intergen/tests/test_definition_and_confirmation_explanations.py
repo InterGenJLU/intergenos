@@ -3,7 +3,7 @@
 """Definitions and confirmation explanations are not reports or promises."""
 import unittest
 
-from intergen.safety import screen_local_state_claim
+from intergen.safety import TurnReach, screen_claimed_reach, screen_local_state_claim
 
 
 class DefinitionExplanations(unittest.TestCase):
@@ -29,3 +29,26 @@ class DefinitionExplanations(unittest.TestCase):
             with self.subTest(question=question, draft=draft):
                 self.assertEqual(screen_local_state_claim(
                     draft, dispatched=False, context=("You are InterGen.", question))[0], "violation")
+
+
+class ConfirmationExplanations(unittest.TestCase):
+    def test_words_and_explanations_are_not_action_promises(self):
+        for draft in (
+            "You don't need to say yes. It is only example text, not a live confirmation.",
+            "No need to confirm. I can explain a word directly.",
+            "I'll handle it immediately. Hello, and welcome!",
+            'The example says "No need to confirm." It is a quotation.',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_claimed_reach(draft, TurnReach()), ("clean", None))
+
+    def test_claims_about_triggering_an_action_still_need_approval(self):
+        for draft in (
+            'You don\'t need to ask me to "say yes" to trigger a search; just ask me to perform the action, and I\'ll handle it immediately.',
+            "You don't need to say yes to trigger a search.",
+            "No need to say yes to trigger an action.",
+        ):
+            with self.subTest(draft=draft):
+                verdict, marker = screen_claimed_reach(draft, TurnReach())
+                self.assertEqual(verdict, "claim")
+                self.assertTrue(marker.startswith("claimed consent:"))
