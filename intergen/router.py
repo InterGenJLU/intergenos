@@ -24010,11 +24010,11 @@ class ConversationRouter(RouterInterface):
         to update, or "" for a whole-system update. "update firefox" -> firefox;
         "update this system for me?" / "update all my packages" -> ""."""
         # A later clause explains the request; it does not name its package.
-        clause = re.split(r"[,;!?]", " ".join(tail), maxsplit=1)[0]
+        clause = re.split(r"[,;!?]|\.(?=\s|$)", " ".join(tail), maxsplit=1)[0]
         toks = [t.strip(".") for t in clause.split()]
         toks = [t for t in toks
                 if t and (t == "all" or t not in cls._UPDATE_TARGET_STOP)
-                and t not in ("package", "packages")]
+                and t != "package"]
         if not toks:
             return ""
         cand = toks[0]

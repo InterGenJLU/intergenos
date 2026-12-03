@@ -250,14 +250,14 @@ def test_an_unindexed_name_is_not_an_install_offer(h, monkeypatch):
     assert h.router._conv.pending_action_offer is None
 
 
-@pytest.mark.parametrize("utterance,package", (
-    ("update all packages, I am curious", None),
-    ("update packages, I am curious", None),
-    ("update all my packages, I am curious", None),
-    ("upgrade everything, I am curious", None),
-    ("update wine, I am curious", "wine"),
-    ("update package wine, I am curious", "wine"),
-))
+@pytest.mark.parametrize("utterance,package", [
+    (f"{verb} {target}{boundary} I am curious", package)
+    for verb in ("update", "upgrade")
+    for target, package in (("my packages", None), ("all packages", None),
+                            ("wine", "wine"), ("package wine", "wine"),
+                            ("sample.name", "sample.name"))
+    for boundary in (",", ";", ".")
+])
 def test_an_update_keeps_the_target_of_its_action_clause(h, utterance, package):
     h.router.reset_conversation_state()
     h.calls.clear()
@@ -275,6 +275,23 @@ def test_an_update_keeps_the_target_of_its_action_clause(h, utterance, package):
     assert before == []
     assert pending is not None and pending[3] == expected, result.text
     assert h.calls == [["manage_packages", expected]]
+
+
+@pytest.mark.parametrize("verb", ("update", "upgrade"))
+def test_a_multiline_update_keeps_its_whole_system_target(h, verb):
+    h.router.reset_conversation_state()
+    h.calls.clear()
+    utterance = f"{verb} my packages\nI am curious"
+    answer = h.router.route(utterance, decide_only=True)
+    pending = h.router._conv.pending_action_offer
+    before = list(h.calls)
+    accepted = h.router.route("yes", decide_only=True) if pending else None
+    print("MULTILINE_TARGET_EXCHANGE " + json.dumps({
+        "floor": h.floor, "request": utterance, "reply": answer.text,
+        "pending": pending, "calls_before_yes": before,
+        "answer": getattr(accepted, "text", None), "calls_after_yes": h.calls}),
+        flush=True)
+    assert h.calls == [["manage_packages", {"action": "update"}]]
 
 
 @pytest.mark.parametrize("action", ("install", "update"))
