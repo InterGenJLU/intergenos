@@ -23,7 +23,9 @@ paths.
 from __future__ import annotations
 
 import ast
+import hashlib
 import pathlib
+import sys
 import tempfile
 import typing
 import unittest
@@ -40,20 +42,83 @@ from intergen.tests.test_truth_screens import _model, _router, _turn, _web_turn
 _SUBJECT = {row[0]: row for row in safety._STOPPED_SUBJECTS}
 
 
-def _stopped_execution_text(question: str) -> str:
+def _execution_return_identity(value: ast.expr) -> str:
+    shape = ast.dump(value, include_attributes=False).encode("utf-8")
+    return ("router._stopped_execution_reply/return-"
+            + hashlib.sha256(shape).hexdigest()[:16])
+
+
+def _stopped_execution_text(question: str, *, marker: str | None = None,
+                            draft: str = "", expected_arm: str) -> str:
     router = router_module.ConversationRouter.__new__(
         router_module.ConversationRouter)
-    return router._stopped_execution_reply(
-        [Message(role=MessageRole.USER, content=question)], None, "")
+    router._memory_kept = False
+    router._regeneration_fails_the_chain = lambda *a, **k: False
+    returned_at = []
+
+    def trace(frame, event, _arg):
+        if (event == "return"
+                and frame.f_code.co_name == "_stopped_execution_reply"
+                and frame.f_code.co_filename == router_module.__file__):
+            returned_at.append(frame.f_lineno)
+        return trace
+
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        text = router._stopped_execution_reply(
+            [Message(role=MessageRole.USER, content=question)], marker, draft)
+    finally:
+        sys.settrace(previous)
+    source = pathlib.Path(router_module.__file__).read_text(encoding="utf-8")
+    method = next(node for node in ast.walk(ast.parse(source))
+                  if isinstance(node, ast.FunctionDef)
+                  and node.name == "_stopped_execution_reply")
+    arms = [node for node in ast.walk(method)
+            if isinstance(node, ast.Return) and node.value is not None
+            and any(node.lineno <= line <= node.end_lineno
+                    for line in returned_at)]
+    assert len(returned_at) == 1 and len(arms) == 1, returned_at
+    assert _execution_return_identity(arms[0].value) == expected_arm, question
+    return text
+
+
+def _stopped_execution_form(name: str, form: str, question: str, *,
+                            marker: str | None = None, draft: str = ""):
+    return (name, form,
+            lambda: _stopped_execution_text(question, marker=marker,
+                                            draft=draft, expected_arm=name))
 
 
 FORMS = (
     ("safety.honest_action_fallback", "the one form",
      lambda: safety.honest_action_fallback()),
-    ("router._stopped_execution_reply/unconditional", "an unread update request",
-     lambda: _stopped_execution_text("what needs upgrading?")),
-    ("router._stopped_execution_reply/unconditional", "an act nothing ran",
-     lambda: _stopped_execution_text("install steam")),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-665baf3c012c97f3",
+        "a retained answer", "write a short poem about a star",
+        draft="The star shines in a quiet sky."),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-6687de97d4166fcc",
+        "a named save target", "save the answer to /tmp/note.txt"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-3d666c691ae2972e",
+        "a web search that did not run", "search the web for kernel news",
+        marker="searching for; result:"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-ac69ecdb6b4d0db8",
+        "an act nothing ran", "install steam"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-04e2d296d2536c7a",
+        "an unread network address", "what is my IP address?"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-04070257d15ed6bc",
+        "an unread Wi-Fi name", "what is my Wi-Fi network name?"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-6b598243e1ee7e3f",
+        "an unread named subject", "how much swap is in use?"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-f07bc2705bb481db",
+        "an unread update request", "what needs upgrading?"),
     ("capability_registry.capability_facts_for_the_person",
      "a turn about the machine's own authority",
      lambda: capability_registry.capability_facts_for_the_person()),
@@ -256,20 +321,23 @@ def _served_by(sources) -> set[str]:
                                 if isinstance(part, ast.Constant)
                                 and isinstance(part.value, str) and part.value]
                     if literals:
-                        arm, parent = "unconditional", parents.get(node)
-                        while parent is not None and parent is not fn:
-                            if (isinstance(parent, ast.If)
-                                    and isinstance(parent.test, ast.Compare)
-                                    and isinstance(parent.test.left, ast.Name)
-                                    and parent.test.left.id == "screen"
-                                    and len(parent.test.ops) == 1
-                                    and isinstance(parent.test.ops[0], ast.Eq)
-                                    and isinstance(parent.test.comparators[0], ast.Constant)
-                                    and isinstance(parent.test.comparators[0].value, str)):
-                                arm = parent.test.comparators[0].value
-                                break
-                            parent = parents.get(parent)
-                        names.add(f"router.{fn.name}/{arm}")
+                        if fn.name == "_stopped_execution_reply":
+                            names.add(_execution_return_identity(node.value))
+                        else:
+                            arm, parent = "unconditional", parents.get(node)
+                            while parent is not None and parent is not fn:
+                                if (isinstance(parent, ast.If)
+                                        and isinstance(parent.test, ast.Compare)
+                                        and isinstance(parent.test.left, ast.Name)
+                                        and parent.test.left.id == "screen"
+                                        and len(parent.test.ops) == 1
+                                        and isinstance(parent.test.ops[0], ast.Eq)
+                                        and isinstance(parent.test.comparators[0], ast.Constant)
+                                        and isinstance(parent.test.comparators[0].value, str)):
+                                    arm = parent.test.comparators[0].value
+                                    break
+                                parent = parents.get(parent)
+                            names.add(f"router.{fn.name}/{arm}")
                 if isinstance(node, ast.Name) and node.id.endswith("_FALLBACK") \
                         and isinstance(getattr(router_module, node.id, None), str):
                     names.add(f"router.{node.id}")
