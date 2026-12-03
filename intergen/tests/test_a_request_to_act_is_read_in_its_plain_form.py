@@ -481,16 +481,22 @@ def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypat
     assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (4, 2, ["/", "/"])
 
 
-@pytest.mark.parametrize("text", ("what's the temperature of my cpu", "what's the weather like for my wifi today"))
+# The text names a part of this machine by a word the closed list of a question about this machine leaves alone
+# (router._THIS_MACHINE_PART_RE, "a part word that names a business"), so the external class reads its subject and
+# declines it on both floors; a part the closed list names is yielded to this machine's readers before any read.
+@pytest.mark.parametrize("text", ("is the cpu shop open today",))
 def test_a_turn_the_check_of_an_outside_question_declines_reads_the_machines_names_once(walked, monkeypatch, text):  # noqa: ANN001
     """The direct-answer check of an outside question reads the turn's subject with the machine's names; where the
     subject names a part of this machine it declines and leaves the names on the turn, so the entries below read the
-    machine no more that turn."""
+    machine no more that turn. The check's decline is read first, on both floors."""
     import intergen.subject_kinds as kinds
     made, _floor = walked
     reads = []
     monkeypatch.setattr(kinds, "read_subject_names", lambda root: reads.append(root) or {})
     _routed(made, text)
+    verdicts = [v for e in harness._RECORDS if e.get("stage") == "direct_answer" for v in (e.get("verdicts") or [])]
+    declined = {"class": "external", "kinds": ["part:resource"], "verdict": "declined_this_machine"}
+    assert declined in verdicts, (text, verdicts)
     assert reads == ["/"], (text, reads)
 
 
