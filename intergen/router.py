@@ -3498,12 +3498,24 @@ _FOLLOW_UP_CHALLENGE_TAIL_RE = re.compile(
 def _follow_up_clauses_read(clauses: "list[str]", *,
                             resolved: str = "") -> "tuple[str, ...]":
     """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that the
-    follow-up action's reader reads whole (_FOLLOW_UP_CLAUSE_RE), with a
-    lead-in clause and a challenge's question beside one; () when it reads none
-    whole."""
+    follow-up action's reader reads whole, including an object named by
+    ``resolved``, with a lead-in clause and a challenge's question beside one;
+    () when it reads none whole."""
     def reads(clause):
         if _FOLLOW_UP_CLAUSE_RE.match(clause):
             return True
+        if resolved and _reply_names_the_staged_object(clause, resolved, "", None):
+            # A named package in the same follow-up grammar is its object,
+            # not extra text. Remove only that name; the existing whole-clause
+            # reader must account for every remaining word.
+            for named in re.finditer(
+                    r"\b(?:" + "|".join(sorted(_REPLY_KIND_NOUNS))
+                    + r")\s+(?P<name>[^\s,;.!?]+)", clause, re.IGNORECASE):
+                words = set(_reply_words(named.group("name")))
+                if words and words <= _staged_object_words(resolved, None):
+                    without_name = clause[:named.start("name")] + clause[named.end("name"):]
+                    if _FOLLOW_UP_CLAUSE_RE.fullmatch(without_name):
+                        return True
         # The pro-verb reader has already resolved the earlier ask and
         # checked its object. A name after its preposition is read only
         # when every word there belongs to that resolved object.
@@ -10664,7 +10676,8 @@ class ConversationRouter(RouterInterface):
             acted = self._act_on_resolved(
                 resolved, turn.user_input, turn.t0, origin=origin,
                 decide_only=turn.decide_only, typed=typed,
-                read=_follow_up_clauses_read(turn_clauses(self._turn_typed_text or "")))
+                read=_follow_up_clauses_read(
+                    turn_clauses(self._turn_typed_text or ""), resolved=resolved))
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
                         carried_subject=carried)
