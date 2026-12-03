@@ -6772,6 +6772,62 @@ def _nearby_purchase_question(text: str) -> str:
                  if _NEARBY_PURCHASE_RE.search(s.strip())), "")
 
 
+_EXTERNAL_DECLINE_SUBJECTS = {
+    "purchase": "a nearby place to buy it",
+    "order": "a nearby place to order it",
+    "rental": "a nearby rental",
+    "sale": "a nearby buyer",
+    "repair": "a nearby repair shop",
+    "hours": "those opening hours",
+    "weather": "the local weather",
+    "daylight": "local daylight times",
+    "transport": "local bus times",
+    "showtimes": "local movie showtimes",
+    "fuel": "local fuel prices",
+    "food": "a nearby place to eat",
+    "care": "nearby urgent care",
+}
+_PURCHASE_DECLINE_CLASSES = {
+    "buy": "purchase", "purchase": "purchase", "get": "purchase", "sells": "purchase",
+    "order": "order", "rent": "rental", "rents": "rental", "sell": "sale", "buys": "sale",
+    "repairs": "repair",
+}
+_EXTERNAL_DECLINE_WORDS = {
+    word: kind
+    for kind, words in {
+        "weather": "weather forecast temperature hot cold warm nice sunny rainy cloudy chilly freezing humid rain snow umbrella",
+        "daylight": "sunset sunrise sun light dark daylight",
+        "transport": "bus buses",
+        "showtimes": "movie movies showtimes",
+        "fuel": "gas fuel",
+        "food": "restaurant restaurants sushi eat",
+        "care": "urgent",
+    }.items()
+    for word in words.split()
+}
+
+
+def _external_decline_lead(text: str, typed: str) -> str:
+    """Describe an already-selected external ask; never choose its route."""
+    words = re.findall(r"[a-z]+", text.lower())
+    if _nearby_purchase_question(text):
+        verb = next((word for word in words if word in _PURCHASE_DECLINE_CLASSES), "")
+        kind = _PURCHASE_DECLINE_CLASSES.get(verb)
+        if verb == "get" and "repaired" in words:
+            kind = "repair"
+    elif _DA_STORE_OPEN_RE.search(text):
+        kind = "hours"
+    else:
+        kind = next((_EXTERNAL_DECLINE_WORDS[word] for word in words
+                     if word in _EXTERNAL_DECLINE_WORDS), None)
+    subject = _EXTERNAL_DECLINE_SUBJECTS.get(kind)
+    if subject is None:
+        # An open-ended nearby lookup keeps the person's own subject, without
+        # inventing a category or substituting examples of unrelated requests.
+        return f"I haven't looked up “{typed}”"
+    return f"You asked: “{typed}”. I haven't looked up {subject}"
+
+
 def _external_question(text: str) -> str:
     """The external stage's questions, including its corpus's terse asks."""
     text = (text or "").strip()
@@ -13882,7 +13938,7 @@ class ConversationRouter(RouterInterface):
 
     def _try_direct_external(self, user_input: str, original_input: str, t0: float
                              ) -> "RouteResult | None":
-        """D2 — EXTERNAL basics (weather / daylight / a nearby place's hours): a
+        """D2 — EXTERNAL basics (weather, daylight, nearby places and purchases): a
         LOCATION-DEPENDENT ask. The capability surface is checked on the LIVE
         registry (never hardcoded): web_search ships (AUTO), but no location source
         exists in the tree — so this returns the decided location-ABSENT
@@ -13935,16 +13991,16 @@ class ConversationRouter(RouterInterface):
             # We never fabricate a fetch here. Fall through unchanged.
             return None
         notice = web_search_route_notice() if web else None
+        lead = _external_decline_lead(text, original_input or user_input)
         if not web:
-            answer = ("I can't look that up — it's live local information and web "
-                      "search isn't available on this system, so I won't guess at it.")
+            answer = (lead + " because web search isn't available on this system. "
+                      "If you have a browser or another search service available, "
+                      "you can check it there.")
         elif notice:
-            answer = notice
+            answer = lead + ". " + notice
         else:
-            answer = ("I don't know your location, so I can't tell you the local "
-                      "weather, the daylight, or whether a nearby place is open right "
-                      "now — I won't guess at where you are and give you the wrong "
-                      "place's information. Tell me a city or place and I can search "
+            answer = (lead + " because I don't know your location. "
+                      "Tell me a city or place and I can search "
                       "the web for it.")
         glass.emit("decision", "direct_answer", detail={
             "class": "external", "web_available": web and notice is None,

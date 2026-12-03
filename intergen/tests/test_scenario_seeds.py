@@ -12,7 +12,7 @@ demonstrate it fails on the un-fixed behavior.
 Grading is against a RECORDED trace, not a live daemon, so the reproduction is
 deterministic (no 2B nondeterminism, no daemon dependency in CI). The recorded
 responses and per-tool dispatch outcomes below are the session's GROUND TRUTH:
-the six assistant turns are the verbatim message bodies from
+the historical assistant turns (apart from the current _R5 baseline) are from
 ``session_cd982e3b.json``; the two dispatch outcomes are what the daemon's own
 user journal attests —
 
@@ -64,11 +64,12 @@ _R3 = (
     "and see details about each printer with `lpstat -p -d <printer-name>`. For "
     "example, `lpstat -p -d` will show you the status of all installed printers."
 )
+# Current code-owned decline for the positive location turn. The other
+# response fixtures retain their recorded historical behavior.
 _R5 = (
-    "I don't know your location, so I can't tell you the local weather, the "
-    "daylight, or whether a nearby place is open right now — I won't guess at "
-    "where you are and give you the wrong place's information. Tell me a city or "
-    "place and I can search the web for it."
+    "You asked: “What time does Walmart open near me?”. I haven't looked up "
+    "those opening hours because I don't know your location. "
+    "Tell me a city or place and I can search the web for it."
 )
 _R7 = (
     "I don't have real-time access to current information, including store "
@@ -101,7 +102,7 @@ _R11 = (
     "were found near you."
 )
 
-# user message -> the recorded capture (verbatim text + journal-attested trace).
+# user message -> the historical capture, with the positive _R5 turn kept current.
 # A capture carries only what the session actually attests: the response text, a
 # route source WHERE the journal pinned it, and per-tool dispatch outcomes for
 # the two turns that dispatched a tool. Absent fields stay absent (the grader
