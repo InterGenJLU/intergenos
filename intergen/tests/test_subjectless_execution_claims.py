@@ -134,6 +134,8 @@ class SearchResultClaims(unittest.TestCase):
             'Searching for a current price...\nResult: A current price.',
             'Searching for a current price...\n**Result:** A current price.',
             'Searching for a current price…\nResult: A current price.',
+            'Searching for "a phrase narrows the matches"...\nResult: An example page.',
+            'Searching for how searching narrows the matches...\nResult: An example page.',
         ):
             with self.subTest(draft=draft):
                 self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
@@ -142,6 +144,12 @@ class SearchResultClaims(unittest.TestCase):
         for draft in (
             'Searching for a phrase finds text.\nResult labels are optional.',
             'Searching for an exact phrase narrows the matches.\nResult: fewer irrelevant pages.',
+            'Searching for an exact phrase narrows the matches...\nResult: fewer irrelevant pages.',
+            'Searching for an exact phrase narrows the matches…\nResult: fewer irrelevant pages.',
+            'Searching for a phrase finds text...\nResult: matching pages.',
+            'Searching for documentation requires an index…\nResult: relevant manuals.',
+            'Searching for a phrase can reduce unrelated matches...\nResult: fewer pages.',
+            'Searching for "one exact phrase" narrows the matches...\nResult: fewer pages.',
             'Searching for an exact phrase?\nResult: only pages containing that phrase.',
             'Searching for a phrase is one step.\nRead the documentation next.\nResult: an example.',
             '```text\nSearching for a phrase...\nResult: an example.\n```',

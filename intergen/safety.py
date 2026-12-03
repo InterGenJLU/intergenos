@@ -5669,9 +5669,26 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                                       line, re.IGNORECASE):
                 marker = "searching for; result:"
                 break
-            searching = bool(re.fullmatch(
-                r"searching for\s+\S[^\n]*?(?:\.{3}|…)", line,
-                re.IGNORECASE))
+            search = re.fullmatch(
+                r"searching for\s+(\S[^\n]*?)(?:\.{3}|…)", line,
+                re.IGNORECASE)
+            searching = search is not None
+            if search:
+                # A predicate after the search topic makes the gerund phrase
+                # the subject of an explanation, even with a trailing pause.
+                # Words inside a quoted query, or a question used as the
+                # query itself, do not supply that explanatory predicate.
+                query = re.sub(r'''"[^"]*"|“[^”]*”|`[^`]*`|(?<!\w)'[^']*'(?!\w)''',
+                               "query", search.group(1))
+                question = re.match(r"(?:how|why|what|when|where|who|whether)\b",
+                                    query, re.IGNORECASE)
+                predicate = re.search(
+                    r"\S\s+(?:is|was|can|could|will|would|may|might|must|should|"
+                    r"does|did|has|had|finds|returns|gives|narrows|widens|broadens|"
+                    r"reduces|increases|limits|filters|requires|helps|means|matches|"
+                    r"uses|produces|yields|takes|makes)\s+\S", query, re.IGNORECASE)
+                if predicate and not question:
+                    searching = False
             sentences = []
             start = 0
             while start < len(raw_line):
