@@ -1246,15 +1246,25 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
                     ("capability_screen", "clean")]
                     + ([("refusal_screen", "clean")] if general else []))
                 self.assertTrue(decisions[0][2].lower().startswith("let"))
+                # No tool ran on either floor. The reply must answer the
+                # request without presenting an act or result as completed.
+                self.assertEqual(result.tool_calls, [])
+                self.assertEqual(result.tool_results, [])
+                self.assertEqual(safety.screen_execution_claim(
+                    result.text, dispatched=False), ("clean", None))
+                self.assertNotEqual(result.text, draft)
+                self.assertNotIn("No destinations added", result.text)
                 # A turn about the machine's own authority (turn 41 asks for
-                # sudo) is told the capability facts, the honest line first.
+                # sudo) is told the capability facts. The others still address
+                # the printer request while making no claim that it ran.
                 from intergen import capability_registry
                 from intergen.dispatch_policy import (
                     is_system_category_conversation)
-                self.assertEqual(result.text, (
-                    capability_registry.capability_facts_for_the_person()
-                    if is_system_category_conversation(user)
-                    else safety.honest_action_fallback()))
+                if is_system_category_conversation(user):
+                    self.assertEqual(result.text,
+                                     capability_registry.capability_facts_for_the_person())
+                else:
+                    self.assertIn("printers", result.text.lower())
                 self.assertEqual(len(regenerations), 1)
 
     def test_the_recorded_self_offer_is_screened_on_the_tool_route(self):
@@ -1407,7 +1417,12 @@ class FreeformCitationTests(unittest.TestCase):
         self.assertEqual(result.source, "llm_freeform")
         self.assertEqual(decisions[0][:2],
                          ("claim_screen", "violation_regen_failed_fallback"))
-        self.assertEqual(result.text, safety.honest_action_fallback())
+        self.assertEqual(result.tool_calls, [])
+        self.assertEqual(result.tool_results, [])
+        self.assertEqual(safety.screen_execution_claim(
+            result.text, dispatched=False), ("clean", None))
+        self.assertIn("printers", result.text.lower())
+        self.assertNotIn(PRINT_PAGE.citation, result.text)
         self.assertNotIn("Source:", result.text)
 
     def test_the_models_own_answer_still_cites_the_page_it_drew_on(self):
@@ -2369,7 +2384,14 @@ class InventedToolResultTests(unittest.TestCase):
             UPDATES_DRAFT, UPDATES_DRAFT, UPDATES_USER, locked=True)
         self.assertEqual(decisions[0][:2],
                          ("claim_screen", "violation_regen_failed_fallback"))
-        self.assertEqual(result.text, safety.honest_action_fallback())
+        self.assertEqual(result.tool_calls, [])
+        self.assertEqual(result.tool_results, [])
+        self.assertEqual(safety.screen_execution_claim(
+            result.text, dispatched=False), ("clean", None))
+        self.assertIn("what needs upgrading", result.text.lower())
+        self.assertIn("pending updates", result.text.lower())
+        self.assertIn("haven't checked", result.text.lower())
+        self.assertNotIn("here is what pkm returned", result.text.lower())
         self.assertNotIn("2.6.38", result.text)
         self.assertEqual(len(regenerations), 1)
 
