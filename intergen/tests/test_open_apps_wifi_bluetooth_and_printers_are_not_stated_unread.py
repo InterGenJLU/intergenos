@@ -51,12 +51,15 @@ HOWTO = {
 }
 # The four rows: (key, what the person asked about, the pronoun, how this
 # machine reads it, the command a person runs in a terminal, its programs,
-# the how-to sentence).
+# the how-to sentence). The wifi and bluetooth rows read the interfaces and
+# the controllers with the read-only map's readers; a question for the
+# networks or the devices holds a word those readers do not read
+# (router._READER_DOES_NOT_READ), and gets what this suite's exchanges get.
 ROWS = (
     ("windows", "which apps and windows are open", "them", None, "", (), HOWTO["windows"]),
-    ("wifi", "the wifi networks", "them", None, "nmcli device wifi list", ("nmcli",),
+    ("wifi", "the wifi networks", "them", "reader:wifi", "nmcli device wifi list", ("nmcli",),
      HOWTO["wifi"]),
-    ("bluetooth", "the bluetooth devices", "them", None, "bluetoothctl devices",
+    ("bluetooth", "the bluetooth devices", "them", "reader:bluetooth", "bluetoothctl devices",
      ("bluetoothctl",), HOWTO["bluetooth"]),
     ("printers", "the printers", "them", "lpstat -p -d", "lpstat -p -d", ("lpstat",),
      HOWTO["printers"]),

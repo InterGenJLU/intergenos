@@ -8236,14 +8236,15 @@ _STOPPED_SUBJECTS = (
                         r"access\s+points?|hotspots?)\b"
                         r"|\b(?:networks?|access\s+points?)\b[^?!.,;]*\b(?:wi-?fi|wireless)\b"
                         r"|\bSSIDs?\b|\bnetworks?\s+(?:around|nearby|in\s+range)\b", re.I),
-     "the wifi networks", "them", None, "nmcli device wifi list", ("nmcli",),
+     "the wifi networks", "them", "reader:wifi", "nmcli device wifi list", ("nmcli",),
      "In Settings, the Wi-Fi page lists the networks this machine can see."),
     ("bluetooth", re.compile(
         r"\bbluetooth\b[^?!.,;]*\b(?:devices?|headphones|headsets?|speakers?|keyboards?|"
         r"mice|mouse|earbuds|controllers?)\b"
         r"|\b(?:devices?|headphones|headsets?|speakers?|keyboards?|mice|mouse|earbuds|"
         r"controllers?)\b[^?!.,;]*\bbluetooth\b|\bpaired\b", re.I),
-     "the bluetooth devices", "them", None, "bluetoothctl devices", ("bluetoothctl",),
+     "the bluetooth devices", "them", "reader:bluetooth", "bluetoothctl devices",
+     ("bluetoothctl",),
      "In Settings, the Bluetooth page lists the devices this machine knows."),
     ("printers", re.compile(r"\bprinters?\b", re.I),
      "the printers", "them", "lpstat -p -d", "lpstat -p -d", ("lpstat",),

@@ -4962,13 +4962,22 @@ _QUESTION_GUARD = _QUESTION_ADVICE | frozenset(
 # WHAT A READER DOES NOT READ, A CLOSED TABLE BY READER: the words of a
 # question that ask for a thing beside what the reader reads, as the map says
 # what each reads. The bluetooth reader reads the controllers and their radios'
-# blocks, never a device paired with or connected to them, so a question that
-# holds one of these words is no question its reading answers
-# (ConversationRouter._claim_subject_reading): which bluetooth devices are
-# paired is left to the stopped reply, which says what is not read here.
+# blocks, never a device paired with or connected to them (the stopped reply's
+# bluetooth row names those devices: headphones, a keyboard, a mouse); the
+# wifi reader reads the interfaces and their radios' blocks, never a network
+# around them, its name, its signal or its password. A question that holds one
+# of these words is no question its reading answers, on either floor
+# (ConversationRouter._claim_subject_reading, _stopped_reading): which
+# bluetooth devices are paired, or which wifi networks are around, is left to
+# the stopped reply's words, which say what is not read here.
 _READER_DOES_NOT_READ = {
     "bluetooth": frozenset(
-        "paired pair pairing device devices connected near".split()),
+        "paired pair pairing device devices connected near headphone headphones "
+        "headset headsets speaker speakers keyboard keyboards mouse mice earbud "
+        "earbuds".split()),
+    "wifi": frozenset(
+        "network networks ssid ssids hotspot hotspots point points around nearby "
+        "range signal password".split()),
 }
 _QUESTION_NEED_TO_KNOW_RE = re.compile(r"(?:^| )i need to know(?= |$)")
 _QUESTION_TOKEN_RE = re.compile(r"[a-z0-9]+(?:['-][a-z0-9]+)*")
