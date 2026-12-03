@@ -127,14 +127,10 @@ def _whole(question: str, draft: str, *, locked: bool, route: bool):
 
 class MachineQuestionsAreNotPurchases(unittest.TestCase):
     def test_nearby_purchases_keep_the_whole_location_answer(self):
-        location_answer = (
-            "I don't know your location, so I can't tell you the local weather, "
-            "the daylight, or whether a nearby place is open right now — I won't "
-            "guess at where you are and give you the wrong place's information. "
-            "Tell me a city or place and I can search the web for it.")
-        no_route_answer = (
+        location_remedy = "Tell me a city or place and I can search the web for it."
+        no_route_remedy = (
             "This machine has no default network route, so I can't search the "
-            "web right now. Connect to a network and ask again.")
+            "web right now. Connect to a network, then tell me a city or place.")
         for question, locked, route in itertools.product(
                 ('can I get a printer near me?',
                  'can I get a keyboard around here?',
@@ -148,7 +144,10 @@ class MachineQuestionsAreNotPurchases(unittest.TestCase):
                                   'locked': locked, 'default_route': route,
                                   'pending_search': pending}, ensure_ascii=False), flush=True)
                 self.assertEqual(result.source, 'direct_answer_external')
-                self.assertEqual(result.text, location_answer if route else no_route_answer)
+                expected = (
+                    f"I haven't looked up “{question}” because I don't know your location. "
+                    + (location_remedy if route else no_route_remedy))
+                self.assertEqual(result.text, expected)
                 self.assertIsNone(pending)
 
     def test_machine_questions_keep_their_readings(self):
