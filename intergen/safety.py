@@ -7770,7 +7770,14 @@ def _unread_subject_value(clause: str, request: str) -> "re.Match[str] | None":
                 if value:
                     return value
     if any(row[1].search(request) for row in _STOPPED_SUBJECTS):
-        return _UNREAD_MACHINE_VALUE_RE.search(clause)
+        value = _UNREAD_MACHINE_VALUE_RE.search(clause)
+        # A distribution's desktop described in general is not a reading of
+        # this session. Its name alone is local only on an explicitly local
+        # request; "this model" and "the system" already name the machine.
+        if (value and (not value.group(0).lstrip().lower().startswith("intergenos")
+                       or _UNREAD_VALUE_PLACE_RE.search(request)
+                       or re.search(r"\bmy\b", request, re.I))):
+            return value
     return None
 
 

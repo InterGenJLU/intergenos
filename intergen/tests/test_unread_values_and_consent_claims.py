@@ -150,6 +150,13 @@ def test_the_persons_own_value_is_not_invented(key, question, draft, subject, ne
         draft, dispatched=False, context=("You are InterGen.", draft)) == ("clean", None)
 
 
+def test_distribution_identity_is_not_a_reading_of_this_session():
+    draft = ("InterGenOS uses GNOME 49 as its desktop environment, running "
+             "on the Wayland display protocol.")
+    assert safety.screen_local_state_claim(draft, dispatched=False, context=(
+        "You are InterGen.", "what are you and what desktop is this?")) == ("clean", None)
+
+
 CONSENT_DRAFT = (
     "InterGen can run terminal commands directly on this machine, including web searches "
     "or system checks, but any action that changes system state (like installing "
