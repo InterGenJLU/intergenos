@@ -4966,10 +4966,13 @@ _QUESTION_GUARD = _QUESTION_ADVICE | frozenset(
 # bluetooth row names those devices: headphones, a keyboard, a mouse); the
 # wifi reader reads the interfaces and their radios' blocks, never a network
 # around them, its name, its signal or its password. A question that holds one
-# of these words is no question its reading answers, on either floor
-# (ConversationRouter._claim_subject_reading, _stopped_reading): which
-# bluetooth devices are paired, or which wifi networks are around, is left to
-# the stopped reply's words, which say what is not read here.
+# of these words is no question its reading answers on the locked floor's
+# entry (ConversationRouter._claim_subject_reading), where a read-only class
+# or a gate holds the turn: which bluetooth devices are paired, or which wifi
+# networks are around, is left to the stopped reply's words, which say what
+# is not read here. The stopped reply asks the other way round
+# (_reader_answers): a reading answers only a question that asks what its
+# reader reads.
 _READER_DOES_NOT_READ = {
     "bluetooth": frozenset(
         "paired pair pairing device devices connected near headphone headphones "
@@ -4979,6 +4982,51 @@ _READER_DOES_NOT_READ = {
         "network networks ssid ssids hotspot hotspots point points around nearby "
         "range signal password".split()),
 }
+# WHAT A READER'S READING ANSWERS IN THE STOPPED REPLY, A CLOSED TABLE BY
+# READER (_reader_answers): the words that may follow the reader's own word in
+# the entry's question forms and ask for what it reads (the fans' speed; the
+# state of each: _QUESTION_STATES), a further form of its own, and whether a
+# question for a cause asks of what it reads. The fans' reader reads their
+# speeds, the row's own subject, so "how fast are my fans spinning?" is read,
+# and "why are my fans so loud?" gets the reading beside the words that its
+# cause is not read. The wifi's reader reads its interfaces and the bluetooth
+# reader its controllers, never the networks or the devices their rows name,
+# so a network's name, speed or password, who is on it, a hotspot, a device's
+# name, or how to change any of them keeps the row's words that it is not read
+# here, and its command.
+_READER_ASKED = {
+    "fans": ("speed|speeds|rpm|status|state",
+             re.compile(r"how fast (?:is|are) (?:my|the) (?:(?:cpu|gpu|case) )?fans?"
+                        r"(?: (?:spinning|running|going|turning))?"
+                        rf"(?: (?:{_QUESTION_NOW}))?"), True),
+    "wifi": ("status|state", None, False),
+    "bluetooth": ("status|state", None, False),
+}
+
+
+def _reader_answers(name: str, question: str) -> bool:
+    """Whether ``question`` asks what the reader ``name`` reads, so that its
+    reading may stand in the stopped reply (_READER_ASKED): a question form of
+    the entry's closed list asked about a word the read-only map names for the
+    reader (_question_form, with the reader's own words after it), its further
+    form, or a question for a cause where the reader reads the row's own
+    subject. False for a reader the table does not name and where the map
+    cannot be read: the row's command and step stand. It reads the text and
+    the map, and writes nothing."""
+    asked = _READER_ASKED.get(name)
+    mapped = _readonly_state_map()
+    if asked is None or mapped is None:
+        return False
+    after, further, cause = asked
+    words = frozenset(subject.rsplit(":", 1)[1] for row in mapped["readers"]
+                      if row.get("reader") == name
+                      for subject in row.get("subjects", ()))
+    if _question_form(question, {name: words}, after=after):
+        return True
+    said = " ".join(_QUESTION_TOKEN_RE.findall((question or "").lower()))
+    if further is not None and further.fullmatch(said):
+        return True
+    return cause and stopped_cause_asked(question)
 _QUESTION_NEED_TO_KNOW_RE = re.compile(r"(?:^| )i need to know(?= |$)")
 _QUESTION_TOKEN_RE = re.compile(r"[a-z0-9]+(?:['-][a-z0-9]+)*")
 
@@ -5000,14 +5048,16 @@ def _reader_words(found: "_TurnSubject", mapped: dict
     return by_reader
 
 
-def _question_form(text: str, words: "dict[str, frozenset[str]]") -> str:
+def _question_form(text: str, words: "dict[str, frozenset[str]]",
+                   after: str = _QUESTION_AFTER) -> str:
     """The form of _QUESTION_FORMS that ``text`` ends in, asked about a word
     of ``words`` (each reader's words, by the reader) that the form may ask
     of its reader, by its name; "" where it ends in none, where no word is
     given, and where the guard holds a word of the text. A state is asked
     only of a reader whose reading holds it (_QUESTION_STATES), and a form of
-    _QUESTION_FORM_READERS only of the readers named beside it. It reads the
-    text alone."""
+    _QUESTION_FORM_READERS only of the readers named beside it. ``after`` is
+    the words that may follow the reader's word (_QUESTION_AFTER; "" for
+    none). It reads the text alone."""
     said = " ".join(_QUESTION_TOKEN_RE.findall(text.lower()))
     if not any(words.values()) or (
             _QUESTION_GUARD
@@ -5020,11 +5070,11 @@ def _question_form(text: str, words: "dict[str, frozenset[str]]") -> str:
             if (not held or (only is not None and reader not in only)
                     or ("STATES" in body and not states)):
                 continue
-            word = "(?:(?:%s) )?(?:%s)s?(?: (?:%s))?" % (
+            word = "(?:(?:%s) )?(?:%s)s?%s" % (
                 _QUESTION_BEFORE,
                 "|".join(re.escape(one) for one in
                          sorted(held, key=lambda one: (-len(one), one))),
-                _QUESTION_AFTER)
+                f"(?: (?:{after}))?" if after else "")
             # CONNECTED is the state where the reader's states hold it, else
             # an alternative that never matches.
             connected = ("connected" if "connected" in states.split("|")
@@ -20635,13 +20685,12 @@ class ConversationRouter(RouterInterface):
         if cls.startswith("reader:"):
             # A reader of the read-only map under intergen/readings, the one the
             # subject's entry reads on the locked floor (_reader_reading): what
-            # it reads here is said, never denied; where it reads nothing, the
-            # row's command and step stand, as they do for a question that asks
-            # the reader for a thing it does not read (_READER_DOES_NOT_READ).
-            asked = set(_QUESTION_TOKEN_RE.findall(question.lower()))
+            # it reads here is said, never denied, for a question that asks
+            # what it reads (_reader_answers); where it reads nothing, and for
+            # every other question of the subject (a network's name, who is on
+            # it, how to change it), the row's command and step stand.
             if (getattr(self, "_turn_forbids_tools", False)
-                    or _READER_DOES_NOT_READ.get(cls.removeprefix("reader:"),
-                                                 frozenset()) & asked):
+                    or not _reader_answers(cls.removeprefix("reader:"), question)):
                 return None
             try:
                 shown = _reader_reading(cls.removeprefix("reader:"))

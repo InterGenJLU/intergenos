@@ -17,9 +17,11 @@ of the fans the locked floor read.
 The entry now declines a question that asks its reader for a thing it does not
 read (router._READER_DOES_NOT_READ), and the stopped reply reads the fans, the
 wifi and bluetooth with the map's readers (reader:fans, reader:wifi,
-reader:bluetooth), save for a question the same table holds: which wifi
-networks are around, or which bluetooth devices are near, keeps its reply that
-this machine does not read them. Each cell is the whole exchange through
+reader:bluetooth), only for a question that asks what the reader reads
+(router._reader_answers): which wifi networks are around, a network's name,
+its speed or who is on it, or which bluetooth devices are near, keeps its reply
+that this machine does not read them, and its command. Each cell is the whole
+exchange through
 route() on both floors, the default route present, on a fixed machine
 (fixed_machine.FixedMachine) that has the device and on one that has not.
 """
@@ -162,6 +164,104 @@ class TheWifiAndBluetoothThisMachineReadsAreSaid(unittest.TestCase):
                             text = _gets(beside, draft, locked=locked)
                         self.assertEqual(text, gets)
                         self.assertNotIn(read.split(":", 1)[0], text)
+
+
+# Every other ask of a reader row: its name, its speed, who is on it, how to
+# change it, the wifi's password and a hotspot. The stopped reply says a reader's
+# reading only for a question that asks what the reader reads
+# (router._reader_answers); every other question of the subject keeps the row's
+# words that it is not read here, and its command, as before the readers were
+# its rows. Asked on a machine with a fan, a bluetooth controller and a wireless
+# interface, a reading of another thing never stands as the answer: to a person,
+# "wlan0" reads as the network's name.
+EVERY_PART = (FAN, BLUETOOTH, WIFI)
+NAMED_DRAFTS = {"wifi": "Your wifi network is called HomeNet.",
+                "bluetooth": "Your bluetooth device is called Desk-PC."}
+QUIETER_DRAFT = "Your fans are spinning at 2400 RPM; lower the fan curve in the firmware."
+LEFT_OUT = ("The answer I wrote held a remark about this machine that I haven't checked, "
+            "so I have left it out.")
+COMMANDS = {"wifi": ("The wifi networks", "nmcli device wifi list"),
+            "bluetooth": ("The bluetooth devices", "bluetoothctl devices")}
+# (the subject, the question, the floors it is asked on): a question the locked
+# floor's entry answers before the stopped reply is asked on the native floor.
+NOT_ITS_READING = (
+    ("wifi", "what is my wifi called?", (True, False)),
+    ("wifi", "what is the name of my wifi?", (True, False)),
+    ("wifi", "how fast is my wifi?", (True, False)),
+    ("wifi", "what is my wifi speed?", (False,)),
+    ("wifi", "who is connected to my wifi?", (True, False)),
+    ("wifi", "who is on my wifi?", (True, False)),
+    ("wifi", "what is my wifi password?", (True, False)),
+    ("bluetooth", "what is my bluetooth called?", (True, False)),
+    ("bluetooth", "what is the name of my bluetooth?", (True, False)),
+    ("bluetooth", "how fast is my bluetooth?", (False,)),
+    ("bluetooth", "who is connected to my bluetooth?", (True, False)),
+    ("bluetooth", "who is on my bluetooth?", (True, False)),
+)
+FANS_NOT_ITS_READING = ("what is my fan called?", "what is the name of my fan?",
+                        "what is connected to my fans?")
+LOUD = "why are my fans so loud?"
+LOUD_SAID = ("You asked: “why are my fans so loud”. I can't read the cause of that on "
+             f"this machine yet.\n\n{FAN_READ}\n\nIn a terminal, this command shows the fans: "
+             "`sensors`")
+
+
+class AReadingAnswersOnlyWhatItsReaderReads(unittest.TestCase):
+
+    def test_every_other_ask_of_the_wifi_and_bluetooth_keeps_its_words_and_command(self):
+        for subject, question, floors in NOT_ITS_READING:
+            ack, command = COMMANDS[subject]
+            read = WIFI_READ if subject == "wifi" else BLUETOOTH_READ
+            for locked in floors:
+                with self.subTest(question=question, floor="locked" if locked else "native"):
+                    with FixedMachine(*EVERY_PART):
+                        text = _gets(question, NAMED_DRAFTS[subject], locked=locked)
+                    self.assertEqual(text, f"{ASKED_AS.format(q=question.rstrip('?'))}\n\n{ack}: "
+                                           f"{UNREAD} In a terminal, this command shows them: "
+                                           f"`{command}`")
+                    self.assertNotIn(read.split(":", 1)[0], text)
+
+    def test_a_hotspot_is_no_wifi_reading(self):
+        for locked in (True, False):
+            with self.subTest(floor="locked" if locked else "native"):
+                with FixedMachine(*EVERY_PART):
+                    text = _gets("is there a wifi hotspot?", NAMED_DRAFTS["wifi"], locked=locked)
+                self.assertEqual(text, WIFI_NOT_READ)
+
+    def test_every_other_ask_of_the_fans_keeps_its_words_and_command(self):
+        for question in FANS_NOT_ITS_READING:
+            for locked in (True, False):
+                with self.subTest(question=question, floor="locked" if locked else "native"):
+                    with FixedMachine(*EVERY_PART):
+                        text = _gets(question, FAN_DRAFT, locked=locked)
+                    self.assertEqual(text, FANS_NOT_READ)
+        for locked in (True, False):
+            with self.subTest(question="can I make my fans quieter?",
+                              floor="locked" if locked else "native"):
+                with FixedMachine(*EVERY_PART):
+                    text = _gets("can I make my fans quieter?", QUIETER_DRAFT, locked=locked)
+                self.assertEqual(text, f"You asked about the fans. {LEFT_OUT}\n\nThe fans: {UNREAD} "
+                                       "In a terminal, this command shows them: `sensors`")
+
+    def test_a_question_for_what_the_reader_reads_keeps_its_reading(self):
+        for locked in (True, False):
+            floor = "locked" if locked else "native"
+            with FixedMachine(*EVERY_PART):
+                fast = _gets("how fast are my fans?", FAN_DRAFT, locked=locked)
+                loud = _gets(LOUD, FAN_DRAFT, locked=locked)
+                wifi = _gets("what is my wifi status?", NAMED_DRAFTS["wifi"], locked=locked)
+                bluetooth = _gets("what is my bluetooth status?", NAMED_DRAFTS["bluetooth"],
+                                  locked=locked)
+            with self.subTest(floor=floor):
+                self.assertEqual(fast, FANS_SAID)
+                # A question for a cause gets the fans' speeds beside the words
+                # that the cause is not read, and the command.
+                self.assertEqual(loud, LOUD_SAID)
+                self.assertEqual(wifi, WIFI_READ if locked else
+                                 f"{ASKED_AS.format(q='what is my wifi status')}\n\n{WIFI_READ}")
+                self.assertEqual(bluetooth, BLUETOOTH_READ if locked else
+                                 f"{ASKED_AS.format(q='what is my bluetooth status')}\n\n"
+                                 f"{BLUETOOTH_READ}")
 
 
 if __name__ == "__main__":
