@@ -4959,6 +4959,17 @@ _QUESTION_NOW = ("right now|now|currently|at the moment|at this moment|"
 _QUESTION_ADVICE = frozenset("should best recommend buy".split())
 _QUESTION_GUARD = _QUESTION_ADVICE | frozenset(
     "need how why driver for".split())
+# WHAT A READER DOES NOT READ, A CLOSED TABLE BY READER: the words of a
+# question that ask for a thing beside what the reader reads, as the map says
+# what each reads. The bluetooth reader reads the controllers and their radios'
+# blocks, never a device paired with or connected to them, so a question that
+# holds one of these words is no question its reading answers
+# (ConversationRouter._claim_subject_reading): which bluetooth devices are
+# paired is left to the stopped reply, which says what is not read here.
+_READER_DOES_NOT_READ = {
+    "bluetooth": frozenset(
+        "paired pair pairing device devices connected near".split()),
+}
 _QUESTION_NEED_TO_KNOW_RE = re.compile(r"(?:^| )i need to know(?= |$)")
 _QUESTION_TOKEN_RE = re.compile(r"[a-z0-9]+(?:['-][a-z0-9]+)*")
 
@@ -12698,6 +12709,18 @@ class ConversationRouter(RouterInterface):
                 ("reason", f"{held_by} an advice or purchase question, which "
                            "a reader's reading does not answer"),
                 ("named", said.names)) + unnamed)), found)
+        asked = set(_QUESTION_TOKEN_RE.findall(turn.original_input.lower()))
+        beside = sorted(reading for reading in readings
+                        if _READER_DOES_NOT_READ.get(
+                            reading.removeprefix("reader:"), frozenset()) & asked)
+        if route is None and beside:
+            # The text asks a reader for a thing it does not read (which
+            # bluetooth devices are paired, of the controllers' reader): its
+            # reading would stand in the answer's place.
+            return self._sharing_the_names(Claim("subject_reading", why=("declined", _s, (
+                ("reason", "the text asks for a thing its reader does not "
+                           "read"),
+                ("readers", beside), ("named", said.names)) + unnamed)), found)
         if route is None and not held:
             # No card here: the walk may hold a reading of the subject that
             # the map does not name, and the card would deny it.
@@ -20600,6 +20623,24 @@ class ConversationRouter(RouterInterface):
             if state == "no-battery":
                 return ("", _NO_BATTERY)
             return ("", state) if state else failed
+        if cls.startswith("reader:"):
+            # A reader of the read-only map under intergen/readings, the one the
+            # subject's entry reads on the locked floor (_reader_reading): what
+            # it reads here is said, never denied; where it reads nothing, the
+            # row's command and step stand, as they do for a question that asks
+            # the reader for a thing it does not read (_READER_DOES_NOT_READ).
+            asked = set(_QUESTION_TOKEN_RE.findall(question.lower()))
+            if (getattr(self, "_turn_forbids_tools", False)
+                    or _READER_DOES_NOT_READ.get(cls.removeprefix("reader:"),
+                                                 frozenset()) & asked):
+                return None
+            try:
+                shown = _reader_reading(cls.removeprefix("reader:"))
+            except Exception as error:  # noqa: BLE001 - a reader that raises reads nothing
+                logger.error("the reader %s raised and reads nothing: %s: %s",
+                             cls, type(error).__name__, error)
+                return failed
+            return ("", shown) if shown else None
         noun = cls.split(":", 1)[1] if cls.startswith("reading:") else None
         command = _SYSTEM_READING_COMMANDS[noun] if noun else cls
         if (classify_command(command) != SafetyTier.AUTO

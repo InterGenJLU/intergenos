@@ -8171,7 +8171,8 @@ STOPPED_READ_FAILED = "(read failed)"
 # read-only command; posture: and the router's own reader; reading: and the
 # router's own reading of that noun, as it answers the noun asked outright; or
 # probe:disk-usage, the router's bounded probe of what takes the space, over
-# the person's own request) or None, the command a person runs for it in a
+# the person's own request; reader:NAME, the read-only map's reader under
+# intergen/readings, the one the subject's entry reads) or None, the command a person runs for it in a
 # terminal and the programs it needs, shown when nothing here took the
 # reading (and after the reading, as the next step of a question for a
 # cause), and a how-to sentence for when neither stands). A row with a class
@@ -8183,7 +8184,7 @@ _STOPPED_SUBJECTS = (
     ("temperature", re.compile(r"\btemp\w*|°|\bdegrees?\b", re.I),
      "the temperature", "it", "reading:temperature", "sensors", ("sensors",), ""),
     ("fans", re.compile(r"\bfann?\w*\b", re.I),
-     "the fans", "them", None, "sensors", ("sensors",), ""),
+     "the fans", "them", "reader:fans", "sensors", ("sensors",), ""),
     ("firewall", re.compile(r"\bfirewall\b", re.I),
      "what the firewall allows", "it", None, "sudo nft list ruleset", ("nft",), ""),
     ("ports", re.compile(r"\bports?\b[^?!.,;]*\b(?:open|listen\w*)\b"
