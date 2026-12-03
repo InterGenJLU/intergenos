@@ -165,7 +165,7 @@ def scenario_mount_without_payload(scratch):
 def scenario_bind_mount(scratch):
     """A bind mount, under the root, of a tree the walk already walks."""
     root, db, installer = _setup(scratch)
-    _own_directories(db, "srv")
+    _own_directories(db, "srv", "usr/share")
     for i in range(20):
         _touch(root / f"usr/share/demo-data/file-{i}", f"{i}\n")
     (root / "srv/again").mkdir(parents=True)
