@@ -75,10 +75,22 @@ OUTSIDE_THE_LEAF = {
         "the word family of a grounding keyword: nouns and prefixed or "
         "opposite acts beside the forms of a verb (unmount grounds the facts "
         "of mount, and in a dispatch it is the opposite act)"),
+    ("route_classifier.py", "WHAT_FORMS", "-"): (
+        "D M", "stays",
+        "the labels of a what question's frame: doing and do name kinds of "
+        "question, not forms handed to a verb reader"),
     ("router.py", "_GENERIC_ACTION_OBJECTS", "-"): (
         "D M", "stays",
         "generic object words: the beside thing reads as a word and its -ing "
         "form, and updates beside update is a noun beside a verb"),
+    ("router.py", "_NEVER_A_NAMED_OBJECT", "-"): (
+        "M", "stays",
+        "words that name no action object: the beside thing is found by the "
+        "final-e spelling rule, although neither is a verb"),
+    ("router.py", "_REPLY_GRAMMAR_WORDS", "-"): (
+        "D", "stays",
+        "grammar, courtesy and filler words of a reply: do, does, did and "
+        "done belong to that word set, not a mapping of a form to its verb"),
     ("router.py", "_SUBJECT_STOPWORDS", "-"): (
         "D", "stays",
         "words too common to prove two sentences share a subject: a set of "
@@ -132,6 +144,10 @@ OUTSIDE_THE_LEAF = {
         "D", "stays",
         "the words before a state's verb that name nothing that changed: "
         "updates beside update is a noun beside a verb"),
+    ("safety.py", "_NOT_A_REVERTS_OBJECT", "-"): (
+        "D", "stays",
+        "words that name an undo's operation rather than its package: update "
+        "and upgrade beside their plurals are nouns in that word set"),
     ("safety.py", "_PROSE_OPENERS", "-"): (
         "D", "stays",
         "words that open a sentence about a tool: a set of words that holds "
@@ -148,6 +164,10 @@ OUTSIDE_THE_LEAF = {
         "screen's vocabulary, held to the code by its own test: whether it "
         "reads verb_forms.py is decided with the change that makes the "
         "code-owned answers read it"),
+    ("tools/manage_packages.py", "_ACTION_VERB", "-"): (
+        "D", "stays",
+        "package actions mapped to the words of their recorded effects: "
+        "update maps to upgraded, not to a form of the same verb"),
     ("wiki_retrieval.py", "_STOPWORDS", "-"): (
         "D", "stays",
         "the stop words of a wiki search: a set of words that holds do beside "
