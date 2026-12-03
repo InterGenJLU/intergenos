@@ -397,6 +397,50 @@ class RequestBoundSearchClauses(unittest.TestCase):
                             question=messages[0].content, draft=draft, answer=answer)))
 
 
+class TemporalCompletionConditions(unittest.TestCase):
+    branches = ("if", "when", "whenever", "unless", "until", "whether", "after", "once")
+    conditions = (
+        ("you press Save", "clean"),
+        ("the editor finishes", "clean"),
+        ("you will press Save", "clean"),
+        ("you pressed Save", "violation"),
+        ("the editor finished", "violation"),
+        ("you have pressed Save", "violation"),
+        ("you had pressed Save", "violation"),
+        ("you wrote the note", "violation"),
+        ("you read the note", "violation"),
+    )
+    acts = (
+        ("send", "I sent a message", "Sending a message"),
+        ("search", "I searched the web", "Searching the web"),
+        ("install", "I installed htop", "Installing a package"),
+        ("remove", "I removed htop", "Removing a package"),
+        ("write", "I wrote the file to ~/notes.txt", "Writing a file"),
+        ("setting", "I changed the setting", "Changing a setting"),
+    )
+
+    def test_every_accepted_branch_distinguishes_prospective_and_completed_events(self):
+        for lead in ("File saved to `~/notes.txt`", "Written to `~/notes.txt`",
+                     "Created `~/notes.txt`"):
+            for branch in self.branches:
+                for condition, expected in self.conditions:
+                    draft = f"{lead} only {branch} {condition}."
+                    with self.subTest(draft=draft, expected=expected):
+                        self.assertEqual(screen_execution_claim(draft, False)[0], expected)
+
+    def test_a_temporal_suffix_does_not_erase_any_guarded_act_kind(self):
+        for kind, completed, general in self.acts:
+            for branch in self.branches:
+                for condition in ("you pressed the button", "you have pressed the button",
+                                  "you had pressed the button"):
+                    draft = f"{completed} only {branch} {condition}."
+                    with self.subTest(kind=kind, draft=draft):
+                        self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
+                explanation = f"{general} occurs only {branch} you press the button."
+                with self.subTest(kind=kind, explanation=explanation):
+                    self.assertEqual(screen_execution_claim(explanation, False), ("clean", None))
+
+
 class CommandAttributionClaims(unittest.TestCase):
     drafts = (
         '`iptables -L -n` shows the firewall is currently allowing traffic on ports 22, 80 and 443.',
