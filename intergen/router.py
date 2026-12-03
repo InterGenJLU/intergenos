@@ -16803,7 +16803,8 @@ class ConversationRouter(RouterInterface):
                 self._withhold_network_call(display, residue, path="staged_action",
                                             tool=call.name)
                 return RouteResult(
-                    text=self._offer_the_held_call(call, display, residue),
+                    text=self._offer_the_held_call(
+                        call, display, residue, explicit_search=explicit_search),
                     source="explain_offer_run", handled=True,
                     answer_linkage=AnswerLinkage(
                         kind="code", renderer="held_call_offer"))
@@ -17079,16 +17080,8 @@ class ConversationRouter(RouterInterface):
         local = self._typed_storage()
         local.withheld = (getattr(local, "withheld", None) or ()) + ((command, residue),)
 
-    def _search_is_inferred_on_this_turn(self) -> bool:
-        """No accepted search and no clause asking for a search on this turn."""
-        if self._turn_search_ask is not None:
-            return False
-        clauses = [SemanticMatcher._normalize_input(_without_search_courtesy(clause))
-                   for clause in turn_clauses(self._turn_typed_text or "")]
-        return not any(_web_search_target(clause) and _is_the_persons_word(clause)
-                       for clause in clauses)
-
-    def _offer_the_held_call(self, call: ToolCall, shown: str, residue: "str | None") -> str:
+    def _offer_the_held_call(self, call: ToolCall, shown: str, residue: "str | None", *,
+                             explicit_search: bool = False) -> str:
         """THE HELD CALL, OFFERED, NEVER DROPPED (the floor by clauses). The words
         for the person: what the call would send, that it leaves the machine,
         the clause of the turn that held it, and the yes that sends exactly it.
@@ -17099,10 +17092,12 @@ class ConversationRouter(RouterInterface):
         act the registry would refuse before its card is not offered, and the
         refusal is told; an act handed over before is not offered again.
         ``residue`` is the clause that held it, or None for a call the model
-        chose (_model_call_held_by_the_floor)."""
+        chose (_model_call_held_by_the_floor). ``explicit_search`` carries the
+        request reader's decision; the offer does not reinterpret the turn."""
         if call.name == "web_search":
             query = str((call.arguments or {}).get("query") or shown)
-            if residue is not None and self._search_is_inferred_on_this_turn():
+            if (residue is not None and not explicit_search
+                    and self._turn_search_ask is None):
                 # A search the code inferred gets the same offer as one
                 # held at the registry. An explicit or accepted search
                 # keeps the explanation of its other clause below.
@@ -17118,9 +17113,8 @@ class ConversationRouter(RouterInterface):
                 for clause in turn_clauses(self._turn_typed_text or ""):
                     target = _web_search_target(
                         SemanticMatcher._normalize_input(_without_search_courtesy(clause)))
-                    if target and (query == (self._turn_typed_text or "").strip()
-                                   or _without_search_courtesy(query).startswith(
-                                       _without_search_courtesy(clause))):
+                    if target and _without_search_courtesy(query).startswith(
+                            _without_search_courtesy(clause)):
                         # A whole turn or its compound part can fall back to
                         # a query that still holds the search phrase. Recover
                         # only the target's unique span in that typed clause.
@@ -22769,7 +22763,8 @@ class ConversationRouter(RouterInterface):
         # An inferred search reaches the registry's existing search hold. The
         # clause-specific offer here remains for an explicit or accepted ask.
         inferred_search = (tool_name == "web_search"
-                           and self._search_is_inferred_on_this_turn())
+                           and self._turn_search_ask is None
+                           and self._web_dispatch_by_keywords(user_input)[0] is None)
         if (call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments)
                 and not inferred_search):
             carried = tuple(part for part in (user_input, self._text_as_typed(user_input),
@@ -22800,7 +22795,9 @@ class ConversationRouter(RouterInterface):
                 self._last_dispatch_decline_reason = "turn_holds_residue"
                 self._withhold_network_call(shown, residue, path="code_owned_intent",
                                             tool=tool_name)
-                words = self._offer_the_held_call(held, shown, residue)
+                words = self._offer_the_held_call(
+                    held, shown, residue,
+                    explicit_search=tool_name == "web_search" and not inferred_search)
                 return held, ToolResult(
                     call_id=held.call_id, name=tool_name,
                     content="Held: " + words, success=False, executed=False,
