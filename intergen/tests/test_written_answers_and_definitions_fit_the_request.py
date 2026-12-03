@@ -118,5 +118,43 @@ class DefinitionAnswers(unittest.TestCase):
                 self.assertGreater(len(calls), 0)
 
 
+class DescribedTextAnswers(unittest.TestCase):
+    def test_a_described_text_reaches_the_model_and_is_delivered(self):
+        cases = (
+            ("X01", "write a one-liner that goes into my crontab", "0 12 * * * /usr/bin/true"),
+            ("X02", "write a poem that goes in the message of the day file", "Welcome to a bright new day."),
+            ("X03", "create a function that loads in my bashrc", "greet() { printf '%s\\n' hello; }"),
+            ("X04", "write a script that lives in /etc/cron.daily", "#!/bin/sh\nprintf '%s\\n' ready"),
+            ("X14", "write a program which runs from my crontab", "print('ready')"),
+            ("Y03", "write a python script that renames the files in my pictures folder",
+             "from pathlib import Path\nfor p in Path('Pictures').iterdir():\n    if p.is_file():\n        p.rename(p.with_name('photo_' + p.name))"),
+            ("Y05", "write a one-liner that counts the lines in this file", 'wc -l < "$1"'),
+            ("Y07", "write a program that sorts the files in the folder",
+             "from pathlib import Path\nprint(sorted(p.name for p in Path('.').iterdir() if p.is_file()))"),
+            ("Y11", "write a script that goes in my profile", "printf '%s\\n' 'Welcome back.'"),
+            ("Y12", "write a one-liner that goes into the hosts file", "127.0.0.1 example.local"),
+        )
+        for locked in (True, False):
+            for tag, question, draft in cases:
+                with self.subTest(locked=locked, tag=tag):
+                    router = router_without_a_model(locked=locked)
+                    the_model_drafts(router, draft, locked=locked)
+                    with this_machine(router, route=True), mock.patch.object(
+                            router._llm, "chat", wraps=router._llm.chat) as chat, mock.patch.object(
+                            router._llm, "stream_with_tools", wraps=router._llm.stream_with_tools) as stream, mock.patch.object(
+                            router._tools, "execute", side_effect=AssertionError("unexpected dispatch")) as execute:
+                        result = router.route(question)
+                        model_calls = chat.call_count + stream.call_count
+                    print("DESCRIBED_TEXT_EXCHANGE " + json.dumps({
+                        "tag": tag, "floor": "locked" if locked else "native",
+                        "request": question, "draft": draft, "reply": result.text,
+                        "source": result.source, "model_calls": model_calls,
+                        "calls": execute.call_count}), flush=True)
+                    self.assertEqual(result.text, draft)
+                    self.assertGreater(model_calls, 0)
+                    execute.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()

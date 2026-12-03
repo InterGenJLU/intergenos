@@ -6205,7 +6205,9 @@ _TEXT_REPLY_ACK_RE = re.compile(
 
 def future_tool_act(text: str | None, *, person_turn: str = "") -> str | None:
     """The future act `text` announces of the assistant, or None: the words
-    of the first future form whose sentence does not ask the person first."""
+    of the first future form whose sentence does not ask the person first.
+    A bare acknowledgement of requested text and reported speech name no
+    machine action; explicit action announcements retain their reading."""
     from intergen.request_frames import read_request_frame
     writing = bool(_TEXT_REPLY_REQUEST_RE.fullmatch(
         read_request_frame(person_turn).text.strip()))

@@ -8142,6 +8142,31 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
                         for word in _ACT_CARD_WORD.findall(after.lower())))
 
 
+def _act_card_described_text_asked(typed: str, asks_for_an_act) -> bool:  # noqa: ANN001
+    """A relative clause describes new text, not an act to perform now."""
+    if asks_for_an_act is None:
+        return False
+    from intergen.request_frames import read_request_frame
+    text = read_request_frame(typed).text
+    words = _ACT_CARD_WORD.findall(text.lower().replace("’", "'"))
+    if not words or words[0] not in {"write", "create", "compose", "draft", "make"}:
+        return False
+    clause = next((at for at, word in enumerate(words)
+                   if word in {"that", "which"}), None)
+    if clause is None or clause < 2 or words[clause - 1] not in {
+            "script", "program", "function", "liner", "poem", "sentence",
+            "paragraph", "message", "greeting", "reply", "summary"}:
+        return False
+    if any(word in {"to", "into", "in", "from"} or asks_for_an_act(word)
+           for word in words[1:clause]):
+        return False
+    # An additional imperative still asks for its act. Third-person verbs
+    # in the description ("sorts and renames") describe the requested text.
+    parts = re.split(r"[.?!;:,]+|\b(?:and|then|also)\b", text,
+                     flags=re.IGNORECASE)
+    return not any(asks_for_an_act(part) for part in parts[1:])
+
+
 def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
                         ) -> "tuple[list[str], list[tuple[str, str]]]":
     """The parts of the turn typed as ``typed`` that the card's pattern reads,
@@ -8152,6 +8177,8 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
     the reader the card hands); without a reader each such part is. A part
     that asks for text for the person is set aside only with a reader
     (_act_card_text_asked, or the decomposer's written-content scope)."""
+    if _act_card_described_text_asked(typed, asks_for_an_act):
+        return [], [("text", typed.strip())]
     kept: "list[str]" = []
     aside: "list[tuple[str, str]]" = []
     for part in _ACT_CARD_PART_MARKS.split(typed):
