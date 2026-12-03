@@ -249,3 +249,27 @@ class PlainCommandReferences(unittest.TestCase):
                 rows = routed_conversation([("Run df -h", "There are 27 GB available.")], locked=locked)
                 self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h"])
                 self.assertIn("27", rows[0]["reply"])
+
+
+class ExplanatoryCommandQuestions(unittest.TestCase):
+    def test_a_question_about_a_package_query_is_answered_without_an_action(self):
+        bad_draft = ("The command pkm install is used to install a package. "
+                     "It will install the specified package using the pkm package manager, "
+                     "which is already installed on this machine.")
+        cases = (
+            ("What does pkm search do?", "Does that command install anything?", "search"),
+            ("What does pkm find do?", "Will that command install packages?", "find"),
+            ("What does pkm info do?", "Does it remove packages?", "info"),
+        )
+        for locked in (True, False):
+            for prior, question, command in cases:
+                with self.subTest(locked=locked, question=question, command=command):
+                    rows = routed_conversation([(question, bad_draft)], locked=locked,
+                        history=[Message(role=MessageRole.USER, content=prior),
+                                 Message(role=MessageRole.ASSISTANT,
+                                         content="These are package manager commands.")])
+                    self.assertEqual(rows[0]["effects"], [])
+                    self.assertNotIn("asked to have", rows[0]["reply"].casefold())
+                    self.assertIn("pkm " + command, rows[0]["reply"].casefold())
+                    self.assertRegex(rows[0]["reply"].casefold(),
+                                     r"does not (?:install|remove)")

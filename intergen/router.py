@@ -1513,6 +1513,48 @@ def _last_shown_command(history: "list") -> str:
     return ""
 
 
+def _package_query_question(question: str, history: "list") -> "str | None":
+    """Answer a whole question about a package query's effect, never run it.
+
+    The person's last named command resolves a pronoun even when the reply
+    listed several commands. An explicit command in this question takes
+    precedence. More than one named command leaves the reference unresolved.
+    The descriptions follow pkm.cli.cmd_search and pkm.cli.cmd_info.
+    """
+    asked = re.fullmatch(
+        r"\s*(?:does|will|would|can)\s+"
+        r"(?P<subject>(?:(?:that|this|the)\s+command|it)|"
+        r"`?pkm\s+[a-z]+`?)\s+"
+        r"(?:install|remove|upgrade)\s+"
+        r"(?:anything|(?:any\s+)?(?:packages|software))\s*\??\s*",
+        question, re.IGNORECASE)
+    if asked is None:
+        return None
+    mentions = re.findall(r"\bpkm\s+([a-z]+)\b", asked["subject"], re.IGNORECASE)
+    if not mentions:
+        for message in reversed(history or []):
+            if getattr(message.role, "value", message.role) != "user":
+                continue
+            mentions = re.findall(r"\bpkm\s+([a-z]+)\b", message.content or "",
+                                  re.IGNORECASE)
+            if mentions:
+                break
+    names = set(name.lower() for name in mentions)
+    if len(names) != 1:
+        return None
+    name = names.pop()
+    descriptions = {
+        "search": "searches installed package records and the synced repository index",
+        "find": "searches installed package records and the synced repository index",
+        "info": "shows a package's details from installed records or the synced index",
+        "show": "shows a package's details from installed records or the synced index",
+    }
+    if name not in descriptions:
+        return None
+    return (f"`pkm {name}` {descriptions[name]}. It does not install, remove "
+            "or upgrade packages. No command has run for this question.")
+
+
 _PKM_PACKAGE_RE = re.compile(
     r"^" + _COMMAND_PREFIX
     + r"pkm\s+(?:install|remove|uninstall|upgrade|update)\s+([\w.+-]+)",
@@ -21500,6 +21542,12 @@ class ConversationRouter(RouterInterface):
         Every word is in safety's one table (STOPPED_REPLY_WORDS)."""
         question = question_text(messages)
         sentence = (marker or "").split(": ", 1)[-1]
+        explained = _package_query_question(question, self._conv.history)
+        if explained is not None:
+            glass.emit("decision", "stopped_reply", detail={
+                "kind": "b", "subjects": [], "readings": [],
+                "reason": "the question asks about the named package query"})
+            return explained
         kind, act = stopped_request_kind(question, sentence)
         parts = self._stopped_act(act, question) if kind == "c" else None
         left_out = False
