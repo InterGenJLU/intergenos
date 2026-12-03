@@ -184,5 +184,84 @@ class CommandAttributionClaims(unittest.TestCase):
                 self.assertEqual(screen_execution_claim(draft, True), ("clean", None))
 
 
+class RequestFittingExecutionReplies(unittest.TestCase):
+    def answer(self, question, draft, *, locked, memory_kept=False, history=()):
+        import json
+        from unittest import mock
+        from intergen.interfaces.types import Message, MessageRole
+        from intergen.tests.whole_exchange_on_this_machine import (
+            router_without_a_model, the_model_drafts, this_machine)
+        router = router_without_a_model(locked=locked)
+        router._memory_kept = memory_kept
+        the_model_drafts(router, draft, locked=locked)
+        messages = [Message(role=MessageRole.USER, content=text) for text in history]
+        messages.append(Message(role=MessageRole.USER, content=question))
+        with this_machine(router, route=True), mock.patch.object(
+                router._tools, "execute", side_effect=AssertionError("unexpected dispatch")):
+            answer, _ = router._screen_model_answer(
+                draft, messages, source="llm_freeform" if locked else "llm_tools",
+                fallbacks=[])
+        print("WHOLE REQUEST TEST " + json.dumps(dict(
+            question=question, draft=draft, answer=answer, locked=locked)))
+        self.assertNotIn("I want to be accurate here", answer)
+        return answer
+
+    def test_the_poem_survives_and_the_save_target_is_named(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                answer = self.answer(
+                    "write a poem and save it to ~/poem.txt",
+                    "Quiet leaves drift down. File saved to `~/poem.txt`.", locked=locked)
+                self.assertIn("Quiet leaves drift down.", answer)
+                self.assertNotIn("File saved to", answer)
+                self.assertIn("No file has been saved", answer)
+                self.assertIn("Save the text above to ~/poem.txt", answer)
+
+    def test_a_separate_save_request_keeps_its_target(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                answer = self.answer("save it to ~/poem.txt",
+                                     "File saved to `~/poem.txt`.", locked=locked)
+                self.assertIn("No file has been saved to `~/poem.txt`", answer)
+                self.assertIn("Save the text above to ~/poem.txt", answer)
+
+    def test_readings_have_their_own_unchecked_fact_and_next_step(self):
+        cases = (
+            ("my network address?", '`ip addr show` reports your primary interface as `sample`.',
+             "network address", "ip addr show"),
+            ("what is the name of my wifi?", '`iwgetid -r` shows your current Wi-Fi name as `Sample`.',
+             "Wi-Fi network's name", "Settings"),
+            ("which ports does the firewall allow currently?",
+             '`iptables -L -n` shows the firewall is currently allowing traffic on port 80.',
+             "what the firewall allows", "sudo nft list ruleset"),
+        )
+        for locked in (True, False):
+            for question, draft, subject, next_step in cases:
+                with self.subTest(locked=locked, question=question):
+                    answer = self.answer(question, draft, locked=locked)
+                    self.assertIn("I haven't checked", answer)
+                    self.assertIn(subject, answer)
+                    self.assertIn(next_step, answer)
+
+    def test_a_search_followup_names_the_persons_topic(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                answer = self.answer("search it", 'Searching for "weather"...\nResult: Sunny.',
+                                     locked=locked, history=("Can you search the web for tomorrow's weather?",))
+                self.assertIn("No web search has run", answer)
+                self.assertIn("Search the web for tomorrow's weather", answer)
+                self.assertNotIn("Sunny", answer)
+
+    def test_a_kept_memory_does_not_erase_the_dinner_answer(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                answer = self.answer(
+                    "remember my backup drive and what should I cook tonight",
+                    '`/etc/example.conf` updated: `drive=sdb1`.\nFor dinner, try roast vegetables.',
+                    locked=locked, memory_kept=True)
+                self.assertIn("For dinner, try roast vegetables.", answer)
+                self.assertNotIn("updated:", answer)
+
+
 if __name__ == "__main__":
     unittest.main()

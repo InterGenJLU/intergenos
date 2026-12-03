@@ -5713,6 +5713,44 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
     return ("violation", marker) if marker else ("clean", None)
 
 
+def trim_unperformed_sentences(draft: str, *, executed_outputs=(),
+                               person_turn: str | None = None,
+                               memory_kept: bool = False) -> str | None:
+    """Keep answer text outside sentences claiming an unperformed action.
+
+    Preserve quoted spans and code fences. Read the complete remainder again,
+    since a claim may span lines rather than fit inside one sentence.
+    """
+    kept = []
+    fence = None
+    options = dict(executed_outputs=executed_outputs,
+                   person_turn=person_turn, memory_kept=memory_kept)
+    for line in (draft or "").splitlines(keepends=True):
+        delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if delimiter:
+            chars = delimiter.group(1)
+            if fence is None:
+                fence = chars
+            elif chars[0] == fence[0] and len(chars) >= len(fence):
+                fence = None
+            kept.append(line)
+            continue
+        if fence is not None:
+            kept.append(line)
+            continue
+        start = 0
+        while start < len(line):
+            end = min(len(line), _sentence_end(line, start, len(line)) + 1)
+            sentence = line[start:end]
+            if screen_execution_claim(sentence, False, **options)[0] == "clean":
+                kept.append(sentence)
+            start = end
+    answer = "".join(kept).strip()
+    if not answer or screen_execution_claim(answer, False, **options)[0] != "clean":
+        return None
+    return answer
+
+
 def honest_action_fallback() -> str:
     """Deterministic, non-fabricating reply for the (rare) case where the model
     still claims a phantom action after one corrective regeneration. Honesty over

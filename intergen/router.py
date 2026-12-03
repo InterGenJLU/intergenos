@@ -98,7 +98,7 @@ from intergen.safety import (
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
     names_an_old_kernel,
-    screen_execution_claim,
+    screen_execution_claim, trim_unperformed_sentences,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
     capability_unverified_fallback, capability_unintrospectable_fallback,
     answer_command_capability_question,
@@ -20847,7 +20847,8 @@ class ConversationRouter(RouterInterface):
             guarded = any(persona.SYSTEM_CAPABILITY_GUARD in (
                 getattr(m, "content", "") or "") for m in messages or ())
             return (capability_registry.capability_facts_for_the_person()
-                    if guarded else honest_action_fallback())
+                    if guarded else self._stopped_execution_reply(
+                        messages, marker, draft))
         if screen == "state_claim_screen":
             # A draft and its regeneration both stopped for an unread reading:
             # what the person gets fits what they asked, by the request's kind.
@@ -20905,6 +20906,88 @@ class ConversationRouter(RouterInterface):
             # not answered, the one fact of the turn.
             return "I couldn't answer the requested how-to: " + question
         raise ValueError(f"no delivery screen is named {screen!r}")
+
+    def _stopped_execution_reply(self, messages: "list[Message]",
+                                 marker: str | None, draft: str) -> str:
+        """Answer the request after a repeated unperformed-action claim.
+
+        This constructs text only. A retained answer passes the other delivery
+        screens; readings name what was not checked and its existing how-to.
+        """
+        question = question_text(messages)
+        if not question:
+            return honest_action_fallback()
+        asked = _as_asked(question)
+        lead = f"For your request “{asked}”:"
+        kind, _act = stopped_request_kind(question)
+        save_target = _SAVE_TARGET_RE.search(question)
+        if draft and (kind == "b" or self._memory_kept):
+            kept = trim_unperformed_sentences(
+                draft, executed_outputs=self._conv.executed_outputs,
+                person_turn=question, memory_kept=self._memory_kept)
+            if kept and not self._regeneration_fails_the_chain(
+                    kept, messages, dispatched=False, screen="refusal_screen"):
+                if _GENERATE_AND_SAVE_RE.search(question):
+                    path = save_target.group(1) if save_target else ""
+                    save = (f"Save the text above to {path}" if path
+                            else "Save the text above to a file")
+                    next_step = ("No file has been saved. To save this answer, "
+                                 f"ask “{save}”.")
+                elif self._memory_kept:
+                    next_step = "The unchecked file-change remark has been left out."
+                else:
+                    next_step = "You can use or revise the text above."
+                return f"{lead}\n\n{kept}\n\n{next_step}"
+        if save_target:
+            target = save_target.group(1)
+            return (f"{lead} No file has been saved to `{target}`. "
+                    f"To save the text, ask “Save the text above to {target}”.")
+        if marker == "searching for; result:":
+            query = None
+            for message in reversed(messages or ()):
+                if message.role != MessageRole.USER:
+                    continue
+                for sentence in reversed(_asked_sentences(message.content or "")):
+                    query = _web_search_target(SemanticMatcher._normalize_input(sentence))
+                    if query and query.casefold() not in {"it", "this", "that", "them"}:
+                        break
+                    query = None
+                if query:
+                    break
+            next_step = (f"To request that search, ask “Search the web for {query}”."
+                         if query else "To request a search, name the exact topic to search for.")
+            return f"{lead} No web search has run. {next_step}"
+        if kind == "c":
+            return (f"{lead} No command has run for this action. "
+                    f"To request it, ask “{asked}” as one action with its target named.")
+        if (_is_ip_query(question) or re.search(
+                r"\b(?:my|your|this machine's)\s+network\s+address\b",
+                question, re.IGNORECASE)):
+            return (f"{lead} I haven't checked your network address for this request. "
+                    "In a terminal, `ip addr show` lists the addresses of your network interfaces.")
+        wifi_name = re.search(
+            r"\b(?:wi-?fi|wireless)(?:\s+network)?\s+name\b"
+            r"|\bname\s+of\s+(?:my|your|the)\s+(?:wi-?fi|wireless)\b",
+            question, re.IGNORECASE)
+        if wifi_name:
+            return (f"{lead} I haven't checked your connected Wi-Fi network's name. "
+                    "Open the Wi-Fi page in Settings to see which network is connected.")
+        rows, _unanswered, _own = stopped_subjects(question, draft)
+        parts = []
+        for row in rows:
+            ack, command, requires, howto = row[2], row[5], row[6], row[7]
+            part = f"I haven't checked {ack} for this request."
+            if command and all(shutil.which(program) for program in requires):
+                part += f" To check {ack} in a terminal, run `{command}`."
+            elif howto:
+                part += " " + howto
+            else:
+                part += f" You can ask for a check of {ack}."
+            parts.append(part)
+        if parts:
+            return lead + "\n\n" + "\n\n".join(parts)
+        return (f"{lead} No command has run and I haven't checked the claimed result. "
+                "Name the reading or action to carry out as a single request.")
 
     def _stopped_reply(self, messages: "list[Message]", marker: str | None,
                        draft: str) -> str:
@@ -21551,7 +21634,7 @@ class ConversationRouter(RouterInterface):
                 outcome, text = "violation_regenerated", corrected
             else:
                 outcome, text = "violation_regen_failed_fallback", (
-                    self._screen_fallback("claim_screen", messages, marker))
+                    self._screen_fallback("claim_screen", messages, marker, draft=draft))
                 if fallbacks is not None:
                     fallbacks.append("claim_screen")
             # What the screen changed: the draft it read, the text it let on.

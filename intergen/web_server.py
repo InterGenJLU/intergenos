@@ -3950,7 +3950,7 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "claim_screen",
-                        messages, _marker, turn=route_result)
+                        messages, _marker, draft=_before, turn=route_result)
                     _code_owned.append("claim_screen")
                     _outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
