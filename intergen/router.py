@@ -3448,6 +3448,23 @@ def clause_residue(text: str, *, carried: "tuple[str, ...]" = ()) -> "str | None
                           lambda clause: _clause_key(clause) in own or _clause_read_as_an_ask(clause))
 
 
+def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[str, ...]":
+    """The reply clauses that accept only the staged search's own target."""
+    def reads(clause):
+        bare = _clause_key(_without_search_courtesy(clause))
+        if MemoryManager.is_bare_affirmative(clause) or MemoryManager.is_acceptance_restating_tail(bare):
+            return True
+        lookup = re.fullmatch(
+            r"(?:search(?:\s+(?:the\s+)?(?:web|internet))?(?:\s+for)?|look\s+up)\s+(.+)",
+            _web_request_text(bare))
+        named = _PRO_VERB_PREPOSITION_RE.fullmatch(bare)
+        target = lookup.group(1) if lookup else named.group("rest") if named else ""
+        words = set(_reply_words(target))
+        return bool(target in ("it", "that", "this", _clause_key(query))
+                    or words and words <= _staged_object_words(query, None))
+    return tuple(clause for clause in clauses if reads(clause))
+
+
 def _clauses_made_into(text: str, clauses: "list[str]") -> "tuple[str, ...]":
     """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that
     Layer 0 (SemanticMatcher._normalize_input) makes into ``text``, a carrier's
@@ -16820,18 +16837,20 @@ class ConversationRouter(RouterInterface):
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="honest_fallback"))
-        # The offer's reply reader has already read its complete acceptance.
-        # Reading that reply again as a new request would hold "install it"
-        # even though it names exactly the accepted offer. The explicit search
-        # also uses this dispatch, without an offer's acceptance: its original
-        # request still needs the clause check before it can leave the machine.
-        # The prohibition backstop above and the dispatch/registry gates below
-        # apply to both paths.
+        # An action's offer reader has read its complete acceptance. A search
+        # acceptance still meets the floor: carry only the clauses accepting
+        # the staged query itself, so added words cannot be silently dropped.
         call, display = self._staged_offer_call(command, tool, args)
-        if explicit_search and call_leaves_the_machine(
+        accepted_search = self._turn_accepted == ("search",)
+        if (explicit_search or accepted_search) and call_leaves_the_machine(
                 declared_tool(self._tools, call.name), call.arguments):
-            residue = clause_residue(self._turn_typed_text or "",
-                                     carried=self._reentry_clauses_read())
+            carried = self._reentry_clauses_read()
+            if accepted_search:
+                clauses = turn_clauses(self._turn_typed_text or "")
+                carried += _search_acceptance_clauses_read(clauses, command)
+                residue = next((clause for clause in clauses if clause not in carried), None)
+            else:
+                residue = clause_residue(self._turn_typed_text or "", carried=carried)
             if residue is not None:
                 self._withhold_network_call(display, residue, path="staged_action",
                                             tool=call.name)

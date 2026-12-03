@@ -45,3 +45,31 @@ def test_a_named_lookup_keeps_the_clause_that_held_it():
     print("EXCHANGE " + json.dumps({"reply": "yes", "answer": answered.text,
                                     "executed": list(executed)}))
     assert executed.count("web_search") == 1
+
+
+@pytest.mark.parametrize("query,reply,runs", [
+    ("the weather cooling for Gardendale", "yes, please look up the weather cooling for Gardendale, AL.", False),
+    ("the weather cooling for Gardendale", "yes", True),
+    ("the weather cooling for Gardendale", "yes, search for it", True),
+    ("the weather cooling for Gardendale", "please do", True),
+    ("the weather cooling for Gardendale", "yes, look up the weather cooling for Gardendale", True),
+    ("current price of bitcoin", "do it for bitcoin", True),
+    ("current price of bitcoin", "yes, please search for current price of bitcoin, afterwards tell a joke", False),
+])
+def test_a_search_acceptance_keeps_every_word_of_its_reply(query, reply, runs):
+    router, registry, executed = _build_router()
+    offered = router.route("I want to know what a prism is. Can you search the web for " + query + "?")
+    assert executed == [], (offered.text, executed)
+    assert str(router._conv.pending_search_offer) == query, offered.text
+    with mock.patch.object(registry, "execute", wraps=registry.execute) as dispatch:
+        answered = router.route(reply)
+    calls = [(entry.args[0].name, entry.args[0].arguments)
+             for entry in dispatch.call_args_list]
+    print("EXCHANGE " + json.dumps({"offer": offered.text, "reply": reply,
+                                    "answer": answered.text, "calls": calls}))
+    assert calls == ([("web_search", {"query": query})] if runs else []), answered.text
+    if not runs:
+        assert query in answered.text
+        assert str(router._conv.pending_search_offer) == query
+        router.route("yes")
+        assert executed == ["web_search"]
