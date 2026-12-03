@@ -1752,11 +1752,166 @@ def _print_decision_path(d: dict) -> None:
               f"{why}")
 
 
+def _glass_turn_page(chain: list[dict], *, full: bool = False) -> str:
+    """Show recorded content in reading order; missing evidence stays missing."""
+    from intergen import glass
+
+    starts = [r for r in chain if (r.get("phase"), r.get("event")) ==
+              ("route", "turn_start")]
+    if len(starts) != 1 or not isinstance(starts[0].get("detail", {}).get("user_msg"), str):
+        raise ValueError("a turn needs exactly one route.turn_start with its recorded request")
+    lines = [f"=== turn {starts[0].get('turn_id')} ==="]
+
+    def section(title: str) -> None:
+        lines.extend(["", f"=== {title} ==="])
+
+    def value(data) -> None:
+        lines.append(json.dumps(data, ensure_ascii=False, indent=2))
+
+    def events(phase: str, names: tuple[str, ...] = ()) -> list[dict]:
+        return [r for r in chain if r.get("phase") == phase
+                and (not names or r.get("event") in names)]
+
+    def recorded(rows: list[dict]) -> None:
+        if not rows:
+            lines.append("NOT RECORDED")
+        for row in rows:
+            lines.append(f"{row.get('phase')}/{row.get('event')} seq={row.get('seq')}")
+            value(row.get("detail") or {})
+
+    paths = [r.get("detail") or {} for r in events("decision", ("path",))]
+    finals = [r for r in chain if glass.is_terminal_event(r.get("phase"), r.get("event"))]
+    final = finals[0].get("detail", {}) if finals else {}
+    shown = final.get("text", "NOT RECORDED")
+    section("Answer shown")
+    value(shown)
+    lines.append("What wrote it:")
+    value({"event": finals[0].get("event") if finals else "NOT RECORDED",
+           "source": final.get("source", "NOT RECORDED"),
+           "answer_linkage": final.get("answer_linkage", "NOT RECORDED"),
+           "interface": final.get("iface", starts[0].get("iface", "NOT RECORDED"))})
+
+    section("Request and earlier conversation")
+    lines.append("Request as typed:")
+    value(starts[0]["detail"]["user_msg"])
+    history = starts[0]["detail"].get("history")
+    if not isinstance(history, list):
+        history = None
+        for row in events("prompt", ("assembled",)):
+            detail = row.get("detail") or {}
+            messages = detail.get("messages")
+            if not isinstance(messages, list):
+                continue
+            offset = 0
+            for source in detail.get("sources") or []:
+                count = source.get("messages")
+                if not isinstance(count, int) or count < 0 or offset + count > len(messages):
+                    break
+                if source.get("source") == "history":
+                    history = messages[offset:offset + count]
+                    break
+                offset += count
+            if history is not None:
+                break
+            if detail.get("history_msg_count") == 0:
+                history = []
+                break
+    if history is None:
+        lines.append("Earlier conversation: NOT RECORDED")
+    else:
+        lines.append("Earlier conversation (recorded history):")
+        value(history)
+
+    section("Request split")
+    recorded(events("decision", ("decompose", "compound_route")) + events("prompt", ("subquery",)))
+
+    section("Keywords and patterns")
+    keywords = events("decision", ("keyword_match", "keyword_dispatch_declined"))
+    recorded(keywords)
+    if not any((r.get("detail") or {}).get("keyword_evidence") for r in keywords):
+        lines.append("Matched keyword words and rule: NOT RECORDED")
+    patterns = [entry for path in paths for entry in path.get("ladder") or []
+                if any(key in entry for key in ("pattern", "matched_text", "failed_out"))]
+    if patterns:
+        lines.append("Other recorded pattern decisions:")
+        value(patterns)
+
+    section("Ladder")
+    if not paths:
+        lines.append("NOT RECORDED")
+    for path in paths:
+        ladder = path.get("ladder") or []
+        lines.append(f"{sum(e.get('outcome') == 'not_reached' for e in ladder)} not reached")
+        value({"stage_order": path.get("stage_order", "NOT RECORDED"),
+               "ladder": ladder or "NOT RECORDED",
+               "sub_ladders": path.get("sub_ladders", "NOT RECORDED")})
+
+    section("Route")
+    recorded(events("route", ("decided", "eligibility", "carried_subject")))
+    section("Tools and results")
+    tools = [entry for path in paths for entry in path.get("tools") or []]
+    if tools:
+        value(tools)
+    tool_rows = events("tool")
+    if tool_rows:
+        recorded(tool_rows)
+    if not tools and not tool_rows:
+        lines.append("NOT RECORDED")
+        value({"delivery_tool_count": final.get("tool_count", final.get("tool_calls", "NOT RECORDED"))})
+
+    section("Messages sent to the model")
+    requests = events("model", ("request",))
+    if not requests:
+        lines.append("NOT RECORDED")
+    for row in requests:
+        detail = row.get("detail") or {}
+        value({k: v for k, v in detail.items() if k != "body"})
+        body = detail.get("body")
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except json.JSONDecodeError:
+                body = None
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
+            lines.append("Messages: NOT RECORDED as a readable request body")
+            continue
+        messages = []
+        for message in body["messages"]:
+            if isinstance(message, dict) and message.get("role") == "system" and not full:
+                messages.append({"role": "system", "content": "SYSTEM MESSAGE OMITTED; use --full"})
+            else:
+                messages.append(message)
+        value({**body, "messages": messages})
+
+    section("Raw model replies")
+    completions = events("model", ("complete",))
+    recorded(completions)
+    section("Screens")
+    screens = [entry for path in paths for entry in path.get("screens") or []]
+    if screens:
+        for screen in screens:
+            value({**screen, "before": screen.get("before", "NOT RECORDED"),
+                   "after": screen.get("after", "NOT RECORDED")})
+    else:
+        screen_rows = [r for r in chain if str(r.get("event", "")).endswith("_screen")]
+        recorded(screen_rows)
+        lines.append("Screen before and after text: NOT RECORDED")
+
+    section("Raw to shown")
+    value({"raw_replies": [{"call_id": (r.get("detail") or {}).get("call_id"),
+                            "text": (r.get("detail") or {}).get("text", "NOT RECORDED")}
+                           for r in completions] or "NOT RECORDED",
+           "shown": shown})
+    recorded(events("delivery", ("replacement_explained",)))
+    return "\n".join(lines)
+
+
 def cmd_glass(args: list[str]) -> None:
     """Reconstruct a turn from the glass trace (M1 Glass Pipeline).
 
     `intergen glass`                list turns (newest last)
     `intergen glass --turn <id>`    the full ordered causal chain for one turn
+    `intergen glass --turn <id> --full` also show each complete system message
     `intergen glass --tail [N]`     the last N rows (default 40)
     `intergen glass --json`         JSON records, with any status notice first
     """
@@ -1772,6 +1927,21 @@ def cmd_glass(args: list[str]) -> None:
         print("(glass is DISABLED — INTERGEN_GLASS=0: nothing below is being "
               "recorded now, and anything shown is from before it was turned "
               "off)")
+    if "--turn" in args:
+        i = args.index("--turn")
+        turn = args[i + 1] if i + 1 < len(args) else None
+        chain = [r for r in rows if r.get("turn_id") == turn]
+        try:
+            page = _glass_turn_page(chain, full="--full" in args)
+        except ValueError as error:
+            print(f"REFUSED turn {turn}: {error}")
+            raise SystemExit(2) from error
+        if "--json" in args:
+            for row in chain:
+                print(json.dumps(row))
+        else:
+            print(page)
+        return
     if not rows:
         print(f"No glass trace yet at {path}")
         return
@@ -1787,25 +1957,6 @@ def cmd_glass(args: list[str]) -> None:
         for r in rows[-n:]:
             print(f"{r.get('turn_id')} {r['phase']}/{r['event']} "
                   f"{_glass_summary(r)}")
-        return
-    if "--turn" in args:
-        i = args.index("--turn")
-        turn = args[i + 1] if i + 1 < len(args) else None
-        chain = [r for r in rows if r.get("turn_id") == turn]
-        if not chain:
-            print(f"No rows for turn {turn}")
-            return
-        print(f"=== turn {turn} — {len(chain)} rows "
-              f"(iface={chain[0].get('iface')}) ===")
-        for r in chain:
-            t = r.get("t_rel_ms")
-            tstr = f"+{t:.0f}ms" if isinstance(t, (int, float)) else "-"
-            dur = r.get("dur_ms")
-            dstr = f" ({dur:.0f}ms)" if isinstance(dur, (int, float)) else ""
-            print(f"[{tstr:>9}]{dstr:>9} {r['phase']}/{r['event']:<14} "
-                  f"{_glass_summary(r)}")
-            if r.get("phase") == "decision" and r.get("event") == "path":
-                _print_decision_path(r.get("detail") or {})
         return
     from collections import OrderedDict
     turns: "OrderedDict[str, list]" = OrderedDict()

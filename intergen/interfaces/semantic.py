@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -24,6 +24,8 @@ class MatchResult:
     # eligible, so without this the near-miss signal — "something scored 0.89 but
     # its own bar is 0.90" — would be lost. Observability only; nothing gates on it.
     top_score: float = 0.0
+    # The rule's actual match, for the turn record only; never a routing input.
+    keyword_evidence: dict | None = field(default=None, compare=False, repr=False)
 
 
 class SemanticMatcherInterface(ABC):

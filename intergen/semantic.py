@@ -892,12 +892,18 @@ class SemanticMatcher(SemanticMatcherInterface):
         for q in (query, self._expand_fragment(query)):
             for intent in self._keyword_intents:
                 for pattern in intent.patterns:
-                    if pattern.search(q):
+                    found = pattern.search(q)
+                    if found:
                         return MatchResult(
                             intent_id=intent.intent_id,
                             score=1.0,
                             layer="keyword",
                             tool_name=intent.tool_name,
+                            keyword_evidence={"rule": pattern.pattern,
+                                              "flags": pattern.flags,
+                                              "words": found.group(0),
+                                              "matched_input": q,
+                                              "intent": intent.intent_id},
                         )
         # A request no table claims as written may open with the -ing form of
         # a leading verb: each table that lists the form reads it as the verb,
@@ -909,12 +915,18 @@ class SemanticMatcher(SemanticMatcherInterface):
             if verb is None:
                 continue
             for pattern in intent.patterns:
-                if pattern.search(verb + sep + rest):
+                found = pattern.search(verb + sep + rest)
+                if found:
                     return MatchResult(
                         intent_id=intent.intent_id,
                         score=1.0,
                         layer="keyword",
                         tool_name=intent.tool_name,
+                        keyword_evidence={"rule": pattern.pattern,
+                                          "flags": pattern.flags,
+                                          "words": found.group(0),
+                                          "matched_input": verb + sep + rest,
+                                          "intent": intent.intent_id},
                     )
         return MatchResult(intent_id=None, score=0.0, layer="keyword")
 

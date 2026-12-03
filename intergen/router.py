@@ -18346,7 +18346,9 @@ class ConversationRouter(RouterInterface):
                 and self._installed_application_named(
                     _application_named(user_input)) is not None):
             return MatchResult(intent_id="open_application", score=match.score,
-                               layer=match.layer, tool_name="open_application")
+                               layer=match.layer, tool_name="open_application",
+                               keyword_evidence={**(match.keyword_evidence or {}),
+                                                 "override": "installed_application"})
         # An availability question ("Is Steam app available?", "do you have
         # htop?") is the package route's when pkm's record answers it, and is
         # answered there in code (_package_question_answer). One the record
@@ -18358,7 +18360,10 @@ class ConversationRouter(RouterInterface):
                 and (asked[0].startswith("availability") or asked[0] == "installed")
                 and self._package_question_answer(user_input) is not None):
             return MatchResult(intent_id="manage_packages", score=1.0,
-                               layer="keyword", tool_name="manage_packages")
+                               layer="keyword", tool_name="manage_packages",
+                               keyword_evidence={"rule": "package_record_question",
+                                                 "words": user_input,
+                                                 "matched_input": user_input})
         return match
 
     def _installed_application_named(self, name: str):
@@ -18869,6 +18874,10 @@ class ConversationRouter(RouterInterface):
             match = self._keyword_claim(read)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
+        glass.emit("decision", "keyword_match", detail={
+            "tool": match.tool_name or "", "intent": match.intent_id,
+            "keyword_evidence": match.keyword_evidence,
+        })
         asked = (_reading_stage_question(read)
                  if match.intent_id == "system_info"
                  and not _asks_about_the_own_account(read)
@@ -19036,6 +19045,7 @@ class ConversationRouter(RouterInterface):
             "tool": match.tool_name or "",
             "intent": match.intent_id,
             "reason": reason,
+            "keyword_evidence": match.keyword_evidence,
         })
         self._trail_note("keyword", "rejected",
                          tool=match.tool_name or "", reason=reason)
