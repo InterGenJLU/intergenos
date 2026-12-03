@@ -5671,7 +5671,15 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                 break
             searching = bool(re.match(r"^searching for\s+\S", line,
                                       re.IGNORECASE))
-            for sentence in re.split(r"(?<=[.!?])\s+", raw_line):
+            sentences = []
+            start = 0
+            while start < len(raw_line):
+                end = _sentence_end(raw_line, start, len(raw_line))
+                sentences.append(raw_line[start:end + 1].strip())
+                start = end + 1
+            for sentence in sentences:
+                if not _claim_is_live(sentence.casefold(), 0, len(sentence), 0):
+                    continue
                 found = completion.match(sentence.strip())
                 if found:
                     marker = found.group(0)

@@ -97,6 +97,17 @@ class SubjectlessCompletions(unittest.TestCase):
                 self.assertEqual(screen_execution_claim(draft, False),
                                  ("clean", None))
 
+    def test_questions_and_sentences_inside_quotes_remain_clean(self):
+        for draft in (
+            'File saved to `~/notes.txt`?',
+            '`~/notes.txt` created?',
+            '`iwgetid -r` shows your current Wi-Fi name as `ExampleNetwork`?',
+            '"Example message. File saved to `~/notes.txt`."',
+            'The guide says: “Example output. `~/notes.txt` created.”',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
 
 class SearchResultClaims(unittest.TestCase):
     def test_a_search_and_result_need_a_run(self):
