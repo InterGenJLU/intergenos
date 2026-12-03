@@ -172,6 +172,24 @@ def routed_conversation(turns, *, locked, history=()):
 
 
 class PlainCommandReferences(unittest.TestCase):
+    def test_an_execution_follow_up_keeps_the_request_to_explain_its_result(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([
+                    ("Run that check here and explain its result.", "There are 27 GB available."),
+                ], locked=locked, history=[Message(role=MessageRole.ASSISTANT, content="df -h")])
+                self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h"])
+                self.assertIn("27", rows[0]["reply"])
+
+    def test_an_explicit_new_command_precedes_the_old_reference(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([
+                    ("Run df -h /", "There are 27 GB available."),
+                ], locked=locked, history=[Message(role=MessageRole.ASSISTANT, content="df -h")])
+                self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h /"])
+                self.assertIn("27", rows[0]["reply"])
+
     def test_a_command_shown_without_markup_keeps_its_arguments(self):
         for locked in (True, False):
             for role in (MessageRole.USER, MessageRole.ASSISTANT):

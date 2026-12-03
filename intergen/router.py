@@ -2008,7 +2008,17 @@ def _reply_names_the_staged_object(text: str, command: str, tool: str,
     if any(w not in objects or w in _ACTION_VERB_BASE or w in ("sudo", "pkm")
            for w in by_position):
         return False
-    named = {w for w in _reply_words(text) if w not in _REPLY_NON_OBJECT_WORDS}
+    # A check referred to as "that check" and its requested explanation name
+    # no new object. Keep every concrete name above, and remove only these
+    # grammatical phrases; a package or command literally named check or
+    # result still occupies its name's position and is compared as before.
+    referring = re.sub(r"\b(?:that|this|the\s+same)\s+check\b", "it", text,
+                       flags=re.IGNORECASE)
+    referring = re.sub(
+        r"\band\s+(?:explain|interpret|summarize)\s+(?:its|that\s+check['’]s)"
+        r"\s+(?:result|results|output)\s*[.!?]*$", "", referring,
+        flags=re.IGNORECASE)
+    named = {w for w in _reply_words(referring) if w not in _REPLY_NON_OBJECT_WORDS}
     if not named:
         return True
     return named <= staged
