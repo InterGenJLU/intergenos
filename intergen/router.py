@@ -51,7 +51,8 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
-                                 refers_back, turn_clauses, turn_forbids_tools)
+                                 refers_back, turn_clauses, turn_forbids_tools,
+                                 written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
@@ -7930,7 +7931,7 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
     such word ask for no act (_act_card_run_asked, with ``asks_for_an_act``,
     the reader the card hands); without a reader each such part is. A part
     that asks for text for the person is set aside only with a reader
-    (_act_card_text_asked)."""
+    (_act_card_text_asked, or the decomposer's written-content scope)."""
     kept: "list[str]" = []
     aside: "list[tuple[str, str]]" = []
     for part in _ACT_CARD_PART_MARKS.split(typed):
@@ -7941,7 +7942,8 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
         elif (_ACT_CARD_RUN_WORDS & set(words)
               and not _act_card_run_asked(part, asks_for_an_act)):
             aside.append(("run", part.strip()))
-        elif _act_card_text_asked(part, asks_for_an_act, typed):
+        elif (_act_card_text_asked(part, asks_for_an_act, typed)
+              or (asks_for_an_act is not None and written_content_spans(part.strip()))):
             aside.append(("text", part.strip()))
         else:
             kept.append(part)
