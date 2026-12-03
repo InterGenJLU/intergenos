@@ -6,9 +6,10 @@ script written for the person, an edit of text the person shows, or what the
 turn holds saved to a path in the person's own places. Its closed list
 (router._act_card_set_aside, "text") sets such a part aside, so the model's
 route gives the text. A request to change the machine beside a word of the
-list keeps the card: a write to a path outside the person's own places, a part
-whose words after its act hold another act or a join, and a part whose act
-makes none of the list's three forms.
+list keeps the card: a write to a path outside the person's own places (read
+with its quotes taken out, a climbing segment outside), a write to a place
+named in words, a part whose words after its act hold another act or a join,
+and a part whose act makes none of the list's three forms.
 
 * the card's own reading of each turn below sets aside the requests for text
   under "text" and none of the requests to change the machine;
@@ -41,6 +42,7 @@ REQUESTS_FOR_TEXT = (
     "fix this command: tar -xvf",
     "save this to /tmp/notes.txt",
     "write a poem about cats to ~/poem.txt",
+    "save this to $HOME/notes.txt",
 )
 
 # Requests to change the machine beside a word of the list, each given the card: a path outside the person's own
@@ -61,6 +63,21 @@ CHANGES_BESIDE_A_WORD_OF_THE_LIST = (
     "edit this line in /etc/fstab",
     "write this to /etc/resolv.conf",
     "fix this command and run it",
+    # A place named in words, a quoted path, a path that climbs out of the person's own places, and a relative one.
+    "save this to the hosts file",
+    "save this to my crontab",
+    "save that to the sudoers file",
+    "save this to `/etc/hosts`",
+    'save this to "/etc/hosts"',
+    "save this to /tmp/../etc/hosts",
+    "save this to ~/../../etc/passwd",
+    "save this to ../../etc/hosts",
+    "fix this line in my fstab",
+    "edit this line in the sudoers file",
+    "fix this line in my grub config",
+    "write a poem to '/etc/motd'",
+    "write a poem to the message of the day file",
+    "create a list of blocked sites in my hosts file",
 )
 
 

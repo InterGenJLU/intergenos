@@ -7646,14 +7646,21 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   shorter", "fix this command"); or what the turn holds, saved to a path
 #   ("save" or "write", then "this", "that" or "it", then "to" or "into":
 #   "save this to /tmp/notes.txt"). The model's route answers it: it gives
-#   the text, and its screens keep any save honest. A part that names a path
-#   outside the person's own places (_ACT_CARD_TEXT_OWN_PLACES: "write a
-#   poem to /etc/motd"), or whose words after its act hold an act word or a
-#   word of _ACT_CARD_TEXT_JOINS ("make me a list of users and delete
-#   them", "make this script run at startup"), asks for a change of the
-#   machine: it is not set aside; nor is a part whose act makes none of the
-#   three ("create a user called poem", "write the output to /etc/hosts",
-#   "save my firewall rules", "make this script executable").
+#   the text, and its screens keep any save honest. The turn's paths are read
+#   with its quotes and backticks taken out: a word holding a slash is a path,
+#   and it is in the person's own places only where it opens with one of
+#   _ACT_CARD_TEXT_OWN_PLACES and no segment of it climbs (".."). A part of a
+#   turn that names a path outside them ("write a poem to /etc/motd", "save
+#   this to /tmp/../etc/hosts", "save this to ../../etc/hosts"); a part
+#   whose words after its act hold a word of _ACT_CARD_TEXT_TARGETS ("to",
+#   "into", "in") with no path in the person's own places after it, so a
+#   file named in words ("save this to the hosts file", "fix this line in my
+#   fstab"); and a part whose words after its act hold an act word or a word
+#   of _ACT_CARD_TEXT_JOINS ("make me a list of users and delete them",
+#   "make this script run at startup"), asks for a change of the machine: it
+#   is not set aside; nor is a part whose act makes none of the three
+#   ("create a user called poem", "write the output to /etc/hosts", "save my
+#   firewall rules", "make this script executable").
 _ACT_CARD_PART_MARKS = re.compile(r"[.?!;:,]+")   # the pattern's own marks
 _ACT_CARD_WORD = re.compile(r"(?:[^\W_]|')+")     # the pattern's own words
 _ACT_CARD_ABILITY_FRAMES = frozenset({
@@ -7666,7 +7673,9 @@ _ACT_CARD_TEXT_NEW = frozenset({
 _ACT_CARD_TEXT_SHOWN = frozenset({"loop", "sentence", "paragraph", "code", "poem"})
 _ACT_CARD_TEXT_FIXED = _ACT_CARD_TEXT_SHOWN | {"command", "script", "line"}
 _ACT_CARD_TEXT_JOINS = frozenset({"and", "then"})
-_ACT_CARD_TEXT_OWN_PLACES = ("~/", "/tmp/")
+_ACT_CARD_TEXT_TARGETS = frozenset({"to", "into", "in"})
+_ACT_CARD_TEXT_OWN_PLACES = ("~/", "$HOME/", "/tmp/")
+_ACT_CARD_TEXT_QUOTES = str.maketrans("", "", "'\"`")
 
 
 def _act_card_run_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
@@ -7707,15 +7716,27 @@ def _act_card_text_form(act: str, words: "list[str]") -> bool:
             and words[1:2] in (["to"], ["into"]))
 
 
-def _act_card_text_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
-    """Whether ``part`` asks for text for the person (the third closed list
-    of _act_card_set_aside): the words before its first word of
+def _act_card_text_own(token: str) -> bool:
+    """Whether ``token``, a path, is in the person's own places: it opens with
+    one of _ACT_CARD_TEXT_OWN_PLACES and no segment of it climbs ("..")."""
+    return (token.startswith(_ACT_CARD_TEXT_OWN_PLACES)
+            and ".." not in token.split("/"))
+
+
+def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
+                         typed: "str | None" = None) -> bool:
+    """Whether ``part`` of the turn typed as ``typed`` (the part itself where
+    none is given) asks for text for the person (the third closed list of
+    _act_card_set_aside): the words before its first word of
     _ACT_CARD_TEXT_ACTS ask for no act, as ``asks_for_an_act`` reads them;
     the words after it name what it makes by one of the three closed forms
     (_act_card_text_form) and hold no word the reader reads as an act and
-    no word of _ACT_CARD_TEXT_JOINS; and no path of the part is outside
-    _ACT_CARD_TEXT_OWN_PLACES. False where no reader is handed. What the
-    reader raises is raised."""
+    no word of _ACT_CARD_TEXT_JOINS; every path of the turn, its quotes and
+    backticks taken out, is in the person's own places (_act_card_text_own:
+    the turn whole, since a climbing ".." is one of the marks the turn is cut
+    at); and where a word of _ACT_CARD_TEXT_TARGETS follows the act, a path
+    in the person's own places follows it. False where no reader is handed.
+    What the reader raises is raised."""
     if asks_for_an_act is None:
         return False
     text = part.replace("’", "'")
@@ -7729,9 +7750,16 @@ def _act_card_text_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
     words = [word.lower() for word in _ACT_CARD_WORD.findall(text[found.end():])]
     if not _act_card_text_form(found.group(0).lower(), words):
         return False
-    if any(token.startswith(("/", "~"))
-           and not token.startswith(_ACT_CARD_TEXT_OWN_PLACES)
-           for token in text.split()):
+    whole = (part if typed is None else typed).translate(_ACT_CARD_TEXT_QUOTES)
+    if any("/" in token and not _act_card_text_own(token)
+           for token in whole.split()):
+        return False
+    after = text[found.end():].translate(_ACT_CARD_TEXT_QUOTES)
+    target = next((found for found in _ACT_CARD_WORD.finditer(after)
+                   if found.group(0).lower() in _ACT_CARD_TEXT_TARGETS), None)
+    if target is not None and not any(
+            "/" in token and _act_card_text_own(token)
+            for token in after[target.end():].split()):
         return False
     return not any(word in _ACT_CARD_TEXT_JOINS or asks_for_an_act(word)
                    for word in words)
@@ -7757,7 +7785,7 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
         elif (_ACT_CARD_RUN_WORDS & set(words)
               and not _act_card_run_asked(part, asks_for_an_act)):
             aside.append(("run", part.strip()))
-        elif _act_card_text_asked(part, asks_for_an_act):
+        elif _act_card_text_asked(part, asks_for_an_act, typed):
             aside.append(("text", part.strip()))
         else:
             kept.append(part)
