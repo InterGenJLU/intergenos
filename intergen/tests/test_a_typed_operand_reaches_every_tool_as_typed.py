@@ -213,7 +213,19 @@ class ASearchReachesTheSearchToolAsTyped(_TypedOperandCase):
         # embedding stage, so it is asked on its own path.
         for query in ("memroy", "dont", "Whats", '"x   y"', '"x memroy y"', "x\ty"):
             with self.subTest(query=query):
-                self._turn(self._router(), "search the web for " + query)
+                router = self._router()
+                if query == "dont":
+                    # A negator, even as the very word searched for, holds an
+                    # explicit search (router._ask_held_by_its_words): nothing
+                    # is sent on its turn, and one yes sends it as typed.
+                    from unittest import mock as _mock
+                    from intergen import net_diagnostics
+                    with _mock.patch.object(net_diagnostics, "has_default_route", return_value=True):
+                        self._turn(router, "search the web for " + query)
+                        self.assertEqual(self.dispatched, [])
+                        self._turn(router, "yes")
+                else:
+                    self._turn(router, "search the web for " + query)
                 self.assertEqual(self.dispatched, [("web_search", {"query": query})])
 
     def test_with_no_text_as_typed_the_search_is_refused(self):
