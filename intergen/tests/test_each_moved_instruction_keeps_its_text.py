@@ -42,8 +42,10 @@ PINS = {
         "a9c20d7b4cc55df0c81700fe446d5e6309b532e30d2c57274f9520310b75df89",  # sha256 of the carried instruction text
     "_regenerate_without_selfoffer":
         "a6189c6cdabd6dcda2210dfa9e8798e31002398506729a2b431fa8a76748e034",  # sha256 of the carried instruction text
+    # This corrective states the capability surface (intergen/data/capability-surface.json), so it is
+    # pinned as it reads since the surface gained pkm's --staging-dir option, a change made after the move.
     "_regenerate_with_capability_grounding":
-        "5e752c957e6f61900cf2050dd5a746625642d821d477f5fd314743bd90a0e284",  # sha256 of the carried instruction text
+        "0a38f11708c6f4169ce92056a7dc8c10da70d26b1987d2598445ba5696e5ed15",  # sha256 of the carried instruction text
     "_regenerate_without_denial":
         "d78cfc95c487ff726682202a964452acb856abffe5ef11c31449fbe751351616",  # sha256 of the carried instruction text
     "_regenerate_without_refusal":
