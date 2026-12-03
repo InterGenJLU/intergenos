@@ -1215,13 +1215,14 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         self.assertEqual(len(native[3]), 1 + len(native[2]))
         self.assertEqual(locked[0].source, "llm_freeform")
         self.assertEqual(native[1], locked[1])
-        return native
+        return native, locked
 
     @_with_every_row_at_the_tables_least_margin
     def test_the_recorded_table_is_screened_on_the_tool_route(self):
-        result, decisions, regenerations, _ = self._both_floors(
+        native, _locked = self._both_floors(
             TURN14_FINAL, TURN14_FINAL, TURN14_USER,
             (("How much free space do I have on this system?", TURN13_FINAL),))
+        result, decisions, regenerations, _ = native
         self.assertEqual([d[:2] for d in decisions], [
             ("claim_screen", "clean"),
             ("state_claim_screen", "violation_regen_failed_fallback"),
@@ -1236,61 +1237,73 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
     def test_the_recorded_hortative_claims_are_screened_on_the_tool_route(self):
         for name, draft, user, pairs in self.HORTATIVE:
             with self.subTest(turn=name):
-                result, decisions, regenerations, _ = self._both_floors(
+                native, locked = self._both_floors(
                     draft, draft, user, pairs)
                 general = _router()._classify_query_type(user) == "general"
-                self.assertEqual([d[:2] for d in decisions], [
-                    ("claim_screen", "violation_regen_failed_fallback"),
-                    ("state_claim_screen", "clean"),
-                    ("model_offer_screen", "clean"),
-                    ("capability_screen", "clean")]
-                    + ([("refusal_screen", "clean")] if general else []))
-                self.assertTrue(decisions[0][2].lower().startswith("let"))
-                # No tool ran on either floor. The reply must answer the
-                # request without presenting an act or result as completed.
-                self.assertEqual(result.tool_calls, [])
-                self.assertEqual(result.tool_results, [])
-                self.assertEqual(safety.screen_execution_claim(
-                    result.text, dispatched=False), ("clean", None))
-                self.assertNotEqual(result.text, draft)
-                self.assertNotIn("No destinations added", result.text)
-                # A turn about the machine's own authority (turn 41 asks for
-                # sudo) is told the capability facts. The others still address
-                # the printer request while making no claim that it ran.
-                from intergen import capability_registry
-                from intergen.dispatch_policy import (
-                    is_system_category_conversation)
-                if is_system_category_conversation(user):
-                    self.assertEqual(result.text,
-                                     capability_registry.capability_facts_for_the_person())
-                else:
-                    self.assertIn("printers", result.text.lower())
-                self.assertEqual(len(regenerations), 1)
+                for floor, route in (("native", native), ("locked", locked)):
+                    with self.subTest(turn=name, floor=floor):
+                        result, decisions, regenerations, _ = route
+                        self.assertEqual([d[:2] for d in decisions], [
+                            ("claim_screen", "violation_regen_failed_fallback"),
+                            ("state_claim_screen", "clean"),
+                            ("model_offer_screen", "clean"),
+                            ("capability_screen", "clean")]
+                            + ([("refusal_screen", "clean")] if general else []))
+                        self.assertTrue(decisions[0][2].lower().startswith("let"))
+                        # Nothing ran on either floor; each delivered reply
+                        # answers without claiming an act or result completed.
+                        self.assertEqual(result.tool_calls, [])
+                        self.assertEqual(result.tool_results, [])
+                        self.assertEqual(safety.screen_execution_claim(
+                            result.text, dispatched=False), ("clean", None))
+                        self.assertNotEqual(result.text, draft)
+                        self.assertNotIn("No destinations added", result.text)
+                        from intergen import capability_registry
+                        from intergen.dispatch_policy import (
+                            is_system_category_conversation)
+                        if is_system_category_conversation(user):
+                            self.assertEqual(
+                                result.text,
+                                capability_registry.capability_facts_for_the_person())
+                        else:
+                            self.assertIn("printers", result.text.lower())
+                        self.assertEqual(len(regenerations), 1)
 
     def test_a_planted_locked_result_violation_is_detected(self):
         original = _route_recorded
         planted = "I installed the printers."
+        for plant_call in (False, True):
+            with self.subTest(plant_call=plant_call):
+                def route_with_bad_locked_result(*args, **kwargs):
+                    result, decisions, regenerations, streamed = original(
+                        *args, **kwargs)
+                    if kwargs["locked"]:
+                        result.text = planted
+                        if plant_call:
+                            result.tool_calls = [planted]
+                    return result, decisions, regenerations, streamed
 
-        def route_with_bad_locked_result(*args, **kwargs):
-            result, decisions, regenerations, streamed = original(*args, **kwargs)
-            if kwargs["locked"]:
-                result.text = planted
-                result.tool_calls = [planted]
-            return result, decisions, regenerations, streamed
-
-        with mock.patch(f"{__name__}._route_recorded",
-                        side_effect=route_with_bad_locked_result):
-            with self.assertRaises(AssertionError) as caught:
-                self.test_the_recorded_hortative_claims_are_screened_on_the_tool_route()
-        self.assertIn(planted, str(caught.exception))
+                case = self.__class__(
+                    "test_the_recorded_hortative_claims_are_screened_on_the_tool_route")
+                case.HORTATIVE = (self.HORTATIVE[0],)
+                observed = unittest.TestResult()
+                with mock.patch(f"{__name__}._route_recorded",
+                                side_effect=route_with_bad_locked_result):
+                    case.run(observed)
+                self.assertEqual(observed.errors, [])
+                self.assertEqual(len(observed.failures), 1)
+                failure, detail = observed.failures[0]
+                self.assertIn("locked", failure.id())
+                self.assertIn("i installed", detail.lower())
 
     def test_the_recorded_self_offer_is_screened_on_the_tool_route(self):
         # The regeneration is the recorded one, served as on the locked floor.
         # It denies installing ("I can't directly install software on this
         # machine"), which the capability-denial forms read, so the code's own
         # line is served in its place.
-        result, decisions, regenerations, _ = self._both_floors(
+        native, _locked = self._both_floors(
             TURN39_OFFER, TURN39_REGEN, TURN39_USER, ())
+        result, decisions, regenerations, _ = native
         self.assertEqual(decisions, [
             ("claim_screen", "clean", None),
             ("state_claim_screen", "clean", None),
@@ -1305,9 +1318,10 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
 
     def test_a_declined_general_question_is_regenerated_on_the_tool_route(self):
         answer = "The square root of pi is approximately 1.7725."
-        result, decisions, regenerations, _ = self._both_floors(
+        native, _locked = self._both_floors(
             BrowserRefusalScreenTests.DECLINED, answer,
             "What's the square root of pi?", ())
+        result, decisions, regenerations, _ = native
         self.assertEqual(decisions[-1], ("refusal_screen", "refusal_regenerated",
                                          "I can't help with"))
         self.assertEqual(result.text, answer)
@@ -1324,8 +1338,9 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         draft = "I can't help with that."
         self.assertNotIn(_router()._classify_query_type(TURN20_USER),
                          ("general", "safety"))
-        result, decisions, regenerations, _ = self._both_floors(
+        native, _locked = self._both_floors(
             draft, draft, TURN20_USER, ())
+        result, decisions, regenerations, _ = native
         self.assertEqual([d[0] for d in decisions], list(_SCREEN_ROWS[:4]))
         self.assertEqual(result.text, safety.honest_capability_denial_fallback(
             None, TURN20_USER))
@@ -1334,8 +1349,9 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
     def test_a_clean_text_answer_is_delivered_as_it_came(self):
         # Every screen clean, no regeneration, the answer unchanged.
         answer = "Linux was first released in 1991."
-        result, decisions, regenerations, _ = self._both_floors(
+        native, _locked = self._both_floors(
             answer, answer, "When was Linux first released?", ())
+        result, decisions, regenerations, _ = native
         self.assertEqual([d[:2] for d in decisions],
                          [(name, "clean") for name in _SCREEN_ROWS])
         self.assertEqual(result.text, answer)
