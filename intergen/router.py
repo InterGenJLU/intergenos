@@ -16847,7 +16847,9 @@ class ConversationRouter(RouterInterface):
             carried = self._reentry_clauses_read()
             if accepted_search:
                 clauses = turn_clauses(self._turn_typed_text or "")
-                carried += _search_acceptance_clauses_read(clauses, command)
+                offered = next((str(obj) for label, obj in self._turn_held_objects
+                                if label == "search"), command)
+                carried += _search_acceptance_clauses_read(clauses, offered)
                 residue = next((clause for clause in clauses if clause not in carried), None)
             else:
                 residue = clause_residue(self._turn_typed_text or "", carried=carried)
