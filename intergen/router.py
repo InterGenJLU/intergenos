@@ -21856,7 +21856,8 @@ class ConversationRouter(RouterInterface):
                 executed_outputs=self._conv.executed_outputs)[0] == "clean"),
             ("model_offer_screen", lambda: screen_model_text_offer(
                 text, dispatched=dispatched,
-                code_offer_staged=self._code_offer_staged())[0] == "clean"),
+                code_offer_staged=self._code_offer_staged(),
+                person_turn=question_text(messages))[0] == "clean"),
             ("capability_screen", capability_passes),
             # Reached by the refusal screen's regeneration alone, on a general
             # turn, where the refusal forms are that screen's own.
@@ -22266,7 +22267,8 @@ class ConversationRouter(RouterInterface):
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
         verdict, _ = screen_model_text_offer(
-            regen.text, dispatched=False, code_offer_staged=False)
+            regen.text, dispatched=False, code_offer_staged=False,
+            person_turn=question_text(messages))
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
                 screen="model_offer_screen",
@@ -22282,7 +22284,8 @@ class ConversationRouter(RouterInterface):
         else serve the honest no-self-offer fallback. Glass-log the verdict every
         turn (clean or corrected), per the total-observability rider."""
         verdict, marker = screen_model_text_offer(
-            draft, dispatched=dispatched, code_offer_staged=self._code_offer_staged())
+            draft, dispatched=dispatched, code_offer_staged=self._code_offer_staged(),
+            person_turn=question_text(messages))
         if verdict == "clean":
             glass.emit("decision", "model_offer_screen", detail={
                 "verdict": "clean", "marker": None, "source": source})

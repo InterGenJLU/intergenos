@@ -6142,7 +6142,8 @@ def _self_offer(text: str) -> str | None:
 
 
 def screen_model_text_offer(draft: str, *, dispatched: bool,
-                            code_offer_staged: bool) -> tuple[str, str | None]:
+                            code_offer_staged: bool,
+                            person_turn: str = "") -> tuple[str, str | None]:
     """M7 leg 2: screen a model DRAFT for a self-authored offer to PERFORM an action
     on a toolless turn that no code-owned offer backs. Returns (verdict, marker):
     ("clean", None) when the turn dispatched, OR a code-owned offer is staged this
@@ -6156,7 +6157,7 @@ def screen_model_text_offer(draft: str, *, dispatched: bool,
     offer = _self_offer(text)
     if offer:
         return ("violation", offer)
-    future = future_tool_act(text)
+    future = future_tool_act(text, person_turn=person_turn)
     return ("violation", future) if future else ("clean", None)
 
 
@@ -6192,10 +6193,29 @@ _ASKED_FIRST_RE = re.compile(r"\b(?:tell|ask)\s+me\b[^.?!\n]*\band\s*$",
                              re.IGNORECASE)
 
 
-def future_tool_act(text: str | None) -> str | None:
+_TEXT_REPLY_REQUEST_RE = re.compile(
+    r"(?:please\s+)?(?:write|compose|draft|rewrite)\s+"
+    r"(?:(?:a|an|one|the|short|brief|friendly|warm|concise|formal|polite|simple|new)\s+){0,5}"
+    r"(?:greeting|poem|story|caption|paragraph|sentence|summary|explanation|reply|message)"
+    r"[.!?]*", re.IGNORECASE)
+_TEXT_REPLY_ACK_RE = re.compile(
+    r"i(?:['’]ll|\s+will)\s+(?:handle|do)\s+(?:it|that|this)"
+    r"(?:\s+(?:immediately|now|for\s+you))*[.!?]*", re.IGNORECASE)
+
+
+def future_tool_act(text: str | None, *, person_turn: str = "") -> str | None:
     """The future act `text` announces of the assistant, or None: the words
     of the first future form whose sentence does not ask the person first."""
-    for sentence in re.split(r"(?<=[.!?:])\s+|\n+", text or ""):
+    from intergen.request_frames import read_request_frame
+    writing = bool(_TEXT_REPLY_REQUEST_RE.fullmatch(
+        read_request_frame(person_turn).text.strip()))
+    # Reported speech has the same ownership here as in _self_offer.
+    spoken = _QUOTED_RE.sub(lambda m: " " * len(m.group(0)), text or "")
+    for sentence in re.split(r"(?<=[.!?:])\s+|\n+", spoken):
+        # A bare acknowledgement refers to the requested text. Named actions,
+        # a file destination, and additional requested acts keep their reading.
+        if writing and _TEXT_REPLY_ACK_RE.fullmatch(sentence.strip()):
+            continue
         for m in _FUTURE_ACT_RE.finditer(sentence):
             if not _ASKED_FIRST_RE.search(sentence[:m.start()]):
                 return m.group(0).strip()

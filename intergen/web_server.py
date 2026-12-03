@@ -4098,7 +4098,8 @@ class WebServer:
         if not _client_text():
             _code_offer = self._bound(ctx, self._router._code_offer_staged, turn=route_result)
             _off_verdict, _off_marker = safety.screen_model_text_offer(
-                full_response, dispatched=_dispatched, code_offer_staged=_code_offer)
+                full_response, dispatched=_dispatched, code_offer_staged=_code_offer,
+                person_turn=question_text(messages))
             if _off_verdict == "clean":
                 glass.emit("decision", "model_offer_screen", detail={
                     "verdict": "clean", "marker": None, "source": route_result.source})
