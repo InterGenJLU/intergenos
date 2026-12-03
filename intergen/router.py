@@ -3452,6 +3452,8 @@ def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[
     """The reply clauses that accept only the staged search's own target."""
     def reads(clause):
         bare = _clause_key(_without_search_courtesy(clause))
+        if bare in ("look it up", "look that up", "look this up"):
+            return True
         if MemoryManager.is_bare_affirmative(clause) or MemoryManager.is_acceptance_restating_tail(bare):
             return True
         lookup = re.fullmatch(
