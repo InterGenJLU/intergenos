@@ -7609,10 +7609,10 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
             return f"{said} {step}", f"{kind}:{found[0]}"
     return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
-# WHAT THE CARD NEVER CLAIMS, read by two closed lists before its pattern
+# WHAT THE CARD NEVER CLAIMS, read by three closed lists before its pattern
 # (request_asked.asks_for_an_act). The card claims only a request to change the
 # machine that no route carries out. The turn is cut into parts at the marks
-# the pattern cuts it at, and a part of either kind below is set aside before
+# the pattern cuts it at, and a part of any kind below is set aside before
 # the pattern reads the rest, so a request to change the machine beside one
 # keeps the card:
 # * A QUESTION ABOUT WHAT THE ASSISTANT MAY DO: a part that holds an ability
@@ -7631,11 +7631,42 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
 #   change and names what the person runs ("delete the script I run at
 #   startup", "turn off the firewall so I can run my game server"): it is not
 #   set aside.
+# * A REQUEST FOR TEXT FOR THE PERSON: a part whose act makes text for the
+#   person, where the words before its first word of _ACT_CARD_TEXT_ACTS ask
+#   for no act (the pattern itself reads them, as for a run) and the words
+#   after it name what the act makes, by one of three closed forms
+#   (_act_card_text_form): new text ("write" or "create", or "make" with
+#   "me" or "us", then "a" or "an", then a word of _ACT_CARD_TEXT_NEW at once
+#   or after one word, or after "write" one word and then "about": "write an
+#   ode about linux", "make me a list of five useful terminal commands",
+#   "write a bash script that prints the date");
+#   text the person shows ("make" with "this" or "that" and a word of
+#   _ACT_CARD_TEXT_SHOWN, or "fix" or "edit" with one of
+#   _ACT_CARD_TEXT_FIXED, at once or after one word: "Can you make this loop
+#   shorter", "fix this command"); or what the turn holds, saved to a path
+#   ("save" or "write", then "this", "that" or "it", then "to" or "into":
+#   "save this to /tmp/notes.txt"). The model's route answers it: it gives
+#   the text, and its screens keep any save honest. A part that names a path
+#   outside the person's own places (_ACT_CARD_TEXT_OWN_PLACES: "write a
+#   poem to /etc/motd"), or whose words after its act hold an act word or a
+#   word of _ACT_CARD_TEXT_JOINS ("make me a list of users and delete
+#   them", "make this script run at startup"), asks for a change of the
+#   machine: it is not set aside; nor is a part whose act makes none of the
+#   three ("create a user called poem", "write the output to /etc/hosts",
+#   "save my firewall rules", "make this script executable").
 _ACT_CARD_PART_MARKS = re.compile(r"[.?!;:,]+")   # the pattern's own marks
 _ACT_CARD_WORD = re.compile(r"(?:[^\W_]|')+")     # the pattern's own words
 _ACT_CARD_ABILITY_FRAMES = frozenset({
     ("can", "you"), ("could", "you"), ("would", "you"), ("will", "you")})
 _ACT_CARD_RUN_WORDS = frozenset({"run"})
+_ACT_CARD_TEXT_ACTS = frozenset({"write", "make", "create", "fix", "edit", "save"})
+_ACT_CARD_TEXT_NEW = frozenset({
+    "poem", "limerick", "story", "essay", "letter", "email", "joke", "song",
+    "list", "script", "summary", "recipe", "paragraph", "sentence"})
+_ACT_CARD_TEXT_SHOWN = frozenset({"loop", "sentence", "paragraph", "code", "poem"})
+_ACT_CARD_TEXT_FIXED = _ACT_CARD_TEXT_SHOWN | {"command", "script", "line"}
+_ACT_CARD_TEXT_JOINS = frozenset({"and", "then"})
+_ACT_CARD_TEXT_OWN_PLACES = ("~/", "/tmp/")
 
 
 def _act_card_run_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
@@ -7653,14 +7684,69 @@ def _act_card_run_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
     return False
 
 
+def _act_card_text_form(act: str, words: "list[str]") -> bool:
+    """Whether ``words``, the words after the act word ``act`` of
+    _ACT_CARD_TEXT_ACTS, name the text the act makes by one of the three
+    closed forms of a request for text for the person: new text, text the
+    person shows, or what the turn holds saved to a path."""
+    def names(at: int, things: frozenset) -> bool:
+        return any(word in things for word in words[at:at + 2])
+    if act in ("write", "create", "make"):
+        at = 1 if words[:1] in (["me"], ["us"]) else 0
+        if ((at or act != "make") and words[at:at + 1] in (["a"], ["an"])
+                and (names(at + 1, _ACT_CARD_TEXT_NEW)
+                     or (act == "write" and words[at + 2:at + 3] == ["about"]))):
+            return True
+    if words[:1] in (["this"], ["that"]):
+        if act == "make" and names(1, _ACT_CARD_TEXT_SHOWN):
+            return True
+        if act in ("fix", "edit") and names(1, _ACT_CARD_TEXT_FIXED):
+            return True
+    return (act in ("save", "write")
+            and words[:1] in (["this"], ["that"], ["it"])
+            and words[1:2] in (["to"], ["into"]))
+
+
+def _act_card_text_asked(part: str, asks_for_an_act) -> bool:  # noqa: ANN001
+    """Whether ``part`` asks for text for the person (the third closed list
+    of _act_card_set_aside): the words before its first word of
+    _ACT_CARD_TEXT_ACTS ask for no act, as ``asks_for_an_act`` reads them;
+    the words after it name what it makes by one of the three closed forms
+    (_act_card_text_form) and hold no word the reader reads as an act and
+    no word of _ACT_CARD_TEXT_JOINS; and no path of the part is outside
+    _ACT_CARD_TEXT_OWN_PLACES. False where no reader is handed. What the
+    reader raises is raised."""
+    if asks_for_an_act is None:
+        return False
+    text = part.replace("’", "'")
+    found = next((found for found in _ACT_CARD_WORD.finditer(text)
+                  if found.group(0).lower() in _ACT_CARD_TEXT_ACTS), None)
+    if found is None:
+        return False
+    before = text[:found.start()].strip()
+    if before and asks_for_an_act(before):
+        return False
+    words = [word.lower() for word in _ACT_CARD_WORD.findall(text[found.end():])]
+    if not _act_card_text_form(found.group(0).lower(), words):
+        return False
+    if any(token.startswith(("/", "~"))
+           and not token.startswith(_ACT_CARD_TEXT_OWN_PLACES)
+           for token in text.split()):
+        return False
+    return not any(word in _ACT_CARD_TEXT_JOINS or asks_for_an_act(word)
+                   for word in words)
+
+
 def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
                         ) -> "tuple[list[str], list[tuple[str, str]]]":
     """The parts of the turn typed as ``typed`` that the card's pattern reads,
     and the parts its closed lists set aside, each beside the name of its list
-    ("ability" or "run"), as typed. A part that holds a word of
+    ("ability", "run" or "text"), as typed. A part that holds a word of
     _ACT_CARD_RUN_WORDS is set aside only where the words before its first
     such word ask for no act (_act_card_run_asked, with ``asks_for_an_act``,
-    the reader the card hands); without a reader each such part is."""
+    the reader the card hands); without a reader each such part is. A part
+    that asks for text for the person is set aside only with a reader
+    (_act_card_text_asked)."""
     kept: "list[str]" = []
     aside: "list[tuple[str, str]]" = []
     for part in _ACT_CARD_PART_MARKS.split(typed):
@@ -7671,6 +7757,8 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
         elif (_ACT_CARD_RUN_WORDS & set(words)
               and not _act_card_run_asked(part, asks_for_an_act)):
             aside.append(("run", part.strip()))
+        elif _act_card_text_asked(part, asks_for_an_act):
+            aside.append(("text", part.strip()))
         else:
             kept.append(part)
     return kept, aside
@@ -12889,15 +12977,17 @@ class ConversationRouter(RouterInterface):
         a question about the machine, a how or why question, a word's
         meaning, a place, a remark and a question whether to act are left to
         the model's stage, and a request to act that follows a question in
-        the same turn keeps the card. Before that pattern, the card's two
+        the same turn keeps the card. Before that pattern, the card's three
         closed lists set aside each part that is a question about what the
         assistant may do, which the model's route answers with the
-        capability facts, and each part that asks the assistant to run a
-        command, which the model's route answers with its screens
-        (_act_card_set_aside); a request to change the machine beside such a
-        part keeps the card, and so does a part whose words before its run
-        ask for an act ("delete the script I run at startup"), which names
-        what the person runs. A subject or a request whose reader is
+        capability facts, each part that asks the assistant to run a
+        command, which the model's route answers with its screens, and each
+        part whose act makes text for the person ("write a poem about
+        linux", "Can you make this loop shorter"), which the model's route
+        answers with the text (_act_card_set_aside); a request to change the
+        machine beside such a part keeps the card, and so does a part whose
+        words before its run ask for an act ("delete the script I run at
+        startup"), which names what the person runs. A subject or a request whose reader is
         absent or raises claims nothing, as without the entry; a split
         request and a request beside a remember are left to the model's
         stage. The subject is read in the turn's questions and the requests
@@ -12943,7 +13033,8 @@ class ConversationRouter(RouterInterface):
             return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
                 ("reason", "each part that asks for an act is one the card "
                            "never claims: a question about what the assistant "
-                           "may do, or a request that it run a command"),
+                           "may do, a request that it run a command, or a "
+                           "request for text for the person"),
                 ("set_aside", [list(part) for part in aside]),
                 ("asked", asked), ("kinds", list(things))))), found)
         if not asks:
