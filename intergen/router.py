@@ -6820,11 +6820,11 @@ _DEVICES_ON_THE_NETWORK_RE = re.compile(
 # "how much does a new printer cost"), in a question or not, and in a modal or
 # an intent form ("could I order a printer nearby", "I want to buy a printer
 # near me", "is it possible to rent a printer around here", "who sells a
-# printer near me", "is there anywhere to buy a printer close by"). The forms
-# are an opener, a verb and a place around a part word, so the openers, the
-# verbs and the places are closed lists that one pattern joins; "get" counts
-# only with a thing and a place after it, so that "can I get the cpu
-# temperature?" stays this machine's. Such a word that says what the person
+# printer near me", "is there anywhere to buy a printer close by"). The
+# purchase verbs are a closed list. Modal "get" alone names no purchase:
+# a person can get a reading, a device list or a connection from this
+# machine. A "who sells" question starts with "who"; the same words inside
+# a description of someone do not ask for a business. A word that says what the person
 # did or why they ask is no such question: "is port 8080 still open after I
 # restarted the service?", "where can I see my cpu temperature?".
 _SERVICE_ASK_RE = re.compile(
@@ -6833,11 +6833,8 @@ _SERVICE_ASK_RE = re.compile(
     r"|\bwhere\b[^.?!]*\b(?:get|have|take)\b[^.?!]*\b(?:fixed|repaired|mended|serviced)\b"
     r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to|possible\s+to)\s+"
     r"(?:i\s+|we\s+|you\s+)?(?:buy|purchase|rent|order|sell)\b"
-    r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to|possible\s+to)\s+"
-    r"(?:i\s+|we\s+|you\s+)?get\s+(?:a|an|any|some)\s+(?:\w+\s+)?\w+\s+"
-    r"(?:near\s+me|nearby|around\s+here|close\s+by)\b"
-    r"|\bwho\s+(?:sells?|buys?|rents?|repairs?)\b"
-    r"|\banywhere\b[^.?!]*\b(?:buy|purchase|rent|order|sell|get)\b"
+    r"|^\s*who\s+(?:sells?|buys?|rents?|repairs?)\b"
+    r"|\banywhere\b[^.?!]*\b(?:buy|purchase|rent|order|sell)\b"
     r"|\b(?:shops?|stores?)\s+(?:near|nearby|around|close\s+by|that|which|open)\b"
     r"|\bfor\s+(?:sale|rent)\b"
     r"|\bhow\s+much\b[^.?!]*\bcosts?\b|\bwhat\s+(?:does|do|would|will)\b[^.?!]*\bcost\b"
