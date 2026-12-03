@@ -21,7 +21,7 @@ def exchange(question, draft, *, locked, boundary, reading_output=None):
         return ToolResult(call_id=call.call_id, name=call.name, content=reading_output)
 
     with this_machine(router, route=True), mock.patch.object(
-            router, "_summarize_memory", return_value=reading_output), mock.patch.object(
+            type(router), "_summarize_memory", return_value=reading_output), mock.patch.object(
             router._tools, "execute", side_effect=fixed_reading) as execute:
         if boundary == "delivery":
             text, refused = router._screen_model_answer(
