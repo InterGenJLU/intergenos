@@ -2177,6 +2177,9 @@ def _package_action_reading(normalized: str, resolves: Callable[[str], bool]
         while (m := pattern.search(normalized, pos)) is not None:
             matches.append(m)
             pos = m.start(1) + 1
+    # A rejected action does not start the requested explanation's scope.
+    matches = [m for m in matches
+               if not _PKG_ACTION_TEACH_NEGATION_RE.search(normalized[:m.start()])]
     if matches:
         object_text = normalized[min(m.end(1) for m in matches):]
         # A later sentence or clause still belongs to the explanation.
