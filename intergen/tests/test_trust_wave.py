@@ -135,14 +135,23 @@ class M3iConfirmationBinding(unittest.TestCase):
     def test_route_publishes_effective_input_and_reminder(self):
         # route() copies the stripped tail + reminder onto the result (the web
         # streamer reads effective_input to prompt the model with the clean tail).
+        # These readings are the request's own while route() runs, so the stub
+        # writes them inside it, where the ladder writes them: _ladder_opening
+        # the query type, a prefixed "yes" over a live offer the tail and the
+        # reminder. A value written on the conversation before the call is not
+        # this request's reading and is never published on its result.
         r = ConversationRouter.__new__(ConversationRouter)
         r._turn_index = None  # M2b 4b2a05a7: _build_messages/index_turn/reset read it; None = memory-disabled (the __init__ default)
         r._memory = None       # _build_messages reads the fact store on every turn; None = no stored facts (a __new__ router has no store)
-        r._current_query_type = "general"
-        r._reoffer_reminder = "REMIND"
-        r._effective_input = "what's the capital of France?"
-        r._route_impl = lambda *a, **k: RouteResult(
-            text="", source="llm_freeform", handled=False)  # decide_only shape
+
+        def route_impl(*a, **k):
+            r._current_query_type = "general"
+            r._reoffer_reminder = "REMIND"
+            r._effective_input = "what's the capital of France?"
+            return RouteResult(
+                text="", source="llm_freeform", handled=False)  # decide_only shape
+
+        r._route_impl = route_impl
         res = r.route("Yes, what's the capital of France?", decide_only=True)
         self.assertEqual(res.effective_input, "what's the capital of France?")
         self.assertEqual(res.reoffer_reminder, "REMIND")
