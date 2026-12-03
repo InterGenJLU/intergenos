@@ -94,6 +94,8 @@ RECORDED = {
         "_GROUP_LABELS literals, none holding '&' or '<'",
     ('installer/frontend/gui/screens/confirm.py', 'subtitle', "'   ·   '.join(services)"):
         'fixed service words and SSH key fingerprints (base64)',
+    ('installer/frontend/gui/screens/confirm.py', 'subtitle', "'Queued — ' + mok_first_boot_line(state.secure_boot_enabled)"):
+        'fixed first-boot sentences for the three Secure Boot states',
     ('installer/frontend/gui/screens/disk.py', 'markup', '"<span weight=\'bold\'>⚠   All data on this disk will be ERASED</span>"'):
         'intended markup: a literal span',
     ('installer/frontend/gui/screens/disk.py', 'title', 'disk.path'):
@@ -106,8 +108,8 @@ RECORDED = {
         'intended markup: a literal intro whose angle brackets are written as entities',
     ('installer/frontend/gui/screens/packages.py', 'markup', "'   ·   '.join(parts)"):
         'badge() spans around fixed names',
-    ('installer/frontend/gui/screens/user.py', 'description', "'Optional · EFI only. Set a password here to turn enrollment on; leave it empty "):
-        "joined literals without '&' or '<'",
+    ('installer/frontend/gui/screens/user.py', 'description', '_mok_group_description(_secure_boot_state())'):
+        "fixed enrollment and firmware-authority sentences without '&' or '<'",
     ('installer/frontend/gui/screens/user.py', 'markup', "'   ·   '.join(parts)"):
         'badge spans around fixed names',
     ('installer/frontend/gui/screens/user.py', 'description', 'prior_key_advisory(len(self._prior_keys))'):
