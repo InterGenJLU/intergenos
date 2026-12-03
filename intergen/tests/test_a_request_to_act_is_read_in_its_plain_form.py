@@ -481,6 +481,19 @@ def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypat
     assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (4, 2, ["/", "/"])
 
 
+@pytest.mark.parametrize("text", ("what's the temperature of my cpu", "what's the weather like for my wifi today"))
+def test_a_turn_the_check_of_an_outside_question_declines_reads_the_machines_names_once(walked, monkeypatch, text):  # noqa: ANN001
+    """The direct-answer check of an outside question reads the turn's subject with the machine's names; where the
+    subject names a part of this machine it declines and leaves the names on the turn, so the entries below read the
+    machine no more that turn."""
+    import intergen.subject_kinds as kinds
+    made, _floor = walked
+    reads = []
+    monkeypatch.setattr(kinds, "read_subject_names", lambda root: reads.append(root) or {})
+    _routed(made, text)
+    assert reads == ["/"], (text, reads)
+
+
 @pytest.mark.parametrize("request_text, kinds, asked", (
     # Nothing asked to change, and a change asked of the assistant alone, are the model's own words, as before.
     (CHANGE_NO_RULE_CLAIMS, {"part:security": ("port",)}, ""),

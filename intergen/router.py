@@ -10355,7 +10355,7 @@ class ConversationRouter(RouterInterface):
         row = turn.dispatch.row if turn.dispatch is not None else None
         _da = self._try_direct_answer(
             turn.user_input, turn.original_input, turn.t0,
-            frozenset() if row is None else row.never_given)
+            frozenset() if row is None else row.never_given, turn)
         _da_runs, self._probe_runs = (self._probe_runs or []), None
         _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
         if _da is not None:
@@ -10669,10 +10669,12 @@ class ConversationRouter(RouterInterface):
                 "declined", _s, (("reason", "the subject names this machine"),
                                  ("kinds", list(named))))), found)
         if reading[0] == "unsettled":
-            return Claim("current_data_offer", "conditional", answerer="offer",
-                         act=("current_data_offer_made", _s, reading))
-        return Claim("current_data_offer", "firm", answerer="offer",
-                     act=("current_data_offer_made", _s, reading))
+            return self._sharing_the_names(Claim(
+                "current_data_offer", "conditional", answerer="offer",
+                act=("current_data_offer_made", _s, reading)), found)
+        return self._sharing_the_names(Claim(
+            "current_data_offer", "firm", answerer="offer",
+            act=("current_data_offer_made", _s, reading)), found)
 
     def _act_current_data_offer_made(self, turn: "_LadderTurn", claim: "Claim"
                                      ) -> "RouteResult | None":
@@ -10684,6 +10686,11 @@ class ConversationRouter(RouterInterface):
         nothing, and the ladder resumes at the next entry."""
         _kind, since, reading = claim.act
         if reading[0] == "unsettled":
+            # The machine's names the claim read the subject with are held on
+            # the turn first, so neither the claim evaluated again nor, where
+            # it answers nothing, an entry below reads the machine again.
+            self._holding_the_names(
+                turn, dict(claim.declining).get("turn:subject_names"))
             settled = self._claim_current_data_offer(
                 turn, since=since,
                 embedding_says=self._embedding_says_web_search(reading[1]))
@@ -12292,16 +12299,31 @@ class ConversationRouter(RouterInterface):
     @staticmethod
     def _sharing_the_names(claim: "Claim", found: "_TurnSubject | None"
                            ) -> "Claim":
-        """``claim``, an entry's claim that does not claim the turn, with the
-        machine's names its entry read the turn's subject with
-        (_TurnSubject.names) among the readings it shares with the entries
-        below it ("turn:subject_names", which the walk commits for an entry
-        that does not claim), so no entry below reads the machine again that
-        turn; ``claim`` itself where no subject was read."""
+        """``claim``, an entry's claim, with the machine's names its entry
+        read the turn's subject with (_TurnSubject.names) among the readings
+        it shares with the entries below it ("turn:subject_names", which the
+        walk commits for an entry that does not claim, and for one that
+        claims where the dispatch passes it over), so no entry below reads
+        the machine again that turn; ``claim`` itself where no subject was
+        read."""
         if found is None or found.names is None:
             return claim
         return dataclasses.replace(claim, declining=claim.declining + (
             ("turn:subject_names", found.names),))
+
+    @staticmethod
+    def _holding_the_names(turn: "_LadderTurn | None",
+                           names: "tuple[dict, str] | None") -> None:
+        """An act's hold of the machine's names that it, or the claim it
+        acts on, read the turn's subject with: left on ``turn``
+        (_LadderTurn.subject_names) where the turn holds none yet, so what
+        the act reads next, and the entries below it where it answers
+        nothing, read the machine no more that turn. Nothing where no turn
+        or no names are given. An act's write, never a claim's: a claim
+        shares its reading with its declining (_sharing_the_names)."""
+        if (turn is not None and names is not None
+                and getattr(turn, "subject_names", None) is None):
+            turn.subject_names = names
 
     def _subject_of_the_turn(self, turn: "_LadderTurn"
                              ) -> "tuple[_TurnSubject | None, str]":
@@ -12562,12 +12584,13 @@ class ConversationRouter(RouterInterface):
                 ("reason", "the class names no route and the read-only map "
                            "holds no row for the subject's kind and word"),
                 ("named", said.names)) + unnamed)), found)
-        return Claim("subject_reading", "firm",
-                     answerer="probe" if route or readings else "code",
-                     act=("subject_reading_answer", _s, route, readings, word,
-                          unread, command, said.names,
-                          tuple(tuple(gate[:3]) for gate in said.gates),
-                          found.names_fault, form, found.words))
+        return self._sharing_the_names(Claim(
+            "subject_reading", "firm",
+            answerer="probe" if route or readings else "code",
+            act=("subject_reading_answer", _s, route, readings, word,
+                 unread, command, said.names,
+                 tuple(tuple(gate[:3]) for gate in said.gates),
+                 found.names_fault, form, found.words)), found)
 
     def _act_subject_reading_answer(self, turn: "_LadderTurn", claim: "Claim"
                                     ) -> "RouteResult":
@@ -12707,8 +12730,9 @@ class ConversationRouter(RouterInterface):
                 ("reason", "no part of the turn asks for an act: none opens "
                            "with an act word as its verb"),
                 ("asked", asked), ("kinds", list(things))))), found)
-        return Claim("act_card", "firm", answerer="code",
-                     act=("act_card_answer", _s, asked, things, found.words))
+        return self._sharing_the_names(Claim(
+            "act_card", "firm", answerer="code",
+            act=("act_card_answer", _s, asked, things, found.words)), found)
 
     def _act_act_card_answer(self, turn: "_LadderTurn", claim: "Claim"
                              ) -> "RouteResult":
@@ -13529,7 +13553,8 @@ class ConversationRouter(RouterInterface):
 
     # ── DIRECT-ANSWER intent class (ge9b finding #3) ─────────────────────────
     def _try_direct_answer(self, user_input: str, original_input: str, t0: float,
-                           never_given: "frozenset[str]" = frozenset()
+                           never_given: "frozenset[str]" = frozenset(),
+                           turn: "_LadderTurn | None" = None
                            ) -> "RouteResult | None":
         """DIRECT-ANSWER class: an enumerated basic that just needs an ANSWER is
         answered in ONE turn from a code-owned probe, ranked AHEAD of the explain
@@ -13565,7 +13590,7 @@ class ConversationRouter(RouterInterface):
         local = self._try_direct_local(user_input, t0, never_given=never_given)
         if local is not None:
             return local
-        return self._try_direct_external(user_input, original_input, t0)
+        return self._try_direct_external(user_input, original_input, t0, turn)
 
     def _direct_declined(self, detail: "dict[str, Any]") -> None:
         """A direct-answer class that matched this ask and declines it says
@@ -14157,7 +14182,8 @@ class ConversationRouter(RouterInterface):
                      "ever sent to a cloud model.")
         return text
 
-    def _try_direct_external(self, user_input: str, original_input: str, t0: float
+    def _try_direct_external(self, user_input: str, original_input: str, t0: float,
+                             turn: "_LadderTurn | None" = None
                              ) -> "RouteResult | None":
         """D2 — EXTERNAL basics (weather, daylight, nearby places and purchases): a
         LOCATION-DEPENDENT ask. The capability surface is checked on the LIVE
@@ -14170,7 +14196,10 @@ class ConversationRouter(RouterInterface):
         location-IMPLICIT forms — an explicit-place ask falls through unchanged. A
         turn whose subject names a part of this machine or a package
         (THIS_MACHINES_PARTS) is declined with its kinds on the attempt's record:
-        it asks about this machine, and a later stage reads it."""
+        it asks about this machine, and a later stage reads it. The subject
+        is read with the names of ``turn`` where one is given, and the names
+        it was read with are left on the turn (_holding_the_names), so the
+        later stage reads the machine no more that turn."""
         text = _external_question(user_input)
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)
                 or _nearby_purchase_question(text)):
@@ -14199,7 +14228,8 @@ class ConversationRouter(RouterInterface):
             return None
         # A subject that names a part of this machine or a package is a
         # question about this machine, not the outside world's (THIS_MACHINES_PARTS).
-        named = self._this_machine_named(original_input or user_input)
+        named, found = self._this_machine_read(original_input or user_input, turn)
+        self._holding_the_names(turn, None if found is None else found.names)
         if named:
             self._direct_declined({"class": "external", "kinds": list(named),
                                    "verdict": "declined_this_machine"})

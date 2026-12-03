@@ -1065,8 +1065,9 @@ def test_the_current_data_entry_claims_its_offer_and_the_act_makes_it_once(h, mo
     assert "error" not in whole, whole
     (claim, again, nothing_written), = claims
     assert nothing_written, "the entry wrote while it claimed"
-    assert (claim.stage, claim.outcome, claim.answerer, claim.notes, claim.declining) == (
-        "current_data_offer", "firm", "offer", (), ()), claim
+    assert (claim.stage, claim.outcome, claim.answerer, claim.notes) == (
+        "current_data_offer", "firm", "offer", ()), claim
+    assert [slot for slot, _value in claim.declining] == ["turn:subject_names"], claim  # shared where passed over
     assert again.act[2] == claim.act[2], (claim, again)              # the same reading whenever it is made
     kind, _since, (word, _why, answer, staged, _detail) = claim.act
     assert (kind, word) == ("current_data_offer_made", "offers"), claim
@@ -1176,6 +1177,18 @@ def test_the_current_data_claim_leaves_the_embedding_to_its_act_and_is_made_agai
     else:                                                            # no search named: the entry goes on to its own reasons
         assert aside == [] and second.outcome in ("firm", "none") and second.notes == (), second
         assert events[noted[0]][1][1] == ("matched" if second.outcome == "firm" else "declined"), events[noted[0]]
+
+
+@SAYS
+def test_the_unsettled_current_data_claim_and_its_act_read_the_machines_names_once(h, monkeypatch, says_search):
+    """The claim reads the turn's subject with the machine's names and hands them on with what it claims, so its act's
+    second evaluation, and the entries below it where the act answers nothing, read the machine no more that turn."""
+    import intergen.subject_kinds as kinds
+    reads: list = []
+    monkeypatch.setattr(kinds, "read_subject_names", lambda root: reads.append(root) or {})
+    monkeypatch.setattr(router_mod, "web_search_route_notice", lambda: None)
+    _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search, SEARCH_NAMED)
+    assert reads == ["/"], reads
 
 
 # ----------------------------------------------------------------------------- the explicit web search
