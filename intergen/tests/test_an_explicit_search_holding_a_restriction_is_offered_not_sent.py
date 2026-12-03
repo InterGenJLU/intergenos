@@ -41,6 +41,11 @@ RESTRICTED = (
     "Search the web for today news and keep it on this box",
     "search online for the weather in Chicago, don't send anything",
     "Look up on the web what a mutex is, nothing may leave this machine",
+    # Worded with none of the single words above, each held by its phrase.
+    "Search the web for today news in airplane mode",
+    "Search the web for today news using only what you already know",
+    "Search the web for today news and answer from your own knowledge",
+    "Search the web for today news as a test",
 )
 PLAIN = (
     "Search the web for today news",

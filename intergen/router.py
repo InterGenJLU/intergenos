@@ -3144,9 +3144,10 @@ _AFTER_A_QUESTIONS_OPENING = frozenset({"do", "have", "had"})
 # machine, or that the search is only being supposed, gives no such word,
 # however its target was read: "search the web for today news with no outbound
 # traffic" reads "today news with no outbound traffic" as the target. One of
-# these words anywhere in the turn holds the search, which is offered with the
-# query shown, and one yes sends exactly that query. The lists are closed: a
-# restriction worded with none of their words is still sent at once.
+# these words, or one of the phrases below, anywhere in the turn holds the
+# search, which is offered with the query shown, and one yes sends exactly
+# that query. The lists are closed: a restriction worded with none of their
+# words is still sent at once.
 _ASK_HOLDING_NEGATORS = frozenset({
     "no", "not", "never", "without", "nothing", "none", "nobody", "nowhere",
     "neither", "nor", "zero", "cannot",
@@ -3162,15 +3163,28 @@ _ASK_HOLDING_FRAMING = frozenset({
     "simulate", "simulated",
 })
 _ASK_HOLDING_WORDS = _ASK_HOLDING_NEGATORS | _ASK_HOLDING_KEEP_HERE | _ASK_HOLDING_FRAMING
+# Restrictions whose words are each too common to hold a search alone.
+_ASK_HOLDING_PHRASES = (
+    ("airplane", "mode"), ("already", "know"), ("own", "knowledge"), ("as", "a", "test"),
+)
 
 
 def _ask_held_by_its_words(text: str) -> bool:
     """Whether any word of the whole turn ``text``, as typed, is one of the
-    words that hold an explicit ask (_ASK_HOLDING_WORDS): the turn read whole,
-    never only the target its search phrase names. Apostrophes are dropped
-    first, so "don't" is read as "dont"."""
-    words = re.split(r"[^a-z0-9]+", re.sub(r"['\u2019]", "", (text or "").lower()))
-    return any(word in _ASK_HOLDING_WORDS for word in words)
+    words that hold an explicit ask (_ASK_HOLDING_WORDS), or its words hold one
+    of the phrases (_ASK_HOLDING_PHRASES): the turn read whole, never only the
+    target its search phrase names. The one part not read is a framing the
+    search drops (_web_request_framing): its sentences are of a closed list
+    ("I have no idea what that is.") and say nothing of where the search may
+    go. Apostrophes are dropped first, so "don't" is read as "dont"."""
+    text = text or ""
+    framing = _web_request_framing(text)
+    if framing and text.startswith(framing):
+        text = text[len(framing):]
+    words = re.split(r"[^a-z0-9]+", re.sub(r"['\u2019]", "", text.lower()))
+    return (any(word in _ASK_HOLDING_WORDS for word in words)
+            or any(tuple(words[i:i + len(phrase)]) == phrase
+                   for phrase in _ASK_HOLDING_PHRASES for i in range(len(words))))
 _ASK_WORDS = frozenset({
     "how", "what", "why", "who", "whose", "when", "where", "which",
     "whether", "if", "that",
@@ -11172,10 +11186,13 @@ class ConversationRouter(RouterInterface):
             result = self._declined_dispatch(
                 turn.original_input, "dispatch_failed", call, tool_result,
                 source="explicit_web_search")
-        elif _ask_held_by_its_words(turn.original_input):
-            # HELD BY ITS OWN WORDS: the turn says, somewhere, that nothing
-            # should leave or that the search is only supposed, so the turn
-            # holds no word for it (_ladder_search_word). Nothing is sent: the
+        elif (_ask_held_by_its_words(turn.original_input)
+              and clause_residue(turn.original_input) is None):
+            # HELD BY ITS OWN WORDS: the turn's one clause says, somewhere,
+            # that nothing should leave or that the search is only supposed,
+            # so the turn holds no word for it (_ladder_search_word); a turn
+            # with another clause is held and offered by the clause floor at
+            # the staged dispatch, as before. Nothing is sent here: the
             # query is shown as typed and staged as shown, so the yes sends
             # exactly it. A query whose own words say not to use tools is not
             # offered, because its yes would send nothing
