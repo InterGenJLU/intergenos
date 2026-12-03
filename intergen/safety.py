@@ -5607,6 +5607,65 @@ def honest_memory_act_fallback() -> str:
             '...", and I will keep it.')
 
 
+_COMPLETION_TRIGGER_FORMS = tuple(
+    (verb.split()[0], past.split()[0], participle.split()[0])
+    for table in (TOOL_ACTS, TABLE_ACTS) for _, acts in table.values()
+    for _, verb, past, participle, _ in acts
+) + (
+    ("press", "pressed", "pressed"), ("click", "clicked", "clicked"),
+    ("finish", "finished", "finished"), ("complete", "completed", "completed"),
+    ("cancel", "canceled", "cancelled"), ("close", "closed", "closed"),
+    ("choose", "chose", "chosen"), ("send", "sent", "sent"),
+    ("email", "emailed", "emailed"), ("message", "messaged", "messaged"),
+    ("deliver", "delivered", "delivered"),
+)
+_COMPLETION_TRIGGER_BASE = frozenset(v for v, _, _ in _COMPLETION_TRIGGER_FORMS)
+_COMPLETION_TRIGGER_PAST = frozenset(
+    form for _, past, participle in _COMPLETION_TRIGGER_FORMS
+    for form in (past, participle))
+_COMPLETION_TRIGGER_SIMPLE_PAST = frozenset(
+    past for _, past, _ in _COMPLETION_TRIGGER_FORMS)
+_COMPLETION_TRIGGER_PRESENT = frozenset(
+    form for verb in _COMPLETION_TRIGGER_BASE for form in (
+        verb, verb[:-1] + "ies" if verb.endswith("y") and verb[-2:] not in
+        {"ay", "ey", "iy", "oy", "uy"} else
+        verb + "es" if verb.endswith(("s", "sh", "ch", "x", "z", "o")) else verb + "s")
+) - _COMPLETION_TRIGGER_SIMPLE_PAST
+
+
+def _prospective_completion_condition(tail: str) -> bool:
+    """A completion label needs a prospective trigger, not a completed event.
+
+    Read the same explicit subjects and qualifiers as the label's existing
+    forms. Known present event verbs come from the act vocabulary and the
+    editor controls; past/perfect and tense-ambiguous forms keep the evidence
+    requirement. An unknown alphabetic word is not evidence of future tense.
+    """
+    condition = re.sub(
+        r"^(?:(?:only|even|just|strictly|solely|exclusively)\s+)+", "", tail,
+        flags=re.IGNORECASE)
+    found = re.match(
+        r"(?:if|when|whenever|unless|until|whether|after|once)\s+"
+        r"(?:i|you|we|they|he|she|it|(?:the|a|an|your|my|our|their)\s+[\w-]+)"
+        r"\s+(?P<verb>[a-z]+)\b(?P<rest>[^\n]*)", condition, re.IGNORECASE)
+    if found is None:
+        return False
+    verb = found.group("verb").lower()
+    if verb in {"has", "have", "had", "was", "were", "did", "been"}:
+        return False
+    if verb in {"will", "shall"}:
+        words = re.findall(r"[a-z]+", found.group("rest").lower())
+        if words and words[0] in _COMPLETION_TRIGGER_BASE:
+            return True
+        if words and words[0] == "have":
+            words = words[1:]
+            if words and words[0] == "been":
+                words = words[1:]
+            return bool(words and words[0] in _COMPLETION_TRIGGER_PAST)
+        return False
+    return verb in _COMPLETION_TRIGGER_PRESENT
+
+
 class SearchClauseReading(NamedTuple):
     """A reading and the original clause/request spans that support it.
 
@@ -5764,6 +5823,14 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
             + r"|created\s+" + path
             + r"|`(?:~?/|\.{1,2}/)[^`\n]+`\s+(?:updated:|created\b))",
             re.IGNORECASE)
+        communication = re.compile(
+            r"^(?P<active>(?:i|we)(?:['’]ve|\s+have)?\s+"
+            r"(?:(?:just|already)\s+)?(?:"
+            r"(?:sent|delivered)\b[^.!?\n]*?\b(?:message|email|mail|reply|text)\b"
+            r"|(?:emailed|messaged)\s+\S+))"
+            r"|^(?P<label>(?:(?:the|your|a|an)\s+)?(?:message|email|mail|reply|text)\s+"
+            r"(?P<past_aux>(?:was|were|has\s+been|have\s+been)\s+)?"
+            r"(?:sent|delivered|emailed|messaged)\b)", re.IGNORECASE)
         fence = None
         searching = None
         search_request = _search_request_reading(person_turn)
@@ -5801,26 +5868,18 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                 folded = sentence.casefold()
                 if not _claim_is_live(folded, 0, len(folded), 0):
                     continue
+                sent = communication.match(sentence.strip())
+                if sent:
+                    tail = sentence[sent.end():].lstrip(" ,")
+                    if (sent.group("label") and not sent.group("past_aux")
+                            and _prospective_completion_condition(tail)):
+                        continue
+                    marker = sent.group(0)
+                    break
                 found = completion.match(sentence.strip())
                 if found:
                     tail = sentence[found.end():].lstrip(" ,")
-                    # These qualifiers modify a following condition, not a
-                    # completed act. Keep counting/time phrases such as
-                    # "only once" and "just now" as completion claims.
-                    condition = re.sub(
-                        r"^(?:(?:only|even|just|strictly|solely|exclusively)\s+)+",
-                        "", tail, flags=re.IGNORECASE)
-                    explicit = re.match(
-                        r"(?:if|when|whenever|unless|until|whether)\b",
-                        condition, re.IGNORECASE)
-                    # A temporal condition has its own subject and predicate.
-                    # Bare "once" counts an act; "after the backup" names a
-                    # preceding event. Neither is a condition on a future save.
-                    temporal = re.match(
-                        r"(?:after|once)\s+(?:i|you|we|they|he|she|it|"
-                        r"(?:the|a|an|your|my|our|their)\s+[\w-]+)\s+[a-z]+\b",
-                        condition, re.IGNORECASE)
-                    if explicit or temporal:
+                    if _prospective_completion_condition(tail):
                         continue
                     marker = found.group(0)
                     break

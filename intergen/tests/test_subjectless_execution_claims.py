@@ -403,11 +403,14 @@ class TemporalCompletionConditions(unittest.TestCase):
         ("you press Save", "clean"),
         ("the editor finishes", "clean"),
         ("you will press Save", "clean"),
+        ("you will have pressed Save", "clean"),
+        ("you run the command", "clean"),
         ("you pressed Save", "violation"),
         ("the editor finished", "violation"),
         ("you have pressed Save", "violation"),
         ("you had pressed Save", "violation"),
         ("you wrote the note", "violation"),
+        ("you ran the command", "violation"),
         ("you read the note", "violation"),
     )
     acts = (
