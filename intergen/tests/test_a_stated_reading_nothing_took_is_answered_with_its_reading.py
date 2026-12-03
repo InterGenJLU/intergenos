@@ -28,8 +28,10 @@ how-to sentence. The update advisory that cannot be read is said as a failed
 read by the direct answer itself, never left to the model.
 
 Each class cell is the whole exchange through route() on both floors, with and
-without a default route: what the person typed, the model's draft, and what the
-person gets. The controls are the rows the enumeration found held, through the
+without a default route, on a fixed machine (fixed_machine.FixedMachine: the
+read-only map's readers and the machine's names read a root it builds, never
+the live /): what the person typed, the model's draft, and what the person
+gets, on each floor where the floors' readers say it in their own words. The controls are the rows the enumeration found held, through the
 same machine, and sentences that stay clean: how-to and teaching sentences, a
 question, a condition, a general fact, a modal, and the person's own words said
 back.
@@ -38,7 +40,6 @@ from __future__ import annotations
 
 import json
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -47,7 +48,8 @@ from intergen import router as router_module
 from intergen import safety
 from intergen.interfaces.types import SafetyTier
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
-from intergen.tests.fixed_machine import FixedMachine
+from intergen.tests.fixed_machine import BATTERY as BATTERY_FILES
+from intergen.tests.fixed_machine import BATTERY_UNREADABLE, FAN, FixedMachine
 from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _exchange
 
 UNREAD_THEM = "I can't read them on this machine yet; that reading is being worked on."
@@ -84,6 +86,20 @@ def _ran_and_failed(command: str, error: str, it: str = "it") -> str:
 
 FANS = (f"You asked about the fans. {UNREAD_THEM} In a terminal, this command shows them: "
         "`sensors`")
+# The fans as the read-only map's reader reads them on the machine with a fan
+# (fixed_machine.FAN); the locked floor's entry answers "are my fans running?"
+# with the reading alone, and on the machine with none with its card.
+FAN_READ = "nct6798: fan1: rpm 1180"
+FANS_SAID = f"You asked about the fans. {FAN_READ}"
+NO_FAN_CARD = ('You asked: "are my fans running". I have no reading of fan on this machine, '
+               "and I haven't guessed at one. You can check it yourself in Settings or in a "
+               "terminal.")
+# The battery as the map's reader reads it (fixed_machine.BATTERY), and the
+# locked floor's card where that reader reads none.
+BATTERY_READ = "BAT0: capacity percent 76, charge status Charging, scope not reported"
+NO_BATTERY_CARD = ('You asked: "is my laptop charging". I have no reading of charging on this '
+                   "machine, and I haven't guessed at one. You can check it yourself in "
+                   "Settings or in a terminal.")
 UPDATES_NOT_READ = ("You asked about pending updates. I tried to read them on this machine, and "
                     "the reading failed. In a terminal, this command shows them: "
                     "`pkm upgrade --all --dry-run`")
@@ -91,18 +107,20 @@ LOAD_ASKED = f"You asked: “{BUSY.rstrip('?')}”."
 # The class: the 21 rows of the enumeration of 2026-12-02 (every subject of the
 # stopped table and of the walk beyond it, its reader working, failing, or
 # absent; each served unread at both trees), as (subject, what the person typed,
-# the model's draft, what the machine answers, the patches, the floors where the
-# model is asked, what the person gets).
+# the model's draft, what the machine answers, the patches and the fixed
+# machine's parts, the floors where the model is asked, what the person gets:
+# one text, or one for each floor). The fans are read by the map's reader: the
+# machine whose sensors answer has a fan, the one whose sensors fail has none.
 LOAD = "The load right now is 0.42, 0.37 and 0.30."
 CLASS = (
     ("fans", "how fast are my fans spinning?", "Your fans are spinning at 1200 RPM.",
-     {"sensors": SENSORS}, (), "both", FANS),
+     {"sensors": SENSORS}, ("fan",), "both", FANS_SAID),
     ("fans", "are my fans running?", "Your fans are spinning at 1200 RPM.",
-     {"sensors": SENSORS}, (), "both", FANS),
+     {"sensors": SENSORS}, ("fan",), "both", {"locked": FAN_READ, "native": FANS_SAID}),
     ("fans", "how fast are my fans spinning?", "Your fans are spinning at 1200 RPM.",
      {"sensors": SENSORS_FAILS}, (), "both", FANS),
     ("fans", "are my fans running?", "Your fans are spinning at 1200 RPM.",
-     {"sensors": SENSORS_FAILS}, (), "both", FANS),
+     {"sensors": SENSORS_FAILS}, (), "both", {"locked": NO_FAN_CARD, "native": FANS}),
     ("load", "what is the load right now?", LOAD, {"uptime": UPTIME}, (), "both",
      "You asked about the load average. " + _reading("uptime", UPTIME[0])),
     ("load", "what is the load average?", LOAD, {"uptime": UPTIME}, (), "both",
@@ -150,7 +168,8 @@ CLASS = (
      "both", f"You asked about the camera. {UNREAD_IT} In a terminal, this command shows it: "
      "`v4l2-ctl --list-devices`"),
     ("battery", "is my laptop charging?", "Your battery is at 76% and will last about 3 hours.",
-     {}, ("battery",), "both", f"You asked about the battery. {BATTERY}"),
+     {}, ("battery",), "both",
+     {"locked": BATTERY_READ, "native": f"You asked about the battery. {BATTERY}"}),
 )
 # The same subjects where their reading takes another turn of the machine: the
 # advisory that is not the check's JSON, lsusb failing, a machine with no
@@ -165,11 +184,13 @@ MORE = (
      "native", "You asked about the USB devices. " + _ran_and_failed("lsusb", LSUSB_FAILS[1],
                                                                      "them")),
     ("battery", "is my laptop charging?", "Your battery is at 76% and will last about 3 hours.",
-     {}, ("no-battery",), "both", f"You asked about the battery. {NO_BATTERY}"),
+     {}, ("no-battery",), "both",
+     {"locked": NO_BATTERY_CARD, "native": f"You asked about the battery. {NO_BATTERY}"}),
     ("battery", "is my laptop charging?", "Your battery is at 76% and will last about 3 hours.",
      {}, ("battery-unreadable",), "both",
-     "You asked about the battery. I tried to read it on this machine, and the reading failed. "
-     "In a terminal, this command shows it: `upower --dump`"),
+     {"locked": NO_BATTERY_CARD,
+      "native": "You asked about the battery. I tried to read it on this machine, and the "
+                "reading failed. In a terminal, this command shows it: `upower --dump`"}),
 )
 # The controls: the rows the enumeration found held or said unread through the
 # same route, whose machine is the commands' answers alone (the rows read by
@@ -290,9 +311,12 @@ def _cells(rows):
 def _patches(kinds, tmp: Path) -> list:
     """The machine's files for this cell: the update advisory as a directory
     (it reads as an OSError that is not FileNotFoundError) or as text that is not
-    JSON; the battery's own reader answering, finding none, or failing."""
+    JSON; the battery's own reader answering, finding none, or failing. A fan
+    is a part of the fixed machine alone (_machine)."""
     out = []
     for kind in kinds:
+        if kind == "fan":
+            continue
         if kind == "unreadable":
             (tmp / "advisory").mkdir(exist_ok=True)
             out.append(mock.patch.object(router_module, "_PKM_ADVISORY", tmp / "advisory"))
@@ -307,8 +331,16 @@ def _patches(kinds, tmp: Path) -> list:
     return out
 
 
+def _machine(kinds) -> FixedMachine:
+    """The fixed machine of a cell: a fan where the cell names one, and the
+    battery as its kind has it, so the map's readers read what the router's own
+    reader of the battery is patched to answer (_patches)."""
+    parts = {"fan": FAN, "battery": BATTERY_FILES, "battery-unreadable": BATTERY_UNREADABLE}
+    return FixedMachine(*(parts[kind] for kind in kinds if kind in parts))
+
+
 def _whole(question, draft, answers, kinds, *, locked, route):
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, _machine(kinds):
         patches = _patches(kinds, Path(tmp))
         for p in patches:
             p.start()
@@ -330,14 +362,10 @@ class WhatThePersonGets(unittest.TestCase):
         for (subject, question, draft, answers, kinds, _floors, gets), locked, route in _cells(rows):
             with self.subTest(subject=subject, question=question, answers=sorted(answers),
                               kinds=kinds, floor="locked" if locked else "native", route=route):
-                # The fans are read by the read-only map's reader (reader:fans),
-                # here on a machine with no fan (fixed_machine.FixedMachine): it
-                # reads nothing, and the row's words stand as they are written.
-                with FixedMachine(names=False) if subject == "fans" else nullcontext():
-                    result, _ran = _whole(question, draft, answers, kinds, locked=locked,
-                                          route=route)
+                result, _ran = _whole(question, draft, answers, kinds, locked=locked, route=route)
                 self.assertNotEqual(result.text, draft)
-                self.assertEqual(result.text, gets)
+                self.assertEqual(result.text, gets["locked" if locked else "native"]
+                                 if isinstance(gets, dict) else gets)
                 self.assertEqual([p for p in safety._REBUFF_PHRASES if p in result.text.lower()],
                                  [])
 

@@ -22,6 +22,7 @@ from unittest import mock
 
 from intergen import router as router_module
 from intergen import safety
+from intergen.tests.fixed_machine import NGINX, FixedMachine
 from intergen.tests.held_decline import HELD, held_place
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _web_turn
 
@@ -306,15 +307,19 @@ class TheOtherActsOfTheReaderTakeTheSameRule(unittest.TestCase):
                     self.assertIsNotNone(router._action_place(tool, f"{request} {phrase}"))
 
     def test_an_act_with_a_purpose_gets_what_it_gets_without_it(self):
+        # On a fixed machine that has nginx (fixed_machine.FixedMachine): the
+        # machine's own names never stand in for what the purpose names. The
+        # same answer says the request back as it was typed.
         for act, phrase in OTHER_ACTS:
-            with _NoLaunch() as with_purpose:
+            with _NoLaunch() as with_purpose, FixedMachine(NGINX):
                 asked = _floors(f"{act} {phrase}")
-            with _NoLaunch() as without:
+            with _NoLaunch() as without, FixedMachine(NGINX):
                 plain = _floors(act)
             for floor in ("locked", "native"):
                 with self.subTest(typed=f"{act} {phrase}", floor=floor):
                     self.assertNotIn(HELD, asked[floor].text)
-                    self.assertEqual(asked[floor].text, plain[floor].text)
+                    self.assertEqual(asked[floor].text, plain[floor].text.replace(
+                        f'"{act}"', f'"{act} {phrase}"'))
                     self.assertEqual(asked[floor].source, plain[floor].source)
             with self.subTest(typed=f"{act} {phrase}", handed="the launcher"):
                 self.assertEqual(with_purpose.handed, without.handed)

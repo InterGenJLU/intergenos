@@ -21,8 +21,11 @@ else one how-to sentence. The printers are read here, by the read-only state
 map's own command for them (lpstat -p -d, on the AUTO tier).
 
 Each cell is the whole exchange through route() on both floors, with and
-without a default route: what the person typed, the model's draft, and what
-the person gets. The controls stay clean: the recorded drafts of the reading
+without a default route, on a fixed machine with a wireless interface and a
+bluetooth controller (fixed_machine.FixedMachine): what the person typed, the
+model's draft, and what the person gets. On the locked floor, "what windows are
+open now" is answered before the model by the subject entry's card for a
+window, which lives in the desktop session that nothing here reads. The controls stay clean: the recorded drafts of the reading
 screen's control set that name these words (c4-06's Wi-Fi how-to, c6-11's
 background apps, c6-13's Windows), how-to and teaching sentences, a question,
 a condition, a general fact, and the person's own words said back.
@@ -34,6 +37,7 @@ from unittest import mock
 
 from intergen import safety
 from intergen.interfaces.types import SafetyTier
+from intergen.tests.fixed_machine import BLUETOOTH, WIFI, FixedMachine
 from intergen.tests.test_a_question_about_this_machine_is_not_a_weather_question import (
     _cells, whole_exchange)
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
@@ -73,6 +77,13 @@ GETS = {
                   "command shows them: `bluetoothctl devices`"),
     "printers": ("You asked about the printers. This is what this machine shows right now "
                  f"(`lpstat -p -d`):\n\n```\n{LPSTAT}\n```"),
+}
+# What the locked floor gets where its subject entry answers first.
+LOCKED_GETS = {
+    "what windows are open now": (
+        'You asked: "what windows are open now". I have no reading of window on this '
+        "machine, and I haven't guessed at one. It lives in your desktop session, which I "
+        "don't read. You can see your open windows on your desktop."),
 }
 # The whole exchanges: (subject, what the person typed, the model's draft): the
 # questions and drafts of this lane's enumeration (each subject asked as no
@@ -225,9 +236,11 @@ class WhatThePersonGets(unittest.TestCase):
         for (subject, question, draft), locked, route in _cells(EXCHANGES):
             with self.subTest(question=question, draft=draft,
                               floor="locked" if locked else "native", route=route), \
-                    mock.patch.dict(PRINTS, {"lpstat -p -d": LPSTAT}):
+                    mock.patch.dict(PRINTS, {"lpstat -p -d": LPSTAT}), \
+                    FixedMachine(WIFI, BLUETOOTH):
                 result = whole_exchange(question, draft, locked=locked, route=route)
-                self.assertEqual(result.text, GETS[subject])
+                self.assertEqual(result.text, LOCKED_GETS.get(question, GETS[subject])
+                                 if locked else GETS[subject])
                 self.assertEqual([p for p in safety._REBUFF_PHRASES if p in result.text.lower()],
                                  [])
 

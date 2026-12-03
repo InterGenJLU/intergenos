@@ -37,6 +37,10 @@ DESKTOP = {
 FAN = {"sys/class/hwmon/hwmon0/name": "nct6798\n", "sys/class/hwmon/hwmon0/fan1_input": "1180\n"}
 BATTERY = {"sys/class/power_supply/BAT0/type": "Battery\n", "sys/class/power_supply/BAT0/present": "1\n",
            "sys/class/power_supply/BAT0/capacity": "76\n", "sys/class/power_supply/BAT0/status": "Charging\n"}
+# A battery whose charge cannot be read: a directory stands where its capacity file is.
+BATTERY_UNREADABLE = {"sys/class/power_supply/BAT0/type": "Battery\n",
+                      "sys/class/power_supply/BAT0/present": "1\n",
+                      "sys/class/power_supply/BAT0/capacity": None}
 BLUETOOTH = {"sys/class/bluetooth/hci0": None, "sys/class/rfkill/rfkill0/type": "bluetooth\n",
              "sys/class/rfkill/rfkill0/soft": "0\n", "sys/class/rfkill/rfkill0/hard": "0\n",
              "sys/class/rfkill/rfkill0/name": "hci0\n"}
