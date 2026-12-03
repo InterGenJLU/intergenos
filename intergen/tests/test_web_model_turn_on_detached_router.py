@@ -217,7 +217,10 @@ class DetachedRouterModelTurnTests(unittest.TestCase):
 # Router calls the web server may make OUTSIDE a binding: they either name
 # the conversation explicitly (`state=`/positional ConversationState), or
 # read nothing that belongs to a conversation.
-_EXPLICIT_STATE = {"_append_history", "reset_conversation_state"}
+# gate_the_models_call(conversation, call) binds the conversation it is
+# handed before the dispatch gate reads it.
+_EXPLICIT_STATE = {"_append_history", "reset_conversation_state",
+                   "gate_the_models_call"}
 _NO_CONVERSATION_STATE = {
     "route",                      # binds the conversation it is given
     "new_conversation",           # makes one; reads none
