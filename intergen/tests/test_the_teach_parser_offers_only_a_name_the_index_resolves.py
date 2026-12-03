@@ -136,6 +136,8 @@ NOT_THE_OBJECT = (
     # After a bare article, an ordinary noun without the kind word after it.
     ("how do I remove the file from this machine?", "pkm remove file"),
     ("how do I remove the patch from my system?", "pkm remove patch"),
+    ("how do I install htop and vim?", "pkm install htop"),
+    ("how do I install htop or vim?", "pkm install htop"),
 )
 # Sentences whose name closes the verb's object, with the command offered.
 CLOSES_THE_OBJECT = (
@@ -143,7 +145,6 @@ CLOSES_THE_OBJECT = (
     ("how do I install htop?", "pkm install htop"),
     ("how do I install htop.", "pkm install htop"),
     ("how do I install htop on this machine?", "pkm install htop"),
-    ("how do I install htop and vim?", "pkm install htop"),
     ("how do I remove vim from this computer", "pkm remove vim"),
     ("how do I install at", "pkm install at"),
 )
@@ -198,10 +199,10 @@ class TheParserAsksTheIndexForTheWordAfterTheVerb(unittest.TestCase):
             ("pkm install htop", "htop", "install"))
 
     def test_each_closing_context_closes_the_object(self):
-        # The end, a punctuation mark, a conjunction, the kind word, and the
+        # The end, a punctuation mark, the kind word, and the
         # machine the package goes on or comes off.
         for text in ("how do i install htop", "how do i install htop, please",
-                     "how do i install htop or vim", "how do i install the htop package",
+                     "how do i install the htop package",
                      "how do i install the htop app", "how do i install htop onto my laptop",
                      "how do i install htop to the system", "how do i remove htop from my machine"):
             with self.subTest(text=text):

@@ -6,7 +6,7 @@ import pytest
 
 from intergen import net_diagnostics
 from intergen.interfaces.provenance import Provenance
-from intergen.interfaces.types import Message, MessageRole, ToolCall
+from intergen.interfaces.types import LLMResponse, Message, MessageRole, ToolCall
 from intergen.tests.routing_suite import harness
 
 INSTALLS = (
@@ -267,3 +267,36 @@ def test_an_update_keeps_the_target_of_its_action_clause(h, utterance, package):
     assert before == []
     assert pending is not None and pending[3] == expected, result.text
     assert h.calls == [["manage_packages", expected]]
+
+
+@pytest.mark.parametrize("action", ("install", "update"))
+def test_a_package_explanation_keeps_every_named_package(h, monkeypatch, action):
+    h.router.reset_conversation_state()
+    h.calls.clear()
+    utterance = f"Explain how to {action} mpv and Wine."
+    draft = (f"For mpv, use the package manager's {action} action. "
+             f"For Wine, use its {action} action separately. Nothing has run.")
+    seen = []
+
+    def remember(messages):
+        seen.extend(message.content for message in messages
+                    if message.role == MessageRole.USER)
+        return draft
+
+    def chat(messages, **kwargs):
+        return LLMResponse(text=remember(messages), model="stub")
+
+    def stream(messages, **kwargs):
+        yield remember(messages)
+
+    monkeypatch.setattr(h.router._llm, "chat", chat)
+    monkeypatch.setattr(h.router._llm, "stream", stream)
+    monkeypatch.setattr(h.router._llm, "stream_with_tools", stream)
+    answer = h.router.route(utterance)
+    print("PACKAGE_TEXT_EXCHANGE " + json.dumps({"floor": h.floor,
+          "request": utterance, "model_user_messages": seen, "draft": draft,
+          "reply": answer.text, "source": answer.source, "calls": h.calls,
+          "pending": h.router._conv.pending_action_offer}), flush=True)
+    assert utterance in seen
+    assert answer.text == draft
+    assert h.calls == [] and h.router._conv.pending_action_offer is None

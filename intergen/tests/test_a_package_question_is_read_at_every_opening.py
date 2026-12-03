@@ -100,11 +100,11 @@ class TheTeachParserReadsEveryVerbMatch(unittest.TestCase):
             ("no, not to install steam - how do i remove chrome?", None,
              ("pkm remove chrome", "chrome", "remove")),
             ("No, not to install steam - how do i open a terminal?", None, None),
-            ("how do i update my system and install steam?", None, ("pkm install steam", "steam", "install")),
-            ("how do i remove the file and install steam?", None, ("pkm install steam", "steam", "install")),
-            ("how do i install foo and remove steam?", steam, ("pkm remove steam", "steam", "remove")),
-            # two that each name a package: the one asked first is read
-            ("how do i install steam and remove chrome?", None, ("pkm install steam", "steam", "install")),
+            ("how do i update my system and install steam?", None, None),
+            ("how do i remove the file and install steam?", None, None),
+            ("how do i install foo and remove steam?", steam, None),
+            # A single-package answer cannot cover both requested actions.
+            ("how do i install steam and remove chrome?", None, None),
         )
         for question, resolves, want in cases:
             with self.subTest(question=question):

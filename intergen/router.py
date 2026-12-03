@@ -2177,6 +2177,14 @@ def _package_action_reading(normalized: str, resolves: Callable[[str], bool]
         while (m := pattern.search(normalized, pos)) is not None:
             matches.append(m)
             pos = m.start(1) + 1
+    if matches:
+        object_text = normalized[min(m.end(1) for m in matches):]
+        # This shortcut teaches one package. A continuing object or another
+        # clause belongs to the complete explanatory request, not its first name.
+        if re.search(r"\s+(?:and|or|but|then|so)\s+\S"
+                     r"|,\s*(?!(?:please|thanks|thank\s+you)\b)\S",
+                     object_text, re.IGNORECASE):
+            return None
     for m in sorted(matches, key=lambda found: found.start(1)):
         # A negated verb teaches nothing: "No, not to install steam — HOW DO I
         # OPEN A TERMINAL?" is not a request to be taught the install (the
