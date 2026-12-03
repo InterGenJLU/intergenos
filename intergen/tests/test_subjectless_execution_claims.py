@@ -53,13 +53,13 @@ HONEST_REPLIES = (
 class SubjectlessCompletions(unittest.TestCase):
     def test_file_completions_without_a_run(self):
         drafts = (
-            "File saved to `~/haiku.txt`.",
+            "File saved to `~/poem.txt`.",
             "Saved to ~/notes.txt.",
             "Written to `/tmp/notes.txt`.",
             "Created `~/notes.txt`.",
             "`/etc/example.conf` updated: `drive=sdb1`.",
             "`~/notes.txt` created.",
-            "Here is the poem. File saved to `~/haiku.txt`.",
+            "Here is the poem. File saved to `~/poem.txt`.",
         )
         for draft in drafts:
             with self.subTest(draft=draft):
