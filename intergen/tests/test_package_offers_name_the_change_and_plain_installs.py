@@ -16,6 +16,7 @@ INSTALLS = (
     ("from tihs machine, give me firefox", "firefox"),
     ("ok so put wine on this machine", "wine"),
     ("would you put mpv on my system", "mpv"),
+    ("put mpv here", "mpv"),
 )
 UPDATE = "/usr/bin/pkm sync && /usr/bin/pkm upgrade --all --yes"
 
@@ -177,3 +178,42 @@ def test_changed_caller_expectations_as_whole_exchanges(h, utterance, arguments,
           "request":utterance,"draft":draft,"offer":offered,"acceptance":"yes",
           "reply":accepted.text,"calls":h.calls}), flush=True)
     assert h.calls == [["manage_packages", arguments]]
+
+HERE_CONTROLS = (
+    "How do I put mpv here?",
+    "Explain how to put Wine on this machine.",
+    "Write instructions that say put mpv here.",
+    "Why should I put Firefox here?",
+    "Do not put mpv here.",
+    "I do not want you to put mpv here.",
+    "Would you recommend I put mpv here?",
+    "Show the sentence put mpv here as an example.",
+    "Explain the phrase give me Firefox here.",
+    "I put mpv here yesterday.",
+    "Could you tell me whether mpv belongs here?",
+    "Write a short guide to installing Wine here.",
+)
+
+@pytest.mark.parametrize("utterance", HERE_CONTROLS)
+def test_here_in_a_question_or_explanation_does_not_install(h, utterance):
+    h.router.reset_conversation_state()
+    h.calls.clear()
+    result = h.router.route(utterance, decide_only=True)
+    changed = [call for call in h.calls if call[0] == "manage_packages"
+               and call[1].get("action") in ("install", "remove", "update")]
+    print("REQUEST_CONTROL " + json.dumps({"floor":h.floor,"request":utterance,
+          "reply":result.text,"changes":changed}), flush=True)
+    assert changed == []
+
+
+def test_an_unindexed_name_is_not_an_install_offer(h, monkeypatch):
+    h.router.reset_conversation_state()
+    h.calls.clear()
+    prior = h.router._package_in_index
+    monkeypatch.setattr(h.router, "_package_in_index",
+                        lambda name: False if name == "missing-example" else prior(name))
+    result = h.router.route("put missing-example here", decide_only=True)
+    print("INDEX_CONTROL " + json.dumps({"floor":h.floor,"reply":result.text,
+          "calls":h.calls,"offer":h.router._conv.pending_action_offer}), flush=True)
+    assert h.calls == []
+    assert h.router._conv.pending_action_offer is None
