@@ -117,19 +117,13 @@ def test_a_typed_package_act_held_names_the_clause_that_says_more(h, typed, argu
 
 
 def test_a_staged_removal_answered_in_other_words_is_told_by_what_it_does(h):
-    """The removal offered for "how do i remove htop", answered "remove it from the system", is held: the words
-    say it removes htop from this machine and state no reach; one yes runs exactly the removal."""
+    """The clear reply "remove it from the system" accepts the offered htop removal once."""
     h.router.reset_conversation_state()
     h.router.route("how do i remove htop", decide_only=True)
     offered = h.router._conv.pending_action_offer
     assert offered is not None and offered[1] == "manage_packages", offered
     del h.calls[:]
     result = h.router.route("remove it from the system", decide_only=True)
-    assert h.calls == [], (h.calls, result.text)
-    staged = h.router._conv.pending_action_offer
-    assert result.text == (f"I have not run {staged[0]} yet: it removes htop from this machine, and your message "
-                           f"says more than asking for it (\"remove it from the system\"). {NEXT_STEP}"), result.text
-    _says_no_reach(result.text)
-    del h.calls[:]
-    h.router.route("yes", decide_only=True)
     assert h.calls == [["manage_packages", {"action": "remove", "package": "htop"}]], h.calls
+    assert h.router._conv.pending_action_offer is None
+    _says_no_reach(result.text)

@@ -305,15 +305,14 @@ def test_the_decline_stands_ahead_of_an_entry_that_names_no_class(other):
 # package act with the tool's own arguments, as an explain answer stages
 # it), a reply in the person's own words that names it, what the decline
 # claims of the same text, the call the walk makes, and whether the reply
-# holds it until a plain yes: a call of a tool that declares it leaves the
-# machine is made on its turn only on the bare ask, and manage_packages
-# counts every call of it so; a local command runs on the reply.
+# holds it until a plain yes. Each clear reply here accepts the exact
+# staged action, so neither requires a second acceptance.
 STAGED_REMOVALS = {
     "a package's removal": (
         ("pkm remove htop", "manage_packages", "how do i remove htop",
          {"action": "remove", "package": "htop"}),
         "remove it from the system", REENTRY,
-        ["manage_packages", {"action": "remove", "package": "htop"}], True),
+        ["manage_packages", {"action": "remove", "package": "htop"}], False),
     "a command that removes": (
         ("rm -rf /home/u/old-builds", "run_command",
          "how do i delete my old builds"),
@@ -356,8 +355,8 @@ def test_the_walk_runs_a_staged_removal_its_reply_names_and_the_rule_reads_class
         walked, kind):
     # THE TWO DIFFER, and this case holds each as it stands: nothing in the
     # classifier settles it. The offer's entry stands before the decline's
-    # in the ladder, so the walk runs the staged act (a package's after a
-    # plain yes); the rule reads the turn class 9, the decline's claim ahead
+    # in the ladder, so the walk runs the staged act on its clear acceptance;
+    # the rule reads the turn class 9, the decline's claim ahead
     # of the offer's.
     offer, reply, declines, call, held = STAGED_REMOVALS[kind]
     walker = walked.router
