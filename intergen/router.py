@@ -7314,8 +7314,8 @@ _CONVERSATION_UNSET = object()
 # `pdfelement` after the search returned nothing at all.
 _REFERENT_GAP_CLARIFY: dict[str, str] = {
     "command": (
-        "I could not tell which command you meant — nothing in our conversation "
-        "shows one. Which command would you like me to run?"
+        "You're asking me to run a command. I haven't run one for this request. "
+        "Which command would you like me to run?"
     ),
     "application": (
         "I could not tell which application you meant, so I have not opened "

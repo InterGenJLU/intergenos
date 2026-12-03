@@ -78,3 +78,16 @@ class PersonOwnedReplySubjects(unittest.TestCase):
                 self.assertIn("printer", text.casefold())
                 self.assertNotIn("wi-fi", text.casefold())
                 self.assertEqual(calls, [])
+
+
+class CommandClarification(unittest.TestCase):
+    def test_prior_user_device_keeps_an_honest_command_clarification(self):
+        history = [Message(role=MessageRole.USER, content=PRIOR_PERSON),
+                   Message(role=MessageRole.ASSISTANT, content=PRIOR_ANSWER)]
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                text, calls = answer(QUESTIONS[0], locked=locked, history=history)
+                self.assertNotIn("nothing in our conversation", text)
+                self.assertIn("which command", text.casefold())
+                self.assertRegex(text.casefold(), r"(?:no command|haven't run|have not run)")
+                self.assertEqual(calls, [])
