@@ -20383,7 +20383,7 @@ class ConversationRouter(RouterInterface):
             asked = question_text(messages) if question is None else question
             kind, act = stopped_request_kind(asked)
             if kind == "c" and (capability_claim_is_the_drafts_own(marker, asked)
-                                or self._act_held_in_part(act, asked, marker)):
+                                or self._held_in_part(act, asked, marker)):
                 # A package word or a command the person never typed is the
                 # draft's own: a request for an act is answered as the
                 # stopped reply answers one (the act by the person's own
@@ -20634,7 +20634,7 @@ class ConversationRouter(RouterInterface):
         return stopped_act_named(act, held or objects), " ".join(lines)
 
     @staticmethod
-    def _act_held_in_part(act: tuple, question: str, marker: "str | None") -> bool:
+    def _held_in_part(act: tuple, question: str, marker: "str | None") -> bool:
         """Whether the capability screen's `marker` is a package word the
         index lacks and the act the person asked for names objects the index
         holds in part (stopped_act_objects): the act is answered for the
