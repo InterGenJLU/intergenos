@@ -6821,10 +6821,10 @@ _DEVICES_ON_THE_NETWORK_RE = re.compile(
 # an intent form ("could I order a printer nearby", "I want to buy a printer
 # near me", "is it possible to rent a printer around here", "who sells a
 # printer near me", "is there anywhere to buy a printer close by"). The
-# purchase verbs are a closed list. Modal "get" alone names no purchase:
-# a person can get a reading, a device list or a connection from this
-# machine. A "who sells" question starts with "who"; the same words inside
-# a description of someone do not ask for a business. A word that says what the person
+# purchase verbs are a closed list. Modal "get" needs a thing and a place,
+# excluding a reading, list or connection that this machine can provide.
+# "Who sells" and "is there someone who sells" ask for a business; those
+# words inside a description of someone do not. A word that says what the person
 # did or why they ask is no such question: "is port 8080 still open after I
 # restarted the service?", "where can I see my cpu temperature?".
 _SERVICE_ASK_RE = re.compile(
@@ -6833,7 +6833,13 @@ _SERVICE_ASK_RE = re.compile(
     r"|\bwhere\b[^.?!]*\b(?:get|have|take)\b[^.?!]*\b(?:fixed|repaired|mended|serviced)\b"
     r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to|possible\s+to)\s+"
     r"(?:i\s+|we\s+|you\s+)?(?:buy|purchase|rent|order|sell)\b"
-    r"|^\s*who\s+(?:sells?|buys?|rents?|repairs?)\b"
+    r"|\b(?:can|could|should|do|would|want\s+to|need\s+to|looking\s+to|possible\s+to)\s+"
+    r"(?:i\s+|we\s+|you\s+)?get\s+(?:a|an|any|some)\s+"
+    r"(?![^.?!]*\b(?:lists?|readings?|temp(?:erature)?s?|checks?|connections?|"
+    r"networks?|devices?|sensors?|port\s+\d+)\b)"
+    r"(?:\w+\s+)?\w+\s+(?:near\s+me|nearby|around\s+here|close\s+by)\b"
+    r"|^\s*(?:who|(?:is|are)\s+there\s+[^.?!,;]*\bwho)\s+"
+    r"(?:sells?|buys?|rents?|repairs?)\b"
     r"|\banywhere\b[^.?!]*\b(?:buy|purchase|rent|order|sell)\b"
     r"|\b(?:shops?|stores?)\s+(?:near|nearby|around|close\s+by|that|which|open)\b"
     r"|\bfor\s+(?:sale|rent)\b"

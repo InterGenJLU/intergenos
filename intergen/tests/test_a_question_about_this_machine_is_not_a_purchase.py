@@ -126,6 +126,31 @@ def _whole(question: str, draft: str, *, locked: bool, route: bool):
 
 
 class MachineQuestionsAreNotPurchases(unittest.TestCase):
+    def test_nearby_purchases_keep_the_whole_location_answer(self):
+        location_answer = (
+            "I don't know your location, so I can't tell you the local weather, "
+            "the daylight, or whether a nearby place is open right now — I won't "
+            "guess at where you are and give you the wrong place's information. "
+            "Tell me a city or place and I can search the web for it.")
+        no_route_answer = (
+            "This machine has no default network route, so I can't search the "
+            "web right now. Connect to a network and ask again.")
+        for question, locked, route in itertools.product(
+                ('can I get a printer near me?',
+                 'can I get a keyboard around here?',
+                 'is there someone who sells printers near me?'),
+                (True, False), (True, False)):
+            with self.subTest(question=question, locked=locked, route=route):
+                draft = 'A shop nearby sells that for $50.'
+                result, pending = _whole(question, draft, locked=locked, route=route)
+                print(json.dumps({'request': question, 'draft': draft,
+                                  'reply': result.text, 'source': result.source,
+                                  'locked': locked, 'default_route': route,
+                                  'pending_search': pending}, ensure_ascii=False), flush=True)
+                self.assertEqual(result.source, 'direct_answer_external')
+                self.assertEqual(result.text, location_answer if route else no_route_answer)
+                self.assertIsNone(pending)
+
     def test_machine_questions_keep_their_readings(self):
         for case, locked, route in itertools.product(CASES, (True, False), (True, False)):
             question, draft, locked_source, native_source, reading, no_search = case
