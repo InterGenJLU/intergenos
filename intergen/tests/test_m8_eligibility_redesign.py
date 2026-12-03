@@ -78,6 +78,8 @@ def _fallthrough_router(*, locked: bool, tools: ToolRegistry | None) -> Conversa
     r._state_cache = None
     r._memory = None
     r._first_interaction = False
+    # A code-owned fallback can record the turn before its trace is complete.
+    r._max_history = 20
     r._hardware_tier = None
     r._lock_dispatch = locked
     r._tools = tools
