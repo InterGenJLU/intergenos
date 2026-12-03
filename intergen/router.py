@@ -19386,6 +19386,12 @@ class ConversationRouter(RouterInterface):
             return None
         if not call_leaves_the_machine(tool, arguments):
             return None
+        held_objects = (tuple(self._turn_held_objects)
+                        + _held_by_the_conversation(self._conv))
+        if _the_held_object(call, held_objects) is not None:
+            # Both model paths ask the dispatch gate next. It owns the
+            # existing offer's question; do not replace it with a new offer.
+            return None
         if self._the_persons_direct_ask(call, typed):
             # Made: the registry decides it as it decides every call it is
             # handed, by its tier and its card.
