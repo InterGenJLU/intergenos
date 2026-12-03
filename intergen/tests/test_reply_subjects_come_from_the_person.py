@@ -273,3 +273,35 @@ class ExplanatoryCommandQuestions(unittest.TestCase):
                     self.assertIn("pkm " + command, rows[0]["reply"].casefold())
                     self.assertRegex(rows[0]["reply"].casefold(),
                                      r"does not (?:install|remove)")
+
+
+class CommandReferenceBoundaries(unittest.TestCase):
+    def test_multiple_commands_require_a_choice(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([("Run that command for me.", "Which command do you mean?")],
+                    locked=locked, history=[Message(role=MessageRole.ASSISTANT,
+                        content="Use `df -h` for storage or `free -h` for memory.")])
+                self.assertEqual(rows[0]["effects"], [])
+                self.assertIn("which", rows[0]["reply"].casefold())
+
+    def test_non_action_words_do_not_run_the_prior_command(self):
+        for locked in (True, False):
+            for question in (
+                "Do not run that command.",
+                "No, don't run it.",
+                "What would happen if I ran that command?",
+                "Repeat the words: run that command.",
+                "Explain that command without running it.",
+            ):
+                with self.subTest(locked=locked, question=question):
+                    rows = routed_conversation([(question, "The command displays filesystem space.")],
+                        locked=locked, history=[Message(role=MessageRole.ASSISTANT, content="df -h")])
+                    self.assertEqual(rows[0]["effects"], [])
+
+    def test_an_actual_command_still_runs_after_a_package_question(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                rows = routed_conversation([("Run df -h /", "There are 27 GB available.")],
+                    locked=locked, history=[Message(role=MessageRole.USER, content="What does pkm search do?")])
+                self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h /"])

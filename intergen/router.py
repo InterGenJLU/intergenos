@@ -1506,10 +1506,11 @@ def _commands_shown_in(content: str) -> "list[str]":
 
 
 def _last_shown_command(history: "list") -> str:
-    """The most recent command either side showed in a code span, or ""."""
+    """The single command in the most recent command-bearing turn, or ""."""
     for msg in reversed(history or []):
-        for cmd in _commands_shown_in(getattr(msg, "content", "") or ""):
-            return cmd
+        commands = _commands_shown_in(getattr(msg, "content", "") or "")
+        if commands:
+            return commands[0] if len(commands) == 1 else ""
     return ""
 
 
