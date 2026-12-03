@@ -31,16 +31,29 @@ from unittest import mock
 
 from intergen import capability_registry, safety, tool_registry, web_server
 from intergen import router as router_module
-from intergen.interfaces.types import HardwareTierLevel
+from intergen.interfaces.types import HardwareTierLevel, Message, MessageRole
 from intergen.tests.grader import grade_turn
 from intergen.tests.test_truth_screens import _model, _router, _turn, _web_turn
 
 # Every code-owned text the chain serves, in each of its forms:
 # (the text's name, the form, the text).
 _SUBJECT = {row[0]: row for row in safety._STOPPED_SUBJECTS}
+
+
+def _stopped_execution_text(question: str) -> str:
+    router = router_module.ConversationRouter.__new__(
+        router_module.ConversationRouter)
+    return router._stopped_execution_reply(
+        [Message(role=MessageRole.USER, content=question)], None, "")
+
+
 FORMS = (
     ("safety.honest_action_fallback", "the one form",
      lambda: safety.honest_action_fallback()),
+    ("router._stopped_execution_reply/unconditional", "an unread update request",
+     lambda: _stopped_execution_text("what needs upgrading?")),
+    ("router._stopped_execution_reply/unconditional", "an act nothing ran",
+     lambda: _stopped_execution_text("install steam")),
     ("capability_registry.capability_facts_for_the_person",
      "a turn about the machine's own authority",
      lambda: capability_registry.capability_facts_for_the_person()),
@@ -198,7 +211,8 @@ CHAIN = (
     (router_module.__file__,
      lambda name: (name.startswith("_screen_and_correct_")
                    or name in ("_screen_model_answer", "_screen_fallback",
-                               "_semantic_flag_fallback", "_stopped_reply"))),
+                               "_semantic_flag_fallback", "_stopped_reply",
+                               "_stopped_execution_reply"))),
     (web_server.__file__, lambda name: name == "_stream_llm_response"),
 )
 INABILITY_WORDS = ("can't", "cannot", "can not", "unable", "not able")
@@ -261,6 +275,16 @@ def _served_by(sources) -> set[str]:
                     names.add(f"router.{node.id}")
                 if not isinstance(node, ast.Call):
                     continue
+                # This helper composes a reply from intermediate text. Only a
+                # call in a return expression can be served as a whole reply;
+                # its question parser and sentence trimmer cannot.
+                if fn.name == "_stopped_execution_reply":
+                    parent = parents.get(node)
+                    while parent is not None and parent is not fn \
+                            and not isinstance(parent, ast.Return):
+                        parent = parents.get(parent)
+                    if not isinstance(parent, ast.Return):
+                        continue
                 func = node.func
                 called = (func.attr if isinstance(func, ast.Attribute)
                           else getattr(func, "id", ""))
@@ -306,6 +330,15 @@ class TheTableHoldsEveryCodeOwnedText(unittest.TestCase):
                                honest_new_fallback, create=True):
             self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
                              {"safety.honest_new_fallback"})
+
+    def test_a_nested_helper_counts_the_reply_it_returns_not_its_parts(self):
+        source = ("class Router:\n"
+                  "    def _stopped_execution_reply(self):\n"
+                  "        asked = _as_asked('what needs upgrading?')\n"
+                  "        kept = trim_unperformed_sentences(asked)\n"
+                  "        return honest_action_fallback()\n")
+        self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
+                         {"safety.honest_action_fallback"})
 
 
     def test_a_new_inline_text_the_chooser_serves_is_found(self):
