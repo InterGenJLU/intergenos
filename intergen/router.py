@@ -6649,7 +6649,8 @@ def _clock_ask(text: str) -> "str | None":
 _LOCAL_READING_NOUN = (
     r"(?:hostname|host|kernel(?:\s+version)?|uptime|architecture|os|operating\s+system|"
     r"disk(?:\s+space|\s+usage)?|space|room|storage|memory|ram|cpu|gpu|processor|cores|"
-    r"usb\s+devices|block\s+devices|ip(?:\s+address)?|battery(?:\s+level)?|processes)")
+    r"usb\s+devices|block\s+devices|ip(?:\s+address)?|battery(?:\s+level)?|processes|"
+    r"wi-?fi\s+networks?|wireless\s+networks?)")
 _LOCAL_READING_SHAPE = re.compile(
     r"(?:" + _LOCAL_READING_NOUN
     + r"|(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me|list|check|display|get)\s+my\s+"
@@ -6706,7 +6707,8 @@ def _general_reading_question(text: str) -> bool:
         # "how much ram does it have?" asks of the machine the conversation is on.
         return (quantity.group(2) == "need"
                 or not (subject == ["it"] or _phrase_names_this_machine(subject)))
-    defined = re.match(r"what(?:'s|\s+is)\s+(an?\s+)?" + noun + r"(?:$|\s+(?:in|on)\s+(.+)$)", text)
+    defined = re.match(r"what(?:'s|\s+is)\s+(an?\s+)?" + noun
+                       + r"(?:\s+(?:used\s+)?for)?(?:$|\s+(?:in|on)\s+(.+)$)", text)
     if defined and (defined.group(1) or (defined.group(2) is not None
                                          and not _names_this_machine_itself(defined.group(2).split()))):
         # "what is a kernel?" and "what is ip address in linux?" define;
