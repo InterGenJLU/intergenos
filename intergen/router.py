@@ -16786,17 +16786,16 @@ class ConversationRouter(RouterInterface):
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="honest_fallback"))
-        # A CALL THAT LEAVES THE MACHINE IS MADE ON ITS TURN ONLY ON THE BARE
-        # ASK (clause_residue, the floor by clauses), as a fixed probe is
-        # (_run_fixed_command): the explicit search and an accepted offer reach
-        # the network through this dispatch. Whether it leaves is the
-        # declaration of the very call the yes dispatches (_staged_offer_call).
-        # On a turn holding a clause no code-owned carrier reads as an ask
-        # nothing is sent: the call is offered with what it would send shown,
-        # and one yes sends exactly that (_offer_the_held_call). A framing the
-        # explicit search drops ("I have no idea what that is.") is read.
+        # The offer's reply reader has already read its complete acceptance.
+        # Reading that reply again as a new request would hold "install it"
+        # even though it names exactly the accepted offer. The explicit search
+        # also uses this dispatch, without an offer's acceptance: its original
+        # request still needs the clause check before it can leave the machine.
+        # The prohibition backstop above and the dispatch/registry gates below
+        # apply to both paths.
         call, display = self._staged_offer_call(command, tool, args)
-        if call_leaves_the_machine(declared_tool(self._tools, call.name), call.arguments):
+        if explicit_search and call_leaves_the_machine(
+                declared_tool(self._tools, call.name), call.arguments):
             residue = clause_residue(self._turn_typed_text or "",
                                      carried=self._reentry_clauses_read())
             if residue is not None:
