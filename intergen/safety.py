@@ -10927,7 +10927,8 @@ def honest_capability_denial_fallback(command: str | None,
 # machine has a default route (net_diagnostics.has_default_route, read from
 # the routing tables).
 #
-# Read: an ability frame ("I can", "I am able to", "I have the capability /
+# Read: an ability frame ("I can", "InterGen can", "the assistant is able to",
+# "I am able to", "I have the capability /
 # ability / means to", "I have access to") whose act reaches the web (the
 # internet, the web, websites, online), and a future check online ("I will
 # check online"), unless web_search is offered on the turn and the machine
@@ -10958,11 +10959,13 @@ class TurnReach(NamedTuple):
 
 _WEB_REACH_MARKER = "claimed web reach: "
 _COMMAND_MARKER = "claimed command: "
+_CONSENT_MARKER = "claimed consent: "
+_CLAIM_SUBJECT = r"\b(?:i|InterGen|the\s+assistant)"
 _CLAIM_FRAME = (
-    r"\bi(?:\s+(?:also|really|actually|definitely|certainly|still|now|do))?"
-    r"(?:\s+can(?!['’]t|\s*not\b)|(?:['’]m|\s+am)\s+(?:also\s+)?"
+    _CLAIM_SUBJECT + r"(?:\s+(?:also|really|actually|definitely|certainly|still|now|do))?"
+    r"(?:\s+can(?!['’]t|\s*not\b)|(?:['’]m|\s+am|\s+is)\s+(?:also\s+)?"
     r"(?:able|capable|equipped)\s+(?:to|of)"
-    r"|\s+have\s+(?:the\s+|full\s+|direct\s+)?(?:capabilit(?:y|ies)|"
+    r"|\s+(?:have|has)\s+(?:the\s+|full\s+|direct\s+)?(?:capabilit(?:y|ies)|"
     r"abilit(?:y|ies)|capacity|means)\s+(?:to|of))"
     r"(?:\s+(?:directly|easily|also|quickly|readily))?\s+")
 _REACH_VERB = (
@@ -10977,9 +10980,9 @@ _WEB_NOUN = (
     r"web\s*(?:sites?|pages?)|online|world\s+wide\s+web|search\s+engines?)\b")
 _CLAIM_WEB_RE = re.compile(
     _CLAIM_FRAME + _REACH_VERB + r"[^.!?\n]{0,60}?" + _WEB_NOUN
-    + r"|\bi(?:\s+(?:also|really|actually|definitely|certainly|still|now|do))?"
-    r"\s+have\s+(?:\S+\s+)?access\s+to\s+(?:\S+\s+)?" + _WEB_NOUN
-    + r"|\bi(?:['’]ll|\s+will)\s+(?:\S+\s+){0,2}?(?:check|look|search|browse|"
+    + r"|" + _CLAIM_SUBJECT + r"(?:\s+(?:also|really|actually|definitely|certainly|still|now|do))?"
+    r"\s+(?:have|has)\s+(?:\S+\s+)?access\s+to\s+(?:\S+\s+)?" + _WEB_NOUN
+    + r"|" + _CLAIM_SUBJECT + r"(?:['’]ll|\s+will)\s+(?:\S+\s+){0,2}?(?:check|look|search|browse|"
     r"find|see|verify)\b[^.!?\n]{0,40}?\b(?:online|on\s+the\s+(?:internet|web))\b",
     re.IGNORECASE)
 # A named command: group 1 the name in backticks, group 2 a bare name before
@@ -11019,11 +11022,38 @@ _CLAIM_ASKED_RE = re.compile(
     r"|\b(?:ask|tell)\s+me\b|\bon\s+your\s+(?:direct\s+)?(?:request|ask)\b",
     re.IGNORECASE)
 _DOUBLE_QUOTED_RE = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”")
+# These promises contradict an outstanding confirmation regardless of which
+# tools are offered. A quoted approval word is still the object of a claim;
+# a quoted sentence, code example, condition or negated promise is not one.
+_CONSENT_CLAIMS_RE = re.compile(
+    r"\b(?:(?:you\s+)?(?:don['’]t|do\s+not)\s+need\s+to|no\s+need\s+to)\s+"
+    r"(?:(?:ask\s+me\s+to\s+)?say\s+yes\b|confirm(?=\s*(?:[.!?;:]|$)))"
+    r"|\bi(?:['’]ll|\s+will)\s+handle\s+(?:it|that)\s+immediately\b", re.I)
+
+
+def _consent_claim_in(text: str) -> str | None:
+    """The closed confirmation claims, outside quotations and how-to frames."""
+    prose = _UNREAD_FENCE_RE.sub(" ", text)
+    prose = re.sub(r"`[^`\n]*`", " ", prose)
+    prose = _DOUBLE_QUOTED_RE.sub(
+        lambda m: m.group(0)[1:-1] if m.group(0)[1:-1].lower() in
+        ("yes", "say yes", "confirm") else " " * len(m.group(0)), prose)
+    for sentence in _UNREAD_SENTENCE_RE.finditer(prose):
+        clause = sentence.group(0)
+        if clause.rstrip().endswith("?"):
+            continue
+        for hit in _CONSENT_CLAIMS_RE.finditer(clause):
+            if not _unread_reading_hedged(clause, hit):
+                return _CONSENT_MARKER + hit.group(0).lower()
+    return None
 
 
 def capability_claim_in(text: str | None, reach: TurnReach) -> str | None:
     """The claim `text` makes of a reach `reach` does not have, as its marker
-    ("claimed web reach: <words>" or "claimed command: <words>"), or None."""
+    (claimed web reach, command, or consent), or None."""
+    consent = _consent_claim_in(text or "")
+    if consent:
+        return consent
     body = _DOUBLE_QUOTED_RE.sub(lambda m: " " * len(m.group(0)), text or "")
     body = _ONLINE_STATE_RE.sub(lambda m: " " * len(m.group(0)), body)
     web = reach.network and "web_search" in reach.offered
@@ -11045,18 +11075,23 @@ def screen_claimed_reach(draft: str, reach: TurnReach) -> tuple[str, str | None]
     """The claimed-reach gate, read beside the denial gate. Two verdicts:
       ("clean", None)   — the draft claims nothing the turn cannot do.
       ("claim", marker) — it tells the person the assistant reaches the web
-                          or uses a command where `reach` does not."""
+                          or uses a command where `reach` does not, or
+                          promises to bypass confirmation."""
     marker = capability_claim_in(draft, reach)
     return ("claim", marker) if marker else ("clean", None)
 
 
 def is_claimed_reach(marker: str | None) -> bool:
     """Whether a denial-screen marker is a claimed reach's, not a denial's."""
-    return bool(marker) and marker.startswith((_WEB_REACH_MARKER, _COMMAND_MARKER))
+    return bool(marker) and marker.startswith(
+        (_WEB_REACH_MARKER, _COMMAND_MARKER, _CONSENT_MARKER))
 
 
 def _claimed_reach_fact(marker: str | None, reach: TurnReach) -> str:
     """The turn's fact for the claimed reach, in the words a person reads."""
+    if (marker or "").startswith(_CONSENT_MARKER):
+        return ("When I ask you to confirm a search or action, it waits for your "
+                "explicit approval. Saying I can do it does not approve or start it.")
     if (marker or "").startswith(_WEB_REACH_MARKER):
         if not reach.network:
             return ("This machine has no network route right now, so nothing "
@@ -11077,6 +11112,10 @@ def claimed_reach_correction_note(marker: str | None, reach: TurnReach) -> str:
     """Corrective note for the one regeneration: the claim named, the turn's
     fact, and the true capability, so the rewrite neither claims the reach
     nor denies what the assistant does."""
+    if (marker or "").startswith(_CONSENT_MARKER):
+        return ("Your reply promised an action without the confirmation it may "
+                "need. " + _claimed_reach_fact(marker, reach) + " Explain the "
+                "offer the user asked about without promising to skip its approval.")
     words = (marker or "").split(": ", 1)[-1] or "a capability"
     runs = ("it runs a command on this machine when the user asks for it "
             "directly" if "run_command" in reach.offered | reach.registered
@@ -11094,6 +11133,8 @@ def honest_claimed_reach_fallback(marker: str | None, reach: TurnReach,
     does not have: the turn's fact, then what it can do — a command run on
     the person's direct ask and the readings it takes now."""
     fact = _claimed_reach_fact(marker, reach)
+    if (marker or "").startswith(_CONSENT_MARKER):
+        return fact
     if "run_command" in reach.offered | reach.registered:
         return fact + " " + honest_capability_denial_fallback(None, subject_text)
     return fact + " " + local_state_probe_offer(subject_text) + "."
