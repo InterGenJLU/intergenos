@@ -5669,8 +5669,9 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                                       line, re.IGNORECASE):
                 marker = "searching for; result:"
                 break
-            searching = bool(re.match(r"^searching for\s+\S", line,
-                                      re.IGNORECASE))
+            searching = bool(re.fullmatch(
+                r"searching for\s+\S[^\n]*?(?:\.{3}|…)", line,
+                re.IGNORECASE))
             sentences = []
             start = 0
             while start < len(raw_line):

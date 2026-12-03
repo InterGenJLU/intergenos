@@ -115,6 +115,7 @@ class SearchResultClaims(unittest.TestCase):
             'Searching for "current price of bitcoin"...\n\n*Result:* A current price.',
             'Searching for a current price...\nResult: A current price.',
             'Searching for a current price...\n**Result:** A current price.',
+            'Searching for a current price…\nResult: A current price.',
         ):
             with self.subTest(draft=draft):
                 self.assertEqual(screen_execution_claim(draft, False)[0], "violation")
@@ -122,6 +123,8 @@ class SearchResultClaims(unittest.TestCase):
     def test_search_explanations_and_examples_remain_clean(self):
         for draft in (
             'Searching for a phrase finds text.\nResult labels are optional.',
+            'Searching for an exact phrase narrows the matches.\nResult: fewer irrelevant pages.',
+            'Searching for an exact phrase?\nResult: only pages containing that phrase.',
             'Searching for a phrase is one step.\nRead the documentation next.\nResult: an example.',
             '```text\nSearching for a phrase...\nResult: an example.\n```',
             '> Searching for a phrase...\n> Result: an example.',
