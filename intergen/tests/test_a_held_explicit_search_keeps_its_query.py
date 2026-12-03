@@ -73,3 +73,16 @@ def test_a_search_acceptance_keeps_every_word_of_its_reply(query, reply, runs):
         assert str(router._conv.pending_search_offer) == query
         router.route("yes")
         assert executed == ["web_search"]
+
+
+def test_a_lapsed_search_offer_can_record_its_query():
+    router, registry, executed = _build_router()
+    offered = router.route("I want to know what a prism is. Can you search the web for current price of bitcoin?")
+    assert executed == []
+    assert str(router._conv.pending_search_offer) == "current price of bitcoin"
+    reply = "yes, search for it, keep it local"
+    answered = router.route(reply)
+    print("EXCHANGE " + json.dumps({"offer": offered.text, "reply": reply,
+                                    "answer": answered.text, "executed": executed}))
+    assert answered.handled
+    assert executed == []

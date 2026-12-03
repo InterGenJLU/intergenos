@@ -9853,7 +9853,7 @@ class ConversationRouter(RouterInterface):
             why=("declined", _s,
                  (("reason", "the staged offer did not take this reply"),)),
             notes=(("emit", ("decision", "search_offer_lapse"), (("detail", _fields(
-                offered_query=offered, user_msg=turn.original_input,
+                offered_query=str(offered), user_msg=turn.original_input,
                 **dict(more))),)),))
 
     def _act_search_offer_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
