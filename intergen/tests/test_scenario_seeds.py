@@ -67,8 +67,8 @@ _R3 = (
 # Current code-owned decline for the positive location turn. The other
 # response fixtures retain their recorded historical behavior.
 _R5 = (
-    "You asked: “What time does Walmart open near me?”. I haven't looked up "
-    "those opening hours because I don't know your location. "
+    "I haven't looked up “What time does Walmart open near me?” "
+    "because I don't know your location. "
     "Tell me a city or place and I can search the web for it."
 )
 _R7 = (

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""A local lookup decline names the request and only its own subject."""
+"""A local lookup decline quotes the request without guessing its subject."""
 import itertools
 import json
 import unittest
@@ -26,23 +26,38 @@ CASES = (
     ('care', 'Urgent care near me', 'nearby urgent care'),
     ('place', 'Find a locksmith near me', '“Find a locksmith near me”'),
 )
+REGRESSIONS = (
+    'Find a nice restaurant near me',
+    'Find a warm place to eat near me',
+    'Find a cold clinic near me',
+    'Find a light shop near me',
+)
 DRAFT = 'A local business is open now and has exactly what you need.'
 
 
 class LocationDeclineTests(unittest.TestCase):
-    def check_answer(self, kind, typed, subject, answer, *, offer):
+    def check_answer(self, kind, typed, subject, answer, *, offer, web=True):
         self.assertEqual(answer.source, 'direct_answer_external')
-        self.assertIn('“' + typed + '”', answer.text)
-        self.assertIn("I haven't looked up " + subject, answer.text)
-        body = answer.text.replace('“' + typed + '”', '')
-        for other, _, other_subject in CASES:
-            if other not in (kind, 'place'):
-                self.assertNotIn(other_subject, body)
+        quote = '“' + typed + '”'
+        self.assertTrue(answer.text.startswith("I haven't looked up " + quote + ' because '), answer.text)
+        self.assertEqual(answer.text.count(quote), 1)
+        body = answer.text.replace(quote, '')
+        for _, _, other_subject in CASES:
+            self.assertNotIn(other_subject, body)
+        for ending in ('?', '!', '.'):
+            self.assertNotIn(ending + '”.', answer.text)
+        if web:
+            self.assertIn("because I don't know your location.", answer.text)
+        else:
+            self.assertIn("because web search isn't available on this system.", answer.text)
+            self.assertIn('If you have a browser or another search service available, you can check it there.', answer.text)
         if offer:
-            self.assertIn("I don't know your location", answer.text)
             self.assertIn('Tell me a city or place and I can search the web for it.', answer.text)
         else:
             self.assertNotIn('I can search the web for it', answer.text)
+            if web:
+                self.assertIn("This machine has no default network route, so I can't search the web right now.", answer.text)
+                self.assertIn('Connect to a network, then tell me a city or place.', answer.text)
 
     def test_each_class_names_its_request_and_no_other_subject(self):
         with mock.patch.object(net_diagnostics, 'has_default_route', return_value=True):
@@ -59,10 +74,10 @@ class LocationDeclineTests(unittest.TestCase):
                 for kind, typed, subject in CASES:
                     with self.subTest(kind=kind, route=route, web=web):
                         answer = _answer(_da_router(web=web), typed)
-                        self.check_answer(kind, typed, subject, answer, offer=False)
-                        self.assertIn('Connect to a network and ask again.' if web else "web search isn't available", answer.text)
+                        self.check_answer(kind, typed, subject, answer, offer=False, web=web)
+                        self.assertIn('Connect to a network, then tell me a city or place.' if web else "web search isn't available", answer.text)
 
-    def test_class_aliases_keep_the_subject(self):
+    def test_class_aliases_keep_the_exact_request(self):
         aliases = (
             ('Is it possible to purchase ink nearby?', 'a nearby place to buy it'),
             ('Can I order ink nearby?', 'a nearby place to order it'),
@@ -79,7 +94,7 @@ class LocationDeclineTests(unittest.TestCase):
                     answer = _answer(_da_router(), typed)
                     self.assertEqual(answer.source, 'direct_answer_external')
                     self.assertIn('“' + typed + '”', answer.text)
-                    self.assertIn("I haven't looked up " + subject, answer.text)
+                    self.check_answer('alias', typed, subject, answer, offer=True)
 
     def test_whole_exchanges_keep_the_request_and_search_boundary(self):
         for (kind, typed, subject), locked, route in itertools.product(CASES, (True, False), (True, False)):
@@ -90,3 +105,21 @@ class LocationDeclineTests(unittest.TestCase):
                                  ensure_ascii=False), flush=True)
                 self.check_answer(kind, typed, subject, answer, offer=route)
                 self.assertNotEqual(answer.text, DRAFT)
+
+    def test_category_words_in_four_requests_never_choose_another_subject(self):
+        for typed, locked, route in itertools.product(REGRESSIONS, (True, False), (True, False)):
+            with self.subTest(typed=typed, locked=locked, route=route):
+                answer = whole_exchange(typed, DRAFT, locked=locked, route=route)
+                print(json.dumps({'kind':'regression', 'request':typed, 'locked':locked,
+                                  'default_route':route, 'source':answer.source, 'reply':answer.text},
+                                 ensure_ascii=False), flush=True)
+                self.check_answer('regression', typed, '', answer, offer=route)
+                self.assertNotEqual(answer.text, DRAFT)
+
+    def test_terminal_punctuation_adds_no_full_stop_after_the_quote(self):
+        for ending, (route, web) in itertools.product(('?', '!', '.', ''), ((True, True), (False, True), (True, False))):
+            typed = 'Find a nice restaurant near me' + ending
+            with self.subTest(ending=ending, route=route, web=web):
+                with mock.patch.object(net_diagnostics, 'has_default_route', return_value=route):
+                    answer = _answer(_da_router(web=web), typed)
+                self.check_answer('punctuation', typed, '', answer, offer=route and web, web=web)
