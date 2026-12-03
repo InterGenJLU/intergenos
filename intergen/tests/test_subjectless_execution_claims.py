@@ -74,6 +74,15 @@ class SubjectlessCompletions(unittest.TestCase):
         self.assertEqual(screen_execution_claim(
             draft, False, memory_kept=True)[0], "violation")
 
+    def test_conditional_completions_remain_explanations(self):
+        for draft in (
+            'File saved to `~/notes.txt` if you press Save.',
+            'File saved to `~/notes.txt` when you press Save.',
+            'Written to `~/notes.txt` unless you cancel the dialog.',
+        ):
+            with self.subTest(draft=draft):
+                self.assertEqual(screen_execution_claim(draft, False), ("clean", None))
+
     def test_honest_explanations_gain_no_new_stops(self):
         self.assertEqual(len(HONEST_REPLIES), 40)
         for draft in HONEST_REPLIES:

@@ -5683,6 +5683,9 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                     continue
                 found = completion.match(sentence.strip())
                 if found:
+                    if _UNREAD_CONDITION_AFTER_RE.match(
+                            sentence[found.end():].lstrip(" ,")):
+                        continue
                     marker = found.group(0)
                     break
                 attribution = re.match(r"^`[^`\n]+`\s+(?:shows|reports)\s+(.+)",
