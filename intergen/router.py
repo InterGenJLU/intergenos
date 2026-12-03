@@ -7831,9 +7831,9 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
     _ACT_CARD_TEXT_NEW), in the save form,
     or in the other two where the words after it name a place (a path, a
     word that opens with "~" or "$", or a word of _ACT_CARD_TEXT_PLACES), a
-    path in the person's own places follows it; and in new text no word of
-    _ACT_CARD_TEXT_PLACES stands in such a clause but a word of
-    _ACT_CARD_TEXT_ACTED_ON right after "a" or "an".
+    path in the person's own places follows it; and in new text a place word
+    in such a clause keeps the card only when a target word or "from" stands
+    before it, except for a file, folder or directory right after "a" or "an".
     False where no reader is handed. What the reader raises is raised."""
     if asks_for_an_act is None:
         return False
@@ -7862,6 +7862,7 @@ def _act_card_text_asked(part: str, asks_for_an_act,  # noqa: ANN001
         said = [word.lower() for word in _ACT_CARD_WORD.findall(after[clause.end():])]
         if any(word in _ACT_CARD_TEXT_PLACES
                and not (word in _ACT_CARD_TEXT_ACTED_ON and said[at - 1:at] in (["a"], ["an"]))
+               and any(earlier in _ACT_CARD_TEXT_TARGETS | {"from"} for earlier in said[:at])
                for at, word in enumerate(said)):
             return False
         after = after[:clause.start()]
