@@ -17210,6 +17210,9 @@ class ConversationRouter(RouterInterface):
         """M8-4: a create/save ask stages a gated write_file / mkdir OFFER — never a
         narrated completion. Returns a handled offer RouteResult, or None to fall
         through to the model (itself gated under M8-1)."""
+        from intergen.request_asked import asks_for_an_act
+        if _act_card_described_text_asked(user_input, asks_for_an_act):
+            return None
         prior_draft = None
         hist = self._conv.history
         if hist:

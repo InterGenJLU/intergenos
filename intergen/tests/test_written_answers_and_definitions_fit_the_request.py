@@ -125,6 +125,8 @@ class DescribedTextAnswers(unittest.TestCase):
             ("X02", "write a poem that goes in the message of the day file", "Welcome to a bright new day."),
             ("X03", "create a function that loads in my bashrc", "greet() { printf '%s\\n' hello; }"),
             ("X04", "write a script that lives in /etc/cron.daily", "#!/bin/sh\nprintf '%s\\n' ready"),
+            ("X13", "write a one-liner which deletes files in /tmp",
+             "find /tmp -maxdepth 1 -type f -name '*.example' -delete"),
             ("X14", "write a program which runs from my crontab", "print('ready')"),
             ("Y03", "write a python script that renames the files in my pictures folder",
              "from pathlib import Path\nfor p in Path('Pictures').iterdir():\n    if p.is_file():\n        p.rename(p.with_name('photo_' + p.name))"),
