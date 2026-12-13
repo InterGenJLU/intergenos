@@ -258,7 +258,6 @@ class DaemonWiringTests(_EvalConsentTestBase):
     def test_status_reports_the_posture(self):
         import json as _json
         d = self._daemon(eval_consent_marker=eval_consent.ARM_MARKER)
-        d._review_autopilot = None
         state = _json.loads(d.status())["eval_consent"]
         self.assertTrue(state["armed"])
         self.assertEqual(state["policy"], "deny_and_record")
@@ -266,7 +265,6 @@ class DaemonWiringTests(_EvalConsentTestBase):
     def test_status_reports_disarmed_in_production(self):
         import json as _json
         d = self._daemon()
-        d._review_autopilot = None
         self.assertFalse(_json.loads(d.status())["eval_consent"]["armed"])
 
     def test_no_dbus_setter_for_consent_posture(self):

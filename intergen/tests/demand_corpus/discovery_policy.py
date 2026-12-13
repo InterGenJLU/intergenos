@@ -2,11 +2,12 @@
 # Copyright (C) 2026 InterGenJLU
 """Discovery-run policy review responder (M8-6 leg B, component 1).
 
-The r30 `INTERGEN_TEST_REVIEW_AUTOPILOT` is binary allow|deny. The mass
-discovery run needs a POLICY instead: read-only tool classes ALLOW (their real
-results enrich the trace), mutating classes DENY-AND-RECORD (the STAGED
-tool+args IS the routing observation — zero side effects, zero prompts), and
-privileged stays fail-closed-DENY (the r30 hard constraint, untouched).
+A launch-time review setting once answered every held action allow or deny
+for the whole process; it is removed. The mass discovery run needs a POLICY
+instead: read-only tool classes ALLOW (their real results enrich the trace),
+mutating classes DENY-AND-RECORD (the STAGED tool+args IS the routing
+observation — zero side effects, zero prompts), and privileged stays
+fail-closed-DENY.
 
 This is implemented at the harness-responder layer as a `review_callback`
 (the single hook at `tool_registry.py:553 review_callback(call, review_decision)`).

@@ -1216,20 +1216,11 @@ def print_status(status: dict) -> None:
     # way of the service's D-Bus activation. The state below is then partly the
     # answer to the question and partly the consequence of asking it, and the
     # user is told which — one line, on the same never-silent principle as the
-    # posture banners below. The activation itself is unchanged.
+    # posture banner below. The activation itself is unchanged.
     if status.get("activated_by_this_call"):
         print("  Started:    the assistant was NOT running when this status "
               "call began — the call started it (D-Bus activation)")
-    # F1: banner the launch-time test-review autopilot LOUDLY whenever active, so
-    # a non-interactive consent posture is never silent. None in production.
-    autopilot = status.get("review_autopilot")
-    if autopilot:
-        print("  *** TEST-REVIEW AUTOPILOT ACTIVE"
-              f" ({autopilot}) ***")
-        print("  Consent dispatches are auto-answered without a human.")
-        print("  Test-only — never a production posture.")
-        print("-" * 40)
-    # Same never-silent discipline for the eval-consent deny-and-record
+    # The never-silent discipline for the eval-consent deny-and-record
     # responder: an unattended-baseline consent posture is bannered, with the
     # denial count so far, so nobody reads a run's refusals as user decisions.
     ec = status.get("eval_consent") or {}

@@ -83,7 +83,6 @@ def _daemon(chat=None, embed=None):
     d._model_loaded = None
     d._last_error = None
     d._model_server_integrity_failure = None
-    d._review_autopilot = None
     d._tools = None
     d._memory = None
     d._watchdog = None

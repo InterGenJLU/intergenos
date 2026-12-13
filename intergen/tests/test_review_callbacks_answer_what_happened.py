@@ -16,8 +16,6 @@ review callbacks answered "deny" for refusals no person gave:
   exiting with an error code, no notify-send to show the held action, a
   notify-send that failed, no zenity to answer it with, and the one-hour
   expiry of the locked-session fallback;
-* the daemon's launch-time review autopilot, which refuses by policy (its deny
-  mode, and a privileged call in its allow mode);
 * the evaluation responder (eval_consent.py), which refuses every review by
   policy.
 
@@ -41,7 +39,6 @@ from unittest import mock
 
 from intergen import consent_dialog, eval_consent, review_modal
 from intergen import tool_registry as registry_module
-from intergen.dbus_daemon import InterGenDaemon
 from intergen.interfaces.provenance import DispatchDecision, Provenance
 from intergen.interfaces.types import ToolCall, ToolResult
 from intergen.tool_registry import (
@@ -208,28 +205,12 @@ class TheBrandedDialogAnswersWhatHappened(unittest.TestCase):
 
 
 class ThePolicyResponderAnswerRefusedWithoutReview(unittest.TestCase):
-    """intergen/dbus_daemon.py (the review autopilot) and
-    intergen/eval_consent.py — refusals by policy, not by a person."""
-
-    def test_the_autopilots_deny_mode_is_refused_without_review(self):
-        cb = InterGenDaemon._make_autopilot_review_callback("deny")
-        self.assertEqual(cb(_call(), _decision()), REFUSED_WITHOUT_REVIEW)
-
-    def test_the_autopilot_refusing_a_privileged_call_is_refused_without_review(
-            self):
-        cb = InterGenDaemon._make_autopilot_review_callback("allow")
-        self.assertEqual(cb(_call(), _decision(needs_pkexec=True)),
-                         REFUSED_WITHOUT_REVIEW)
+    """intergen/eval_consent.py — a refusal by policy, not by a person."""
 
     def test_the_evaluation_responder_is_refused_without_review(self):
         with mock.patch.object(eval_consent, "_emit"):
             self.assertEqual(eval_consent.review_verdict(_call(), _decision()),
                              REFUSED_WITHOUT_REVIEW)
-
-    def test_control_the_autopilot_still_approves_an_ordinary_call(self):
-        cb = InterGenDaemon._make_autopilot_review_callback("allow")
-        self.assertEqual(cb(_call(), _decision(needs_pkexec=False)),
-                         "allow_once")
 
 
 class TheRecordNamesWhatHappened(unittest.TestCase):
@@ -279,10 +260,6 @@ class TheRecordNamesWhatHappened(unittest.TestCase):
             lambda call, decision: _zenity(
                 returncode=1, stderr="Gtk-WARNING: Failed to open display\n"),
             REVIEW_FAILED)
-
-    def test_the_autopilots_refusal(self):
-        self._through(InterGenDaemon._make_autopilot_review_callback("deny"),
-                      REFUSED_WITHOUT_REVIEW)
 
     def test_the_evaluation_responders_refusal(self):
         with mock.patch.object(eval_consent, "_emit"):

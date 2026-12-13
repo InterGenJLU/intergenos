@@ -103,7 +103,6 @@ def _daemon(router):
     d._memory = None
     d._watchdog = None
     d._metrics = None
-    d._review_autopilot = None
     d._review_callback_override = None
     d._paused = False
     d._pause_holds = []

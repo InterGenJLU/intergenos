@@ -31,10 +31,10 @@ approve a privileged dispatch, and cannot authorize an egress. The worst outcome
 of an unintended arming is that actions the user wanted are refused, loudly and
 on the record, which is the safe direction of failure.
 
-That asymmetry is the whole reason an arming channel is tolerable here, and it is
-why this module deliberately does NOT reuse or extend the launch-time review
-autopilot in dbus_daemon.py: that surface has an ``allow`` mode, so its
-constraints are not this module's constraints.
+That asymmetry is the whole reason an arming channel is tolerable here. No
+channel that can approve exists: the launch-time review setting that had an
+``allow`` mode was removed from dbus_daemon.py, and this module must never
+grow one.
 
 ARMING CONTRACT (hard requirements — do not relax without re-deciding)
 ---------------------------------------------------------------------

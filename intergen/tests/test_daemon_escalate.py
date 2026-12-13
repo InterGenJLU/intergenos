@@ -59,7 +59,6 @@ def _status_daemon(**over):
     d._memory = None
     d._watchdog = None
     d._metrics = None
-    d._review_autopilot = None   # F1 (03cd6769): status() reads it; None in production
     # Game-launch pause (2026-08-04): status() reports whether the model servers
     # are stopped on purpose for a running game, and which games hold that.
     d._paused = False

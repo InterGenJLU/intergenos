@@ -206,7 +206,6 @@ def _status_daemon(**over):
     d._memory = None
     d._watchdog = None
     d._metrics = None
-    d._review_autopilot = None
     d._paused = False
     d._pause_holds = []
     for k, v in over.items():

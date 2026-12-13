@@ -324,66 +324,9 @@ class InterGenDaemon(InterGenDBusInterface):
         # auto-approve closure; the command safety denylist still blocks
         # destructive dispatches regardless (proven: dd is blocked even approved).
         self._review_callback_override: Callable[..., str] | None = None
-        # Launch-time TEST-REVIEW AUTOPILOT (F1 fix). When the daemon PROCESS is
-        # started with INTERGEN_TEST_REVIEW_AUTOPILOT=allow|deny, wire a
-        # deterministic non-interactive review surface so the unattended dbus
-        # eval-harness never wedges the single-threaded loop on the GTK consent
-        # modal. Security-only HARD constraints: read ONCE here, from the process
-        # env at construction — there is NO D-Bus setter, so a live daemon's
-        # consent posture can never be flipped over the bus (that would be a
-        # consent-bypass / privilege-escalation surface). It answers the review
-        # QUESTION only: it does NOT widen what is dispatchable — the command
-        # safety denylist and the dispatch_policy lockdown are untouched, and a
-        # privileged (pkexec) dispatch is DENIED even in allow mode (fail-closed,
-        # side-effect-free unattended runs). Every verdict is glass-logged and
-        # `intergen status` banners it loudly.
-        self._review_autopilot: str | None = None
-        _ap = os.environ.get("INTERGEN_TEST_REVIEW_AUTOPILOT", "").strip().lower()
-        if _ap in ("allow", "deny"):
-            self._review_autopilot = _ap
-            self._review_callback_override = self._make_autopilot_review_callback(_ap)
-            log.warning(
-                "REVIEW AUTOPILOT ACTIVE (%s) — non-interactive test-review mode; "
-                "held dispatches are auto-answered without a human. NEVER launch a "
-                "production daemon with INTERGEN_TEST_REVIEW_AUTOPILOT set.", _ap)
-
-    @staticmethod
-    def _make_autopilot_review_callback(mode: str) -> Callable[..., str]:
-        """Build the launch-time autopilot review closure (F1).
-
-        mode='allow' mirrors the harness auto-approve policy: allow_once for an
-        ordinary held dispatch, but REFUSE a privileged (needs_pkexec) one —
-        allowing it would pop the OS polkit prompt (a hard block for an
-        unattended run) and actually mutate the box. mode='deny' refuses every
-        held dispatch (exercises the deny-recovery paths). Either way the closure
-        fails CLOSED: a decision object missing needs_pkexec is treated as
-        privileged and refused. A refusal here is policy, not a person's answer,
-        so it is the registry's refused_without_review — never "deny", which
-        the registry records as the person's own refusal; nothing runs on it.
-        Every verdict is glass-logged with the tool it answered. The command
-        safety denylist runs independently of this callback, so destructive
-        dispatches stay blocked regardless of verdict.
-        """
-        from intergen.tool_registry import REFUSED_WITHOUT_REVIEW
-
-        def _callback(call: Any, decision: Any) -> str:
-            if mode == "deny":
-                verdict = REFUSED_WITHOUT_REVIEW
-            elif getattr(decision, "needs_pkexec", True):
-                # fail-closed: privileged (or unknown shape) → refused
-                verdict = REFUSED_WITHOUT_REVIEW
-            else:
-                verdict = "allow_once"
-            try:
-                glass.emit("decision", "review_autopilot", detail={
-                    "mode": mode, "verdict": verdict,
-                    "tool": getattr(call, "name", "?"),
-                    "args": getattr(call, "arguments", None),
-                })
-            except Exception:  # noqa: BLE001 — logging must never break dispatch
-                pass
-            return verdict
-        return _callback
+        # No launch-time setting answers a review: a held action's card is
+        # answered by the person, or refused by the refuse-only evaluation
+        # responder (eval_consent.py, armed only by --eval-consent-deny).
 
     def _serve_ask_off_the_loop(self, message: str, invocation, sender: str = "",
                                 operation=None, *, glass_turn_id: str | None = None,
@@ -1214,10 +1157,6 @@ class InterGenDaemon(InterGenDBusInterface):
             # purpose" must never look the same to anything reading status.
             "paused": self._paused,
             "paused_for": self._held_game_names(),
-            # F1: loud-banner the launch-time test-review autopilot whenever it
-            # is active (None in production) so a non-interactive consent posture
-            # is never silent — the same never-silent discipline as glass below.
-            "review_autopilot": self._review_autopilot,
             # Eval-consent deny-and-record posture. Reported so an unattended
             # harness can VERIFY it is armed before grading a run (and fail
             # closed if it is not) instead of discovering it by wedging on a
