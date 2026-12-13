@@ -177,6 +177,32 @@ def test_as_the_table_stands_the_disk_space_class_alone_is_dispatched(walked):
     assert dispatched == {DISK: (3, 7), MARKED: (None, 0), PLAIN: (None, 0)}
 
 
+def test_glass_records_the_class_choice_margin_and_dispatch_verdict(
+        walked, monkeypatch):
+    captured = []
+    monkeypatch.setattr(glass, "emit", lambda phase, event, **kw:
+                        captured.append((phase, event, kw.get("detail", {}))))
+    for text in (DISK, MARKED, PLAIN):
+        walked.router._class_of_the_turn(
+            _turn(text), walked.router._dispatch_for_the_turn(text))
+    choices = [detail for phase, event, detail in captured
+               if (phase, event) == ("decision", "classifier_choice")]
+    assert [(row["choice"], row["margin"], row["dispatched"])
+            for row in choices] == [
+                (3, 7, True), (7, 3, False), (None, 0, False)]
+
+
+def test_classification_keeps_its_result_if_the_new_glass_row_cannot_write(
+        walked, monkeypatch):
+    def fails(*_args, **_kwargs):
+        raise OSError("glass unavailable")
+
+    monkeypatch.setattr(glass, "emit", fails)
+    row, margin = walked.router._class_of_the_turn(
+        _turn(DISK), walked.router._dispatch_for_the_turn(DISK))
+    assert (row.number, margin) == (3, 7)
+
+
 def test_with_every_row_marked_no_class_is_dispatched_and_the_walk_asks_none(
         walked, monkeypatch, path):
     _all_marked(monkeypatch)

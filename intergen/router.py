@@ -9757,6 +9757,23 @@ class ConversationRouter(RouterInterface):
         THE CLOSED SIDE: a classifier or a claim function that raises, and a
         class the table does not hold, read as NO CLASS, with the failure in
         the log and on the decision path; the walk goes on as it stands."""
+        def record(said: "route_classifier.Classification | None",
+                   dispatched: bool, verdict: str) -> None:
+            # Record what the classifier said even when the table does not
+            # dispatch it. The route still takes the same branch as before.
+            try:
+                glass.emit("decision", "classifier_choice", detail={
+                    "classified_text": dispatch.text,
+                    "choice": getattr(said, "names", None),
+                    "margin": getattr(said, "margin", 0),
+                    "classifier_reason": getattr(said, "why", None),
+                    "dispatched": dispatched,
+                    "verdict": verdict,
+                })
+            except Exception as error:  # recording cannot change the route
+                logger.error("classifier glass row failed: %s", error)
+
+        said = None
         try:
             decline = self._claim_destructive_decline(turn)
             claims = [] if decline.outcome == "none" else [(
@@ -9764,6 +9781,7 @@ class ConversationRouter(RouterInterface):
                 decline.intent, decline.tool)]
             said = route_classifier.classify(claims, dispatch.text)
             if said.names is route_classifier.ABSTAIN:
+                record(said, False, "abstained")
                 return None, 0
             row = dispatch.rows[said.names]
         except Exception as error:  # noqa: BLE001 - any failure is the closed side
@@ -9772,8 +9790,11 @@ class ConversationRouter(RouterInterface):
                          "no class is dispatched on it: %s", fault)
             glass.path_entry("screens", screen="dispatch", verdict="failed",
                              fault=fault)
+            record(said, False, f"failed: {fault}")
             return None, 0
         if row.mark is not None or said.margin < row.least_margin:
+            record(said, False, "marked" if row.mark is not None
+                   else "below row least margin")
             return None, 0
         if said.margin < route_dispatch.LEAST_MARGIN:
             try:
@@ -9785,9 +9806,12 @@ class ConversationRouter(RouterInterface):
                              "dispatched on it: %s", fault)
                 glass.path_entry("screens", screen="dispatch",
                                  verdict="failed", fault=fault)
+                record(said, False, f"weak class check failed: {fault}")
                 return None, 0
             if kept:
+                record(said, False, "weak class kept for the prior route")
                 return None, 0
+        record(said, True, "dispatched")
         return row, said.margin
 
     def _not_a_weakly_named_classes_turn(self, turn: "_LadderTurn") -> bool:
