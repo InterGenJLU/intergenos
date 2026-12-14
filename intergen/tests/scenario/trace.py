@@ -179,6 +179,9 @@ class TraceView:
     # resolved is the liveness failure the gate_outcome assertion fails on.
     gate_held: bool = False
     gate_outcome: str = ""
+    # None means no code-owned delivery was observed in the joined trace;
+    # it never certifies that an unobserved turn was model-owned.
+    code_owned_delivery_name: str | None = None
 
     # ── queries the grounding assertions use ──
 
@@ -323,8 +326,9 @@ class TraceView:
         """Build from glass.jsonl rows (the always-on primary trace source).
 
         Extracts the route source (``route/decided``), the delivered text
-        (``delivery/final``) and dispatched tool names/args where a decision row
-        carries them. Glass does NOT emit per-tool dispatch outcomes, so the
+        (``delivery/final``), the code-owned reply's writer, and dispatched
+        tool names/args where a decision row carries them. Glass does NOT
+        emit per-tool dispatch outcomes, so the
         outcome flags stay None and outcome-dependent assertions fail closed on a
         glass-only capture (see OBSERVABILITY_GAPS) — the honest state, not a
         masked pass.
@@ -340,6 +344,10 @@ class TraceView:
             elif phase == "delivery" and event == "final":
                 view.delivered_text = detail.get("text", view.delivered_text)
                 view.route_source = detail.get("source", view.route_source)
+            elif phase == "decision" and event == "code_owned_delivery":
+                name = detail.get("name")
+                if isinstance(name, str) and name:
+                    view.code_owned_delivery_name = name
             elif phase == "decision" and event in ("decompose", "compound_route"):
                 # The row itself is the attestation: this turn's decomposer
                 # verdict WAS read, whatever it says.

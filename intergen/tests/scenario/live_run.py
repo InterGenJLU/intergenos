@@ -129,6 +129,7 @@ _GLASS_ROWS_THE_HARNESS_READS = frozenset({
     ("delivery", "final"),
     ("decision", "decompose"),
     ("decision", "compound_route"),
+    ("decision", "code_owned_delivery"),
     ("prompt", "subquery"),
 })
 
@@ -136,7 +137,7 @@ _GLASS_ROWS_THE_HARNESS_READS = frozenset({
 def load_glass_rows(path: "Path | str | None" = None) -> list[dict[str, Any]]:
     """The glass rows the harness reads, from ``path`` or the canonical file.
 
-    Streams the log and keeps only the four phase/event pairs the trace view
+    Streams the log and keeps only the phase/event pairs the trace view
     consumes, so the size of an always-on record does not decide whether a run
     can afford to read it. A file that is not there yields an empty list.
     """
@@ -261,6 +262,7 @@ def build_trace_lookup(glass_rows: list[dict[str, Any]] | None = None,
             view.subquery_attribution_joined = g.subquery_attribution_joined
             if g.sub_query_tools:
                 view.sub_query_tools = g.sub_query_tools
+            view.code_owned_delivery_name = g.code_owned_delivery_name
             if not view.route_source and g.route_source:
                 view.route_source = g.route_source
         return view
