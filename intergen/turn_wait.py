@@ -3,8 +3,9 @@
 """Lower blocking operations return through an owner-claimed result slot.
 
 The worker receives an operation and its extracted values, without a copied
-application context: its fresh context holds only the action it runs
-(http_deadline.StartedAction), which carries the turn's stop as its is_set.
+application context: its fresh context holds the action it runs
+(http_deadline.StartedAction), which carries the turn's stop as its is_set,
+plus row attribution for glass that grants no turn authority.
 Cancellation unwinds the owner and never terminates a Python thread; before it
 unwinds, the owner closes the action (its sockets shut, every process it
 handed over stopped, every further outward request refused) and waits a
@@ -331,19 +332,21 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
     stop = getattr(work, "_wait_stop", None)
     action = http_deadline.StartedAction(stop.is_set if stop is not None else None,
                                          wind=getattr(work, "wind", None))
+    observation = glass.observation_context()
 
     def perform():
-        try:
+        with glass.bind_observation(observation):
             try:
-                value = operation(*args, **kwargs)
-            except BaseException as error:
-                slot.finish(error=error)
-            else:
-                slot.finish(value)
-        finally:
-            with _workers_lock:
-                _workers.remove(slot)
-            _capacity.release()
+                try:
+                    value = operation(*args, **kwargs)
+                except BaseException as error:
+                    slot.finish(error=error)
+                else:
+                    slot.finish(value)
+            finally:
+                with _workers_lock:
+                    _workers.remove(slot)
+                _capacity.release()
 
     def settle(ended: WaitEnded) -> None:
         # The turn has ended this wait: the action is ended before the owner

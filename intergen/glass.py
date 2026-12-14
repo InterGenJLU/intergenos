@@ -396,6 +396,8 @@ def is_terminal_event(phase: str, event: str) -> bool:
 _current_turn_id: ContextVar[str | None] = ContextVar("intergen_glass_turn", default=None)
 _current_turn_start: ContextVar[float | None] = ContextVar("intergen_glass_start", default=None)
 _current_iface: ContextVar[str | None] = ContextVar("intergen_glass_iface", default=None)
+_observed_turn: ContextVar[tuple[str, float | None, str | None] | None] = (
+    ContextVar("intergen_glass_observed_turn", default=None))
 
 # Whether the ACTIVE turn has already ended. A ContextVar and not a set keyed by
 # turn id: turns overlap on the event loop, and process-wide state would make one
@@ -599,6 +601,24 @@ def _synthesize_terminal(event: str, exc: BaseException | None = None) -> None:
     except Exception:  # the writer is best-effort; the turn's outcome is not ours
         logger.debug("glass could not synthesize the %s terminal for turn %s",
                      event, current_turn_id(), exc_info=True)
+
+
+def observation_context() -> tuple[str, float | None, str | None] | None:
+    """Capture row attribution without copying a turn's authority or state."""
+    turn_id = _current_turn_id.get()
+    if turn_id is not None:
+        return turn_id, _current_turn_start.get(), _current_iface.get()
+    return _observed_turn.get()
+
+
+@contextmanager
+def bind_observation(binding: tuple[str, float | None, str | None] | None):
+    """Let a value-only worker name its owner in glass, with no turn powers."""
+    token = _observed_turn.set(binding)
+    try:
+        yield
+    finally:
+        _observed_turn.reset(token)
 
 
 def bind_context() -> contextvars.Context:
@@ -1340,15 +1360,19 @@ class GlassLogger:
                                      **(detail or {}),
                                      **path_take_note("screens", screen=event)})
         now = _now_ms()
-        start = None if turn_id else _current_turn_start.get()
+        observed = _observed_turn.get()
+        start = None if turn_id else (_current_turn_start.get() or (
+            observed[1] if observed is not None else None))
         record = {
             "v": _SCHEMA_VERSION,
-            "turn_id": turn_id or _current_turn_id.get() or "no-turn",
+            "turn_id": turn_id or _current_turn_id.get() or (
+                observed[0] if observed is not None else None) or "no-turn",
             "seq": next(_seq),
             "run": _RUN_ID,
             "ts": now / 1000.0,
             "t_rel_ms": round(now - start, 3) if start is not None else None,
-            "iface": iface or _current_iface.get() or "daemon",
+            "iface": iface or _current_iface.get() or (
+                observed[2] if observed is not None else None) or "daemon",
             "phase": phase,
             "event": event,
             # NOT redacted here. Redaction is done once, in _write_row, so a

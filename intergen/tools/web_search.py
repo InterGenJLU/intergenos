@@ -12,6 +12,7 @@ InterGen's "local first, cloud optional" philosophy.
 from __future__ import annotations
 
 import http.client
+import hashlib
 import io
 import ipaddress
 import json
@@ -26,7 +27,7 @@ import urllib.request
 from html.parser import HTMLParser
 from typing import Any
 
-from intergen import http_deadline
+from intergen import glass, http_deadline
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -152,6 +153,9 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         if port not in {80, 443}:
             raise ValueError("page URL uses an unsupported port")
+        glass.emit("egress", "attempt", detail={
+            "kind": "web_page", "destination": url, "method": "GET",
+        })
         addresses = http_deadline._addresses(host, port, remaining)
         if not addresses or any(
                 not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
@@ -392,6 +396,12 @@ class WebSearchTool(BaseTool):
                     "Content-Type": "application/json",
                 },
             )
+            glass.emit("egress", "attempt", detail={
+                "kind": "web_search", "destination": SERPER_URL,
+                "method": req.get_method(), "query": query,
+                "num_results": num, "payload_bytes": len(data),
+                "payload_sha256": hashlib.sha256(data).hexdigest(),
+            })
             with http_deadline.open_url(
                     req, timeout=_SEARCH_REQUEST_TIMEOUT, deadline=deadline) as resp:
                 result = json.loads(resp.read())
@@ -427,6 +437,12 @@ class WebSearchTool(BaseTool):
                 headers={"User-Agent": USER_AGENT},
                 method="POST",
             )
+            glass.emit("egress", "attempt", detail={
+                "kind": "web_search", "destination": DDG_URL,
+                "method": req.get_method(), "query": query,
+                "num_results": num, "payload_bytes": len(params),
+                "payload_sha256": hashlib.sha256(params).hexdigest(),
+            })
             with http_deadline.open_url(
                     req, timeout=_SEARCH_REQUEST_TIMEOUT, deadline=deadline) as resp:
                 html = resp.read().decode("utf-8", errors="replace")

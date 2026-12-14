@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import http.client
 import json
 import logging
@@ -40,7 +41,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable, Iterator
 
-from intergen import http_deadline
+from intergen import glass, http_deadline
 from intergen.interfaces.cloud import (
     CloudCallStopped,
     CloudProviderAdapter,
@@ -492,6 +493,14 @@ class HTTPCloudAdapter(CloudProviderAdapter):
             headers=headers,
             method="POST",
         )
+        # Record the exact payload offered to the transport. The key is not
+        # copied from the Authorization header, and the whole glass row goes
+        # through its single secret-removal point before it reaches disk.
+        glass.emit("egress", "attempt", detail={
+            "kind": "cloud", "destination": endpoint, "method": "POST",
+            "payload": body, "payload_bytes": len(req.data),
+            "payload_sha256": hashlib.sha256(req.data).hexdigest(),
+        })
         try:
             with self._open(req, timeout, should_stop) as resp:
                 return json.loads(
