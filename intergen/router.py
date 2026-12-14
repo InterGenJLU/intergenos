@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import hashlib
 import importlib
 import ipaddress
 import json
@@ -11904,13 +11905,24 @@ class ConversationRouter(RouterInterface):
         # (_request_to_act_plain_form).
         plain = self._status_ask_plain_form(turn.user_input)
         read = turn.user_input if plain is None else plain
+        words_read = [read]
         match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
         if match.intent_id is None and plain is None:
             act = self._request_to_act_plain_form(turn.user_input, typed_claim=match)
             if act is not None:
                 read = act
+                words_read.append(read)
                 match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
         if match.intent_id is None:
+            rules = [{"intent": intent.intent_id,
+                      "tool": intent.tool_name or "",
+                      "patterns": [{"rule": pattern.pattern, "flags": pattern.flags}
+                                   for pattern in intent.patterns],
+                      "leading_forms": intent.leading_forms}
+                     for intent in self._semantic._keyword_intents]
+            rules_sha256 = hashlib.sha256(json.dumps(
+                rules, sort_keys=True, separators=(",", ":")
+            ).encode()).hexdigest()
             # No rule claims the request, so the route is not run: what it
             # would have written for the plain form, what the rule's reading
             # owed and the entry's own notes ride the claim, in that order.
@@ -11922,7 +11934,12 @@ class ConversationRouter(RouterInterface):
             return Claim(
                 "keyword",
                 declining=tuple(("note:" + name, value) for name, value in notes),
-                notes=aside + owed + (
+                notes=aside + owed + (("emit", ("decision", "keyword_no_match"),
+                    _fields(detail=_fields(outcome="no_match",
+                                           asked=turn.user_input,
+                                           words_read=_held(words_read),
+                                           rules_tried=_held(rules),
+                                           rules_sha256=rules_sha256))),
                     ("trail", ("keyword", "rejected"), (("matched", False),)),),
                 why=("declined", _s, (("decline_reason", "no_intent"),
                                       ("reason", "no keyword rule answered"))))

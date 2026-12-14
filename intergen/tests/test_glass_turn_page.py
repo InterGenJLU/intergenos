@@ -2,6 +2,7 @@
 # Copyright (C) 2026 InterGenJLU
 """The glass command shows the recorded exchange, with explicit missing data."""
 import contextlib
+import hashlib
 import io
 import json
 from unittest import mock
@@ -142,4 +143,32 @@ def test_keyword_decline_records_the_same_match_that_the_route_used():
     assert declined["keyword_evidence"] == matched["keyword_evidence"]
     assert matched["keyword_evidence"]["words"]
     assert matched["keyword_evidence"]["rule"]
+    assert result.text
+
+
+def test_keyword_no_match_records_the_rules_and_words_it_tried():
+    from intergen.tests.whole_exchange_on_this_machine import (
+        router_without_a_model, the_model_drafts, this_machine)
+    question = "What might an imaginary violet bell sound like?"
+    captured = []
+    router = router_without_a_model(locked=True)
+    the_model_drafts(router, "An imaginary bell could sound soft.", locked=True)
+    with this_machine(router, route=True), mock.patch.object(
+            glass, "emit", side_effect=lambda phase, event, **kw:
+            captured.append((phase, event, kw.get("detail", {})))):
+        result = router.route(question)
+    detail = next(d for phase, event, d in captured
+                  if phase == "decision" and event == "keyword_no_match")
+    assert detail["outcome"] == "no_match"
+    assert detail["asked"] == question
+    assert detail["words_read"] == [question]
+    rules = [{"intent": intent.intent_id, "tool": intent.tool_name or "",
+              "patterns": [{"rule": pattern.pattern, "flags": pattern.flags}
+                           for pattern in intent.patterns],
+              "leading_forms": intent.leading_forms}
+             for intent in router._semantic._keyword_intents]
+    assert detail["rules_tried"] == rules
+    assert detail["rules_sha256"] == hashlib.sha256(json.dumps(
+        rules, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
     assert result.text
