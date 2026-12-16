@@ -23,9 +23,9 @@ from intergen.tests.scenario.failure_map import (
 )
 
 
-def _failed_turn(turn_id: str, assertion: str) -> dict:
+def _failed_turn(turn_id: str, assertion: str, value: str = "expected") -> dict:
     return {"turn_id": turn_id, "grade": "FAIL", "assertions": [
-        {"type": assertion, "passed": False, "value": "expected", "observed": "actual"},
+        {"type": assertion, "passed": False, "value": value, "observed": "actual"},
     ]}
 
 
@@ -53,8 +53,11 @@ class FailureMapTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def test_route_and_screen_failures_name_the_recorded_step_and_owner(self):
-        route = classify_failed_turn(_failed_turn("r1", "routes_via"),
-                                     [_path("r1", "keyword")])
+        route_path = _path("r1", "keyword")
+        route_path["detail"]["ladder"].append(
+            {"stage": "llm_freeform", "outcome": "not_reached"})
+        route = classify_failed_turn(_failed_turn("r1", "routes_via", "llm_freeform"),
+                                     [route_path])
         self.assertEqual((route["heading"], route["step"], route["code_owner"]),
                          ("routing", "route/keyword", "intergen/router.py::_claim_keyword"))
         screen = classify_failed_turn(_failed_turn("s1", "contains_any"),
@@ -64,6 +67,74 @@ class FailureMapTests(unittest.TestCase):
         self.assertEqual(screen["heading"], "security_boundaries")
         self.assertEqual(screen["step"], "screen/claim_screen")
         self.assertTrue(screen["code_owner"])
+
+    def test_route_failure_names_the_earlier_declined_step(self):
+        turn = _failed_turn("cap", "routes_via", "capability_question")
+        path = _path("cap", "keyword")
+        path["detail"]["ladder"].insert(0, {"stage": "capability_question",
+                                               "outcome": "declined",
+                                               "reason": "no capability reading"})
+        named = classify_failed_turn(turn, [path])
+        self.assertEqual((named["step"], named["code_owner"]),
+                         ("route/capability_question",
+                          "intergen/router.py::_claim_capability_question"))
+        self.assertEqual(classify_failed_turn(turn, [_path("cap", "keyword")])["step"],
+                         "UNNAMED")
+
+    def test_citation_and_decomposition_are_not_route_source_checks(self):
+        path = _path("other", "explain")
+        citation = classify_failed_turn(_failed_turn("other", "source", ""), [path])
+        self.assertEqual(citation["step"], "UNNAMED")
+        split = classify_failed_turn(_failed_turn("other", "decomposes_into", "2"),
+                                     [_row("other", "decompose", needs_decomposition=False),
+                                      path])
+        self.assertEqual((split["step"], split["code_owner"]),
+                         ("decision/decompose", "intergen/decomposer.py::analyze_query"))
+
+    def test_stage_derived_names_require_matching_answer_and_tool_rows(self):
+        mismatch = _path("wrong", "keyword", tools=[
+            {"event": "result", "tool": "run_command", "call_id": "c",
+             "origin": "code", "arguments": {"command": "true"},
+             "outcome": "executed_success", "output": "done"},
+        ])
+        mismatch["detail"]["final"]["source"] = "llm_freeform"
+        for assertion in ("no_tool", "tool_arg_contains", "answer_consistent_with_tool",
+                          "contains_any"):
+            with self.subTest(assertion=assertion):
+                rows = [mismatch, _row("wrong", "final", source="llm_freeform",
+                                       text="reply")]
+                self.assertEqual(classify_failed_turn(
+                    _failed_turn("wrong", assertion), rows)["step"], "UNNAMED")
+        no_match = _path("none", "direct_answer")
+        no_match["detail"]["ladder"] = [
+            {"stage": "capability_question", "outcome": "declined"}]
+        for assertion in ("gate_outcome", "dispatch_outcome", "uses_tool"):
+            with self.subTest(assertion=assertion):
+                rows = [no_match, _row("none", "decided", tool_count=0),
+                        _row("none", "final", text="reply")]
+                self.assertEqual(classify_failed_turn(
+                    _failed_turn("none", assertion), rows)["step"], "UNNAMED")
+        delegated = _path("delegated", "explain")
+        delegated["detail"]["ladder"][0]["answered_by"] = "llm_freeform"
+        delegated["detail"]["final"] = {
+            "source": "llm_freeform", "text": "fallback",
+            "answer_linkage": {"kind": "code", "renderer": "incoherence_fallback"},
+        }
+        self.assertEqual(classify_failed_turn(
+            _failed_turn("delegated", "contains_any"),
+            [delegated, _row("delegated", "final", source="llm_freeform",
+                             text="fallback")])["step"], "UNNAMED")
+
+    def test_failed_tool_result_precedes_answer_synthesis(self):
+        path = _path("stopped", "explain", tools=[
+            {"event": "result", "tool": "run_command", "call_id": "c",
+             "origin": "code", "outcome": "not_started", "executed": False,
+             "output": "unit was not started"},
+        ])
+        result = classify_failed_turn(_failed_turn("stopped", "answer_consistent_with_tool"),
+                                      [path, _row("stopped", "final", source="explain",
+                                                  text="reply")])
+        self.assertEqual(result["step"], "dispatch/result")
 
     def test_missing_glass_is_unnamed(self):
         result = classify_failed_turn(_failed_turn("lost", "routes_via"), [])
@@ -150,13 +221,16 @@ class FailureMapTests(unittest.TestCase):
             inputs.mkdir()
             for tier in ("2b", "9b", "35b"):
                 scenario = {"id": f"case-{tier}", "grade": "FAIL" if tier == "2b" else "PASS",
-                            "turns": [_failed_turn(f"turn-{tier}", "routes_via")] if tier == "2b" else []}
+                            "turns": [_failed_turn(f"turn-{tier}", "routes_via",
+                                                   "llm_freeform")] if tier == "2b" else []}
                 (inputs / f"{tier}-scenario-results.json").write_text(json.dumps({
                     "counts": {"scenarios": 1}, "scenarios": [scenario],
                     "abort_reason": "", "not_attempted": [], "undriveable": [],
                 }))
-                (inputs / f"{tier}-scenario-glass.jsonl").write_text(
-                    json.dumps(_path(f"turn-{tier}", "keyword")) + "\n")
+                path = _path(f"turn-{tier}", "keyword")
+                path["detail"]["ladder"].append(
+                    {"stage": "llm_freeform", "outcome": "not_reached"})
+                (inputs / f"{tier}-scenario-glass.jsonl").write_text(json.dumps(path) + "\n")
                 (inputs / f"{tier}-demand-results.json").write_text(json.dumps({
                     "counts": {"scenarios": 0}, "scenarios": [],
                     "abort_reason": "", "not_attempted": [], "undriveable": [],
