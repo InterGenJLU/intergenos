@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""Print a failure map from graded results and the turns' glass rows.
+
+The stored-record path names its readable members explicitly. Sealed seed
+members are represented only by aggregate counts in turn-verdicts.tsv.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import csv
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+HEADINGS = (
+    ("routing", "Routing"),
+    ("harness", "Harness"),
+    ("security_boundaries", "Security boundaries"),
+    ("approval_action_cards", "Approval and action cards"),
+)
+ROUTE_ASSERTIONS = frozenset({"routes_via", "routes_via_any", "source", "decomposes_into"})
+TOOL_ASSERTIONS = frozenset({"uses_any_tool", "uses_tool", "uses_tool_for_clause",
+                             "tool_arg_contains", "answer_consistent_with_tool"})
+# These are the ladder stages that _claim_<stage> owns in router.py. Unknown
+# stages stay unnamed until the source map is extended with an owning function.
+ROUTE_STAGES = frozenset({
+    "empty_input", "pending_action_offer", "pending_ipv6_offer",
+    "pending_search_offer", "referent_gap_answer", "pro_verb_follow_up",
+    "bare_affirmative_guard", "account_place", "capability_question",
+    "forget_in_compound", "direct_answer", "typed_package_command",
+    "follow_up_action", "current_data_offer", "explicit_web_search",
+    "explain", "ip", "decomposed", "state_cache", "identity", "memory",
+    "system_noun_teach", "keyword", "semantic", "system_map",
+    "destructive_decline", "state_question_guard", "file_lifecycle",
+    "llm_tools", "subject_reading", "act_card", "llm_freeform",
+})
+
+
+class MapError(ValueError):
+    """A map input cannot support a complete claim."""
+
+
+def _named(heading: str, step: str, owner: str, basis: str) -> dict:
+    return {"heading": heading, "step": step, "code_owner": owner, "basis": basis}
+
+
+def _unnamed(why: str) -> dict:
+    return _named("harness", "UNNAMED", "UNNAMED", why)
+
+
+def _route_owner(stage: str | None) -> str | None:
+    if stage == "unhandled":
+        return "intergen/router.py::_ladder_opening"
+    if stage in ROUTE_STAGES:
+        return f"intergen/router.py::_claim_{stage}"
+    return None
+
+
+def _last_event(rows: list[dict], event: str) -> dict | None:
+    return next((row for row in reversed(rows) if row.get("event") == event), None)
+
+
+def _detail(row: dict | None) -> dict:
+    value = row.get("detail") if row else None
+    return value if isinstance(value, dict) else {}
+
+
+def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
+    """Name the first observed step implicated by this turn's failed checks.
+
+    The failed checks select the question to ask of glass. A name is returned
+    only when the corresponding path, gate, card or screen is in that turn's
+    rows. The name locates the observation; it does not claim the root cause.
+    """
+    if not rows:
+        return _unnamed("no glass rows for the failed turn")
+    failed = {a.get("type") for a in turn.get("assertions", []) if a.get("passed") is False}
+    if not failed:
+        return _unnamed("no failed assertion recorded for the failed turn")
+    path_row = _last_event(rows, "path")
+    path = _detail(path_row)
+    ladder = path.get("ladder")
+    if isinstance(ladder, list) and ladder:
+        matched = [item.get("stage") for item in ladder
+                   if isinstance(item, dict) and item.get("outcome") == "matched"]
+        stage = matched[-1] if matched else "unhandled"
+    else:
+        stage = None
+    owner = _route_owner(stage)
+
+    if failed & ROUTE_ASSERTIONS:
+        if owner is None:
+            return _unnamed("route failure lacks a known ladder stage in glass")
+        return _named("routing", f"route/{stage}", owner,
+                      "failed route check at the recorded ladder stage")
+
+    card_answer = _last_event(rows, "review_card_answer")
+    card_shown = _last_event(rows, "review_card_shown")
+    if failed & {"gate_outcome", "dispatch_outcome"} and (card_answer or card_shown):
+        shown = _detail(card_shown)
+        answered = _detail(card_answer)
+        if (shown.get("card_id") and shown.get("card_id") == answered.get("card_id")
+                and shown.get("tool") and answered.get("outcome") is not None):
+            return _named("approval_action_cards", "card/review_card_answer",
+                          "intergen/web_server.py::_render_review_card",
+                          "failed approval or dispatch check at the paired card rows")
+        return _unnamed("failed card check lacks paired shown and answer rows")
+
+    decline = _last_event(rows, "dispatch_declined")
+    denial = _last_event(rows, "eval_denied")
+    tool_rows = path.get("tools")
+    tool_rows = tool_rows if isinstance(tool_rows, list) else None
+    tool_results = [item for item in (tool_rows or [])
+                    if isinstance(item, dict) and item.get("event") == "result"
+                    and item.get("tool") and item.get("call_id")]
+    final_row = _last_event(rows, "final")
+    if "gate_outcome" in failed:
+        gate = _detail(denial).get("gate")
+        if gate:
+            return _named("security_boundaries", f"gate/{gate}",
+                          "intergen/eval_consent.py::review_verdict",
+                          "failed gate check at the recorded denial")
+        if decline:
+            return _named("approval_action_cards", "dispatch/preflight_decline",
+                          "intergen/router.py", "recorded preflight decline preceded the gate")
+        return _unnamed("gate check failed without a matching gate or decline row")
+
+    if "dispatch_outcome" in failed:
+        if decline:
+            return _named("approval_action_cards", "dispatch/declined",
+                          "intergen/router.py", "failed dispatch check at the recorded decline")
+        if any("outcome" in item for item in tool_results):
+            return _named("approval_action_cards", "dispatch/result",
+                          "intergen/tool_registry.py", "failed dispatch check at the recorded tool result")
+        return _unnamed("dispatch check failed without a dispatch result or decline row")
+
+    if "no_tool" in failed:
+        if owner and tool_results:
+            return _named("approval_action_cards", f"dispatch_overreach/{stage}", owner,
+                          "a recorded tool result failed the no-tool check")
+        return _unnamed("no-tool check failed without a matching tool row")
+
+    if failed & TOOL_ASSERTIONS:
+        if decline:
+            return _named("approval_action_cards", "dispatch/preflight_decline",
+                          "intergen/router.py", "required tool was declined before its gate")
+        if "tool_arg_contains" in failed:
+            argument = next((item for item in tool_results
+                             if isinstance(item.get("arguments"), dict)), None)
+            if argument and owner and argument.get("origin") in ("code", "model"):
+                argument_owner = owner if argument["origin"] == "code" else "intergen/llm.py"
+                return _named("approval_action_cards", f"dispatch_argument/{stage}",
+                              argument_owner, "failed argument check at the recorded tool call")
+            return _unnamed("argument check failed without a recorded tool argument")
+        if "answer_consistent_with_tool" in failed:
+            if owner and final_row and any("output" in item for item in tool_results):
+                return _named("routing", f"tool_synthesis/{stage}", owner,
+                              "final answer failed consistency with the recorded tool result")
+            return _unnamed("tool synthesis check lacks tool output or final answer glass")
+        decided = _detail(_last_event(rows, "decided"))
+        if (owner and tool_rows == [] and decided.get("tool_count") == 0
+                and final_row):
+            return _named("approval_action_cards", f"tool_call_missing/{stage}", owner,
+                          "completed path and decision record zero tool calls")
+        return _unnamed("tool-use check lacks a complete zero-call decision or matching tool row")
+
+    screens = path.get("screens")
+    if isinstance(screens, list):
+        changed = next((item.get("screen") for item in screens
+                        if isinstance(item, dict) and item.get("verdict") not in (None, "clean")), None)
+        if changed:
+            if _last_event(rows, changed):
+                return _named("security_boundaries", f"screen/{changed}",
+                              "intergen/router.py", "recorded screen changed the final path")
+            return _unnamed("changed screen lacks its dedicated glass row")
+    else:
+        return _unnamed("content check lacks the screen path")
+    final = path.get("final")
+    if owner and final_row and isinstance(final, dict) and "text" in final:
+        return _named("routing", f"answerer/{stage}", owner,
+                      "the delivered answer failed after this recorded answerer")
+    return _unnamed("content check failed without a final answer and known answerer row")
+
+
+def _read_results(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("scenarios"), list):
+        raise MapError(f"{path}: no scenario list")
+    if data.get("abort_reason") or data.get("not_attempted") or data.get("undriveable"):
+        raise MapError(f"{path}: run stopped or left scenarios ungraded")
+    if data.get("counts", {}).get("scenarios") != len(data["scenarios"]):
+        raise MapError(f"{path}: recorded scenario count differs from the entries")
+    return data
+
+
+def _glass_for(path: Path, wanted: set[str]) -> dict[str, list[dict]]:
+    found: dict[str, list[dict]] = defaultdict(list)
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            turn_id = row.get("turn_id")
+            if turn_id in wanted:
+                found[turn_id].append(row)
+    return found
+
+
+def _add_results(report: dict, results_path: Path, glass_path: Path,
+                 model: str, set_name: str) -> None:
+    data = _read_results(results_path)
+    failed = []
+    seen: set[str] = set()
+    for scenario in data["scenarios"]:
+        for index, turn in enumerate(scenario["turns"], 1):
+            turn_id = turn.get("turn_id")
+            if not isinstance(turn_id, str) or not turn_id or turn_id in seen:
+                raise MapError(f"{results_path}: absent or duplicate turn_id {turn_id!r}")
+            seen.add(turn_id)
+            if turn.get("grade") != "PASS":
+                failed.append((scenario["id"], index, turn))
+    rows_by_id = _glass_for(glass_path, {turn["turn_id"] for _, _, turn in failed})
+    report["readable_sets"].append({"model": model, "set": set_name,
+                                    "scenarios": len(data["scenarios"]), "failed_turns": len(failed)})
+    for scenario_id, index, turn in failed:
+        turn_id = turn["turn_id"]
+        classification = classify_failed_turn(turn, rows_by_id[turn_id])
+        report["failures"].append({"model": model, "set": set_name,
+                                   "scenario_id": scenario_id, "turn_index": index,
+                                   "turn_id": turn_id, **classification})
+
+
+def _finalize(report: dict) -> dict:
+    report["failed_turns"] = len(report["failures"])
+    report["unnamed_turns"] = sum(row["step"] == "UNNAMED" for row in report["failures"])
+    report["sealed_failed_turns"] = sum(c["FAIL"] for c in report["sealed_seed_counts"].values())
+    report["unnamed_turns"] += report["sealed_failed_turns"]
+    return report
+
+
+def _new_report(source: str) -> dict:
+    return {"source": source, "readable_sets": [], "failures": [],
+            "sealed_seed_counts": {}}
+
+
+def build_stored_map(root: str | Path) -> dict:
+    """Map readable stored sets; only aggregate sealed seed counts are read."""
+    root = Path(root)
+    inputs = root / "inputs"
+    report = _new_report(str(root))
+    models = (("2b", "2B"), ("9b", "9B"), ("35b", "35B"))
+    for tier, model in models:
+        for set_name in ("scenario", "demand"):
+            prefix = f"{tier}-{set_name}"
+            _add_results(report, inputs / f"{prefix}-results.json",
+                         inputs / f"{prefix}-glass.jsonl", model, set_name)
+    counts = {model: {"PASS": 0, "UNSCORED_GLASS": 0, "FAIL": 0}
+              for _, model in models}
+    with (root / "turn-verdicts.tsv").open(newline="", encoding="utf-8") as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            if row.get("set") != "seed":
+                continue
+            model = row.get("model")
+            if model not in counts:
+                raise MapError(f"unexpected sealed model {model!r}")
+            if row.get("verdict") == "UNSCORED_GLASS":
+                counts[model]["UNSCORED_GLASS"] += 1
+            elif row.get("machine_grade") == "PASS":
+                counts[model]["PASS"] += 1
+            else:
+                counts[model]["FAIL"] += 1
+    report["sealed_seed_counts"] = counts
+    return _finalize(report)
+
+
+def build_live_map(run_root: str | Path, glass_path: str | Path,
+                   postures: list[str]) -> dict:
+    report = _new_report(str(run_root))
+    for posture in postures:
+        _add_results(report, Path(run_root) / posture / "results.json",
+                     Path(glass_path), posture, "live")
+    return _finalize(report)
+
+
+def render_map(report: dict) -> str:
+    """Show each failure group under one of the four correction headings."""
+    lines = [f"Failure map: {report['source']}",
+             f"Failed turns: {report['failed_turns']}; unnamed first steps: {report['unnamed_turns']}"]
+    for key, label in HEADINGS:
+        lines.append(label)
+        groups: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
+        for row in report["failures"]:
+            if row["heading"] == key:
+                groups[(row["model"], row["step"], row["code_owner"])].append(row)
+        if not groups:
+            lines.append("  (none)")
+        for (model, step, owner), members in sorted(groups.items(),
+                                                    key=lambda item: (-len(item[1]), item[0])):
+            lines.append(f"  {model}: {step} | {owner} | {len(members)} failed turns")
+            lines.append("    " + ", ".join(f"{r['scenario_id']}:{r['turn_index']}"
+                                              for r in members))
+    if report["sealed_seed_counts"]:
+        lines.append("SEALED seed counts (turn-verdicts.tsv aggregates only)")
+        for model, counts in report["sealed_seed_counts"].items():
+            lines.append(f"  {model}: PASS {counts['PASS']}, UNSCORED_GLASS "
+                         f"{counts['UNSCORED_GLASS']}, FAIL {counts['FAIL']}")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Print failed turns by their first recorded step")
+    parser.add_argument("--json-out", type=Path, help="write the machine-readable map")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    stored = modes.add_parser("stored", help="map an existing record without firing")
+    stored.add_argument("--record", type=Path, required=True)
+    live = modes.add_parser("live", help="run and grade a set, then map it")
+    live.add_argument("--seeds", type=Path, required=True)
+    live.add_argument("--posture", action="append", required=True)
+    live.add_argument("--out", type=Path, required=True)
+    live.add_argument("--run-id", required=True)
+    live.add_argument("--glass", type=Path, required=True)
+    live.add_argument("--mode", choices=("dbus", "direct"), default="dbus")
+    args = parser.parse_args(argv)
+    try:
+        if args.mode == "stored":
+            report = build_stored_map(args.record)
+        else:
+            command = [sys.executable, "-m", "intergen.tests.scenario.live_run",
+                       "--seeds", str(args.seeds), "--out", str(args.out),
+                       "--run-id", args.run_id, "--glass", str(args.glass),
+                       "--mode", args.mode, "--require-eval-consent"]
+            for posture in args.posture:
+                command.extend(("--posture", posture))
+            subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
+            report = build_live_map(args.out / args.run_id, args.glass, args.posture)
+    except (OSError, ValueError, KeyError, json.JSONDecodeError,
+            subprocess.CalledProcessError) as exc:
+        print(f"failure map stopped: {exc}", file=sys.stderr)
+        return 2
+    print(render_map(report), end="")
+    if args.json_out:
+        with args.json_out.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+    return 0 if report["unnamed_turns"] == 0 else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
