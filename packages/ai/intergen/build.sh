@@ -462,6 +462,24 @@ SystemCallFilter=setpriority
 # backend. Named individually, exactly like the others: @resources stays denied
 # as a set, and nothing else in it is re-opened.
 SystemCallFilter=mbind
+# Fifth measured re-allow (2026-12-13, the consent and review dialogs): fchown
+# (93) sets an open file's owner and group. A dialog whose GTK cache file lacks
+# a graphics pipeline it needs saves that cache while it is open, and the save
+# calls fchown once. fchown is a member of @chown, which @privileged holds and
+# the filter above denies, so the kernel SIGSYS-killed the dialog before anyone
+# answered it; the save never landed, so the same dialog died every time.
+# Measured under this unit's own settings, with SystemCallLog= logging every
+# call the filter denies and the kill lifted for that run only (a deliberate
+# chown and modify_ldt, the positive controls, were both logged): the four
+# dialogs that saved their cache (branded and zenity, review and consent) each
+# called fchown once and nothing else denied; a copy that keeps permissions
+# (cp -p), an archive unpacked (tar -xf) and a synchronising copy (rsync -a)
+# called nothing denied. The service holds no capabilities (both sets below are
+# empty) and NoNewPrivileges=yes, so fchown can only do what the account
+# already can: give a file it owns to a group it belongs to. Named
+# individually, like the others: @privileged and @chown stay denied as sets,
+# and chown, fchownat, lchown and the rest of @chown stay denied.
+SystemCallFilter=fchown
 CapabilityBoundingSet=
 AmbientCapabilities=
 

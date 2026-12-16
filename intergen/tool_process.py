@@ -293,6 +293,9 @@ DAEMON_HARDENING = (
     "SystemCallFilter=sched_setscheduler",
     "SystemCallFilter=setpriority",
     "SystemCallFilter=mbind",
+    # fchown (2026-12-13): the consent and review dialogs' GTK cache save
+    # calls it; the measurement and the reason are in the unit's comment.
+    "SystemCallFilter=fchown",
     "CapabilityBoundingSet=",
     "AmbientCapabilities=",
 )
