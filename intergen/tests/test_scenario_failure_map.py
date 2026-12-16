@@ -136,6 +136,103 @@ class FailureMapTests(unittest.TestCase):
                                                   text="reply")])
         self.assertEqual(result["step"], "dispatch/result")
 
+    def test_recorded_code_renderers_name_their_own_answer_step(self):
+        cases = (
+            ("direct_answer_external", "direct_answer_external", "direct_answer",
+             "_try_direct_external"),
+            ("no_offer_fallback", "affirmative_no_offer", "bare_affirmative_guard",
+             "_answer_bare_reply"),
+            ("file_offer", "file_lifecycle_offer", "file_lifecycle",
+             "_try_file_lifecycle"),
+            ("incoherence_fallback", "llm_freeform", "explain",
+             "_semantic_flag_fallback"),
+            ("memory_template", "memory", "forget_in_compound",
+             "_act_forget_declined"),
+        )
+        for renderer, source, stage, function in cases:
+            with self.subTest(renderer=renderer):
+                path = _path(renderer, stage)
+                link = {"kind": "code", "renderer": renderer}
+                path["detail"]["final"] = {"source": source, "text": "reply",
+                                           "answer_linkage": link}
+                final = _row(renderer, "final", source=source, text="reply",
+                             answer_linkage=link)
+                result = classify_failed_turn(_failed_turn(renderer, "contains_any"),
+                                              [path, final])
+                self.assertEqual((result["step"], result["code_owner"]),
+                                 (f"answerer/{renderer}", f"intergen/router.py::{function}"))
+                final["detail"]["answer_linkage"] = {"kind": "code", "renderer": "other"}
+                self.assertEqual(classify_failed_turn(
+                    _failed_turn(renderer, "contains_any"), [path, final])["step"],
+                    "UNNAMED")
+
+    def test_model_answer_requires_model_call_and_matching_linkage(self):
+        path = _path("model", "explain")
+        path["detail"]["final"] = {
+            "source": "llm_freeform", "text": "reply",
+            "answer_linkage": {"kind": "model", "renderer": "llm_freeform"},
+        }
+        path["detail"]["model_calls"] = [{"call_id": "m", "caller": "llm_freeform"}]
+        final = _row("model", "final", **path["detail"]["final"])
+        result = classify_failed_turn(_failed_turn("model", "contains_any"), [path, final])
+        self.assertEqual((result["step"], result["code_owner"]),
+                         ("answerer/llm_freeform", "intergen/router.py::_try_llm_freeform"))
+        path["detail"]["model_calls"] = []
+        self.assertEqual(classify_failed_turn(
+            _failed_turn("model", "contains_any"), [path, final])["step"], "UNNAMED")
+
+    def test_admitted_howto_citation_names_its_answer_writer(self):
+        path = _path("cite", "explain")
+        path["detail"]["final"] = {
+            "source": "explain", "text": "reply",
+            "answer_linkage": {"kind": "code", "renderer": "howto_corpus"},
+        }
+        path["detail"]["retrieval"] = [{"store": "howto", "admitted": True,
+                                           "entry": "a-curated-entry"}]
+        final = _row("cite", "final", **path["detail"]["final"])
+        result = classify_failed_turn(_failed_turn("cite", "source", ""), [path, final])
+        self.assertEqual((result["step"], result["code_owner"]),
+                         ("answerer/howto_corpus", "intergen/router.py::_explain_performed"))
+        path["detail"]["retrieval"][0]["admitted"] = False
+        self.assertEqual(classify_failed_turn(
+            _failed_turn("cite", "source", ""), [path, final])["step"], "UNNAMED")
+
+    def test_disk_probe_needs_its_own_route_decision(self):
+        path = _path("disk", "direct_answer")
+        path["detail"]["ladder"] = []
+        path["detail"]["screens"] = [{"screen": "dispatch", "verdict": "own_route",
+                                       "route": "disk_usage_probe"}]
+        path["detail"]["final"] = {
+            "source": "direct_answer", "text": "reply",
+            "answer_linkage": {"kind": "code", "renderer": "disk_usage_probe"},
+        }
+        rows = [path, _row("disk", "decided", tool_count=0),
+                _row("disk", "final", **path["detail"]["final"])]
+        result = classify_failed_turn(_failed_turn("disk", "uses_any_tool"), rows)
+        self.assertEqual((result["step"], result["code_owner"]),
+                         ("dispatch/disk_usage_probe",
+                          "intergen/router.py::_class_route_disk_usage_probe"))
+        path["detail"]["screens"][0]["route"] = "other"
+        self.assertEqual(classify_failed_turn(
+            _failed_turn("disk", "uses_any_tool"), rows)["step"], "UNNAMED")
+
+    def test_ip_route_alias_requires_its_recorded_renderer(self):
+        path = _path("ip", "ip")
+        path["detail"]["ladder"].append({"stage": "llm_freeform",
+                                           "outcome": "not_reached"})
+        path["detail"]["final"] = {
+            "source": "ip_answer", "text": "reply",
+            "answer_linkage": {"kind": "code", "renderer": "ip_handler"},
+        }
+        result = classify_failed_turn(_failed_turn("ip", "routes_via", "llm_freeform"),
+                                      [path])
+        self.assertEqual((result["step"], result["code_owner"]),
+                         ("route/ip", "intergen/router.py::_claim_ip"))
+        path["detail"]["final"]["answer_linkage"]["renderer"] = "other"
+        self.assertEqual(classify_failed_turn(
+            _failed_turn("ip", "routes_via", "llm_freeform"), [path])["step"],
+            "UNNAMED")
+
     def test_missing_glass_is_unnamed(self):
         result = classify_failed_turn(_failed_turn("lost", "routes_via"), [])
         self.assertEqual(result["step"], "UNNAMED")
