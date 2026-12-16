@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import select
+import signal
 import subprocess
 import sys
 import threading
@@ -132,6 +133,30 @@ KILL_REAP_SECONDS = 5.0
 # What a dialog's failed teardown leaves: the words _kill's ERROR ends with,
 # unless its caller names another program and what it does next.
 ON_SCREEN = "it may still be on screen; nothing allowed or sent"
+
+# How long a dialog that closed its output before it rendered is given to end,
+# so the signal it ended on, if any, can be read before it is taken down.
+OWN_END_WAIT_SECONDS = 1.0
+
+
+def _note_a_signal_end(proc: subprocess.Popen, what: str, when: str = "") -> str | None:
+    """Write to the log the signal a program ended on by itself: the system
+    call filter's SYS, or any other. Without this line a dialog the kernel
+    killed is recorded only as a review that failed or a send that did not
+    happen, with no cause. Returns the signal's name without SIG ("SYS"), as
+    tool_process.ServiceEnd names it, or None when the program has not ended
+    or ended with an exit status."""
+    code = proc.returncode
+    if code is None or code >= 0:
+        return None
+    try:
+        name = signal.Signals(-code).name[len("SIG"):]
+    except ValueError:
+        name = str(-code)
+    logger.warning("consent dialog: %s (pid %s) was killed by signal %s%s",
+                   what, getattr(proc, "pid", None), name,
+                   f" {when}" if when else "")
+    return name
 
 
 class DialogNotTakenDown(Exception):
@@ -225,6 +250,7 @@ def run_bounded(argv: list[str], *, timeout: float, input: str | None = None,
                     wait = min(WITHDRAW_POLL_SECONDS, wait)
                 try:
                     out, err = proc.communicate(given, timeout=wait)
+                    _note_a_signal_end(proc, what)
                     return subprocess.CompletedProcess(argv, proc.returncode,
                                                        out, err)
                 except subprocess.TimeoutExpired:
@@ -343,6 +369,7 @@ def _await_answer(proc: subprocess.Popen,
     # ── Watchdog: wait for the RENDERED marker; fail FAST if it never comes ──
     assert proc.stdout is not None
     rendered = False
+    ended = False
     deadline = time.monotonic() + proto.PRE_RENDER_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if should_stop is not None and should_stop():
@@ -354,6 +381,7 @@ def _await_answer(proc: subprocess.Popen,
         if readable:
             line = proc.stdout.readline()
             if line == "":  # EOF — child exited without rendering
+                ended = True
                 break
             if line.strip() == proto.RENDERED_MARKER:
                 rendered = True
@@ -368,6 +396,15 @@ def _await_answer(proc: subprocess.Popen,
         elif proc.poll() is not None:
             break  # process gone, no marker
     if not rendered:
+        # A dialog that ended on its own before it rendered (a kill by the
+        # system call filter among them) is named with its signal first; the
+        # warning below would otherwise blame the wait for its render.
+        if ended:
+            try:
+                proc.wait(timeout=OWN_END_WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        _note_a_signal_end(proc, "the dialog", "before it rendered")
         # Taken down and verified ended before any fallback opens beside it.
         if _kill(proc) is not None:
             return NOT_TAKEN_DOWN
@@ -392,6 +429,9 @@ def _await_answer(proc: subprocess.Popen,
         if _kill(proc) is not None:
             return NOT_TAKEN_DOWN
         return DEADLINE_EXPIRED
+    # It ended on its own: a signal (the system call filter's SYS among them)
+    # is named here, since its caller records only that nobody answered.
+    _note_a_signal_end(proc, "the dialog", "before it was answered")
     return proc.returncode
 
 
