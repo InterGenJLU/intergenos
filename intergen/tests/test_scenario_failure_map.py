@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from intergen.tests import state_isolation  # first: no product import before private state
 
@@ -17,6 +18,7 @@ state_isolation.assert_private_state("failure map test import")
 from intergen.tests.scenario.failure_map import (
     build_stored_map,
     classify_failed_turn,
+    main,
     render_map,
 )
 
@@ -41,6 +43,15 @@ def _row(turn_id: str, event: str, **detail) -> dict:
 
 
 class FailureMapTests(unittest.TestCase):
+    def test_live_mode_refuses_direct_before_starting_runner(self):
+        with patch("intergen.tests.scenario.failure_map.subprocess.run",
+                   side_effect=AssertionError("runner must not start")):
+            with self.assertRaises(SystemExit) as raised:
+                main(["live", "--seeds", "/missing/seeds.json", "--posture",
+                      "2B-locked", "--out", "/missing/out", "--run-id", "probe",
+                      "--glass", "/missing/glass.jsonl", "--mode", "direct"])
+        self.assertEqual(raised.exception.code, 2)
+
     def test_route_and_screen_failures_name_the_recorded_step_and_owner(self):
         route = classify_failed_turn(_failed_turn("r1", "routes_via"),
                                      [_path("r1", "keyword")])

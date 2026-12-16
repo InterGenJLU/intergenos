@@ -347,7 +347,6 @@ def main(argv: list[str] | None = None) -> int:
     live.add_argument("--out", type=Path, required=True)
     live.add_argument("--run-id", required=True)
     live.add_argument("--glass", type=Path, required=True)
-    live.add_argument("--mode", choices=("dbus", "direct"), default="dbus")
     args = parser.parse_args(argv)
     try:
         if args.mode == "stored":
@@ -356,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
             command = [sys.executable, "-m", "intergen.tests.scenario.live_run",
                        "--seeds", str(args.seeds), "--out", str(args.out),
                        "--run-id", args.run_id, "--glass", str(args.glass),
-                       "--mode", args.mode, "--require-eval-consent"]
+                       "--mode", "dbus", "--require-eval-consent"]
             for posture in args.posture:
                 command.extend(("--posture", posture))
             subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
