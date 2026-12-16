@@ -357,6 +357,22 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
             return _unnamed("tool synthesis check lacks tool output or final answer glass")
         return _unnamed("tool-use check lacks a complete zero-call decision or matching tool row")
 
+    screen_events = [row for row in rows
+                     if row.get("event") == "capability_denial_screen"
+                     and row.get("iface") == "dbus"]
+    path_screens = path.get("screens")
+    if (linked == ("llm_freeform", "capability_denial_screen", "code")
+            and len(screen_events) == 1
+            and _detail(screen_events[0]).get("source") == "llm_freeform"
+            and _detail(screen_events[0]).get("verdict") == "violation_regen_failed_fallback"
+            and isinstance(path_screens, list)
+            and not any(isinstance(item, dict)
+                        and item.get("screen") == "capability_denial_screen"
+                        for item in path_screens)):
+        return _named("security_boundaries", "screen/capability_denial_screen",
+                      "intergen/router.py::_screen_and_correct_denial",
+                      "failed content check at the paired screen event and final fallback")
+
     screens = path.get("screens")
     if isinstance(screens, list):
         changed = next((item.get("screen") for item in screens

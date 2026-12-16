@@ -241,6 +241,7 @@ class FailureMapTests(unittest.TestCase):
         }
         event = _row("screen-event", "capability_denial_screen",
                      verdict="violation_regen_failed_fallback", source="llm_freeform")
+        event["iface"] = "dbus"
         final = _row("screen-event", "final", **path["detail"]["final"])
         turn = _failed_turn("screen-event", "contains_any")
         result = classify_failed_turn(turn, [path, event, final])
@@ -250,6 +251,9 @@ class FailureMapTests(unittest.TestCase):
         event["detail"]["source"] = "other"
         self.assertEqual(classify_failed_turn(turn, [path, event, final])["step"], "UNNAMED")
         event["detail"].update(source="llm_freeform", verdict="clean")
+        self.assertEqual(classify_failed_turn(turn, [path, event, final])["step"], "UNNAMED")
+        event["detail"]["verdict"] = "violation_regen_failed_fallback"
+        event["iface"] = "web"
         self.assertEqual(classify_failed_turn(turn, [path, event, final])["step"], "UNNAMED")
 
     def test_missing_glass_is_unnamed(self):
