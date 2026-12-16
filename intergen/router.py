@@ -18683,7 +18683,8 @@ class ConversationRouter(RouterInterface):
         glass.emit("decision", "wiki_lookup", detail={
             **explained, "path": explained.get("backend", "unexplained"),
             "admitted": hit is not None,
-            "page": hit.rel_html if hit is not None else explained.get("page"),
+            "page": (getattr(hit, "rel_html", None) if hit is not None
+                     else explained.get("page")),
             "citation": hit.citation if hit is not None else None})
         if hit is None:
             return None, None, None
