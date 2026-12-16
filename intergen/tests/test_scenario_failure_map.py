@@ -233,6 +233,25 @@ class FailureMapTests(unittest.TestCase):
             _failed_turn("ip", "routes_via", "llm_freeform"), [path])["step"],
             "UNNAMED")
 
+    def test_capability_screen_event_must_match_the_delivered_fallback(self):
+        path = _path("screen-event", "explain")
+        path["detail"]["final"] = {
+            "source": "llm_freeform", "text": "corrected",
+            "answer_linkage": {"kind": "code", "renderer": "capability_denial_screen"},
+        }
+        event = _row("screen-event", "capability_denial_screen",
+                     verdict="violation_regen_failed_fallback", source="llm_freeform")
+        final = _row("screen-event", "final", **path["detail"]["final"])
+        turn = _failed_turn("screen-event", "contains_any")
+        result = classify_failed_turn(turn, [path, event, final])
+        self.assertEqual((result["step"], result["code_owner"]),
+                         ("screen/capability_denial_screen",
+                          "intergen/router.py::_screen_and_correct_denial"))
+        event["detail"]["source"] = "other"
+        self.assertEqual(classify_failed_turn(turn, [path, event, final])["step"], "UNNAMED")
+        event["detail"].update(source="llm_freeform", verdict="clean")
+        self.assertEqual(classify_failed_turn(turn, [path, event, final])["step"], "UNNAMED")
+
     def test_missing_glass_is_unnamed(self):
         result = classify_failed_turn(_failed_turn("lost", "routes_via"), [])
         self.assertEqual(result["step"], "UNNAMED")
