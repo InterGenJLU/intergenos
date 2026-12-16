@@ -94,6 +94,10 @@ _CANCEL_WRITE_SECONDS = 0.5
 #: How a person restarts the assistant, as a refusal's next step names it.
 _RESTART = "systemctl --user restart intergen"
 
+# How long a server's waiting client is given to return, once the server has
+# closed its output or its input, before how it ended is read.
+_END_READ_WAIT_SECONDS = 2.0
+
 # A server's service is spawned by the user manager with the manager's own
 # environment block, which any process of the account can change, compiled at
 # the moment of the spawn: names read from the block beforehand and unset would
@@ -124,6 +128,10 @@ def _server_launch(program: str, args: list[str], configured: dict[str, str],
     from the environment it is given, so it appears on no command line. A
     configured name overrides the written one of the same name.
 
+    The service is started without --collect, so a server that fails keeps
+    the manager's record of how it ended until its connection reads that
+    record and clears it (_MCPServerConnection._write_how_it_ended).
+
     Raises ToolProcessNotStarted when a configured name is not a variable name,
     or is one the service unsets before anything runs (it would never arrive),
     and whenever launch_argv refuses.
@@ -146,7 +154,7 @@ def _server_launch(program: str, args: list[str], configured: dict[str, str],
     keep = " ".join(sorted(set(written) | set(configured)))
     launch = tool_process.launch_argv(
         [_LAUNCHER_PYTHON, "-I", "-c", _LAUNCHER, keep, program] + list(args),
-        unit=unit, setenv_names=tuple(sorted(configured)))
+        unit=unit, setenv_names=tuple(sorted(configured)), collect=False)
     split = launch.index("--")
     return (launch[:split]
             + [f"--setenv={name}={value}" for name, value in written.items()]
@@ -385,6 +393,10 @@ class _MCPServerConnection:
         # The transient service the server runs as. It outlives its waiting
         # client, so disconnect() stops it by name.
         self._unit: str | None = None
+        # Set once how the server's service ended has been read and written
+        # (_write_how_it_ended): the read clears the failed unit, so it is
+        # made once.
+        self._end_written = False
         self._tools: list[MCPToolInfo] = []
         self._next_id = 0
         # What the end of a turn that made a call reads and sets, under this
@@ -500,8 +512,13 @@ class _MCPServerConnection:
     def _write(self, message: dict) -> None:
         if not self._process or not self._process.stdin:
             raise RuntimeError(f"MCP server {self.name} not connected")
-        self._process.stdin.write((json.dumps(message) + "\n").encode())
-        self._process.stdin.flush()
+        try:
+            self._process.stdin.write((json.dumps(message) + "\n").encode())
+            self._process.stdin.flush()
+        except BrokenPipeError:
+            # The server is gone: how it ended goes to the log first.
+            self._write_how_it_ended(self._unit, wait=True)
+            raise
 
     def _read_response(self, expected_id: int,
                        timeout: float = _MCP_IO_TIMEOUT) -> dict:
@@ -549,6 +566,9 @@ class _MCPServerConnection:
                     raise http_deadline.ActionStopped(
                         f"MCP server {self.name} was stopped with its turn before "
                         f"it answered id={expected_id}")
+                # The server closed its output: how it ended goes to the log
+                # once its waiting client has returned.
+                self._write_how_it_ended(self._unit, wait=True)
                 raise RuntimeError(
                     f"MCP server {self.name} closed the connection "
                     f"(EOF awaiting id={expected_id})"
@@ -616,7 +636,51 @@ class _MCPServerConnection:
             ))
         return discovered
 
+    def _write_how_it_ended(self, unit: str | None, *, wait: bool = False,
+                            stopped_here: bool = False) -> None:
+        """Write to the log how the server's service ended, once, when its
+        waiting client has returned non-zero (`wait`: given a short bound to
+        return first). systemd-run's own exit status is 1 alike for a server
+        that exited 1 and one the system call filter stopped on SIGSYS, so the
+        manager's own record is read (tool_process.service_end), which clears
+        the failed unit; the service is started without --collect so that
+        record is kept (_server_launch). A server that ended before anyone
+        stopped it is a WARNING; one left failed by disconnect()'s stop, INFO.
+        """
+        proc = self._process
+        if self._end_written or proc is None or not unit:
+            return
+        if wait:
+            try:
+                proc.wait(timeout=_END_READ_WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                return
+        code = proc.poll()
+        if code is None or code == 0:
+            return
+        self._end_written = True
+        ended = tool_process.service_end(unit)
+        level = logging.INFO if stopped_here else logging.WARNING
+        if ended is None:
+            if not stopped_here:
+                logger.warning(
+                    "MCP server %s ended: its client exited %d and how its "
+                    "service %s ended could not be read", self.name, code, unit)
+        elif ended.signal:
+            logger.log(level, "MCP server %s was killed by signal %s%s (its "
+                       "service %s: Result=%s)", self.name, ended.signal,
+                       " (core dumped)" if ended.code == "dumped" else "",
+                       unit, ended.result)
+        else:
+            logger.log(level, "MCP server %s exited with status %d (its "
+                       "service %s: Result=%s)", self.name, ended.status, unit,
+                       ended.result)
+
     def disconnect(self) -> None:
+        unit = self._unit
+        # A server that ended before this stop, unseen while it was idle, has
+        # how it ended read first.
+        self._write_how_it_ended(unit)
         # The server's service first: its waiting client returns once the
         # service has stopped, and terminating the client alone would leave the
         # server running.
@@ -630,6 +694,9 @@ class _MCPServerConnection:
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait()  # reap after kill -> no zombie
+            # A stop that left the service failed is read and cleared: it is
+            # started without --collect.
+            self._write_how_it_ended(unit, stopped_here=True)
             self._process = None
 
     def list_tools(self) -> list[MCPToolInfo]:
