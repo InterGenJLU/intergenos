@@ -26,6 +26,18 @@ HEADINGS = (
 ROUTE_ASSERTIONS = frozenset({"routes_via", "routes_via_any"})
 SOURCE_STAGE = {"cache": "state_cache", "safety_decline": "destructive_decline",
                 "explain_offer_run": "explain"}
+CODE_ANSWER_OWNERS = {
+    ("direct_answer_external", "direct_answer_external"):
+        ("direct_answer", "_try_direct_external"),
+    ("affirmative_no_offer", "no_offer_fallback"):
+        ("bare_affirmative_guard", "_answer_bare_reply"),
+    ("file_lifecycle_offer", "file_offer"):
+        ("file_lifecycle", "_try_file_lifecycle"),
+    ("llm_freeform", "incoherence_fallback"):
+        ("explain", "_semantic_flag_fallback"),
+    ("memory", "memory_template"):
+        ("forget_in_compound", "_act_forget_declined"),
+}
 TOOL_ASSERTIONS = frozenset({"uses_any_tool", "uses_tool", "uses_tool_for_clause",
                              "tool_arg_contains", "answer_consistent_with_tool"})
 # These are the ladder stages that _claim_<stage> owns in router.py. Unknown
@@ -78,6 +90,48 @@ def _stage_called_tool(row: dict, tool: str | None) -> bool:
         isinstance(call, dict) and call.get("tool") == tool for call in calls))
 
 
+def _linked_final(path: dict, final_row: dict | None) -> tuple[str, str, str] | None:
+    """Read the same final writer from the path and delivered final row."""
+    final = path.get("final")
+    delivered = _detail(final_row)
+    if not isinstance(final, dict) or not delivered:
+        return None
+    if final.get("source") != delivered.get("source") or final.get("text") != delivered.get("text"):
+        return None
+    link = final.get("answer_linkage")
+    if not isinstance(link, dict) or link != delivered.get("answer_linkage"):
+        return None
+    source, renderer, kind = final.get("source"), link.get("renderer"), link.get("kind")
+    if not all(isinstance(value, str) and value for value in (source, renderer, kind)):
+        return None
+    return source, renderer, kind
+
+
+def _recorded_answerer(path: dict, final_row: dict | None) -> dict | None:
+    linked = _linked_final(path, final_row)
+    if linked is None:
+        return None
+    source, renderer, kind = linked
+    ladder = path.get("ladder")
+    matched = [row for row in ladder if isinstance(row, dict)
+               and row.get("outcome") == "matched"] if isinstance(ladder, list) else []
+    if kind == "code" and (source, renderer) in CODE_ANSWER_OWNERS and len(matched) == 1:
+        required_stage, function = CODE_ANSWER_OWNERS[(source, renderer)]
+        if matched[0].get("stage") == required_stage:
+            return _named("routing", f"answerer/{renderer}",
+                          f"intergen/router.py::{function}",
+                          "failed content check at the recorded final writer")
+    calls = path.get("model_calls")
+    if (kind == "model" and source == renderer == "llm_freeform"
+            and isinstance(calls, list) and any(
+                isinstance(call, dict) and call.get("caller") == "llm_freeform"
+                and call.get("call_id") for call in calls)):
+        return _named("routing", "answerer/llm_freeform",
+                      "intergen/router.py::_try_llm_freeform",
+                      "failed content check at the recorded model writer")
+    return None
+
+
 def _matched_answer_stage(path: dict) -> tuple[str, str, dict] | None:
     """Link one ladder winner to the final source before assigning its owner."""
     ladder = path.get("ladder")
@@ -110,8 +164,13 @@ def _failed_route_step(turn: dict, path: dict) -> dict:
     matched_index, matched_row = matched[0]
     final = path.get("final")
     final_source = final.get("source") if isinstance(final, dict) else None
-    if final_source not in (matched_row.get("stage"), matched_row.get("source"),
-                            matched_row.get("answered_by")):
+    linkage = final.get("answer_linkage") if isinstance(final, dict) else None
+    ip_alias = (matched_row.get("stage") == "ip" and final_source == "ip_answer"
+                and isinstance(linkage, dict) and linkage.get("kind") == "code"
+                and linkage.get("renderer") == "ip_handler")
+    if not ip_alias and final_source not in (
+            matched_row.get("stage"), matched_row.get("source"),
+            matched_row.get("answered_by")):
         return _unnamed("matched route and final source disagree")
     candidates = []
     for assertion in turn.get("assertions", []):
@@ -179,7 +238,32 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         return _unnamed("split failure lacks a decomposer decision row")
 
     if "source" in failed or "source_any" in failed:
+        if "source" in failed:
+            final_row = _last_event(rows, "final")
+            linked = _linked_final(path, final_row)
+            retrieval = path.get("retrieval")
+            if (linked == ("explain", "howto_corpus", "code")
+                    and isinstance(retrieval, list) and any(
+                        isinstance(item, dict) and item.get("store") == "howto"
+                        and item.get("admitted") is True and item.get("entry")
+                        for item in retrieval)):
+                return _named("routing", "answerer/howto_corpus",
+                              "intergen/router.py::_explain_performed",
+                              "failed citation check at the admitted curated answer")
         return _unnamed("citation failure lacks a proven first step")
+
+    linked = _linked_final(path, _last_event(rows, "final"))
+    screens = path.get("screens")
+    if (linked == ("direct_answer", "disk_usage_probe", "code")
+            and isinstance(screens, list) and any(
+                isinstance(item, dict) and item.get("screen") == "dispatch"
+                and item.get("verdict") == "own_route"
+                and item.get("route") == "disk_usage_probe" for item in screens)
+            and failed & TOOL_ASSERTIONS and path.get("tools") == []
+            and _detail(_last_event(rows, "decided")).get("tool_count") == 0):
+        return _named("routing", "dispatch/disk_usage_probe",
+                      "intergen/router.py::_class_route_disk_usage_probe",
+                      "required tool was absent at the recorded own-route decision")
 
     card_answer = _last_event(rows, "review_card_answer")
     card_shown = _last_event(rows, "review_card_shown")
@@ -295,6 +379,9 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
     else:
         return _unnamed("content check lacks the screen path")
     final = path.get("final")
+    answerer = _recorded_answerer(path, final_row)
+    if answerer is not None:
+        return answerer
     if (isinstance(final, dict) and owner and stage == final.get("source")
             and final_row and _detail(final_row).get("source") == final.get("source")
             and "text" in final):
