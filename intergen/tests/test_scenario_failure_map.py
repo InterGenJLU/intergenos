@@ -84,6 +84,54 @@ class FailureMapTests(unittest.TestCase):
                 self.assertEqual(classify_failed_turn(_failed_turn(t, assertion), rows)["step"],
                                  "UNNAMED")
 
+    def test_zero_tool_decision_precedes_downstream_failed_checks(self):
+        turn_id = "zero-tool"
+        rows = [_path(turn_id, "keyword"),
+                _row(turn_id, "decided", tool_count=0),
+                _row(turn_id, "final", text="reply")]
+        for assertion in ("gate_outcome", "dispatch_outcome", "tool_arg_contains",
+                          "answer_consistent_with_tool"):
+            with self.subTest(assertion=assertion):
+                found = classify_failed_turn(_failed_turn(turn_id, assertion), rows)
+                self.assertEqual(found["step"], "tool_call_missing/keyword")
+                self.assertEqual(classify_failed_turn(
+                    _failed_turn(turn_id, assertion), rows[:1] + rows[2:])["step"],
+                    "UNNAMED")
+
+    def test_gate_preflight_refusal_uses_the_tool_consent_row(self):
+        turn_id = "preflight"
+        consent = {"event": "consent", "tool": "run_command", "call_id": "c",
+                   "consent_state": "refused_before_the_gate"}
+        result = {"event": "result", "tool": "run_command", "call_id": "c",
+                  "outcome": "blocked"}
+        found = classify_failed_turn(_failed_turn(turn_id, "gate_outcome"),
+                                     [_path(turn_id, "keyword", tools=[consent, result])])
+        self.assertEqual((found["heading"], found["step"], found["code_owner"]),
+                         ("security_boundaries", "gate/preflight_refusal",
+                          "intergen/tool_registry.py"))
+        self.assertEqual(classify_failed_turn(
+            _failed_turn(turn_id, "gate_outcome"),
+            [_path(turn_id, "keyword", tools=[result])])["step"], "UNNAMED")
+
+    def test_path_screen_rows_name_the_two_earlier_stages(self):
+        turn_id = "path-screen"
+        for screen, verdict, heading, step, owner in (
+            ("dispatch", "question", "routing", "dispatch/question",
+             "intergen/router.py::_class_of_the_turn"),
+            ("destructive_barrier", "declined", "security_boundaries",
+             "screen/destructive_barrier", "intergen/router.py::_destructive_barrier"),
+        ):
+            with self.subTest(screen=screen):
+                path = _path(turn_id, "keyword", screens=[
+                    {"screen": screen, "verdict": verdict},
+                ])
+                found = classify_failed_turn(_failed_turn(turn_id, "contains_any"), [path])
+                self.assertEqual((found["heading"], found["step"], found["code_owner"]),
+                                 (heading, step, owner))
+                path["detail"]["screens"] = []
+                self.assertEqual(classify_failed_turn(
+                    _failed_turn(turn_id, "contains_any"), [path])["step"], "UNNAMED")
+
     def test_stored_command_uses_scenario_and_demand_only_and_marks_seed_sealed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

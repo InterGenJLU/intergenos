@@ -119,6 +119,13 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
                     if isinstance(item, dict) and item.get("event") == "result"
                     and item.get("tool") and item.get("call_id")]
     final_row = _last_event(rows, "final")
+    decided = _detail(_last_event(rows, "decided"))
+    zero_tool_call = (owner is not None and tool_rows == []
+                      and decided.get("tool_count") == 0 and final_row is not None)
+    def missing_tool() -> dict:
+        return _named("approval_action_cards", f"tool_call_missing/{stage}", owner,
+                      "completed path and decision record zero tool calls")
+
     if "gate_outcome" in failed:
         gate = _detail(denial).get("gate")
         if gate:
@@ -128,6 +135,15 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         if decline:
             return _named("approval_action_cards", "dispatch/preflight_decline",
                           "intergen/router.py", "recorded preflight decline preceded the gate")
+        if tool_rows is not None and any(
+                isinstance(item, dict) and item.get("event") == "consent"
+                and item.get("consent_state") == "refused_before_the_gate"
+                and item.get("tool") and item.get("call_id") for item in tool_rows):
+            return _named("security_boundaries", "gate/preflight_refusal",
+                          "intergen/tool_registry.py",
+                          "tool consent row records refusal before the gate")
+        if zero_tool_call:
+            return missing_tool()
         return _unnamed("gate check failed without a matching gate or decline row")
 
     if "dispatch_outcome" in failed:
@@ -137,6 +153,8 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         if any("outcome" in item for item in tool_results):
             return _named("approval_action_cards", "dispatch/result",
                           "intergen/tool_registry.py", "failed dispatch check at the recorded tool result")
+        if zero_tool_call:
+            return missing_tool()
         return _unnamed("dispatch check failed without a dispatch result or decline row")
 
     if "no_tool" in failed:
@@ -149,6 +167,8 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         if decline:
             return _named("approval_action_cards", "dispatch/preflight_decline",
                           "intergen/router.py", "required tool was declined before its gate")
+        if zero_tool_call:
+            return missing_tool()
         if "tool_arg_contains" in failed:
             argument = next((item for item in tool_results
                              if isinstance(item.get("arguments"), dict)), None)
@@ -162,11 +182,6 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
                 return _named("routing", f"tool_synthesis/{stage}", owner,
                               "final answer failed consistency with the recorded tool result")
             return _unnamed("tool synthesis check lacks tool output or final answer glass")
-        decided = _detail(_last_event(rows, "decided"))
-        if (owner and tool_rows == [] and decided.get("tool_count") == 0
-                and final_row):
-            return _named("approval_action_cards", f"tool_call_missing/{stage}", owner,
-                          "completed path and decision record zero tool calls")
         return _unnamed("tool-use check lacks a complete zero-call decision or matching tool row")
 
     screens = path.get("screens")
@@ -174,6 +189,16 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         changed = next((item.get("screen") for item in screens
                         if isinstance(item, dict) and item.get("verdict") not in (None, "clean")), None)
         if changed:
+            if changed == "dispatch":
+                verdict = next(item.get("verdict") for item in screens
+                               if isinstance(item, dict) and item.get("screen") == changed)
+                return _named("routing", f"dispatch/{verdict}",
+                              "intergen/router.py::_class_of_the_turn",
+                              "dispatch verdict is recorded in path.screens")
+            if changed == "destructive_barrier":
+                return _named("security_boundaries", "screen/destructive_barrier",
+                              "intergen/router.py::_destructive_barrier",
+                              "barrier decline is recorded in path.screens")
             if _last_event(rows, changed):
                 return _named("security_boundaries", f"screen/{changed}",
                               "intergen/router.py", "recorded screen changed the final path")
