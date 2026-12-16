@@ -5245,6 +5245,10 @@ class WebServer:
             # The prompt is sent inside the try, so a prompt that cannot be
             # sent still takes this card's waiter with it.
             await ctx.ws.send_json(gate_prompt_msg)
+            glass.emit("consent", "review_card_shown", detail={
+                "card_id": tool_call_id, "tool": tool_call.name,
+                "frame": gate_prompt_msg,
+            })
             user_decision = await asyncio.wait_for(
                 future, timeout=_REVIEW_CARD_TIMEOUT_S)
         except asyncio.TimeoutError:
@@ -5268,6 +5272,10 @@ class WebServer:
             # A conversation boundary ended this card and has already sent its
             # resolution frame with this reason (_end_conversation_work), so a
             # "denied" the person did not type does not read as one they did.
+            glass.emit("consent", "review_card_answer", detail={
+                "card_id": tool_call_id, "tool": tool_call.name,
+                "answer": None, "outcome": "ended",
+            })
             return "ended" if precise else "denied"
         resolved_msg = {
             "type": "gate_resolved",
@@ -5276,6 +5284,14 @@ class WebServer:
         }
         if _timeout_reason:
             resolved_msg["reason"] = _timeout_reason
+        outcome = ("timed_out" if _timeout_reason else
+                   "approved" if user_decision in ("allow", "allow_conversation")
+                   else "denied")
+        glass.emit("consent", "review_card_answer", detail={
+            "card_id": tool_call_id, "tool": tool_call.name,
+            "answer": None if _timeout_reason else user_decision,
+            "outcome": outcome,
+        })
         await ctx.ws.send_json(resolved_msg)
 
         if precise and _timeout_reason:
