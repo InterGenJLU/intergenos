@@ -23,7 +23,9 @@ HEADINGS = (
     ("security_boundaries", "Security boundaries"),
     ("approval_action_cards", "Approval and action cards"),
 )
-ROUTE_ASSERTIONS = frozenset({"routes_via", "routes_via_any", "source", "decomposes_into"})
+ROUTE_ASSERTIONS = frozenset({"routes_via", "routes_via_any"})
+SOURCE_STAGE = {"cache": "state_cache", "safety_decline": "destructive_decline",
+                "explain_offer_run": "explain"}
 TOOL_ASSERTIONS = frozenset({"uses_any_tool", "uses_tool", "uses_tool_for_clause",
                              "tool_arg_contains", "answer_consistent_with_tool"})
 # These are the ladder stages that _claim_<stage> owns in router.py. Unknown
@@ -70,6 +72,84 @@ def _detail(row: dict | None) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _stage_called_tool(row: dict, tool: str | None) -> bool:
+    calls = row.get("tool_calls")
+    return bool(tool and isinstance(calls, list) and any(
+        isinstance(call, dict) and call.get("tool") == tool for call in calls))
+
+
+def _matched_answer_stage(path: dict) -> tuple[str, str, dict] | None:
+    """Link one ladder winner to the final source before assigning its owner."""
+    ladder = path.get("ladder")
+    if not isinstance(ladder, list):
+        return None
+    matched = [row for row in ladder if isinstance(row, dict)
+               and row.get("outcome") == "matched"]
+    if len(matched) != 1:
+        return None
+    row = matched[0]
+    stage = row.get("stage")
+    owner = _route_owner(stage)
+    final = path.get("final")
+    final_source = final.get("source") if isinstance(final, dict) else None
+    if not owner or not final_source or final_source not in (
+            stage, row.get("source"), row.get("answered_by")):
+        return None
+    return stage, owner, row
+
+
+def _failed_route_step(turn: dict, path: dict) -> dict:
+    """Use the failed source check's earliest divergent ladder row."""
+    ladder = path.get("ladder")
+    if not isinstance(ladder, list):
+        return _unnamed("route failure lacks a ladder in glass")
+    matched = [(i, row) for i, row in enumerate(ladder)
+               if isinstance(row, dict) and row.get("outcome") == "matched"]
+    if len(matched) != 1:
+        return _unnamed("route failure lacks one matched ladder stage")
+    matched_index, matched_row = matched[0]
+    final = path.get("final")
+    final_source = final.get("source") if isinstance(final, dict) else None
+    if final_source not in (matched_row.get("stage"), matched_row.get("source"),
+                            matched_row.get("answered_by")):
+        return _unnamed("matched route and final source disagree")
+    candidates = []
+    for assertion in turn.get("assertions", []):
+        if assertion.get("passed") is not False or assertion.get("type") not in ROUTE_ASSERTIONS:
+            continue
+        value = assertion.get("value")
+        if not isinstance(value, str):
+            continue
+        expected_sources = (value.split(",") if assertion.get("type") == "routes_via_any"
+                            else [value])
+        for source in (part.strip() for part in expected_sources):
+            expected = SOURCE_STAGE.get(source, source)
+            if not source or _route_owner(expected) is None:
+                continue
+            rows = [(i, row) for i, row in enumerate(ladder)
+                    if isinstance(row, dict) and row.get("stage") == expected]
+            if len(rows) != 1:
+                continue
+            index, row = rows[0]
+            outcome = row.get("outcome")
+            if outcome in ("declined", "skipped") and index < matched_index:
+                candidates.append((index, expected))
+            elif outcome == "matched" and final_source != source:
+                candidates.append((index, expected))
+            elif outcome == "not_reached" and matched_index < index:
+                candidates.append((matched_index, matched_row.get("stage")))
+    if not candidates:
+        return _unnamed("failed route source has no first divergent ladder row")
+    index, stage = min(candidates)
+    if len({name for at, name in candidates if at == index}) != 1:
+        return _unnamed("failed route sources disagree on the first stage")
+    owner = _route_owner(stage)
+    if owner is None:
+        return _unnamed("first divergent route stage has no code owner")
+    return _named("routing", f"route/{stage}", owner,
+                  "failed route source at the first divergent ladder row")
+
+
 def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
     """Name the first observed step implicated by this turn's failed checks.
 
@@ -84,20 +164,22 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         return _unnamed("no failed assertion recorded for the failed turn")
     path_row = _last_event(rows, "path")
     path = _detail(path_row)
-    ladder = path.get("ladder")
-    if isinstance(ladder, list) and ladder:
-        matched = [item.get("stage") for item in ladder
-                   if isinstance(item, dict) and item.get("outcome") == "matched"]
-        stage = matched[-1] if matched else "unhandled"
-    else:
-        stage = None
-    owner = _route_owner(stage)
+    answer_stage = _matched_answer_stage(path)
+    stage, owner, matched_row = answer_stage if answer_stage else (None, None, {})
 
     if failed & ROUTE_ASSERTIONS:
-        if owner is None:
-            return _unnamed("route failure lacks a known ladder stage in glass")
-        return _named("routing", f"route/{stage}", owner,
-                      "failed route check at the recorded ladder stage")
+        return _failed_route_step(turn, path)
+
+    if "decomposes_into" in failed:
+        decompose = _detail(_last_event(rows, "decompose"))
+        if "needs_decomposition" in decompose:
+            return _named("routing", "decision/decompose",
+                          "intergen/decomposer.py::analyze_query",
+                          "failed split check at the decomposer decision row")
+        return _unnamed("split failure lacks a decomposer decision row")
+
+    if "source" in failed or "source_any" in failed:
+        return _unnamed("citation failure lacks a proven first step")
 
     card_answer = _last_event(rows, "review_card_answer")
     card_shown = _last_event(rows, "review_card_shown")
@@ -158,7 +240,9 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         return _unnamed("dispatch check failed without a dispatch result or decline row")
 
     if "no_tool" in failed:
-        if owner and tool_results:
+        if owner and tool_results and any(
+                _stage_called_tool(matched_row, result.get("tool"))
+                for result in tool_results):
             return _named("approval_action_cards", f"dispatch_overreach/{stage}", owner,
                           "a recorded tool result failed the no-tool check")
         return _unnamed("no-tool check failed without a matching tool row")
@@ -172,12 +256,17 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         if "tool_arg_contains" in failed:
             argument = next((item for item in tool_results
                              if isinstance(item.get("arguments"), dict)), None)
-            if argument and owner and argument.get("origin") in ("code", "model"):
+            if (argument and owner and argument.get("origin") in ("code", "model")
+                    and _stage_called_tool(matched_row, argument.get("tool"))):
                 argument_owner = owner if argument["origin"] == "code" else "intergen/llm.py"
                 return _named("approval_action_cards", f"dispatch_argument/{stage}",
                               argument_owner, "failed argument check at the recorded tool call")
             return _unnamed("argument check failed without a recorded tool argument")
         if "answer_consistent_with_tool" in failed:
+            if any(item.get("executed") is False for item in tool_results):
+                return _named("approval_action_cards", "dispatch/result",
+                              "intergen/tool_registry.py",
+                              "recorded tool result says dispatch did not start")
             if owner and final_row and any("output" in item for item in tool_results):
                 return _named("routing", f"tool_synthesis/{stage}", owner,
                               "final answer failed consistency with the recorded tool result")
@@ -206,7 +295,9 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
     else:
         return _unnamed("content check lacks the screen path")
     final = path.get("final")
-    if owner and final_row and isinstance(final, dict) and "text" in final:
+    if (isinstance(final, dict) and owner and stage == final.get("source")
+            and final_row and _detail(final_row).get("source") == final.get("source")
+            and "text" in final):
         return _named("routing", f"answerer/{stage}", owner,
                       "the delivered answer failed after this recorded answerer")
     return _unnamed("content check failed without a final answer and known answerer row")
