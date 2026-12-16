@@ -49,6 +49,18 @@ from intergen.interfaces.types import (
 
 log = logging.getLogger(__name__)
 
+
+def _record_bus_timing(turn_id: str, started: float, event: str,
+                       boundary: str, elapsed_ms: float | None = None) -> None:
+    """Record a completed client send without putting glass on the send path."""
+    if elapsed_ms is None:
+        elapsed_ms = round((time.monotonic() - started) * 1000, 3)
+    try:
+        glass.emit("delivery", event, turn_id=turn_id, iface="dbus",
+                   detail={"boundary": boundary, "elapsed_ms": elapsed_ms})
+    except Exception:
+        log.exception("The D-Bus %s timing row failed after %s", event, boundary)
+
 SERVICE_NAME = "com.intergenos.InterGen"
 OBJECT_PATH = "/com/intergenos/InterGen"
 INTERFACE_NAME = "com.intergenos.InterGen"
@@ -373,7 +385,9 @@ class InterGenDaemon(InterGenDBusInterface):
         return _callback
 
     def _serve_ask_off_the_loop(self, message: str, invocation, sender: str = "",
-                                operation=None) -> None:
+                                operation=None, *, glass_turn_id: str | None = None,
+                                started: float | None = None,
+                                first_signal_sent: threading.Event | None = None) -> None:
         """Serve one bus Ask on a worker thread; its reply returns on the loop.
 
         `operation` is what serves the message (self.ask when none is given):
@@ -392,15 +406,26 @@ class InterGenDaemon(InterGenDBusInterface):
         the thread that runs the loop.
         """
         from gi.repository import GLib
+        if glass_turn_id is None:
+            glass_turn_id = glass.new_turn_id()
+        if started is None:
+            started = time.monotonic()
         stop = TurnStop()
         with self._ask_workers_lock:
             self._ask_stops.setdefault(sender, set()).add(stop)
 
         def _reply(response: str) -> bool:
             invocation.return_value(GLib.Variant("(s)", (response,)))
+            elapsed_ms = round((time.monotonic() - started) * 1000, 3)
+            if first_signal_sent is None or not first_signal_sent.is_set():
+                _record_bus_timing(glass_turn_id, started, "first_progress",
+                                   "return_value", elapsed_ms)
+            _record_bus_timing(glass_turn_id, started, "reply_sent",
+                               "return_value", elapsed_ms)
             return GLib.SOURCE_REMOVE
 
-        serve_message = operation if operation is not None else self.ask
+        serve_message = (operation if operation is not None else
+                         lambda text: self.ask(text, glass_turn_id=glass_turn_id))
 
         def _serve() -> None:
             token = bind_turn_stop(stop)
@@ -461,7 +486,7 @@ class InterGenDaemon(InterGenDBusInterface):
         serving = getattr(self._router, "serving_turn", None)
         return serving() if callable(serving) else contextlib.nullcontext()
 
-    def ask(self, message: str) -> str:
+    def ask(self, message: str, *, glass_turn_id: str | None = None) -> str:
         """Serve a turn under one budget and one cancellation flag."""
         from intergen import turn_work
 
@@ -492,7 +517,7 @@ class InterGenDaemon(InterGenDBusInterface):
         timer = threading.Thread(target=await_budget, name="turn-budget", daemon=True)
         try:
             timer.start()
-            return self._ask_turn(message, stop)
+            return self._ask_turn(message, stop, glass_turn_id)
         finally:
             stop.finish()
             finished.set()
@@ -503,7 +528,8 @@ class InterGenDaemon(InterGenDBusInterface):
             if work_token is not None:
                 turn_work.unbind(work_token)
 
-    def _ask_turn(self, message: str, stop: TurnStop) -> str:
+    def _ask_turn(self, message: str, stop: TurnStop,
+                  glass_turn_id: str | None = None) -> str:
         """Process a user message and return the response."""
         self._requests_handled += 1
         log.info("Ask: %s", message[:100])
@@ -588,7 +614,7 @@ class InterGenDaemon(InterGenDBusInterface):
             # memory/llm emission this turn shares. The route() below is the full
             # (non-decide_only) path, so it reaches _record — the streamed web
             # path is threaded separately in web_server.
-            _gturn = glass.new_turn_id()
+            _gturn = glass_turn_id or glass.new_turn_id()
             # The turn's tail - the identity guard, the repair, the single
             # writer of the conversation - runs under the router's turn lock,
             # as the routing does (the route inside re-enters it); only the
@@ -3359,7 +3385,11 @@ class InterGenDaemon(InterGenDBusInterface):
                         # its reply posted back to this loop, so the bus is
                         # never held by a turn - a second Ask, a Status or a
                         # GetTier is dispatched while a model turn streams.
-                        self._serve_ask_off_the_loop(message, invocation, sender)
+                        started = time.monotonic()
+                        turn_id = glass.new_turn_id()
+                        self._serve_ask_off_the_loop(
+                            message, invocation, sender,
+                            glass_turn_id=turn_id, started=started)
                     elif method_name == "Stop":
                         response = self.stop(parameters.unpack()[0])
                         invocation.return_value(GLib.Variant("(s)", (response,)))
@@ -3386,8 +3416,15 @@ class InterGenDaemon(InterGenDBusInterface):
                                 f"Message too large (max {ASK_MESSAGE_MAX_BYTES} bytes).",
                             )
                             return
+                        started = time.monotonic()
+                        turn_id = glass.new_turn_id()
                         response = self.escalate(message)
                         invocation.return_value(GLib.Variant("(s)", (response,)))
+                        elapsed_ms = round((time.monotonic() - started) * 1000, 3)
+                        _record_bus_timing(turn_id, started, "first_progress",
+                                           "return_value", elapsed_ms)
+                        _record_bus_timing(turn_id, started, "reply_sent",
+                                           "return_value", elapsed_ms)
                     elif method_name in ("AskWithProgress", "EscalateWithProgress"):
                         message, request_id = parameters.unpack()
                         if (len(message.encode("utf-8")) > ASK_MESSAGE_MAX_BYTES
@@ -3397,6 +3434,15 @@ class InterGenDaemon(InterGenDBusInterface):
                                 "Message or request identifier exceeds its limit.")
                             return
                         from intergen.bus_progress import serve
+                        started = time.monotonic()
+                        turn_id = glass.new_turn_id()
+                        first_signal_sent = threading.Event()
+
+                        def first_progress() -> None:
+                            first_signal_sent.set()
+                            _record_bus_timing(turn_id, started,
+                                               "first_progress", "WorkUnderWay")
+
                         if method_name == "AskWithProgress":
                             # The progress method's turn is served as the
                             # plain Ask's is: off this loop, with its stop
@@ -3405,16 +3451,28 @@ class InterGenDaemon(InterGenDBusInterface):
                             # the progress reporting wraps the ask inside
                             # that worker.
                             def ask_with_progress(text: str) -> str:
-                                return serve(lambda: self.ask(text), connection,
-                                             sender, request_id)
+                                return serve(
+                                    lambda: self.ask(text, glass_turn_id=turn_id),
+                                    connection, sender, request_id,
+                                    on_first_sent=first_progress)
 
                             self._serve_ask_off_the_loop(
                                 message, invocation, sender,
-                                operation=ask_with_progress)
+                                operation=ask_with_progress,
+                                glass_turn_id=turn_id, started=started,
+                                first_signal_sent=first_signal_sent)
                             return
                         response = serve(lambda: self.escalate(message), connection,
-                                         sender, request_id)
+                                         sender, request_id,
+                                         on_first_sent=first_progress)
                         invocation.return_value(GLib.Variant("(s)", (response,)))
+                        elapsed_ms = round((time.monotonic() - started) * 1000, 3)
+                        if not first_signal_sent.is_set():
+                            _record_bus_timing(turn_id, started,
+                                               "first_progress", "return_value",
+                                               elapsed_ms)
+                        _record_bus_timing(turn_id, started, "reply_sent",
+                                           "return_value", elapsed_ms)
                     elif method_name == "Status":
                         response = self.status()
                         invocation.return_value(GLib.Variant("(s)", (response,)))

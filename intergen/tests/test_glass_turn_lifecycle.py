@@ -536,6 +536,23 @@ class TheShippedWebPathTerminatesAndJoins(unittest.TestCase):
             glass_rows.where(_rows(self.tmp), turn_id="no-turn"), [],
             "a row of this turn was written outside it")
 
+    def test_first_progress_and_reply_are_timed_at_web_frames(self) -> None:
+        ws = self._turn(_EmittingRouter())
+        turn_id = ws.turn_id()
+        visible = [{k: v for k, v in frame.items() if k != "turn_id"}
+                   for frame in ws.frames
+                   if frame.get("type") in ("turn_ack", "response", "stream_end")]
+        print("visible_web_frames", repr(visible), flush=True)
+        rows = _rows(self.tmp)
+        timing = [row for row in rows if row.get("turn_id") == turn_id
+                  and row.get("phase") == "delivery"
+                  and row.get("event") in ("first_progress", "reply_sent")]
+        self.assertEqual([row["event"] for row in timing],
+                         ["first_progress", "reply_sent"], rows)
+        self.assertLessEqual(timing[0]["t_rel_ms"], timing[1]["t_rel_ms"])
+        self.assertEqual(timing[0]["detail"]["boundary"], "turn_ack")
+        self.assertEqual(timing[1]["detail"]["boundary"], "response")
+
     def test_a_crashing_turn_leaves_one_error_terminal(self) -> None:
         """web_server's no-wedge backstop answers the client and emits nothing
         of its own; the record must still say the turn failed."""

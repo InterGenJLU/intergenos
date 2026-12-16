@@ -23,7 +23,8 @@ WORK_GRACE_S = 15.0
 log = logging.getLogger(__name__)
 
 
-def serve(operation, connection, sender: str, request_id: str):
+def serve(operation, connection, sender: str, request_id: str, *,
+          on_first_sent=None):
     """Run the existing operation with marks visible only to its caller.
 
     The worker reports while the synchronous bus method occupies the main
@@ -33,8 +34,10 @@ def serve(operation, connection, sender: str, request_id: str):
 
     stopped = threading.Event()
     report_lock = threading.Lock()
+    first_sent = False
 
     def report():
+        nonlocal first_sent
         # A mark transition and the periodic reporter can run on different
         # threads. Keep their readings and sends in the same order.
         with report_lock:
@@ -51,6 +54,13 @@ def serve(operation, connection, sender: str, request_id: str):
             connection.emit_signal(
                 sender, OBJECT_PATH, BUS_NAME, SIGNAL,
                 GLib.Variant("(ss)", (request_id, json.dumps(detail))))
+            if not first_sent:
+                first_sent = True
+                if on_first_sent is not None:
+                    try:
+                        on_first_sent()
+                    except Exception:
+                        log.exception("The first progress signal was sent but its timing row failed")
 
     def changed():
         try:

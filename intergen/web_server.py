@@ -1648,6 +1648,7 @@ class WebServer:
             "replaced_streamed_text": True,
             "replacement_reason": "The turn ended before its answer was complete.",
         })
+        glass.emit("delivery", "reply_sent", detail={"boundary": "stream_end"})
         glass.emit("delivery", "final", detail={
             "iface": "web", "text": text, "source": reason,
             "answer_linkage": AnswerLinkage(kind="code", renderer=reason).as_detail()})
@@ -1724,6 +1725,8 @@ class WebServer:
                     "type": "turn_ack",
                     "turn_id": _gturn,
                 })
+                glass.emit("delivery", "first_progress",
+                           detail={"boundary": "turn_ack"})
                 try:
                     await self._handle_client_message(ctx, data)
                 except WaitEnded as ended:
@@ -1744,6 +1747,8 @@ class WebServer:
                                                 "used_llm": ctx.turn_used_llm,
                                                 "replaced_streamed_text": True,
                                                 "replacement_reason": "The operation did not finish."})
+                    glass.emit("delivery", "reply_sent", detail={
+                        "boundary": "error" if route_error is not None else "stream_end"})
                     glass.emit("delivery", reason, detail={"text": words,
                                "iface": "web", "tool_count": len(ended.tool_results)})
                     glass.emit("delivery", "final", detail={"iface": "web",
@@ -2263,6 +2268,7 @@ class WebServer:
                     for tr in result.tool_results
                 ]
             await ctx.ws.send_json(msg)
+            glass.emit("delivery", "reply_sent", detail={"boundary": "response"})
             # ANSWER->DISPATCH LINKAGE (see AnswerLinkage): what the reply was
             # composed from, or an explicit "undeclared" so an uninstrumented
             # path stays visible rather than reading as code-owned.
@@ -2351,6 +2357,7 @@ class WebServer:
             "handled": result.handled,
             "confidence": result.route_confidence,
         })
+        glass.emit("delivery", "reply_sent", detail={"boundary": "response"})
         # M1: the final bytes delivered to chat are reconstructible from the trace
         # ALONE. This disposition used to leave only a route/turn_start behind — a
         # real answer reached the user and the trace could not say what it was, and
@@ -2414,6 +2421,7 @@ class WebServer:
             "handled": True,
             "confidence": 1.0,
         })
+        glass.emit("delivery", "reply_sent", detail={"boundary": "response"})
         glass.emit("delivery", "final", detail={
             "iface": "web", "text": text, "source": source,
             "handled": True, "fast_path": True, "tool_count": 0,
@@ -3602,6 +3610,7 @@ class WebServer:
                 "replaced_streamed_text": True,
                 "replacement_reason": "The model's waiting place is occupied.",
             })
+            glass.emit("delivery", "reply_sent", detail={"boundary": "stream_end"})
             glass.emit("delivery", "final", detail={
                 "iface": "web", "text": text, "source": "model_busy",
                 "answer_linkage": AnswerLinkage(
@@ -4519,6 +4528,7 @@ class WebServer:
                 "tool_calls_count": len(tool_calls_made),
             },
         })
+        glass.emit("delivery", "reply_sent", detail={"boundary": "stream_end"})
         # M1 (d)-closure: the streamed freeform/tool path historically emitted NO
         # route_completed (it early-returns from route(decide_only=True) before
         # _record). Glass records the delivered bytes here so this path — where
