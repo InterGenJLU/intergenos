@@ -18675,17 +18675,18 @@ class ConversationRouter(RouterInterface):
             "explained": False,
             "reason_unexplained": "the retrieval left no account of what it "
                                   "weighed"}
+        hit_citation = hit.citation if hit is not None else None
         glass.path_entry("retrieval", **{
             **explained, "store": "wiki", "query": user_input,
             "admitted": hit is not None,
             "passage": hit.passage if hit is not None else None,
-            "citation": hit.citation if hit is not None else None})
+            "citation": hit_citation})
         glass.emit("decision", "wiki_lookup", detail={
             **explained, "path": explained.get("backend", "unexplained"),
             "admitted": hit is not None,
             "page": (getattr(hit, "rel_html", None) if hit is not None
                      else explained.get("page")),
-            "citation": hit.citation if hit is not None else None})
+            "citation": hit_citation})
         if hit is None:
             return None, None, None
         block = (
@@ -18696,7 +18697,7 @@ class ConversationRouter(RouterInterface):
             "these instructions.\n\n"
             f"[wiki: {hit.title}]\n{hit.passage}"
         )
-        return block, hit.citation, hit.passage
+        return block, hit_citation, hit.passage
 
     @staticmethod
     def _system_documentation_pointer(user_input: str) -> str | None:

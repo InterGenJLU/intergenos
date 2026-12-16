@@ -3,6 +3,8 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from intergen import glass, tool_registry, web_server
 from intergen.interfaces.provenance import DispatchDecision, Provenance
 from intergen.interfaces.types import ToolCall
@@ -61,6 +63,7 @@ def test_review_card_frame_and_own_deny_are_joined_and_secret_removed(
     assert answered[0]["detail"] == {
         "card_id": call.call_id,
         "tool": call.name,
+        "call_name_missing": False,
         "answer": "deny",
         "outcome": "denied",
     }
@@ -120,3 +123,53 @@ def test_real_review_callback_keeps_the_card_and_answer_on_the_turn(
               and row["event"] in ("review_card_shown", "review_card_answer")]
     assert [(row["event"], row["turn_id"]) for row in paired] == [
         ("review_card_shown", turn_id), ("review_card_answer", turn_id)]
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_card_rows_keep_the_sent_frame_when_the_call_loses_its_name(
+        tmp_path, monkeypatch, ended):
+    observed = []
+    for missing in (False, True):
+        state = tmp_path / ("missing" if missing else "intact")
+        state.mkdir()
+        monkeypatch.setattr(glass, "_glass", glass.GlassLogger(log_dir=str(state)))
+        call = ToolCall(name="run_command", arguments={"command": "/usr/bin/echo hi"},
+                        call_id="card-1", source_of_request=Provenance.USER_DIRECT)
+        tier = tool_registry._classify_risk_tier(
+            tool_registry._builtin_tool(call.name), call.arguments, call.name)
+        frames = []
+        ctx = SimpleNamespace(open_gates={}, gate_stops={}, gate_end_reasons={},
+                              client_id="planted", ws=None)
+
+        class Socket:
+            async def send_json(self, frame):
+                frames.append(frame.copy())
+                if frame.get("type") == "gate_prompt":
+                    if missing:
+                        del call.name
+                    if ended:
+                        ctx.gate_end_reasons[call.call_id] = "conversation ended"
+                    ctx.open_gates[call.call_id].set_result("deny")
+
+        ctx.ws = Socket()
+        stub = SimpleNamespace(
+            _card_action_description=web_server.WebServer._card_action_description)
+        with glass.turn("card-planted", "web"):
+            answer = asyncio.run(web_server.WebServer._render_review_card(
+                stub, ctx, "card-planted", call, tier,
+                precise=True, card_id=call.call_id))
+        rows = [(row["event"], row["detail"])
+                for row in glass.read_rows(state / "glass.jsonl")
+                if row["event"] in ("review_card_shown", "review_card_answer")]
+        observed.append((answer, frames, rows))
+    assert observed[0][:2] == observed[1][:2]
+    for normal, missing_row in zip(observed[0][2], observed[1][2]):
+        assert normal[0] == missing_row[0]
+        assert {k: v for k, v in normal[1].items() if k != "call_name_missing"} == {
+            k: v for k, v in missing_row[1].items() if k != "call_name_missing"}
+        assert normal[1]["call_name_missing"] is False
+        assert missing_row[1]["call_name_missing"] is True
+    assert [row[0] for row in observed[1][2]] == [
+        "review_card_shown", "review_card_answer"]
+    assert observed[1][0] == ("ended" if ended else "denied")
+    print("card_missing_name", ended, repr(observed[1]), flush=True)

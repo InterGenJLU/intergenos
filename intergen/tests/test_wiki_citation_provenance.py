@@ -30,6 +30,7 @@ short poem about a lighthouse.
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 from intergen import glass
 from intergen.tests import glass_rows
@@ -233,6 +234,31 @@ def test_wiki_citation_rows_show_use_and_withholding(tmp_path, monkeypatch):
         assert detail["answer_used_page"] is cited
         assert detail["page_cited"] is cited
         assert detail["citation"] == (CITATION if cited else None)
+    glass._glass = None
+
+
+def test_wiki_lookup_row_keeps_answer_when_hit_has_no_page_attribute(
+        tmp_path, monkeypatch):
+    answers = []
+    for missing in (False, True):
+        state = tmp_path / ("missing" if missing else "complete")
+        state.mkdir()
+        monkeypatch.setenv("XDG_STATE_HOME", str(state))
+        glass._glass = None
+        router = _router_with_hit(GROUNDED_ANSWER)
+        if missing:
+            router._wiki_retrieval = _FakeRetrieval(SimpleNamespace(
+                title="Frontier Provider Setup", passage=PROVIDER_PASSAGE,
+                score=0.9, citation=CITATION))
+        with glass.turn("wiki-" + str(missing), "dbus"):
+            answer = router._try_llm_freeform(PROVIDER_QUERY).text
+        rows = [row for row in glass_rows.read(state)
+                if row.get("event") == "wiki_lookup"]
+        assert len(rows) == 1, rows
+        assert rows[0]["detail"]["page"] == (
+            None if missing else "assistant/frontier-provider-setup.html")
+        answers.append(answer)
+    assert answers[0] == answers[1]
     glass._glass = None
 
 

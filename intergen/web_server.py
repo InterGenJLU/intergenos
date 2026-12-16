@@ -5260,7 +5260,9 @@ class WebServer:
             # sent still takes this card's waiter with it.
             await ctx.ws.send_json(gate_prompt_msg)
             glass.emit("consent", "review_card_shown", detail={
-                "card_id": tool_call_id, "tool": tool_call.name,
+                "card_id": tool_call_id,
+                "tool": gate_prompt_msg.get("tool_name"),
+                "call_name_missing": getattr(tool_call, "name", None) is None,
                 "frame": gate_prompt_msg,
             })
             user_decision = await asyncio.wait_for(
@@ -5287,7 +5289,9 @@ class WebServer:
             # resolution frame with this reason (_end_conversation_work), so a
             # "denied" the person did not type does not read as one they did.
             glass.emit("consent", "review_card_answer", detail={
-                "card_id": tool_call_id, "tool": tool_call.name,
+                "card_id": tool_call_id,
+                "tool": gate_prompt_msg.get("tool_name"),
+                "call_name_missing": getattr(tool_call, "name", None) is None,
                 "answer": None, "outcome": "ended",
             })
             return "ended" if precise else "denied"
@@ -5302,7 +5306,9 @@ class WebServer:
                    "approved" if user_decision in ("allow", "allow_conversation")
                    else "denied")
         glass.emit("consent", "review_card_answer", detail={
-            "card_id": tool_call_id, "tool": tool_call.name,
+            "card_id": tool_call_id,
+            "tool": gate_prompt_msg.get("tool_name"),
+            "call_name_missing": getattr(tool_call, "name", None) is None,
             "answer": None if _timeout_reason else user_decision,
             "outcome": outcome,
         })
