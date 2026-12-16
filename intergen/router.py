@@ -18632,6 +18632,8 @@ class ConversationRouter(RouterInterface):
         # A privilege question takes the capability guard as its only
         # grounding (see _grounding_context).
         if is_system_category_conversation(user_input):
+            glass.emit("decision", "wiki_lookup", detail={
+                "path": "system_category_guard", "admitted": False})
             return None, None, None
         # A turn classified safety whose act is irreversible is grounded in no
         # retrieved page: the keyword path finds pages that share its words
@@ -18643,11 +18645,17 @@ class ConversationRouter(RouterInterface):
                              admitted=False,
                              reason="a turn classified safety whose act is "
                                     "irreversible is grounded in no retrieved page")
+            glass.emit("decision", "wiki_lookup", detail={
+                "path": "safety_guard", "admitted": False,
+                "reason": "irreversible safety turn"})
             return None, None, None
         wr = getattr(self, "_wiki_retrieval", None)
         if wr is None:
             glass.path_entry("retrieval", store="wiki", admitted=False,
                              reason="no wiki retrieval on this machine")
+            glass.emit("decision", "wiki_lookup", detail={
+                "path": "unavailable", "admitted": False,
+                "reason": "no wiki retrieval on this machine"})
             return None, None, None
         try:
             hit = wr.retrieve(user_input)
@@ -18655,6 +18663,9 @@ class ConversationRouter(RouterInterface):
             logger.debug("wiki retrieval failed for %r", user_input, exc_info=True)
             glass.path_entry("retrieval", store="wiki", query=user_input,
                              admitted=False, reason="the retrieval raised")
+            glass.emit("decision", "wiki_lookup", detail={
+                "path": "error", "admitted": False,
+                "reason": "the retrieval raised"})
             return None, None, None
         # What the retrieval weighed — the backend, the threshold, the best
         # candidates and why the winner was or was not admitted — is the note
@@ -18668,6 +18679,11 @@ class ConversationRouter(RouterInterface):
             **explained, "store": "wiki", "query": user_input,
             "admitted": hit is not None,
             "passage": hit.passage if hit is not None else None,
+            "citation": hit.citation if hit is not None else None})
+        glass.emit("decision", "wiki_lookup", detail={
+            **explained, "path": explained.get("backend", "unexplained"),
+            "admitted": hit is not None,
+            "page": hit.rel_html if hit is not None else explained.get("page"),
             "citation": hit.citation if hit is not None else None})
         if hit is None:
             return None, None, None
@@ -18810,7 +18826,15 @@ class ConversationRouter(RouterInterface):
             support = answer_support(answer, passage, user_input)
         except Exception:  # noqa: BLE001 — never break an answer over its footnote
             logger.debug("wiki citation support check failed", exc_info=True)
+            glass.emit("decision", "wiki_citation", detail={
+                "answer_used_page": False, "page_cited": False,
+                "citation": None, "reason": "support check failed"})
             return None, 0.0
+        glass.emit("decision", "wiki_citation", detail={
+            "answer_used_page": bool(used), "page_cited": bool(used),
+            "support": round(support, 4),
+            "citation": citation if used else None,
+            "reason": "answer used page" if used else "answer did not use page"})
         if not used:
             logger.info(
                 "wiki citation withheld: the answer does not draw on the "
@@ -19531,6 +19555,10 @@ class ConversationRouter(RouterInterface):
             logger.info(
                 "wiki citation withheld: the delivered text is a code-owned "
                 "fallback (%s), not the model's answer", ", ".join(fallbacks))
+            glass.emit("decision", "wiki_citation", detail={
+                "answer_used_page": False, "page_cited": False,
+                "citation": None, "reason": "code-owned fallback",
+                "fallbacks": fallbacks})
             return text
         cited, _support = self._wiki_citation_if_used(text, citation, passage,
                                                       user_input)
@@ -20618,6 +20646,10 @@ class ConversationRouter(RouterInterface):
                 logger.info(
                     "wiki citation withheld: the delivered text is a code-owned "
                     "fallback (%s), not the model's answer", ", ".join(fallbacks))
+                glass.emit("decision", "wiki_citation", detail={
+                    "answer_used_page": False, "page_cited": False,
+                    "citation": None, "reason": "code-owned fallback",
+                    "fallbacks": fallbacks})
         else:
             emitted_citation, wiki_support = self._wiki_citation_if_used(
                 text, wiki_citation, wiki_passage, user_input)

@@ -31,6 +31,9 @@ from __future__ import annotations
 
 import unittest
 
+from intergen import glass
+from intergen.tests import glass_rows
+
 from intergen.router import ConversationRouter
 from intergen.semantic import SemanticMatcher
 from intergen.llm import LLMRouter
@@ -207,6 +210,30 @@ class FreeformTurnEmission(unittest.TestCase):
         router = _router_with_hit(GROUNDED_ANSWER)
         result = router._try_llm_freeform(PROVIDER_QUERY)
         self.assertIn(CITATION, result.text)
+
+
+def test_wiki_citation_rows_show_use_and_withholding(tmp_path, monkeypatch):
+    for label, answer, query, cited in (
+            ("grounded", GROUNDED_ANSWER, PROVIDER_QUERY, True),
+            ("ignored", POEM_ANSWER, POEM_QUERY, False)):
+        state = tmp_path / label
+        state.mkdir()
+        monkeypatch.setenv("XDG_STATE_HOME", str(state))
+        glass._glass = None
+        router = _router_with_hit(answer)
+        with glass.turn("wiki-" + label, "dbus"):
+            result = router._try_llm_freeform(query)
+        rows = [row for row in glass_rows.read(state)
+                if row.get("phase") == "decision"
+                and row.get("event") == "wiki_citation"]
+        print("wiki_answer", label, repr(result.text), flush=True)
+        assert len(rows) == 1, (label, rows)
+        detail = rows[0]["detail"]
+        print("wiki_citation_row", label, repr(detail), flush=True)
+        assert detail["answer_used_page"] is cited
+        assert detail["page_cited"] is cited
+        assert detail["citation"] == (CITATION if cited else None)
+    glass._glass = None
 
 
 if __name__ == "__main__":

@@ -3716,6 +3716,10 @@ class WebServer:
                     "wiki citation withheld: the delivered text is a code-owned "
                     "fallback (%s), not the model's answer",
                     ", ".join(_code_owned))
+                glass.emit("decision", "wiki_citation", detail={
+                    "answer_used_page": False, "page_cited": False,
+                    "citation": None, "reason": "code-owned fallback",
+                    "fallbacks": _code_owned})
             else:
                 _cited, _support = self._bound(
                     ctx, self._router._wiki_citation_if_used, full_response,

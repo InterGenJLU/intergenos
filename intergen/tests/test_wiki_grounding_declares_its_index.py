@@ -30,6 +30,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from intergen import glass
+from intergen.tests import glass_rows
 from intergen.tests.test_glass_decision_path import _paths, _router, state  # noqa: F401
 from intergen.tests.test_wiki_index_says_why_its_cache_was_not_used import (
     IDENTITY, _Recorder, _start,
@@ -115,6 +116,28 @@ def test_the_routers_retrieval_entry_carries_the_declaration(state, tmp_path):
     assert entry["index"]["complete"] is False
     assert "64 of 110 passages embedded" in entry["fallback"]
     json.dumps(entry)   # the record is written as JSON
+
+
+def test_the_wiki_lookup_row_names_its_path_scores_and_page(state, tmp_path):
+    wiki = _BigWiki(str(tmp_path / "wiki"))
+    router = _router()
+    router._howto = None
+    router._wiki_retrieval = WikiRetrieval(
+        wiki.citations(), embedder=_Recorder(answers=2),
+        cache_dir=None, embedder_identity=IDENTITY)
+    router.route("passage5 passage6 passage7 passage8 passage9")
+    rows = [row for row in glass_rows.read(state)
+            if row.get("phase") == "decision"
+            and row.get("event") == "wiki_lookup"]
+    assert len(rows) == 1, rows
+    detail = rows[0]["detail"]
+    print("wiki_lookup_row", repr(detail), flush=True)
+    assert detail["backend"] == "keyword"
+    assert detail["candidates"]
+    assert all("page" in candidate and "score" in candidate
+               for candidate in detail["candidates"])
+    assert detail["admitted"] is True
+    assert detail["page"]
 
 
 if __name__ == "__main__":
