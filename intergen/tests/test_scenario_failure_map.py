@@ -250,6 +250,11 @@ class FailureMapTests(unittest.TestCase):
                                                             turn, candidate)
                 self.assertEqual(classify_failed_turn(
                     turn, rows, source_scope=scope)["step"], "UNNAMED")
+        wrong_commit = {"candidate_commit": "0" * 40,
+                        "entries": {"mixed": entry}}
+        scope = failure_map._source_scope_for(wrong_commit, "mixed", 1, turn)
+        self.assertEqual(classify_failed_turn(turn, rows, source_scope=scope)["step"],
+                         "UNNAMED")
         rows_without_screen = [row for row in rows if row.get("event") != "capability_screen"]
         scope = failure_map._validated_source_scope(entry, "mixed", 1, turn,
                                                     candidate)

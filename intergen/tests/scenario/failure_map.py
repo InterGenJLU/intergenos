@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import csv
+import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -40,6 +42,8 @@ CODE_ANSWER_OWNERS = {
 }
 TOOL_ASSERTIONS = frozenset({"uses_any_tool", "uses_tool", "uses_tool_for_clause",
                              "tool_arg_contains", "answer_consistent_with_tool"})
+SOURCE_INDEX = Path(__file__).with_name("source_clause_index.json")
+CANDIDATE_COMMIT = "9601e5e54dd1839a2051d86d6e023b1bec75b046"
 # These are the ladder stages that _claim_<stage> owns in router.py. Unknown
 # stages stay unnamed until the source map is extended with an owning function.
 ROUTE_STAGES = frozenset({
@@ -209,7 +213,139 @@ def _failed_route_step(turn: dict, path: dict) -> dict:
                   "failed route source at the first divergent ladder row")
 
 
-def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
+def _validated_source_scope(entry: dict, scenario_id: str, turn_index: int,
+                            turn: dict, candidate_bytes: bytes) -> dict:
+    """Accept an index entry only against its pinned corpus assertion and result."""
+    def reject(reason: str) -> dict:
+        return {"error": reason}
+
+    if hashlib.sha256(candidate_bytes).hexdigest() != entry.get("corpus_sha256"):
+        return reject("source index corpus hash differs")
+    try:
+        corpus = json.loads(candidate_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return reject("source index corpus is not readable JSON")
+    if not isinstance(corpus, list):
+        return reject("source index corpus is not a scenario list")
+    scenarios = [item for item in corpus if isinstance(item, dict)
+                 and item.get("id") == scenario_id]
+    if len(scenarios) != 1 or entry.get("turn_index") != turn_index:
+        return reject("source index scenario or turn is not unique")
+    turns = scenarios[0].get("turns")
+    if not isinstance(turns, list) or not 1 <= turn_index <= len(turns):
+        return reject("source index turn is absent")
+    candidate = turns[turn_index - 1]
+    if not isinstance(candidate, dict) or candidate.get("user") != turn.get("question"):
+        return reject("source index question differs from the stored result")
+    quote = entry.get("source_quote")
+    if not isinstance(quote, str) or not quote.strip():
+        return reject("source index has no assertion quote")
+    assertions = candidate.get("assertions")
+    if not isinstance(assertions, list):
+        return reject("source index candidate has no assertions")
+    matched = [item for item in assertions if isinstance(item, dict)
+               and item.get("type") == "source" and item.get("description") == quote]
+    if len(matched) != 1:
+        return reject("source index quote differs from the candidate assertion")
+    # The candidate loader uses raw.get("value", "") for an absent value.
+    candidate_value = matched[0].get("value", "")
+    stored = [item for item in turn.get("assertions", [])
+              if isinstance(item, dict) and item.get("type") == "source"
+              and item.get("value") == candidate_value and item.get("passed") is False]
+    if not isinstance(candidate_value, str) or len(stored) != 1:
+        return reject("source index assertion type or normalized value differs")
+    clause_index, sub_query = entry.get("clause_index"), entry.get("sub_query")
+    if (not isinstance(clause_index, int) or isinstance(clause_index, bool)
+            or clause_index < 1 or not isinstance(sub_query, str)
+            or not sub_query or sub_query not in candidate["user"]):
+        return reject("source index clause is not in the candidate question")
+    return {"clause_index": clause_index, "sub_query": sub_query}
+
+
+def _source_scope_for(index: dict, scenario_id: str, turn_index: int,
+                      turn: dict) -> dict | None:
+    entry = index["entries"].get(scenario_id)
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        return {"error": "source index entry is not an object"}
+    path = entry.get("corpus_file")
+    commit = index["candidate_commit"]
+    if commit != CANDIDATE_COMMIT:
+        return {"error": "source index candidate commit differs from the pinned candidate"}
+    if (not isinstance(path, str)
+            or not path.startswith("intergen/tests/scenario/corpus/")
+            or ".." in Path(path).parts or not re.fullmatch(r"[0-9a-f]{40}", commit)):
+        return {"error": "source index candidate path or commit is invalid"}
+    repo = Path(__file__).resolve().parents[3]
+    try:
+        shown = subprocess.run(["/usr/bin/git", "-C", str(repo), "show",
+                                f"{commit}:{path}"], capture_output=True,
+                               check=True, timeout=30)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return {"error": "source index candidate could not be read by git show"}
+    return _validated_source_scope(entry, scenario_id, turn_index, turn, shown.stdout)
+
+
+def _scoped_source_step(rows: list[dict], path: dict, scope: dict) -> dict:
+    """Join one expected clause to the screen and citation decisions in glass."""
+    if "error" in scope:
+        return _unnamed(scope["error"])
+    if _linked_final(path, _last_event(rows, "final")) != (
+            "decomposed", "decomposition_merge", "code"):
+        return _unnamed("scoped source lacks a linked decomposed final")
+    starts = [row for row in rows if row.get("event") == "compound_route"]
+    if len(starts) != 1 or not isinstance(starts[0].get("seq"), int):
+        return _unnamed("scoped source lacks a unique compound start")
+    subqueries = [row for row in rows if row.get("event") == "subquery"]
+    index = scope["clause_index"]
+    target = [row for row in subqueries if _detail(row).get("index") == index]
+    previous = [row for row in subqueries if _detail(row).get("index") == index - 1]
+    if len(target) != 1 or (index > 1 and len(previous) != 1):
+        return _unnamed("scoped source lacks a unique indexed subquery")
+    end = target[0].get("seq")
+    begin = (previous[0] if index > 1 else starts[0]).get("seq")
+    clause = _detail(target[0])
+    final = path.get("final")
+    if (not isinstance(begin, int) or not isinstance(end, int) or begin >= end
+            or clause.get("sub_query") != scope["sub_query"]
+            or not isinstance(clause.get("text"), str)
+            or not isinstance(final, dict)
+            or f"**{index}.** {clause['text']}" not in final.get("text", "")):
+        return _unnamed("scoped source subquery does not join the final answer")
+    window = [row for row in rows if isinstance(row.get("seq"), int)
+              and begin < row["seq"] < end]
+    lookup = [row for row in window if row.get("event") == "wiki_lookup"
+              and _detail(row).get("admitted") is True]
+    screens = [row for row in window if row.get("event") == "capability_screen"
+               and _detail(row).get("source") == "llm_freeform"
+               and _detail(row).get("verdict") == "violation_regen_failed_fallback"]
+    citations = [row for row in window if row.get("event") == "wiki_citation"
+                 and _detail(row).get("reason") == "code-owned fallback"
+                 and _detail(row).get("page_cited") is False
+                 and _detail(row).get("citation") is None
+                 and "capability_screen" in _detail(row).get("fallbacks", [])]
+    path_screens = path.get("screens")
+    model_calls = path.get("model_calls")
+    if (len(lookup) != 1 or len(screens) != 1 or len(citations) != 1
+            or not screens[0]["seq"] < citations[0]["seq"]
+            or not isinstance(path_screens, list)
+            or not any(isinstance(item, dict) and item.get("screen") == "capability_screen"
+                       and item.get("verdict") == "violation_regen_failed_fallback"
+                       for item in path_screens)
+            or not isinstance(model_calls, list)
+            or not any(isinstance(item, dict) and item.get("caller") == "llm_freeform"
+                       and item.get("call_id") for item in model_calls)):
+        return _unnamed("scoped source lacks a paired lookup, screen and citation decision")
+    named = _named("routing", "answerer/llm_freeform",
+                   "intergen/router.py::_try_llm_freeform",
+                   "failed scoped citation after the model answer was screened to an uncited fallback")
+    named["naming_method"] = "source_clause_index"
+    return named
+
+
+def classify_failed_turn(turn: dict, rows: list[dict],
+                         source_scope: dict | None = None) -> dict:
     """Name the first observed step implicated by this turn's failed checks.
 
     The failed checks select the question to ask of glass. A name is returned
@@ -238,6 +374,8 @@ def classify_failed_turn(turn: dict, rows: list[dict]) -> dict:
         return _unnamed("split failure lacks a decomposer decision row")
 
     if "source" in failed or "source_any" in failed:
+        if "source" in failed and source_scope is not None:
+            return _scoped_source_step(rows, path, source_scope)
         if "source" in failed:
             final_row = _last_event(rows, "final")
             linked = _linked_final(path, final_row)
@@ -446,7 +584,10 @@ def _add_results(report: dict, results_path: Path, glass_path: Path,
                                     "scenarios": len(data["scenarios"]), "failed_turns": len(failed)})
     for scenario_id, index, turn in failed:
         turn_id = turn["turn_id"]
-        classification = classify_failed_turn(turn, rows_by_id[turn_id])
+        scope = _source_scope_for(report["source_clause_index"], scenario_id, index, turn)
+        classification = classify_failed_turn(turn, rows_by_id[turn_id], source_scope=scope)
+        if classification.get("naming_method") == "source_clause_index":
+            report["source_clause_index_named_turns"] += 1
         report["failures"].append({"model": model, "set": set_name,
                                    "scenario_id": scenario_id, "turn_index": index,
                                    "turn_id": turn_id, **classification})
@@ -461,8 +602,15 @@ def _finalize(report: dict) -> dict:
 
 
 def _new_report(source: str) -> dict:
+    with SOURCE_INDEX.open(encoding="utf-8") as stream:
+        index = json.load(stream)
+    if (not isinstance(index, dict) or not isinstance(index.get("entries"), dict)
+            or not isinstance(index.get("candidate_commit"), str)):
+        raise MapError("source clause index has no candidate and entry table")
     return {"source": source, "readable_sets": [], "failures": [],
-            "sealed_seed_counts": {}}
+            "sealed_seed_counts": {}, "source_clause_index": index,
+            "source_clause_index_entries": len(index["entries"]),
+            "source_clause_index_named_turns": 0}
 
 
 def build_stored_map(root: str | Path) -> dict:
@@ -507,7 +655,9 @@ def build_live_map(run_root: str | Path, glass_path: str | Path,
 def render_map(report: dict) -> str:
     """Show each failure group under one of the four correction headings."""
     lines = [f"Failure map: {report['source']}",
-             f"Failed turns: {report['failed_turns']}; unnamed first steps: {report['unnamed_turns']}"]
+             f"Failed turns: {report['failed_turns']}; unnamed first steps: {report['unnamed_turns']}",
+             f"Source clause index: {report['source_clause_index_entries']} entries; "
+             f"{report['source_clause_index_named_turns']} turns named"]
     for key, label in HEADINGS:
         lines.append(label)
         groups: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
