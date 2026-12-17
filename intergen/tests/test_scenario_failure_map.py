@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from intergen.tests.scenario.failure_map import (
     main,
     render_map,
 )
+from intergen.tests.scenario import failure_map
 
 
 def _failed_turn(turn_id: str, assertion: str, value: str = "expected") -> dict:
@@ -196,6 +198,63 @@ class FailureMapTests(unittest.TestCase):
         path["detail"]["retrieval"][0]["admitted"] = False
         self.assertEqual(classify_failed_turn(
             _failed_turn("cite", "source", ""), [path, final])["step"], "UNNAMED")
+
+    def test_scoped_source_index_rejects_mismatch_before_naming(self):
+        candidate = json.dumps([{"id": "mixed", "turns": [{
+            "user": "first question and second question",
+            "assertions": [{"type": "source", "description": "the first half cites"}],
+        }]}]).encode()
+        entry = {"corpus_sha256": hashlib.sha256(candidate).hexdigest(),
+                 "source_quote": "the first half cites", "turn_index": 1,
+                 "clause_index": 1, "sub_query": "first question"}
+        turn = _failed_turn("scoped", "source", "")
+        turn["question"] = "first question and second question"
+        merged = "**1.** fallback without citation\n\n**2.** second answer"
+        link = {"kind": "code", "renderer": "decomposition_merge"}
+        path = _path("scoped", "decomposed", screens=[
+            {"screen": "capability_screen", "verdict": "violation_regen_failed_fallback"},
+        ])
+        path["detail"]["final"] = {"source": "decomposed", "text": merged,
+                                    "answer_linkage": link}
+        path["detail"]["model_calls"] = [{"caller": "llm_freeform", "call_id": "c1"}]
+        rows = [
+            {"turn_id": "scoped", "seq": 1, "event": "compound_route",
+             "detail": {"sub_queries": ["first question", "second question"]}},
+            {"turn_id": "scoped", "seq": 2, "event": "wiki_lookup",
+             "detail": {"admitted": True}},
+            {"turn_id": "scoped", "seq": 3, "event": "capability_screen",
+             "detail": {"source": "llm_freeform",
+                        "verdict": "violation_regen_failed_fallback"}},
+            {"turn_id": "scoped", "seq": 4, "event": "wiki_citation",
+             "detail": {"reason": "code-owned fallback", "page_cited": False,
+                        "citation": None, "fallbacks": ["capability_screen"]}},
+            {"turn_id": "scoped", "seq": 5, "event": "subquery",
+             "detail": {"index": 1, "sub_query": "first question",
+                        "text": "fallback without citation"}},
+            {"turn_id": "scoped", "seq": 6, "event": "subquery",
+             "detail": {"index": 2, "sub_query": "second question",
+                        "text": "second answer"}},
+            path, _row("scoped", "final", source="decomposed", text=merged,
+                       answer_linkage=link),
+        ]
+        scope = failure_map._validated_source_scope(entry, "mixed", 1, turn,
+                                                    candidate)
+        self.assertEqual(classify_failed_turn(turn, rows, source_scope=scope)["step"],
+                         "answerer/llm_freeform")
+        for change in ({"source_quote": "the second half cites"},
+                       {"corpus_sha256": "0" * 64},
+                       {"sub_query": "second question"}):
+            with self.subTest(change=change):
+                wrong = dict(entry, **change)
+                scope = failure_map._validated_source_scope(wrong, "mixed", 1,
+                                                            turn, candidate)
+                self.assertEqual(classify_failed_turn(
+                    turn, rows, source_scope=scope)["step"], "UNNAMED")
+        rows_without_screen = [row for row in rows if row.get("event") != "capability_screen"]
+        scope = failure_map._validated_source_scope(entry, "mixed", 1, turn,
+                                                    candidate)
+        self.assertEqual(classify_failed_turn(
+            turn, rows_without_screen, source_scope=scope)["step"], "UNNAMED")
 
     def test_disk_probe_needs_its_own_route_decision(self):
         path = _path("disk", "direct_answer")

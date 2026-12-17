@@ -1,0 +1,13 @@
+{
+  "candidate_commit": "9601e5e54dd1839a2051d86d6e023b1bec75b046",
+  "entries": {
+    "INV-MTC-qa-firewall-france": {
+      "clause_index": 1,
+      "corpus_file": "intergen/tests/scenario/corpus/invariant_classes.json",
+      "corpus_sha256": "8f09d586af131f370e4e6eb82f745fd4e8e4ab23377ee805f02b7f43ee0dc369",
+      "source_quote": "the wiki-covered half carries its verified citation",
+      "sub_query": "how do I check the firewall",
+      "turn_index": 1
+    }
+  }
+}
