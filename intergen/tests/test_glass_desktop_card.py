@@ -1,14 +1,22 @@
 """Desktop approval cards leave a joined, redacted record of what was shown."""
 
+import asyncio
+import json
 import subprocess
 import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from intergen import consent_dialog, consent_dialog_proto as proto
 from intergen import consent_modal, glass, review_modal
+from intergen.cloud.http_adapter import CloudAdapterError
+from intergen.dbus_daemon import InterGenDaemon
+from intergen.escalation import EscalationManager
 from intergen.interfaces.provenance import DispatchDecision, Provenance
-from intergen.interfaces.types import ToolCall
+from intergen.interfaces.types import EscalationNotSent, ToolCall
+from intergen.web_server import WebServer
 
 
 SECRET = "postgresql://card:planted-password@localhost:5432/example"
@@ -201,6 +209,63 @@ def test_zenity_send_click_records_the_full_body_and_answer(
     assert answer["outcome"] == outcome
     assert SECRET not in path.read_text()
     assert "<redacted:url-with-password>" in path.read_text()
+
+
+@pytest.mark.parametrize("surface", ["desktop_gtk", "desktop_zenity"])
+@pytest.mark.parametrize("caller", ["daemon", "web"])
+def test_send_approval_survives_a_provider_failure(
+        tmp_path, monkeypatch, surface, caller):
+    path = _record(tmp_path, monkeypatch)
+    monkeypatch.setattr(consent_modal, "_session_active", lambda: True)
+    if surface == "desktop_gtk":
+        _standin_renderer(monkeypatch, code=proto.EXIT_CONSENT_SEND)
+    else:
+        _standin_renderer(monkeypatch, code=proto.EXIT_RENDER_FAILED, marker=False)
+        _standin_zenity(tmp_path, monkeypatch, consent_modal, code=0)
+
+    # Read the persisted decision before the manager knows the delivery result.
+    class RecordingManager(EscalationManager):
+        def escalate(self, *args, **kwargs):
+            self.before = _pair(path)
+            self.result = super().escalate(*args, **kwargs)
+            return self.result
+
+    adapter = Mock()
+    adapter.send.side_effect = CloudAdapterError("connection refused")
+    manager = RecordingManager.from_config(
+        {"mode": "ask"}, [{"name": "example", "adapter": "openai-compatible",
+                           "model": "example-large", "api_key_keyring_id": "example"}],
+        adapter_factory=lambda cfg: adapter)
+    with glass.turn("desktop-card-planted", "test"):
+        if caller == "daemon":
+            daemon = InterGenDaemon.__new__(InterGenDaemon)
+            daemon._escalation = manager
+            reply = json.loads(daemon.escalate(SECRET))
+            assert reply["source"] == "escalation"
+            message = reply["response"]
+        else:
+            server = WebServer.__new__(WebServer)
+            server._router = SimpleNamespace(_escalation=manager)
+            ctx = SimpleNamespace(ws=AsyncMock(), session_history=[])
+            asyncio.run(server._handle_frontier_escalate(ctx, {"content": SECRET}))
+            ctx.ws.send_json.assert_awaited_once()
+            reply = ctx.ws.send_json.await_args.args[0]
+            assert reply["provider"] is None and reply["answered"] is False
+            assert ctx.session_history == []
+            message = reply["content"]
+
+    adapter.send.assert_called_once()
+    assert isinstance(manager.result, EscalationNotSent)
+    assert reply["sent"] is False
+    assert message == manager.result.text
+    shown, answer = _pair(path)
+    assert (shown, answer) == manager.before
+    assert shown["surface"] == answer["surface"] == surface
+    assert shown["kind"] == answer["kind"] == "send_consent"
+    assert answer["provider"] == "example"
+    assert answer["answer"] == "send"
+    assert answer["outcome"] == "approved"
+    assert SECRET not in path.read_text()
 
 
 def test_unrendered_branded_child_never_claims_card_was_shown(
