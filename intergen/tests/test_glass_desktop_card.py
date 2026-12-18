@@ -1,5 +1,6 @@
 """Desktop approval cards leave a joined, redacted record of what was shown."""
 
+import subprocess
 import sys
 
 import pytest
@@ -211,3 +212,80 @@ def test_unrendered_branded_child_never_claims_card_was_shown(
         assert consent_dialog.run_review_dialog(call, decision) is None
     assert not [row for row in glass.read_rows(path)
                 if row["event"] == "review_card_shown"]
+
+
+@pytest.mark.parametrize("code,delay,expected", [
+    (139, 0, review_modal.REVIEW_FAILED),
+    (0, 2, review_modal.REVIEW_TIMED_OUT),
+])
+def test_branded_review_rendered_without_answer_records_its_outcome(
+        tmp_path, monkeypatch, code, delay, expected):
+    path = _record(tmp_path, monkeypatch)
+    _standin_renderer(monkeypatch, code=code, delay=delay)
+    if delay:
+        monkeypatch.setattr(proto, "POST_RENDER_DEADLINE_SECONDS", 0.2)
+    call, decision = _review_inputs()
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_dialog.run_review_dialog(call, decision) == expected
+    shown, answer = _pair(path)
+    assert shown["shown_evidence"] == "render_marker"
+    assert answer["answer"] is None
+    assert answer["outcome"] == expected
+    assert answer["visibility"] == "shown"
+    assert SECRET not in path.read_text()
+
+
+@pytest.mark.parametrize("code,expected", [
+    (5, review_modal.REVIEW_TIMED_OUT),
+    (255, review_modal.REVIEW_FAILED),
+])
+def test_zenity_review_without_answer_records_unknown_visibility(
+        tmp_path, monkeypatch, code, expected):
+    path = _record(tmp_path, monkeypatch)
+    _standin_zenity(tmp_path, monkeypatch, review_modal, code=code)
+    call, decision = _review_inputs()
+    with glass.turn("desktop-card-planted", "test"):
+        assert review_modal._prompt_review_zenity(
+            call, decision, "", "", "") == expected
+    rows = [row["detail"] for row in glass.read_rows(path)
+            if row["event"] == "review_card_answer"]
+    assert len(rows) == 1
+    assert rows[0]["answer"] is None
+    assert rows[0]["outcome"] == expected
+    assert rows[0]["visibility"] == "unknown"
+
+
+def test_zenity_send_display_failure_records_not_shown(tmp_path, monkeypatch):
+    path = _record(tmp_path, monkeypatch)
+    _standin_zenity(tmp_path, monkeypatch, consent_modal, code=1,
+                    stderr="Gtk-WARNING: Failed to open display\n")
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_modal._prompt_consent_zenity(
+            SECRET, "example", "Requested") is None
+    rows = [row for row in glass.read_rows(path)
+            if row["phase"] == "consent"]
+    assert [row["event"] for row in rows] == ["review_card_answer"]
+    answer = rows[0]["detail"]
+    assert answer["answer"] is None
+    assert answer["outcome"] == consent_modal.NOT_SHOWN
+    assert answer["visibility"] == "not_shown"
+
+
+def test_zenity_send_deadline_records_unknown_visibility(tmp_path, monkeypatch):
+    path = _record(tmp_path, monkeypatch)
+    monkeypatch.setattr(consent_modal.shutil, "which", lambda name: "/usr/bin/zenity")
+
+    def deadline(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["/usr/bin/zenity"], 0.2)
+
+    monkeypatch.setattr(consent_dialog, "run_bounded", deadline)
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_modal._prompt_consent_zenity(
+            SECRET, "example", "Requested") is None
+    rows = [row for row in glass.read_rows(path)
+            if row["phase"] == "consent"]
+    assert [row["event"] for row in rows] == ["review_card_answer"]
+    answer = rows[0]["detail"]
+    assert answer["answer"] is None
+    assert answer["outcome"] == consent_modal.DIALOG_TIMED_OUT
+    assert answer["visibility"] == "unknown"
