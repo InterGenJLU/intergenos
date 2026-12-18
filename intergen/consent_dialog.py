@@ -498,6 +498,13 @@ def run_review_dialog(
         if human is not None:
             record_card_answer(context["card_id"], "desktop_gtk", "tool_review",
                                *human, **context["identity"])
+        else:
+            outcome = (REVIEW_TIMED_OUT if code == DEADLINE_EXPIRED
+                       else REVIEW_ENDED if code == WITHDRAWN
+                       else REVIEW_FAILED)
+            record_card_answer(context["card_id"], "desktop_gtk", "tool_review",
+                               None, outcome, visibility="shown",
+                               **context["identity"])
     if code == WITHDRAWN:
         return REVIEW_ENDED
     if code is None:

@@ -338,6 +338,14 @@ def _prompt_review_zenity(
         argv.append("--extra-button=Allow for this conversation")
     # Keep the identity that belongs to this card before the blocking wait.
     identity = {"tool": call.name, "tool_call_id": getattr(call, "call_id", None)}
+    card_id = consent_dialog.new_card_id()
+
+    def no_answer(outcome: str, visibility: str, reason: str) -> str:
+        consent_dialog.record_card_answer(
+            card_id, "desktop_zenity", "tool_review", None, outcome,
+            visibility=visibility, reason=reason, **identity)
+        return outcome
+
     try:
         result = consent_dialog.run_bounded(
             argv,
@@ -350,40 +358,36 @@ def _prompt_review_zenity(
             "Review dialog unanswered after %d seconds — not run (RFC §7.2)",
             FALLBACK_TIMEOUT_SECONDS + 60,
         )
-        return REVIEW_TIMED_OUT
+        return no_answer(REVIEW_TIMED_OUT, "unknown", "deadline")
     except consent_dialog.DialogNotTakenDown:
         # Not verified closed (logged with its pid): not a deadline that
         # closed it, so the record is a failed review.
-        return REVIEW_FAILED
+        return no_answer(REVIEW_FAILED, "unknown", "not_taken_down")
     except OSError as e:
         logger.error("zenity invocation failed: %s — not run", e)
-        return REVIEW_FAILED
+        return no_answer(REVIEW_FAILED, "not_shown", "invocation_failed")
     if result is None:
-        return REVIEW_ENDED
+        return no_answer(REVIEW_ENDED, "unknown", "withdrawn")
     if result.returncode == 5:
         logger.warning(
             "Review dialog unanswered after %d seconds — not run (RFC §7.2)",
             FALLBACK_TIMEOUT_SECONDS,
         )
-        return REVIEW_TIMED_OUT
+        return no_answer(REVIEW_TIMED_OUT, "unknown", "deadline")
     error = (result.stderr or "").casefold()
     if result.returncode == 1 and any(
             text in error for text in ("failed to open display", "cannot open display")):
         # GTK uses exit 1 for both a person's Deny and failure to open a
         # display. Its diagnostic establishes that nobody answered this card.
         logger.error("zenity could not open the display — not run")
-        consent_dialog.record_card_answer(
-            consent_dialog.new_card_id(), "desktop_zenity", "tool_review",
-            None, REVIEW_FAILED, visibility="not_shown",
-            reason="display_unavailable", **identity)
-        return REVIEW_FAILED
+        return no_answer(REVIEW_FAILED, "not_shown", "display_unavailable")
     if result.returncode == 0:
         choice = "allow_once"
     elif result.returncode != 1:
         # zenity's own error exit: nobody answered the dialog.
         logger.error("zenity exited %d without an answer — not run",
                      result.returncode)
-        return REVIEW_FAILED
+        return no_answer(REVIEW_FAILED, "unknown", "process_error")
     else:
         stdout = result.stdout.strip()
         choice = ("allow_conversation" if
@@ -392,7 +396,6 @@ def _prompt_review_zenity(
     # zenity has no render marker. A clean response is the evidence that this
     # card was shown; other diagnostic responses stay unproved here.
     if not (result.stderr or "").strip():
-        card_id = consent_dialog.new_card_id()
         card = {
             "title": "InterGen — action review needed", "body": text,
             "buttons": [part.split("=", 1)[1] for part in argv
@@ -405,6 +408,8 @@ def _prompt_review_zenity(
         consent_dialog.record_card_answer(
             card_id, "desktop_zenity", "tool_review", choice,
             "approved" if choice.startswith("allow") else "denied", **identity)
+    else:
+        no_answer("unverified_response", "unknown", "diagnostic_stderr")
     return choice
 
 

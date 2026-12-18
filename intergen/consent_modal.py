@@ -173,10 +173,11 @@ def _format_body(content: str, provider: str, reason: str) -> str:
 
 def _prompt_consent_zenity(content: str, provider: str, reason: str,
                            should_stop: Callable[[], bool] | None = None,
-                           ) -> bool | None:
+                           ) -> bool | str | None:
     """Synchronous zenity --text-info modal (scrollable, full payload). Returns
-    True (Send) / False (Cancel), or None if zenity is unavailable, cannot start,
-    or cannot open the display, so the caller can route to the fallback.
+    True (Send) / False (Cancel), DIALOG_FAILED on another process exit,
+    or None if zenity is unavailable, cannot start, or cannot open the display,
+    so the caller can route to the fallback.
     Handed the caller's stop (``should_stop``), the program is killed once the
     stop is set and False is returned: the dialog withdrawn, nothing sent.
 
@@ -212,6 +213,13 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
         logger.warning("zenity not found — routing phone-a-friend consent to fallback")
         return None
     body = _format_body(content, provider, reason)
+    card_id = consent_dialog.new_card_id()
+
+    def no_answer(outcome: str, visibility: str, reason: str) -> None:
+        consent_dialog.record_card_answer(
+            card_id, "desktop_zenity", "send_consent", None, outcome,
+            visibility=visibility, reason=reason, provider=provider)
+
     try:
         # --text-info renders a SCROLLABLE view of the full body fed on stdin, so the
         # entire outbound payload is reviewable regardless of length (note #2: SHOWN ==
@@ -238,18 +246,19 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
         if result is None:
             logger.info("consent: the request this dialog asked about has "
                         "ended — the dialog was withdrawn; nothing sent")
+            no_answer(WITHDRAWN, "unknown", "withdrawn")
             return False
     except subprocess.TimeoutExpired:
         # Nobody answered inside the deadline. The runner has taken the
         # dialog program down and verified it ended, so nothing is left
-        # holding the display or the payload. This is not the person's Cancel:
-        # they were shown the content and said nothing, so the honest record
-        # is the one for a send nobody was asked about, and the reply says
-        # that.
+        # holding the display or the payload. This is not the person's Cancel.
+        # zenity gives no render marker here, so glass marks visibility unknown;
+        # the caller's existing fallback still reports NOT_SHOWN.
         logger.error("zenity did not return within %.0fs — the dialog was killed "
-                     "at the deadline and nothing was sent; nobody answered, so "
-                     "this is recorded as the content not having been shown",
+                     "at the deadline and nothing was sent; no answer was "
+                     "confirmed and visibility is unknown",
                      consent_dialog_proto.POST_RENDER_DEADLINE_SECONDS)
+        no_answer(DIALOG_TIMED_OUT, "unknown", "deadline")
         return None
     except OSError as e:
         # zenity could not be started, so nothing was shown and nobody was
@@ -257,6 +266,7 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
         # Cancel. Returning False here told the person they had cancelled.
         logger.error("zenity invocation failed: %s — no dialog could open; "
                      "routing to the fallback (no send)", e)
+        no_answer(NOT_SHOWN, "not_shown", "invocation_failed")
         return None
     if result.returncode != 0 and _display_unreachable(result.stderr):
         # GTK exits 1 when it cannot open the display, the status a Cancel
@@ -265,11 +275,16 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
         # cancelled.
         logger.error("zenity could not open the display — no dialog could "
                      "open; routing to the fallback (no send)")
+        no_answer(NOT_SHOWN, "not_shown", "display_unavailable")
         return None
+    if result.returncode not in (0, 1):
+        logger.error("zenity exited %d without a Send or Cancel — nothing sent",
+                     result.returncode)
+        no_answer(DIALOG_FAILED, "unknown", "process_error")
+        return DIALOG_FAILED
     # Only a clean Send or Cancel response establishes that zenity showed its
     # card. Other exits and diagnostic stderr cannot certify a human answer.
     if result.returncode in (0, 1) and not (result.stderr or "").strip():
-        card_id = consent_dialog.new_card_id()
         consent_dialog.record_card_shown(
             card_id, "desktop_zenity", "send_consent",
             {"title": "InterGen — send to your frontier model?",
@@ -281,6 +296,8 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
             "send" if result.returncode == 0 else "cancel",
             "sent" if result.returncode == 0 else "declined",
             provider=provider)
+    elif (result.stderr or "").strip():
+        no_answer("unverified_response", "unknown", "diagnostic_stderr")
     return result.returncode == 0
 
 
@@ -431,6 +448,8 @@ def _ask(content: str, provider: str, reason: str,
             return NOT_TAKEN_DOWN
         if _withdrawn(should_stop):
             return WITHDRAWN
+        if result == DIALOG_FAILED:
+            return DIALOG_FAILED
         if result is not None:
             return SEND if result else DECLINED
     else:
