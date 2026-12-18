@@ -289,3 +289,27 @@ def test_zenity_send_deadline_records_unknown_visibility(tmp_path, monkeypatch):
     assert answer["answer"] is None
     assert answer["outcome"] == consent_modal.DIALOG_TIMED_OUT
     assert answer["visibility"] == "unknown"
+
+
+@pytest.mark.parametrize("code", [139, 255])
+def test_zenity_send_process_failure_never_becomes_the_persons_cancel(
+        tmp_path, monkeypatch, code):
+    path = _record(tmp_path, monkeypatch)
+    _standin_zenity(tmp_path, monkeypatch, consent_modal, code=code)
+    monkeypatch.setattr(consent_modal, "_session_active", lambda: True)
+    monkeypatch.setattr(consent_dialog, "run_consent_dialog",
+                        lambda *args, **kwargs: None)
+    outcome = []
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_modal.prompt_send_consent(
+            SECRET, "example", "Requested", outcome=outcome) is False
+    assert outcome == [consent_modal.DIALOG_FAILED]
+    assert "failed before an answer" in consent_modal.refusal_sentence(outcome)
+    rows = [row for row in glass.read_rows(path)
+            if row["phase"] == "consent"]
+    assert [row["event"] for row in rows] == ["review_card_answer"]
+    answer = rows[0]["detail"]
+    assert answer["answer"] is None
+    assert answer["outcome"] == consent_modal.DIALOG_FAILED
+    assert answer["visibility"] == "unknown"
+    assert SECRET not in path.read_text()

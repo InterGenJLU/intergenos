@@ -331,6 +331,38 @@ class TheCommandLineSaysNobodyWasAsked(unittest.TestCase):
                 self.assertIn(phrase, reply["response"])
                 self.assertNotIn("Cancelled", reply["response"])
 
+    def test_a_zenity_process_failure_sends_nothing_and_names_failure(self) -> None:
+        for code in (139, 255):
+            with self.subTest(code=code):
+                adapter = _Adapter()
+                daemon = InterGenDaemon.__new__(InterGenDaemon)
+                daemon._escalation = _manager(adapter)
+                patches = [
+                    mock.patch.object(consent_modal, "_session_active",
+                                      return_value=True),
+                    mock.patch.object(consent_modal.consent_dialog,
+                                      "run_consent_dialog", return_value=None),
+                    mock.patch.object(consent_modal.shutil, "which",
+                                      return_value="/usr/bin/zenity"),
+                    mock.patch.object(consent_modal.consent_dialog,
+                                      "run_bounded",
+                                      return_value=mock.Mock(returncode=code,
+                                                             stdout="", stderr="")),
+                    mock.patch.object(consent_modal, "_prompt_consent_libnotify",
+                                      side_effect=AssertionError("no notification")),
+                ]
+                for patcher in patches:
+                    patcher.start()
+                try:
+                    reply = json.loads(daemon.escalate(_QUESTION))
+                finally:
+                    for patcher in reversed(patches):
+                        patcher.stop()
+                self.assertIs(reply["sent"], False)
+                self.assertEqual(adapter.sent, [], "nothing reached the provider")
+                self.assertIn("failed before an answer", reply["response"])
+                self.assertNotIn("Cancelled", reply["response"])
+
 
 class _Socket:
     def __init__(self) -> None:
