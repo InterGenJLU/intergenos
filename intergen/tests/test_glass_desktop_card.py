@@ -54,11 +54,11 @@ def _standin_renderer(monkeypatch, *, code, marker=True):
     monkeypatch.setattr(consent_dialog, "_run_dialog", run)
 
 
-def _standin_zenity(tmp_path, monkeypatch, module, *, code):
+def _standin_zenity(tmp_path, monkeypatch, module, *, code, stderr=""):
     program = tmp_path / "zenity-standin"
     program.write_text(
         "#!/usr/bin/python3\nimport sys\nsys.stdin.read()\n"
-        f"sys.exit({code})\n")
+        f"sys.stderr.write({stderr!r})\nsys.exit({code})\n")
     program.chmod(0o700)
     monkeypatch.setattr(module.shutil, "which", lambda name: str(program))
 
@@ -127,6 +127,26 @@ def test_zenity_review_click_records_the_exact_body_and_answer(
     assert answer["outcome"] == outcome
     assert SECRET not in path.read_text()
     assert "<redacted:url-with-password>" in path.read_text()
+
+
+def test_zenity_review_display_failure_records_no_persons_deny(
+        tmp_path, monkeypatch):
+    path = _record(tmp_path, monkeypatch)
+    _standin_zenity(tmp_path, monkeypatch, review_modal, code=1,
+                    stderr="Gtk-WARNING: Failed to open display\n")
+    call, decision = _review_inputs()
+    with glass.turn("desktop-card-planted", "test"):
+        assert review_modal._prompt_review_zenity(
+            call, decision, "", "", "") == review_modal.REVIEW_FAILED
+    rows = [row for row in glass.read_rows(path)
+            if row["phase"] == "consent"]
+    assert [row["event"] for row in rows] == ["review_card_answer"]
+    answer = rows[0]["detail"]
+    assert answer["answer"] is None
+    assert answer["outcome"] == review_modal.REVIEW_FAILED
+    assert answer["visibility"] == "not_shown"
+    assert answer["reason"] == "display_unavailable"
+    assert SECRET not in path.read_text()
 
 
 @pytest.mark.parametrize("code,choice,answer_text,outcome", [

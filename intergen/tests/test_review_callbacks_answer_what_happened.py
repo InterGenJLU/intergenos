@@ -66,13 +66,14 @@ def _which(**present):
     return lambda name: present.get(name)
 
 
-def _zenity(*, returncode: int = 0, stdout: str = "", raises=None) -> str:
+def _zenity(*, returncode: int = 0, stdout: str = "", stderr: str = "",
+            raises=None) -> str:
     """Run review_modal's zenity prompt with zenity's result chosen here."""
     def _run(argv, *a, **k):
         if raises is not None:
             raise raises
         return subprocess.CompletedProcess(argv, returncode, stdout=stdout,
-                                           stderr="")
+                                           stderr=stderr)
     with mock.patch.object(review_modal.shutil, "which",
                            _which(zenity="/usr/bin/zenity")), \
             mock.patch.object(review_modal.consent_dialog, "run_bounded", _run):
@@ -269,6 +270,12 @@ class TheRecordNamesWhatHappened(unittest.TestCase):
     def test_a_desktop_review_that_timed_out(self):
         self._through(lambda call, decision: _zenity(returncode=5),
                       REVIEW_TIMED_OUT)
+
+    def test_a_desktop_review_whose_display_did_not_open_runs_nothing(self):
+        self._through(
+            lambda call, decision: _zenity(
+                returncode=1, stderr="Gtk-WARNING: Failed to open display\n"),
+            REVIEW_FAILED)
 
     def test_the_autopilots_refusal(self):
         self._through(InterGenDaemon._make_autopilot_review_callback("deny"),
