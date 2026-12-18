@@ -41,11 +41,12 @@ def _review_inputs():
     return call, decision
 
 
-def _standin_renderer(monkeypatch, *, code, marker=True):
+def _standin_renderer(monkeypatch, *, code, marker=True, delay=0):
     real_run = consent_dialog._run_dialog
-    script = ("import sys; sys.stdin.read(); "
+    script = ("import sys,time; sys.stdin.read(); "
               + (f"sys.stdout.write({proto.RENDERED_MARKER!r}+chr(10)); "
                  "sys.stdout.flush(); " if marker else "")
+              + (f"time.sleep({delay}); " if delay else "")
               + f"sys.exit({code})")
 
     def run(spec, **kwargs):
@@ -104,6 +105,36 @@ def test_branded_send_marker_records_full_card_and_human_answer(
     assert answer["outcome"] == outcome
     assert SECRET not in path.read_text()
     assert "<redacted:url-with-password>" in path.read_text()
+
+
+@pytest.mark.parametrize("code,delay,expected,phrase", [
+    (139, 0, "dialog-failed", "failed before an answer"),
+    (0, 2, "dialog-timed-out", "deadline without a confirmed answer"),
+])
+def test_branded_send_rendered_failure_has_no_human_cancel_or_send(
+        tmp_path, monkeypatch, code, delay, expected, phrase):
+    path = _record(tmp_path, monkeypatch)
+    _standin_renderer(monkeypatch, code=code, delay=delay)
+    if delay:
+        monkeypatch.setattr(proto, "POST_RENDER_DEADLINE_SECONDS", 0.2)
+    monkeypatch.setattr(consent_modal, "_session_active", lambda: True)
+    monkeypatch.setattr(
+        consent_modal, "_prompt_consent_zenity",
+        lambda *args, **kwargs: pytest.fail("rendered failure must not open fallback"))
+    outcome = []
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_modal.prompt_send_consent(
+            SECRET, "example", "Requested", outcome=outcome) is False
+    assert outcome == [expected]
+    assert phrase in consent_modal.refusal_sentence(outcome)
+    shown, answer = _pair(path)
+    assert shown["surface"] == answer["surface"] == "desktop_gtk"
+    assert shown["kind"] == answer["kind"] == "send_consent"
+    assert shown["shown_evidence"] == "render_marker"
+    assert answer["answer"] is None
+    assert answer["outcome"] == expected
+    assert answer["visibility"] == "shown"
+    assert SECRET not in path.read_text()
 
 
 @pytest.mark.parametrize("code,choice,outcome", [

@@ -298,6 +298,39 @@ class TheCommandLineSaysNobodyWasAsked(unittest.TestCase):
         self.assertIs(reply["sent"], False)
         self.assertEqual(reply["response"], _CANCELLED)
 
+    def test_a_rendered_failure_says_what_happened_and_sends_nothing(self) -> None:
+        cases = (
+            (139, "failed before an answer"),
+            (consent_modal.consent_dialog.DEADLINE_EXPIRED,
+             "deadline without a confirmed answer"),
+        )
+        for code, phrase in cases:
+            with self.subTest(code=code):
+                adapter = _Adapter()
+                daemon = InterGenDaemon.__new__(InterGenDaemon)
+                daemon._escalation = _manager(adapter)
+                patches = [
+                    mock.patch.object(consent_modal, "_session_active",
+                                      return_value=True),
+                    mock.patch.object(consent_modal.consent_dialog,
+                                      "_run_dialog", return_value=code),
+                    mock.patch.object(consent_modal, "_prompt_consent_zenity",
+                                      side_effect=AssertionError("no fallback")),
+                    mock.patch.object(consent_modal, "_prompt_consent_libnotify",
+                                      side_effect=AssertionError("no notification")),
+                ]
+                for patcher in patches:
+                    patcher.start()
+                try:
+                    reply = json.loads(daemon.escalate(_QUESTION))
+                finally:
+                    for patcher in reversed(patches):
+                        patcher.stop()
+                self.assertIs(reply["sent"], False)
+                self.assertEqual(adapter.sent, [], "nothing reached the provider")
+                self.assertIn(phrase, reply["response"])
+                self.assertNotIn("Cancelled", reply["response"])
+
 
 class _Socket:
     def __init__(self) -> None:
