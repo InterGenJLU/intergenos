@@ -1,0 +1,162 @@
+"""Desktop approval cards leave a joined, redacted record of what was shown."""
+
+import sys
+
+import pytest
+
+from intergen import consent_dialog, consent_dialog_proto as proto
+from intergen import consent_modal, glass, review_modal
+from intergen.interfaces.provenance import DispatchDecision, Provenance
+from intergen.interfaces.types import ToolCall
+
+
+SECRET = "postgresql://card:planted-password@localhost:5432/example"
+
+
+def _record(tmp_path, monkeypatch):
+    monkeypatch.setattr(glass, "_glass", glass.GlassLogger(log_dir=str(tmp_path)))
+    return tmp_path / "glass.jsonl"
+
+
+def _pair(path):
+    rows = [row for row in glass.read_rows(path)
+            if row["phase"] == "consent"
+            and row["event"] in ("review_card_shown", "review_card_answer")]
+    assert [row["event"] for row in rows] == [
+        "review_card_shown", "review_card_answer"]
+    shown, answer = rows
+    assert shown["turn_id"] == answer["turn_id"] == "desktop-card-planted"
+    assert shown["detail"]["card_id"] == answer["detail"]["card_id"]
+    assert shown["detail"]["card_id"]
+    return shown["detail"], answer["detail"]
+
+
+def _review_inputs():
+    call = ToolCall(
+        name="run_command", arguments={"command": f"/usr/bin/echo {SECRET}"},
+        call_id="planted-desktop-card", source_of_request=Provenance.USER_DIRECT)
+    decision = DispatchDecision(
+        action="hold_for_review", effective_provenance=Provenance.USER_DIRECT,
+        needs_pkexec=False, reason="Held for review")
+    return call, decision
+
+
+def _standin_renderer(monkeypatch, *, code, marker=True):
+    real_run = consent_dialog._run_dialog
+    script = ("import sys; sys.stdin.read(); "
+              + (f"sys.stdout.write({proto.RENDERED_MARKER!r}+chr(10)); "
+                 "sys.stdout.flush(); " if marker else "")
+              + f"sys.exit({code})")
+
+    def run(spec, **kwargs):
+        return real_run(spec, cmd=[sys.executable, "-c", script], **kwargs)
+
+    monkeypatch.setattr(consent_dialog, "_run_dialog", run)
+
+
+def _standin_zenity(tmp_path, monkeypatch, module, *, code):
+    program = tmp_path / "zenity-standin"
+    program.write_text(
+        "#!/usr/bin/python3\nimport sys\nsys.stdin.read()\n"
+        f"sys.exit({code})\n")
+    program.chmod(0o700)
+    monkeypatch.setattr(module.shutil, "which", lambda name: str(program))
+
+
+@pytest.mark.parametrize("code,choice,outcome", [
+    (proto.EXIT_REVIEW_ALLOW_ONCE, "allow_once", "approved"),
+    (proto.EXIT_DENY, "deny", "denied"),
+])
+def test_branded_review_marker_records_card_and_human_answer(
+        tmp_path, monkeypatch, code, choice, outcome):
+    path = _record(tmp_path, monkeypatch)
+    _standin_renderer(monkeypatch, code=code)
+    call, decision = _review_inputs()
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_dialog.run_review_dialog(call, decision) == choice
+    shown, answer = _pair(path)
+    assert shown["surface"] == answer["surface"] == "desktop_gtk"
+    assert shown["kind"] == answer["kind"] == "tool_review"
+    assert shown["card"][proto.K_MODE] == proto.MODE_REVIEW
+    assert shown["card"][proto.K_TOOL] == call.name
+    assert answer["answer"] == choice
+    assert answer["outcome"] == outcome
+    assert SECRET not in path.read_text()
+    assert "<redacted:url-with-password>" in path.read_text()
+
+
+@pytest.mark.parametrize("code,choice,answer_text,outcome", [
+    (proto.EXIT_CONSENT_SEND, True, "send", "sent"),
+    (proto.EXIT_DENY, False, "cancel", "declined"),
+])
+def test_branded_send_marker_records_full_card_and_human_answer(
+        tmp_path, monkeypatch, code, choice, answer_text, outcome):
+    path = _record(tmp_path, monkeypatch)
+    _standin_renderer(monkeypatch, code=code)
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_dialog.run_consent_dialog(SECRET, "example", "Requested") is choice
+    shown, answer = _pair(path)
+    assert shown["surface"] == answer["surface"] == "desktop_gtk"
+    assert shown["kind"] == answer["kind"] == "send_consent"
+    assert shown["card"][proto.K_MODE] == proto.MODE_CONSENT
+    assert shown["card"][proto.K_PROVIDER] == "example"
+    assert answer["answer"] == answer_text
+    assert answer["outcome"] == outcome
+    assert SECRET not in path.read_text()
+    assert "<redacted:url-with-password>" in path.read_text()
+
+
+@pytest.mark.parametrize("code,choice,outcome", [
+    (0, "allow_once", "approved"),
+    (1, "deny", "denied"),
+])
+def test_zenity_review_click_records_the_exact_body_and_answer(
+        tmp_path, monkeypatch, code, choice, outcome):
+    path = _record(tmp_path, monkeypatch)
+    _standin_zenity(tmp_path, monkeypatch, review_modal, code=code)
+    call, decision = _review_inputs()
+    with glass.turn("desktop-card-planted", "test"):
+        assert review_modal._prompt_review_zenity(
+            call, decision, "", "", "") == choice
+    shown, answer = _pair(path)
+    assert shown["surface"] == answer["surface"] == "desktop_zenity"
+    assert shown["kind"] == answer["kind"] == "tool_review"
+    assert shown["card"]["title"] == "InterGen — action review needed"
+    assert "Tool:" in shown["card"]["body"]
+    assert answer["answer"] == choice
+    assert answer["outcome"] == outcome
+    assert SECRET not in path.read_text()
+    assert "<redacted:url-with-password>" in path.read_text()
+
+
+@pytest.mark.parametrize("code,choice,answer_text,outcome", [
+    (0, True, "send", "sent"),
+    (1, False, "cancel", "declined"),
+])
+def test_zenity_send_click_records_the_full_body_and_answer(
+        tmp_path, monkeypatch, code, choice, answer_text, outcome):
+    path = _record(tmp_path, monkeypatch)
+    _standin_zenity(tmp_path, monkeypatch, consent_modal, code=code)
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_modal._prompt_consent_zenity(
+            SECRET, "example", "Requested") is choice
+    shown, answer = _pair(path)
+    assert shown["surface"] == answer["surface"] == "desktop_zenity"
+    assert shown["kind"] == answer["kind"] == "send_consent"
+    assert shown["card"]["title"] == "InterGen — send to your frontier model?"
+    assert "Outbound content" in shown["card"]["body"]
+    assert answer["answer"] == answer_text
+    assert answer["outcome"] == outcome
+    assert SECRET not in path.read_text()
+    assert "<redacted:url-with-password>" in path.read_text()
+
+
+def test_unrendered_branded_child_never_claims_card_was_shown(
+        tmp_path, monkeypatch):
+    path = _record(tmp_path, monkeypatch)
+    _standin_renderer(monkeypatch, code=proto.EXIT_RENDER_FAILED, marker=False)
+    call, decision = _review_inputs()
+    with glass.turn("desktop-card-planted", "test"):
+        assert consent_dialog.run_review_dialog(call, decision) is None
+    assert not [row for row in glass.read_rows(path)
+                if row["event"] == "review_card_shown"]
