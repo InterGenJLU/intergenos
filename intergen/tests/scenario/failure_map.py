@@ -613,6 +613,48 @@ def _new_report(source: str) -> dict:
             "source_clause_index_named_turns": 0}
 
 
+def _refire_content_error(old: dict, repeated: dict) -> str | None:
+    """Check the result fields shared by the old turn and a bounded re-fire.
+
+    Build provenance is checked separately before any re-fire is joined.
+    """
+    for field in ("scenario_id", "question", "model"):
+        left, right = old.get(field), repeated.get(field)
+        if not isinstance(left, str) or not isinstance(right, str) or left != right:
+            return f"re-fire {field} differs or is absent"
+    if old.get("grade") not in ("FAIL", "MIXED") or repeated.get("grade") not in (
+            "FAIL", "MIXED"):
+        return "old failure did not recur in a failed re-fire"
+
+    def checked_assertions(turn: dict) -> tuple[Counter, Counter] | None:
+        assertions = turn.get("assertions")
+        if not isinstance(assertions, list):
+            return None
+        all_checks: Counter = Counter()
+        failed_checks: Counter = Counter()
+        for assertion in assertions:
+            if (not isinstance(assertion, dict)
+                    or not isinstance(assertion.get("type"), str)
+                    or not isinstance(assertion.get("value"), str)
+                    or not isinstance(assertion.get("passed"), bool)):
+                return None
+            key = (assertion["type"], assertion["value"])
+            all_checks[key] += 1
+            if assertion["passed"] is False:
+                failed_checks[key] += 1
+        return all_checks, failed_checks
+
+    old_checks = checked_assertions(old)
+    new_checks = checked_assertions(repeated)
+    if old_checks is None or new_checks is None:
+        return "re-fire assertion type, value or verdict is absent"
+    if old_checks[0] != new_checks[0]:
+        return "re-fire assertion types or values differ"
+    if not old_checks[1] or old_checks[1] - new_checks[1]:
+        return "old failed checks did not recur"
+    return None
+
+
 def build_stored_map(root: str | Path) -> dict:
     """Map readable stored sets; only aggregate sealed seed counts are read."""
     root = Path(root)
