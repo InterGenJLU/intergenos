@@ -18,6 +18,8 @@ import re
 import subprocess
 import sys
 
+from .refire_provenance import ProvenanceError, checked_file, verify_build_proof
+
 
 HEADINGS = (
     ("routing", "Routing"),
@@ -595,9 +597,12 @@ def _add_results(report: dict, results_path: Path, glass_path: Path,
 
 def _finalize(report: dict) -> dict:
     report["failed_turns"] = len(report["failures"])
-    report["unnamed_turns"] = sum(row["step"] == "UNNAMED" for row in report["failures"])
+    unnamed = sum(row["step"] == "UNNAMED" for row in report["failures"])
     report["sealed_failed_turns"] = sum(c["FAIL"] for c in report["sealed_seed_counts"].values())
-    report["unnamed_turns"] += report["sealed_failed_turns"]
+    unnamed += report["sealed_failed_turns"]
+    report.setdefault("unnamed_turns_stored", unnamed)
+    report["unnamed_turns_with_refires"] = unnamed
+    report["unnamed_turns"] = unnamed
     return report
 
 
@@ -655,7 +660,152 @@ def _refire_content_error(old: dict, repeated: dict) -> str | None:
     return None
 
 
-def build_stored_map(root: str | Path) -> dict:
+def _stored_turn(root: Path, failure: dict, cache: dict) -> dict:
+    tier = {"2B": "2b", "9B": "9b", "35B": "35b"}[failure["model"]]
+    key = (tier, failure["set"])
+    if key not in cache:
+        cache[key] = _read_results(root / "inputs" / f"{tier}-{key[1]}-results.json")
+    matches = [item for item in cache[key]["scenarios"]
+               if item.get("id") == failure["scenario_id"]]
+    if len(matches) != 1 or not isinstance(matches[0].get("turns"), list):
+        raise ProvenanceError("stored scenario is absent or ambiguous")
+    index = failure["turn_index"] - 1
+    if not 0 <= index < len(matches[0]["turns"]):
+        raise ProvenanceError("stored turn index is absent")
+    turn = matches[0]["turns"][index]
+    if turn.get("turn_id") != failure["turn_id"]:
+        raise ProvenanceError("stored result turn differs from the map")
+    return {"scenario_id": failure["scenario_id"], "model": failure["model"],
+            "question": turn.get("question"), "grade": turn.get("grade"),
+            "assertions": turn.get("assertions")}
+
+
+def _read_refire_attempt(entry: dict, builds: dict) -> tuple[dict, list[dict], str]:
+    postures = {"2B-locked": "2B", "9B-native": "9B", "35B-native": "35B"}
+    if (not isinstance(entry, dict) or entry.get("posture") not in postures
+            or entry.get("model") != postures[entry["posture"]]
+            or not isinstance(entry.get("scenario_id"), str)
+            or not isinstance(entry.get("attempt"), int)
+            or isinstance(entry["attempt"], bool) or not 1 <= entry["attempt"] <= 3):
+        raise ProvenanceError("re-fire lacks a scenario, size or bounded attempt")
+    if entry.get("run_log") not in builds["refire_logs"]:
+        raise ProvenanceError("re-fire log is not in the build proof")
+    run_root = Path(entry["run_root"])
+    manifest_path = checked_file(entry["run_manifest"])
+    results_path = checked_file(entry["results"])
+    glass_path = checked_file(entry["glass"])
+    if (manifest_path != run_root / "manifest.json"
+            or results_path != run_root / entry["posture"] / "results.json"):
+        raise ProvenanceError("re-fire paths differ from their run root")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    run_id = run_root.name
+    posture = manifest.get("postures", {}).get(entry["posture"], {})
+    if (manifest.get("run_id") != run_id
+            or posture.get("scenarios_run") != [entry["scenario_id"]]
+            or posture.get("count") != 1):
+        raise ProvenanceError("re-fire run manifest names another input")
+    data = _read_results(results_path)
+    if data.get("run_id") != f"{run_id}-{entry['posture']}" or len(data["scenarios"]) != 1:
+        raise ProvenanceError("re-fire results name another run")
+    scenario = data["scenarios"][0]
+    if scenario.get("id") != entry["scenario_id"] or len(scenario.get("turns", [])) != 1:
+        raise ProvenanceError("re-fire result scenario or turn differs")
+    turn = scenario["turns"][0]
+    turn_id = turn.get("turn_id")
+    if not isinstance(turn_id, str) or not turn_id:
+        raise ProvenanceError("re-fire turn has no id")
+    rows = _glass_for(glass_path, {turn_id})[turn_id]
+    expected = builds["refire"]
+    if (not rows or any(not isinstance(row.get("build"), dict)
+                        or row["build"].get("code_sha256") != expected["code_sha256"]
+                        or row["build"].get("package_record") != expected["version"]
+                        or row["build"].get("release_known") is not True
+                        or row["build"].get("code_read_error") for row in rows)):
+        raise ProvenanceError("re-fire glass does not prove its build")
+    repeated = {"scenario_id": scenario["id"], "model": entry["model"],
+                "question": turn.get("question"), "grade": turn.get("grade"),
+                "assertions": turn.get("assertions")}
+    return repeated, rows, turn_id
+
+
+def _apply_refires(report: dict, root: Path, manifest_path: Path,
+                   proof_path: Path | None) -> None:
+    report["refire_attempts"] = []
+    report["refire_named_turns"] = 0
+    try:
+        if proof_path is None:
+            raise ProvenanceError("build proof is missing")
+        repo = Path(__file__).resolve().parents[3]
+        builds = verify_build_proof(proof_path, root, repo, CANDIDATE_COMMIT)
+        report["builds"] = {key: builds[key] for key in ("stored", "refire", "changed_files")}
+        report["build_proof_sha256"] = builds["proof_sha256"]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        report["build_error"] = str(error)
+        return
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        attempts = manifest["attempts"]
+        if not isinstance(attempts, list) or not attempts:
+            raise ProvenanceError("re-fire manifest has no attempts")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        report["refire_error"] = str(error)
+        return
+    report["refire_manifest_sha256"] = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    eligible: dict[str, list[tuple[dict, dict, dict]]] = defaultdict(list)
+    old_cache: dict = {}
+    for entry in attempts:
+        record = {"scenario_id": entry.get("scenario_id") if isinstance(entry, dict) else None,
+                  "attempt": entry.get("attempt") if isinstance(entry, dict) else None}
+        report["refire_attempts"].append(record)
+        try:
+            repeated, rows, turn_id = _read_refire_attempt(entry, builds)
+            matches = []
+            for failure in report["failures"]:
+                if (failure["step"] != "UNNAMED"
+                        or failure["model"] != repeated["model"]
+                        or failure["scenario_id"] != repeated["scenario_id"]):
+                    continue
+                old = _stored_turn(root, failure, old_cache)
+                if _refire_content_error(old, repeated) is None:
+                    matches.append(failure)
+            if len(matches) != 1:
+                raise ProvenanceError("re-fire has no unique old turn with recurring failed checks")
+            failure = matches[0]
+            scope = _source_scope_for(report["source_clause_index"],
+                                      repeated["scenario_id"], failure["turn_index"],
+                                      {"question": repeated["question"],
+                                       "assertions": repeated["assertions"]})
+            classification = classify_failed_turn(
+                {"assertions": repeated["assertions"]}, rows, source_scope=scope)
+            if classification["step"] == "UNNAMED":
+                raise ProvenanceError("re-fire glass does not name the failed step")
+            record.update({"status": "eligible", "old_turn_id": failure["turn_id"],
+                           "refire_turn_id": turn_id, "step": classification["step"],
+                           "code_owner": classification["code_owner"]})
+            eligible[failure["turn_id"]].append((failure, classification, record))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            record.update({"status": "rejected", "reason": str(error)})
+    for items in eligible.values():
+        if len(items) != 1:
+            for _, _, record in items:
+                record.update(status="rejected", reason="multiple qualifying re-fires are ambiguous")
+            continue
+        failure, classification, record = items[0]
+        failure["stored_step"] = failure["step"]
+        failure.update({key: classification[key]
+                        for key in ("heading", "step", "code_owner", "basis")})
+        failure["naming_method"] = "refire"
+        failure["refire"] = {key: record[key]
+                             for key in ("attempt", "refire_turn_id", "step", "code_owner")}
+        if classification.get("naming_method") == "source_clause_index":
+            failure["refire_naming_method"] = "source_clause_index"
+            report["source_clause_index_named_turns"] += 1
+        report["refire_named_turns"] += 1
+        record["status"] = "joined"
+
+
+def build_stored_map(root: str | Path, refire_manifest: str | Path | None = None,
+                     build_proof: str | Path | None = None) -> dict:
     """Map readable stored sets; only aggregate sealed seed counts are read."""
     root = Path(root)
     inputs = root / "inputs"
@@ -682,7 +832,12 @@ def build_stored_map(root: str | Path) -> dict:
             else:
                 counts[model]["FAIL"] += 1
     report["sealed_seed_counts"] = counts
-    return _finalize(report)
+    _finalize(report)
+    if refire_manifest is not None:
+        _apply_refires(report, root, Path(refire_manifest),
+                       Path(build_proof) if build_proof is not None else None)
+        _finalize(report)
+    return report
 
 
 def build_live_map(run_root: str | Path, glass_path: str | Path,
@@ -698,8 +853,18 @@ def render_map(report: dict) -> str:
     """Show each failure group under one of the four correction headings."""
     lines = [f"Failure map: {report['source']}",
              f"Failed turns: {report['failed_turns']}; unnamed first steps: {report['unnamed_turns']}",
+             f"Stored-only unnamed first steps: {report['unnamed_turns_stored']}; "
+             f"with joined re-fires: {report['unnamed_turns_with_refires']}",
              f"Source clause index: {report['source_clause_index_entries']} entries; "
              f"{report['source_clause_index_named_turns']} turns named"]
+    if report.get("builds"):
+        builds = report["builds"]
+        lines.append(f"Stored build: {builds['stored']['commit']} "
+                     f"({builds['stored']['version']})")
+        lines.append(f"Re-fire build: {builds['refire']['commit']} "
+                     f"(code_sha256 {builds['refire']['code_sha256']})")
+    elif report.get("build_error"):
+        lines.append(f"Re-fire build proof refused: {report['build_error']}")
     for key, label in HEADINGS:
         lines.append(label)
         groups: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
@@ -727,6 +892,8 @@ def main(argv: list[str] | None = None) -> int:
     modes = parser.add_subparsers(dest="mode", required=True)
     stored = modes.add_parser("stored", help="map an existing record without firing")
     stored.add_argument("--record", type=Path, required=True)
+    stored.add_argument("--refires", type=Path, help="bounded re-fire input manifest")
+    stored.add_argument("--build-proof", type=Path, help="recorded build and routing proof")
     live = modes.add_parser("live", help="run and grade a set, then map it")
     live.add_argument("--seeds", type=Path, required=True)
     live.add_argument("--posture", action="append", required=True)
@@ -736,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.mode == "stored":
-            report = build_stored_map(args.record)
+            report = build_stored_map(args.record, args.refires, args.build_proof)
         else:
             command = [sys.executable, "-m", "intergen.tests.scenario.live_run",
                        "--seeds", str(args.seeds), "--out", str(args.out),
