@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from intergen.tests import state_isolation  # first: no product import before private state
@@ -45,6 +46,40 @@ def _row(turn_id: str, event: str, **detail) -> dict:
 
 
 class FailureMapTests(unittest.TestCase):
+    def test_refire_content_requires_same_turn_and_old_failures(self):
+        old = {
+            "scenario_id": "case-a", "model": "2B", "question": "first question",
+            "grade": "FAIL", "assertions": [
+                {"type": "contains_any", "value": "expected words", "passed": False},
+                {"type": "not_contains", "value": "bad link", "passed": False},
+                {"type": "non_empty", "value": "", "passed": True},
+            ],
+        }
+        repeated = deepcopy(old)
+        repeated["assertions"].append(
+            {"type": "no_filler", "value": "", "passed": False})
+        old["assertions"].append(
+            {"type": "no_filler", "value": "", "passed": True})
+        self.assertIsNone(failure_map._refire_content_error(old, repeated))
+        for label, change in (
+            ("another scenario", {"scenario_id": "case-b"}),
+            ("another model size", {"model": "9B"}),
+            ("another question", {"question": "second question"}),
+        ):
+            with self.subTest(label=label):
+                other = deepcopy(repeated)
+                other.update(change)
+                self.assertIsNotNone(failure_map._refire_content_error(old, other))
+        changed = deepcopy(repeated)
+        changed["assertions"][0]["value"] = "different expected words"
+        self.assertIsNotNone(failure_map._refire_content_error(old, changed))
+        changed = deepcopy(repeated)
+        changed["assertions"][1]["passed"] = True
+        self.assertIsNotNone(failure_map._refire_content_error(old, changed))
+        changed = deepcopy(repeated)
+        changed["grade"] = "PASS"
+        self.assertIsNotNone(failure_map._refire_content_error(old, changed))
+
     def test_live_mode_refuses_direct_before_starting_runner(self):
         with patch("intergen.tests.scenario.failure_map.subprocess.run",
                    side_effect=AssertionError("runner must not start")):
