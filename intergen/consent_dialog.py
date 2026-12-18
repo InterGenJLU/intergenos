@@ -571,7 +571,7 @@ def run_consent_dialog(content: str, provider: str, reason: str = "",
         _card_context.reset(token)
     if context["rendered"]:
         human = {
-            proto.EXIT_CONSENT_SEND: ("send", "sent"),
+            proto.EXIT_CONSENT_SEND: ("send", "approved"),
             proto.EXIT_DENY: ("cancel", "declined"),
         }.get(code)
         if human is not None:

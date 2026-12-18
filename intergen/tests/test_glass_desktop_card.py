@@ -96,7 +96,7 @@ def test_branded_review_marker_records_card_and_human_answer(
 
 
 @pytest.mark.parametrize("code,choice,answer_text,outcome", [
-    (proto.EXIT_CONSENT_SEND, True, "send", "sent"),
+    (proto.EXIT_CONSENT_SEND, True, "send", "approved"),
     (proto.EXIT_DENY, False, "cancel", "declined"),
 ])
 def test_branded_send_marker_records_full_card_and_human_answer(
@@ -190,7 +190,7 @@ def test_zenity_review_display_failure_records_no_persons_deny(
 
 
 @pytest.mark.parametrize("code,choice,answer_text,outcome", [
-    (0, True, "send", "sent"),
+    (0, True, "send", "approved"),
     (1, False, "cancel", "declined"),
 ])
 def test_zenity_send_click_records_the_full_body_and_answer(

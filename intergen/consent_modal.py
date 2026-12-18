@@ -294,7 +294,7 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
         consent_dialog.record_card_answer(
             card_id, "desktop_zenity", "send_consent",
             "send" if result.returncode == 0 else "cancel",
-            "sent" if result.returncode == 0 else "declined",
+            "approved" if result.returncode == 0 else "declined",
             provider=provider)
     elif (result.stderr or "").strip():
         no_answer("unverified_response", "unknown", "diagnostic_stderr")
