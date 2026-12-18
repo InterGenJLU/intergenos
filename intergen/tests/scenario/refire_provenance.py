@@ -120,8 +120,8 @@ def verify_build_proof(proof_path: Path, record_root: Path, repo: Path,
         raise ProvenanceError("re-fire is not a stage 1 descendant of the candidate")
 
     expected_path = checked_file(proof["candidate_expected_build"])
-    if expected_path.name != "candidate_expected_build.json":
-        raise ProvenanceError("stored build proof names another record")
+    if expected_path.resolve() != (record_root / "provenance/candidate_expected_build.json").resolve():
+        raise ProvenanceError("stored build proof is outside the selected record")
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
     if expected.get("commit") != candidate_commit or not isinstance(expected.get("version"), str):
         raise ProvenanceError("stored build is not the review candidate")
@@ -139,6 +139,8 @@ def verify_build_proof(proof_path: Path, record_root: Path, repo: Path,
         raise ProvenanceError("stored build lacks the six readable run records")
     for item in entries:
         entry = checked_file(item)
+        if entry.resolve() != (record_root / "inputs" / entry.name).resolve():
+            raise ProvenanceError("stored run entry is outside the selected record")
         if _build_line(entry) != f"SUPERVISOR_BUILD {expected['version']} {candidate_commit}":
             raise ProvenanceError("stored run build differs from the review candidate")
 

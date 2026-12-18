@@ -9,6 +9,7 @@ members are represented only by aggregate counts in turn-verdicts.tsv.
 from __future__ import annotations
 
 import argparse
+import ast
 from collections import Counter, defaultdict
 import csv
 import hashlib
@@ -722,6 +723,39 @@ def _read_refire_attempt(entry: dict, builds: dict) -> tuple[dict, list[dict], s
                         or row["build"].get("release_known") is not True
                         or row["build"].get("code_read_error") for row in rows)):
         raise ProvenanceError("re-fire glass does not prove its build")
+    log_path = Path(entry["run_log"])
+    log_bytes = log_path.read_bytes()
+    if hashlib.sha256(log_bytes).hexdigest() != builds["refire_logs"][str(log_path)]:
+        raise ProvenanceError("re-fire run log differs from the build proof")
+    lines = log_bytes.decode("utf-8").splitlines()
+    starts = [(index, parts[1], parts[2], line)
+              for index, line in enumerate(lines)
+              if line.startswith("front_door_start ")
+              if len(parts := line.split(" ", 3)) == 4]
+    selected = [(index, line) for index, rid, sid, line in starts
+                if rid == run_id and sid == scenario["id"]]
+    if len(selected) != 1:
+        raise ProvenanceError("re-fire run log does not name the selected attempt")
+    ordinal = sum(sid == scenario["id"] and index <= selected[0][0]
+                  for index, _, sid, _ in starts)
+    if ordinal != entry["attempt"]:
+        raise ProvenanceError("re-fire attempt number differs from its run log")
+    raw = [line.split(" ", 3) for line in lines
+           if line.startswith(f"raw_glass {run_id} ")]
+    if (len(raw) != 1 or len(raw[0]) != 4
+            or Path(raw[0][2]).name != glass_path.name
+            or raw[0][3] != entry["glass"]["sha256"]):
+        raise ProvenanceError("re-fire glass differs from its run log")
+    ids = [line.removeprefix(f"scenario_turn_ids {run_id} ") for line in lines
+           if line.startswith(f"scenario_turn_ids {run_id} ")]
+    if len(ids) != 1 or ast.literal_eval(ids[0]) != [turn_id]:
+        raise ProvenanceError("re-fire turn differs from its run log")
+    ended = [line for line in lines if line.startswith(f"front_door_end {run_id} ")]
+    started_hash = re.search(r"assistant_sha256 ([0-9a-f]{64}) command", selected[0][1])
+    ended_hash = re.search(r"exit [02] assistant_sha256 ([0-9a-f]{64}) equal True$",
+                           ended[0]) if len(ended) == 1 else None
+    if not started_hash or not ended_hash or started_hash.group(1) != ended_hash.group(1):
+        raise ProvenanceError("re-fire run did not finish with unchanged assistant files")
     repeated = {"scenario_id": scenario["id"], "model": entry["model"],
                 "question": turn.get("question"), "grade": turn.get("grade"),
                 "assertions": turn.get("assertions")}
