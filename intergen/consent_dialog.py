@@ -101,6 +101,12 @@ def record_card_answer(card_id: str, surface: str, kind: str,
 # dialog nobody answered from a decision.
 DEADLINE_EXPIRED = -10000
 
+# A rendered send card that ended without a human answer. These are distinct
+# from False, which also covers Cancel, direct over-size refusal and withdrawal;
+# the caller checks the latter two before opening a card or after its stop.
+CONSENT_DIALOG_FAILED = "dialog-failed"
+CONSENT_DIALOG_TIMED_OUT = "dialog-timed-out"
+
 # What _run_dialog answers when the caller's stop withdrew the dialog: the
 # request it asked about ended before anyone answered (on the web surface, a
 # door that ends the conversation it was asked from), so the dialog was killed
@@ -515,16 +521,16 @@ def run_review_dialog(
 
 def run_consent_dialog(content: str, provider: str, reason: str = "",
                        should_stop: Callable[[], bool] | None = None,
-                       ) -> bool | None:
+                       ) -> bool | str | None:
     """Render the show-before-send egress consent via the branded binary.
 
-    Returns True only on an explicit Send, False on any rendered non-send
-    (Cancel / Esc / close / crash / DEADLINE_EXPIRED / over-size) or a dialog
-    the caller's stop withdrew (WITHDRAWN, rendered or not: no fallback may
-    open after it), or None if the binary could not render (caller falls back
-    to zenity). Raises DialogNotTakenDown when a dialog it had to take down
-    could not be verified ended (NOT_TAKEN_DOWN): nothing is sent and no
-    fallback may open beside it. `should_stop` is as for _run_dialog."""
+    Returns True only on an explicit Send, False on Cancel, direct over-size
+    refusal or withdrawal, distinct failure and deadline strings on a
+    rendered card nobody answered, or None if the binary could not render
+    (caller falls back to zenity). A withdrawn card opens no fallback.
+    Raises DialogNotTakenDown when a dialog it had to take
+    down could not be verified ended: nothing is sent and no fallback may
+    open beside it. `should_stop` is as for _run_dialog."""
     try:
         # §E — never truncate the egress payload: too-large = fail-closed deny,
         # never a truncated render (defense in depth; the binary guards it too).
@@ -564,9 +570,21 @@ def run_consent_dialog(content: str, provider: str, reason: str = "",
         if human is not None:
             record_card_answer(context["card_id"], "desktop_gtk", "send_consent",
                                *human, **context["identity"])
+        else:
+            outcome = (CONSENT_DIALOG_TIMED_OUT if code == DEADLINE_EXPIRED
+                       else "withdrawn" if code == WITHDRAWN
+                       else "not-taken-down" if code == NOT_TAKEN_DOWN
+                       else CONSENT_DIALOG_FAILED)
+            record_card_answer(context["card_id"], "desktop_gtk", "send_consent",
+                               None, outcome, visibility="shown",
+                               **context["identity"])
     if code == NOT_TAKEN_DOWN:
         raise DialogNotTakenDown(
             "the consent dialog could not be verified closed")
     if code is None:
         return None
+    if code == DEADLINE_EXPIRED:
+        return CONSENT_DIALOG_TIMED_OUT
+    if code not in (proto.EXIT_CONSENT_SEND, proto.EXIT_DENY, WITHDRAWN):
+        return CONSENT_DIALOG_FAILED
     return code == proto.EXIT_CONSENT_SEND

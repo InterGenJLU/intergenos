@@ -38,7 +38,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from intergen import eval_consent, review_modal
+from intergen import consent_dialog, eval_consent, review_modal
 from intergen import tool_registry as registry_module
 from intergen.dbus_daemon import InterGenDaemon
 from intergen.interfaces.provenance import DispatchDecision, Provenance
@@ -192,12 +192,12 @@ class TheBrandedDialogAnswersWhatHappened(unittest.TestCase):
     def test_the_dialogs_deadline_is_review_timed_out(self):
         review, consent = _branded("time.sleep(30)", deadline=1.0)
         self.assertEqual(review, REVIEW_TIMED_OUT)
-        self.assertIs(consent, False, "an unanswered consent must not send")
+        self.assertEqual(consent, consent_dialog.CONSENT_DIALOG_TIMED_OUT)
 
     def test_a_dialog_that_crashed_is_review_failed(self):
         review, consent = _branded("os.abort()")
         self.assertEqual(review, REVIEW_FAILED)
-        self.assertIs(consent, False, "a crashed consent must not send")
+        self.assertEqual(consent, consent_dialog.CONSENT_DIALOG_FAILED)
 
     def test_control_the_persons_answers_in_the_dialog(self):
         self.assertEqual(_branded("sys.exit(1)")[0], "deny")

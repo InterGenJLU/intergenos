@@ -50,6 +50,8 @@ SEND = "send"
 DECLINED = "declined"
 NOT_SHOWN = "not-shown"
 TOO_LARGE = "too-large"
+DIALOG_FAILED = consent_dialog.CONSENT_DIALOG_FAILED
+DIALOG_TIMED_OUT = consent_dialog.CONSENT_DIALOG_TIMED_OUT
 # The request the consent was for ended before an answer was taken (on the web
 # surface, a door that ends the conversation it was asked from): the question
 # was withdrawn, and it counts as no consent. Neither the person's decline nor
@@ -74,6 +76,12 @@ TOO_LARGE_SENTENCE = (
 NOT_TAKEN_DOWN_SENTENCE = (
     "Not sent — the review dialog could not be closed, so nothing was sent to "
     "the frontier model; if it is still on screen, answering it sends nothing.")
+DIALOG_FAILED_SENTENCE = (
+    "Not sent — the review window failed before an answer could be confirmed. "
+    "Nothing was sent to the frontier model.")
+DIALOG_TIMED_OUT_SENTENCE = (
+    "Not sent — the review window reached its deadline without a confirmed "
+    "answer. Nothing was sent to the frontier model.")
 
 # WHAT THE PERSON DOES IN THE FALLBACK DIALOG BEFORE A SEND IS POSSIBLE.
 # The text-info dialog's default response is its OK button, labelled Send here,
@@ -92,15 +100,20 @@ def refusal_sentence(outcome: list) -> str:
     """The reply for a send the consent step did not allow.
 
     ``outcome`` is the list passed to :func:`prompt_send_consent`. Only a
-    recorded NOT_SHOWN or TOO_LARGE says the person was never asked, and a
-    recorded NOT_TAKEN_DOWN that the dialog could not be closed; anything
-    else — the person's own Cancel, or a stand-in for the consent step that
-    records nothing — keeps the sentence this reply has always had.
+    recorded NOT_SHOWN or TOO_LARGE says the person was never asked;
+    DIALOG_FAILED and DIALOG_TIMED_OUT say no answer was confirmed after a
+    rendered card; NOT_TAKEN_DOWN says the dialog could not be closed.
+    The person's own Cancel, or a stand-in that records nothing, keeps the
+    sentence this reply has always had.
     """
     if NOT_TAKEN_DOWN in outcome:
         return NOT_TAKEN_DOWN_SENTENCE
     if TOO_LARGE in outcome:
         return TOO_LARGE_SENTENCE
+    if DIALOG_FAILED in outcome:
+        return DIALOG_FAILED_SENTENCE
+    if DIALOG_TIMED_OUT in outcome:
+        return DIALOG_TIMED_OUT_SENTENCE
     return NOT_SHOWN_SENTENCE if NOT_SHOWN in outcome else DECLINED_SENTENCE
 
 
@@ -320,19 +333,18 @@ def prompt_send_consent(content: str, provider: str, reason: str = "", *,
     showed them the full outbound content.
 
     ``outcome``, when a list is passed, receives exactly one of SEND, DECLINED,
-    NOT_SHOWN, TOO_LARGE, WITHDRAWN or NOT_TAKEN_DOWN, so a caller can tell
-    the person WHY nothing was sent. It is a list the caller owns rather than
-    a new return type so that
-    every existing caller, and every stand-in that replaces this function with
-    a plain True or False, keeps working unchanged. NOT_SHOWN is recorded when
+    NOT_SHOWN, TOO_LARGE, DIALOG_FAILED, DIALOG_TIMED_OUT, WITHDRAWN or
+    NOT_TAKEN_DOWN, so a caller can tell the person WHY nothing was sent.
+    It is a list the caller owns rather than a new return type, so every
+    existing caller and stand-in returning plain True or False keeps working.
+    NOT_SHOWN is recorded when
     no dialog showed the content: no unlocked desktop session, or neither
     dialog could open (zenity unable to open the display included). TOO_LARGE
     is recorded, before any dialog starts, when the content is over the size a
     dialog may show in full. The unattended evaluation responder's refusal is
-    recorded as DECLINED — it stands in for the person, by design. One limit:
-    the branded dialog reports a crash and its deadline, both after it has
-    shown the content, as the same False as a Cancel; both are recorded as
-    DECLINED because this function cannot tell them apart.
+    recorded as DECLINED — it stands in for the person, by design. The branded
+    dialog reports a crash and its deadline, both after it has shown the
+    content, distinctly from the person's Cancel; neither authorizes a send.
 
     ``should_stop``, when given, is the caller's stop: a callable that returns
     True once the request this consent is for has ended (on the web surface,
@@ -361,8 +373,7 @@ def _withdrawn(should_stop: Callable[[], bool] | None) -> bool:
 
 def _ask(content: str, provider: str, reason: str,
          should_stop: Callable[[], bool] | None = None) -> str:
-    """The consent decision as SEND, DECLINED, NOT_SHOWN, TOO_LARGE, WITHDRAWN
-    or NOT_TAKEN_DOWN."""
+    """The consent outcome, including failures distinct from a human Cancel."""
     if _withdrawn(should_stop):
         return WITHDRAWN
     # A caller that hands no stop makes exactly the calls it made before.
@@ -403,6 +414,10 @@ def _ask(content: str, provider: str, reason: str,
             return NOT_TAKEN_DOWN
         if _withdrawn(should_stop):
             return WITHDRAWN
+        if gtk_result == DIALOG_FAILED:
+            return DIALOG_FAILED
+        if gtk_result == DIALOG_TIMED_OUT:
+            return DIALOG_TIMED_OUT
         if gtk_result is not None:
             return SEND if gtk_result else DECLINED
         logger.warning(

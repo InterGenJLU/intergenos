@@ -215,8 +215,10 @@ class MappingTests(unittest.TestCase):
 
     def test_consent_only_send_is_true(self):
         for code, expected in {proto.EXIT_CONSENT_SEND: True, proto.EXIT_DENY: False,
-                               0: False, 137: False,
-                               consent_dialog.DEADLINE_EXPIRED: False}.items():
+                               0: consent_dialog.CONSENT_DIALOG_FAILED,
+                               137: consent_dialog.CONSENT_DIALOG_FAILED,
+                               consent_dialog.DEADLINE_EXPIRED:
+                               consent_dialog.CONSENT_DIALOG_TIMED_OUT}.items():
             with mock.patch.object(consent_dialog, "_run_dialog", return_value=code):
                 self.assertEqual(
                     consent_dialog.run_consent_dialog("x", "anthropic"), expected)
