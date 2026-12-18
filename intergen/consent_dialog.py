@@ -41,6 +41,7 @@ What this enforces:
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import json
 import logging
 import os
@@ -49,12 +50,51 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from typing import Callable
 
-from intergen import consent_dialog_proto as proto
+from intergen import consent_dialog_proto as proto, glass
 from intergen.consent_dialog_sanitize import describe_gate_action
 
 logger = logging.getLogger(__name__)
+
+# The launcher and the render-marker reader run in the same thread. A scoped
+# context keeps the card's own identity beside the subprocess without changing
+# the dialog runner's existing call contract.
+_card_context: ContextVar[dict | None] = ContextVar(
+    "desktop_card_context", default=None)
+
+
+def new_card_id() -> str:
+    """A distinct id for one desktop card, even when a tool call is retried."""
+    return uuid.uuid4().hex
+
+
+def _emit_card(event: str, detail: dict) -> None:
+    # Glass owns persisted redaction at _write_row. An observation failure is
+    # reported without changing the person's approval or send decision.
+    try:
+        glass.emit("consent", event, detail=detail)
+    except Exception:
+        logger.exception("desktop card glass emission failed: %s", event)
+
+
+def record_card_shown(card_id: str, surface: str, kind: str, card: dict,
+                      proof: str, **identity) -> None:
+    """Record the presented card after a render signal or a human response."""
+    _emit_card("review_card_shown", {
+        "card_id": card_id, "surface": surface, "kind": kind,
+        "card": card, "shown_evidence": proof, **identity,
+    })
+
+
+def record_card_answer(card_id: str, surface: str, kind: str,
+                       answer: str, outcome: str, **identity) -> None:
+    """Record only an outcome that the dialog protocol proves was human."""
+    _emit_card("review_card_answer", {
+        "card_id": card_id, "surface": surface, "kind": kind,
+        "answer": answer, "outcome": outcome, **identity,
+    })
 
 # What _run_dialog answers when the dialog was on screen past its deadline and
 # was killed. Not an exit status (no process returns it), so a caller can tell a
@@ -311,6 +351,12 @@ def _await_answer(proc: subprocess.Popen,
                 break
             if line.strip() == proto.RENDERED_MARKER:
                 rendered = True
+                context = _card_context.get()
+                if context is not None:
+                    context["rendered"] = True
+                    record_card_shown(
+                        context["card_id"], "desktop_gtk", context["kind"],
+                        context["card"], "render_marker", **context["identity"])
                 break
             # any other stdout chatter: ignore and keep waiting
         elif proc.poll() is not None:
@@ -426,7 +472,26 @@ def run_review_dialog(
 
     stop = bound_turn_stop()
     stop_kwargs = {} if stop is None else {"should_stop": stop.is_set}
-    code = _run_dialog(spec, **stop_kwargs)
+    context = {
+        "card_id": new_card_id(), "kind": "tool_review", "card": spec,
+        "identity": {"tool": spec[proto.K_TOOL],
+                     "tool_call_id": getattr(call, "call_id", None)},
+        "rendered": False,
+    }
+    token = _card_context.set(context)
+    try:
+        code = _run_dialog(spec, **stop_kwargs)
+    finally:
+        _card_context.reset(token)
+    if context["rendered"]:
+        human = {
+            proto.EXIT_REVIEW_ALLOW_ONCE: ("allow_once", "approved"),
+            proto.EXIT_REVIEW_ALLOW_CONVERSATION: ("allow_conversation", "approved"),
+            proto.EXIT_DENY: ("deny", "denied"),
+        }.get(code)
+        if human is not None:
+            record_card_answer(context["card_id"], "desktop_gtk", "tool_review",
+                               *human, **context["identity"])
     if code == WITHDRAWN:
         return REVIEW_ENDED
     if code is None:
@@ -482,7 +547,23 @@ def run_consent_dialog(content: str, provider: str, reason: str = "",
 
     # A caller that hands no stop makes exactly the call it made before.
     stop_kwargs = {} if should_stop is None else {"should_stop": should_stop}
-    code = _run_dialog(spec, **stop_kwargs)
+    context = {
+        "card_id": new_card_id(), "kind": "send_consent", "card": spec,
+        "identity": {"provider": spec[proto.K_PROVIDER]}, "rendered": False,
+    }
+    token = _card_context.set(context)
+    try:
+        code = _run_dialog(spec, **stop_kwargs)
+    finally:
+        _card_context.reset(token)
+    if context["rendered"]:
+        human = {
+            proto.EXIT_CONSENT_SEND: ("send", "sent"),
+            proto.EXIT_DENY: ("cancel", "declined"),
+        }.get(code)
+        if human is not None:
+            record_card_answer(context["card_id"], "desktop_gtk", "send_consent",
+                               *human, **context["identity"])
     if code == NOT_TAKEN_DOWN:
         raise DialogNotTakenDown(
             "the consent dialog could not be verified closed")

@@ -335,6 +335,8 @@ def _prompt_review_zenity(
     ]
     if not is_ingress_flag_card(decision):
         argv.append("--extra-button=Allow for this conversation")
+    # Keep the identity that belongs to this card before the blocking wait.
+    identity = {"tool": call.name, "tool_call_id": getattr(call, "call_id", None)}
     try:
         result = consent_dialog.run_bounded(
             argv,
@@ -364,18 +366,35 @@ def _prompt_review_zenity(
         )
         return REVIEW_TIMED_OUT
     if result.returncode == 0:
-        return "allow_once"
-    if result.returncode != 1:
+        choice = "allow_once"
+    elif result.returncode != 1:
         # zenity's own error exit: nobody answered the dialog.
         logger.error("zenity exited %d without an answer — not run",
                      result.returncode)
         return REVIEW_FAILED
-    stdout = result.stdout.strip()
-    if "Allow for this conversation" in stdout and not is_ingress_flag_card(decision):
-        return "allow_conversation"
-    # Exit 1 with no extra-button text: the person pressed Deny, pressed Esc,
-    # or closed the dialog.
-    return "deny"
+    else:
+        stdout = result.stdout.strip()
+        choice = ("allow_conversation" if
+                  "Allow for this conversation" in stdout
+                  and not is_ingress_flag_card(decision) else "deny")
+    # zenity has no render marker. A clean response is the evidence that this
+    # card was shown; a response with diagnostic stderr is held out of glass
+    # until the separate display-failure answer mapping is decided.
+    if not (result.stderr or "").strip():
+        card_id = consent_dialog.new_card_id()
+        card = {
+            "title": "InterGen — action review needed", "body": text,
+            "buttons": [part.split("=", 1)[1] for part in argv
+                        if part.startswith(("--ok-label=", "--cancel-label=",
+                                            "--extra-button="))],
+        }
+        consent_dialog.record_card_shown(
+            card_id, "desktop_zenity", "tool_review", card,
+            "response_no_stderr", **identity)
+        consent_dialog.record_card_answer(
+            card_id, "desktop_zenity", "tool_review", choice,
+            "approved" if choice.startswith("allow") else "denied", **identity)
+    return choice
 
 
 def _prompt_review_libnotify(

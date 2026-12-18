@@ -253,6 +253,21 @@ def _prompt_consent_zenity(content: str, provider: str, reason: str,
         logger.error("zenity could not open the display — no dialog could "
                      "open; routing to the fallback (no send)")
         return None
+    # Only a clean Send or Cancel response establishes that zenity showed its
+    # card. Other exits and diagnostic stderr cannot certify a human answer.
+    if result.returncode in (0, 1) and not (result.stderr or "").strip():
+        card_id = consent_dialog.new_card_id()
+        consent_dialog.record_card_shown(
+            card_id, "desktop_zenity", "send_consent",
+            {"title": "InterGen — send to your frontier model?",
+             "body": body, "buttons": ["Send", "Cancel"],
+             "checkbox": REVIEW_ACKNOWLEDGED},
+            "response_no_stderr", provider=provider)
+        consent_dialog.record_card_answer(
+            card_id, "desktop_zenity", "send_consent",
+            "send" if result.returncode == 0 else "cancel",
+            "sent" if result.returncode == 0 else "declined",
+            provider=provider)
     return result.returncode == 0
 
 
