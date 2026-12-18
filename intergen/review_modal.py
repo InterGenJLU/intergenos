@@ -300,6 +300,7 @@ def _prompt_review_zenity(
       - --ok-label "Allow once"             → exit 0, empty stdout
       - --extra-button "Allow for this..."  → exit 1, button text on stdout
       - --cancel-label "Deny" / Esc / close → exit 1, empty stdout
+      - display failure → exit 1 with GTK diagnostic, review_failed
       - --timeout expiry (unanswered)       → exit 5, review_timed_out
         (RFC §7.2 — the same one-hour bound as the libnotify path; nothing
         runs, and the record says the review went unanswered)
@@ -365,6 +366,17 @@ def _prompt_review_zenity(
             FALLBACK_TIMEOUT_SECONDS,
         )
         return REVIEW_TIMED_OUT
+    error = (result.stderr or "").casefold()
+    if result.returncode == 1 and any(
+            text in error for text in ("failed to open display", "cannot open display")):
+        # GTK uses exit 1 for both a person's Deny and failure to open a
+        # display. Its diagnostic establishes that nobody answered this card.
+        logger.error("zenity could not open the display — not run")
+        consent_dialog.record_card_answer(
+            consent_dialog.new_card_id(), "desktop_zenity", "tool_review",
+            None, REVIEW_FAILED, visibility="not_shown",
+            reason="display_unavailable", **identity)
+        return REVIEW_FAILED
     if result.returncode == 0:
         choice = "allow_once"
     elif result.returncode != 1:
@@ -378,8 +390,7 @@ def _prompt_review_zenity(
                   "Allow for this conversation" in stdout
                   and not is_ingress_flag_card(decision) else "deny")
     # zenity has no render marker. A clean response is the evidence that this
-    # card was shown; a response with diagnostic stderr is held out of glass
-    # until the separate display-failure answer mapping is decided.
+    # card was shown; other diagnostic responses stay unproved here.
     if not (result.stderr or "").strip():
         card_id = consent_dialog.new_card_id()
         card = {

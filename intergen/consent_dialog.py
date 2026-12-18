@@ -89,8 +89,8 @@ def record_card_shown(card_id: str, surface: str, kind: str, card: dict,
 
 
 def record_card_answer(card_id: str, surface: str, kind: str,
-                       answer: str, outcome: str, **identity) -> None:
-    """Record only an outcome that the dialog protocol proves was human."""
+                       answer: str | None, outcome: str, **identity) -> None:
+    """Record a human answer, or None with the cause when nobody answered."""
     _emit_card("review_card_answer", {
         "card_id": card_id, "surface": surface, "kind": kind,
         "answer": answer, "outcome": outcome, **identity,
