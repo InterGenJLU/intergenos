@@ -162,17 +162,20 @@ def filesystem_identity(directory):
 
 
 def not_a_mounted_disk(folder):
-    """Why `folder` is not the place a disk of its own is mounted at, in words
-    a person can act on, or None when it is.
+    """Why `folder` is not on a disk of its own, in words a person can act on,
+    or None when it is: the folder the disk is mounted at, or one on the disk.
 
     A folder stays when its disk goes, so a folder alone says nothing about
-    the disk: everything written into it then lands on the system disk."""
+    the disk: everything written into it then lands on the system disk or,
+    where the desktop had mounted it under /run, in memory."""
     if not os.path.isdir(folder):
         return f"{folder} does not exist"
-    if not os.path.ismount(folder):
+    filesystem = filesystem_identity(folder)
+    if os.path.ismount(folder):
+        if filesystem == filesystem_identity("/"):
+            return f"{folder} is on the system disk"
+    elif filesystem in (filesystem_identity("/"), filesystem_identity("/run")):
         return f"nothing is mounted at {folder}"
-    if filesystem_identity(folder) == filesystem_identity("/"):
-        return f"{folder} is on the system disk"
     return None
 
 

@@ -67,10 +67,25 @@ def said_by(eng, *argv):
     return out.getvalue() + err.getvalue()
 
 
+@pytest.fixture
+def mounts(monkeypatch, real_mounts):
+    """What is mounted where, as a table a test can change: a folder and the
+    filesystem mounted at it. The rules that ask are the shipped ones; where
+    the temporary folder of a test run lies does not matter to them."""
+    table = {"/": "the system's", "/run": "in memory"}
+
+    def filesystem(folder):
+        return table[max((at for at in table if f"{folder}/".startswith(at.rstrip("/") + "/")), key=len)]
+
+    monkeypatch.setattr(paths, "filesystem_identity", filesystem)
+    monkeypatch.setattr(os.path, "ismount", lambda folder: str(folder) in table)
+    return table
+
+
 # -- choosing a disk --------------------------------------------------------
 
 
-def test_a_folder_with_no_disk_mounted_at_it_is_refused(machine, disk, real_mounts):
+def test_a_folder_with_no_disk_mounted_at_it_is_refused(machine, disk, mounts):
     with pytest.raises(engine.EngineError, match="nothing is mounted at"):
         machine.target_adopt(str(disk))
     assert everything_in(disk) == []
@@ -86,7 +101,10 @@ def test_a_missing_folder_is_refused_and_never_made(machine, tmp_path, real_moun
 def test_the_machine_is_asked_what_is_mounted_where(tmp_path, real_mounts):
     assert paths.not_a_mounted_disk("/") == "/ is on the system disk"
     assert paths.not_a_mounted_disk("/proc") is None
-    assert "nothing is mounted at" in paths.not_a_mounted_disk(tmp_path)
+    assert paths.not_a_mounted_disk("/proc/self") is None
+    of_the_system = next(e.path for e in os.scandir("/") if e.is_dir(follow_symlinks=False)
+                         and os.stat(e).st_dev == os.stat("/").st_dev)
+    assert paths.not_a_mounted_disk(of_the_system) == f"nothing is mounted at {of_the_system}"
     assert "does not exist" in paths.not_a_mounted_disk(tmp_path / "absent")
 
 
@@ -233,6 +251,51 @@ def test_a_disk_chosen_before_the_update_that_shares_nothing_is_asked_for_again(
     with pytest.raises(engine.EngineError, match="choose it again"):
         machine.capture(paths.LAYER_USER_DATA)
     assert everything_in(disk) == before
+
+
+@pytest.fixture
+def with_a_folder_on_the_disk(machine, tmp_path, mounts, monkeypatch):
+    """A machine as an earlier release left it, whose person had chosen a
+    folder on the disk and not the folder the disk is mounted at."""
+    folder = tmp_path / "data" / "backup"
+    folder.mkdir(parents=True)
+    mounts[str(tmp_path / "data")] = "the backup disk's"
+    with monkeypatch.context() as earlier:
+        earlier.setattr(paths, "not_a_mounted_disk", lambda _folder: None)
+        machine.target_adopt(str(folder))
+        machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+        machine.capture(paths.LAYER_USER_DATA)
+        forget_the_mark(machine, folder)
+    return folder
+
+
+def test_a_folder_on_the_backup_disk_chosen_before_the_update_goes_on(machine, with_a_folder_on_the_disk):
+    folder = with_a_folder_on_the_disk
+    said = said_by(machine, "status")
+    assert f"{folder} (whole-volume) — attached" in said
+    assert "itself holds" not in said, "the good backups are called leftovers"
+    machine.capture(paths.LAYER_USER_DATA)
+    assert len(machine.list_versions(paths.LAYER_USER_DATA)) == 2
+    machine.target_adopt(str(folder))
+    assert machine.status()["target_present"]
+
+
+@pytest.mark.parametrize("beneath", ["the system's", "in memory"])
+def test_with_that_disk_away_the_folder_beneath_is_no_disk(
+        machine, with_a_folder_on_the_disk, tmp_path, mounts, beneath):
+    """What an earlier release wrote there while the disk was away: on the
+    system disk, or for a disk the desktop mounts, in memory under /run."""
+    folder = with_a_folder_on_the_disk
+    del mounts[str(tmp_path / "data")]
+    if beneath == "in memory":
+        mounts[str(tmp_path)] = mounts["/run"]
+    before = everything_in(folder)
+    said = said_by(machine, "status")
+    assert f"NOT attached: nothing is mounted at {folder}" in said and "itself holds" in said
+    for act in (lambda: machine.capture(paths.LAYER_USER_DATA), lambda: machine.target_adopt(str(folder))):
+        with pytest.raises(engine.EngineError, match="nothing is mounted at"):
+            act()
+    assert everything_in(folder) == before
 
 
 # -- the disk goes while the backup runs ------------------------------------

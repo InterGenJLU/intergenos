@@ -137,8 +137,8 @@ Enumerate candidate target volumes with their labels.
 .BR target " adopt \fIMOUNTPOINT\fR [\fB\-\-class\fR whole-volume|directory] \
 [\fB\-\-device\fR \fIDEV\fR] [\fB\-\-cap\fR \fIBYTES\fR]"
 Initialize a target. \fIMOUNTPOINT\fR is the folder the backup disk is mounted
-at; a folder with no disk of its own mounted at it is refused, because a backup
-there would fill the system disk and be lost with it. The disk is given a mark
+at, or a folder on that disk; a folder on the system disk is refused, because a
+backup there would fill it and be lost with it. The disk is given a mark
 of its own, the file
 .I store\-id
 in its store, and is known by that mark from then on: when the disk is away, or

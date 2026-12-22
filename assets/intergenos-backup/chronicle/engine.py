@@ -483,9 +483,9 @@ class Engine:
         resolved root (directory-class => <mount>/ChronicleBackups) and marks
         the store, so that from here on the disk is known by its mark.
 
-        Only the folder a disk of its own is mounted at is taken: any other
-        folder is on the system disk, where a backup would fill it and be lost
-        with it."""
+        Only a folder on a disk of its own is taken, the one it is mounted at
+        or one on it: any other is on the system disk, where a backup would
+        fill it and be lost with it."""
         if target_class not in ("whole-volume", "directory"):
             raise EngineError(f"unknown target class: {target_class}")
         mountpoint = os.path.normpath(os.fspath(mountpoint))
