@@ -321,6 +321,8 @@ libinput-1.31.3:
 
 libmtp-1.1.23:
   cves:
+    - GHSA-722j-2wxq-jvxc
+    - GHSA-v6vj-px7g-hwcm
     - "no public number: what a connected device sends stays inside the buffers it is read into"
 
 libpcap-1.10.7:
