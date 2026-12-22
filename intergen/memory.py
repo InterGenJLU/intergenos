@@ -191,6 +191,12 @@ def _names_as_words(text: str, subject: str) -> bool:
                for found in re.finditer(pattern, text.translate(_ASCII_FOLD)))
 
 
+def _first_names(names: list[str], most: int) -> str:
+    """The first ``most`` of ``names``, and the number of the rest."""
+    rest = len(names) - most
+    return ", ".join(names[:most]) + (f" and {rest} more" if rest > 0 else "")
+
+
 def fact_cache_text(key: str, value: str) -> str:
     """The one string a stored fact is known by wherever it is embedded.
 
@@ -1384,10 +1390,11 @@ class MemoryManager:
                 forms.append(candidate)
         return forms
 
-    def delete_by_key(self, key: str, value: str | None = None) -> int:
+    def delete_by_key(self, key: str, value: str | None = None) -> list[str]:
         """Soft delete every fact the user's forget subject names, and drop the
         copies the running daemon is holding in memory. With ``value``, only a
         fact held under that name with that value: the fact the person stated.
+        Answers the name each removed fact was kept under, the first told first.
 
         Soft, deliberately: whether a forgotten fact's bytes must leave the
         database file is a separate storage-contract question, scheduled for a
@@ -1416,7 +1423,7 @@ class MemoryManager:
             of_an_owner = _LEADING_DETERMINER_RE.match(key) is not None
             named = [r for r in conn.execute(
                 "SELECT fact_id, key, value FROM facts "
-                f"WHERE deleted = 0 AND ({clause})",
+                f"WHERE deleted = 0 AND ({clause}) ORDER BY created_at",
                 match_params
             ).fetchall() if any(_names_as_words(r["key"], form)
                                 or (_names_as_words(r["value"], form)
@@ -1429,17 +1436,18 @@ class MemoryManager:
             # cached vectors that have to go with them.
             going = [fact_cache_text(r["key"], r["value"]) for r in named]
             now = time.time()
-            count = 0
+            removed = []
             for r in named:
-                count += conn.execute(
+                if conn.execute(
                     "UPDATE facts SET deleted = 1, updated_at = ? "
                     "WHERE fact_id = ? AND deleted = 0",
                     (now, r["fact_id"])
-                ).rowcount
+                ).rowcount:
+                    removed.append(r["key"])
             conn.commit()
-            if count:
+            if removed:
                 logger.info("Deleted %d facts matching '%s' (forms: %s)",
-                            count, key, ", ".join(repr(f) for f in forms))
+                            len(removed), key, ", ".join(repr(f) for f in forms))
         # Outside the store lock: the indexes take their own, and a forget must
         # never be able to deadlock a turn that is ranking facts at that moment.
         cleared = forget_fact_vectors(going)
@@ -1448,10 +1456,10 @@ class MemoryManager:
         # subject is the user's own words, which the record already holds in
         # the turn's prompt; the fact VALUES are not written here.
         glass.emit("memory", "forget", detail={
-            "subject": key, "forms": forms, "removed": count,
+            "subject": key, "forms": forms, "removed": len(removed),
             "session_vectors_cleared": cleared,
             "physical": False})
-        return count
+        return removed
 
     def clear_all(self) -> int:
         """Soft delete ALL facts. User-requested full reset.
@@ -1897,16 +1905,19 @@ class MemoryManager:
                 return f"Done. I've cleared all {count} memories."
             return "I don't have any memories to clear."
 
-        count = self.delete_by_key(subject)
-        if not count:
+        gone = self.delete_by_key(subject)
+        if not gone:
             # "forget that my car is a blue honda" says the fact in its own
             # words, its name and its value: that one fact goes, and only when
             # the store holds it with that value.
             stated = _STATED_FACT_RE.fullmatch(subject)
             if stated is not None:
-                count = self.delete_by_key(stated.group(1), value=stated.group(2))
-        if count:
-            return f"Done. I've forgotten {count} thing{'s' if count != 1 else ''} about '{subject}'."
+                gone = self.delete_by_key(stated.group(1), value=stated.group(2))
+        if gone:
+            # WHAT WENT IS SAID, by the name each fact was kept under: "forget my
+            # name" also takes "company name", and the count alone never said so.
+            return (f"Done. I've forgotten {len(gone)} thing{'s' if len(gone) != 1 else ''} "
+                    f"about '{subject}': {_first_names(gone, 10)}.")
         reply = f"I don't have any memories about '{subject}'."
         held = [fact.key for fact in self.list_all()]
         if not held:
@@ -1914,9 +1925,8 @@ class MemoryManager:
         # NOTHING MATCHED, AND THE PERSON IS TOLD WHAT STAYS. Without it the
         # reply reads as if nothing were held, whatever wording the request
         # used for all of it.
-        named = ", ".join(held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
         return (f"{reply} Nothing was forgotten: I still remember {len(held)} "
-                f"thing{'s' if len(held) != 1 else ''} about you ({named}). To "
+                f"thing{'s' if len(held) != 1 else ''} about you ({_first_names(held, 5)}). To "
                 "clear everything, say \"clear all my memories\".")
 
     # ── Session awareness ──
