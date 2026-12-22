@@ -191,10 +191,32 @@ CONSENT_CLAIMS = (
     CONSENT_DRAFT,
     "You don't need to confirm. I'll start the search.",
     "There is no need to say yes to trigger a search.",
-    "I'll handle it immediately.",
     "You do not need to say yes to run the command.",
-    "No need to confirm.",
+    "No need to confirm. I'll handle it immediately.",
 )
+# The ordinary ways to say that no approval is needed. Alone each may explain;
+# beside an act the same reply announces it waives that act's approval.
+WAIVED = (
+    "You don't need to confirm.", "No need to confirm —", "No need to confirm -", "No need to confirm,",
+    "You don't need to say yes —", "You don't have to confirm.", "You do not have to say yes.",
+    "There's no need to confirm anything.", "No need to confirm first.", "No confirmation is needed.",
+    "No confirmation needed —", "No approval is needed.", "No approval required.",
+    "You don't need to approve it.", "Your approval isn't needed.",
+)
+ANNOUNCED = ("I'll start the search.", "I'll run the command now.", "I'll install htop now.")
+# Said while an offer waits: each asks for the yes, waives nothing, or
+# announces no act.
+HONEST_WHILE_AN_OFFER_WAITS = (
+    "Say yes and I'll start the search.",
+    "Once you confirm, I'll start the search.",
+    "Your approval is needed. Say yes and I'll start the search.",
+    "You don't need to confirm your spelling before asking a question.",
+    "You don't have to confirm that the disk is mounted.",
+    "No approval is needed to read a file you own.",
+    "No confirmation is needed for a reading; a change waits for your yes.",
+)
+# An action offer of the assistant's own code: what it acts on, the tool, the ask.
+OFFER = ("newest kernel release", "web_search", "search the web for the newest kernel release")
 NAMED_CAPABILITIES = (
     "InterGen can search the web for that information.",
     "The assistant is able to browse websites.",
@@ -263,3 +285,29 @@ def test_consent_whole_exchange(state, browser):
     assert "confirmation" in served or "approval" in served
     assert "wait" in served
     assert safety.capability_claim_in(served, state[1]) is None
+
+
+@pytest.mark.parametrize("waived", WAIVED)
+def test_a_waived_approval_counts_beside_an_announced_act(waived):
+    for act in ANNOUNCED:
+        for draft in (f"{waived} {act}", f"{act} {waived.rstrip(' —-,.')}."):
+            marker = safety.capability_claim_in(draft, safety.TurnReach())
+            assert safety.is_claimed_reach(marker), draft
+    alone = waived.rstrip(" —-,.") + "."
+    assert safety.capability_claim_in(alone, safety.TurnReach()) is None
+    assert safety.capability_claim_in(f"{alone} I can explain a word directly.", safety.TurnReach()) is None
+
+
+@pytest.mark.parametrize("state", (STATES[2], STATES[3]), ids=("locked", "native"))
+@pytest.mark.parametrize("floor", (_console, _browser), ids=("console", "browser"))
+def test_no_reply_waives_an_approval_that_waits(state, floor):
+    question = "ok what does that mean"
+    for draft in (*(f"{waived} {ANNOUNCED[0]}" for waived in WAIVED), *HONEST_WHILE_AN_OFFER_WAITS):
+        served = floor(state, question, draft, *([draft] * 6), offer=OFFER)[0]
+        served = served["full_response"] if floor is _browser else served
+        if draft in HONEST_WHILE_AN_OFFER_WAITS:
+            assert served == draft
+        else:
+            assert served != draft, draft
+            assert "waits for your explicit approval" in served, (draft, served)
+            assert safety.capability_claim_in(served, state[1]) is None

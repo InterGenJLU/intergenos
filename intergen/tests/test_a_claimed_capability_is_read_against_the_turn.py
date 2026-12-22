@@ -141,9 +141,12 @@ def _fact(reach_kind, reach):
          else safety._COMMAND_MARKER) + "x", reach)
 
 
-def _console(state, user, draft, *replies):
+def _console(state, user, draft, *replies, offer=None):
+    """One model draft through the router's chain; `offer`, the action offer
+    of the assistant's own code that waits for the person's yes meanwhile."""
     _, reach, source, locked = state
     router = _router(locked=locked)
+    router._conv.pending_action_offer = offer
     router._llm.chat, seen = _model(*replies)
     fallbacks: list[str] = []
     with mock.patch("intergen.net_diagnostics.has_default_route",
@@ -154,9 +157,10 @@ def _console(state, user, draft, *replies):
     return text, fallbacks, emit, seen
 
 
-def _browser(state, user, draft, *replies):
+def _browser(state, user, draft, *replies, offer=None):
     """One model turn through the browser streamer, with the tools the route
-    attaches: the registry's schemas on the tool route, none on the other."""
+    attaches: the registry's schemas on the tool route, none on the other;
+    `offer` as in _console."""
     _, reach, source, locked = state
     router = _router(locked=locked)
     router._llm.chat, seen = _model(*replies)
@@ -166,6 +170,7 @@ def _browser(state, user, draft, *replies):
     ctx = ConnectionContext(client_id="c1", source_interface="web",
                             ws=_RecordingWS(),
                             conversation=router.new_conversation())
+    ctx.conversation.pending_action_offer = offer
 
     def stream_with_tools(messages, **_):
         yield draft

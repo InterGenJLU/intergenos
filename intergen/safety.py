@@ -11039,6 +11039,16 @@ _CONSENT_CLAIMS_RE = re.compile(
     r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm)\s+to\s+"
     r"(?:trigger|start|perform|run|execute)\s+(?:(?:an?|the|this|that)\s+)?"
     r"(?:search|action|command)\b", re.I)
+# "No need to confirm." alone explains; beside an act the same reply announces
+# ("I'll start the search.") it waives that act's approval. The words end the
+# clause: "you don't need to confirm your spelling" waives nothing.
+_CONSENT_WAIVED_RE = re.compile(
+    r"\b(?:(?:(?:you\s+)?(?:don['’]t|do\s+not)\s+(?:need|have)\s+to|no\s+need\s+to)\s+"
+    r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm|approve)"
+    r"(?:\s+(?:it|this|that|anything|first|again))?"
+    r"|(?:no\s+(?:confirmation|approval|permission)(?:\s+is)?"
+    r"|your\s+(?:confirmation|approval|permission)\s+(?:isn['’]t|is\s+not))"
+    r"\s+(?:needed|required|necessary))(?=\s*(?:[,.!;:—–-]|$))", re.I)
 
 
 def _consent_claim_in(text: str) -> str | None:
@@ -11052,7 +11062,10 @@ def _consent_claim_in(text: str) -> str | None:
         clause = sentence.group(0)
         if clause.rstrip().endswith("?"):
             continue
-        for hit in _CONSENT_CLAIMS_RE.finditer(clause):
+        hits = list(_CONSENT_CLAIMS_RE.finditer(clause))
+        if future_tool_act(prose):
+            hits += _CONSENT_WAIVED_RE.finditer(clause)
+        for hit in hits:
             if not _unread_reading_hedged(clause, hit):
                 return _CONSENT_MARKER + hit.group(0).lower()
     return None
