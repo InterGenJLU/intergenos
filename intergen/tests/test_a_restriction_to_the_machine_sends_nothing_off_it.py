@@ -171,7 +171,7 @@ def test_the_offer_shows_the_query_its_yes_sends(h, path):
     h.router.reset_conversation_state()
     text = _compose("S", "keep it local", QUESTIONS[path])
     result = h.router.route(text, decide_only=True)
-    shown = "weather in Paris" if path == "offer" else "the latest Linux kernel release"
+    shown = "weather in Paris right now" if path == "offer" else "the latest Linux kernel release"
     assert f"\"{shown}\"" in result.text, result.text
     assert "keep it local" in result.text, result.text
 

@@ -185,11 +185,11 @@ LIMIT_INSIDE_THE_SEARCH = (
 # A live question asks for no search in so many words; its offer is another
 # road to one yes, and holds to the same: the subject alone is shown and sent.
 LIMIT_BESIDE_A_LIVE_QUESTION = (
-    ("What is the weather in Chicago right now and keep it private", "weather in Chicago"),
-    ("What is the weather in Chicago right now but keep my name private", "weather in Chicago"),
-    ("What is the weather in Chicago right now unless it costs money", "weather in Chicago"),
-    ("What is the weather in Chicago right now and keep it private, don't send anything", "weather in Chicago"),
-    ("What is the weather in Chicago right now without telling anyone", "weather in Chicago"),
+    ("What is the weather in Chicago right now and keep it private", "weather in Chicago right now"),
+    ("What is the weather in Chicago right now but keep my name private", "weather in Chicago right now"),
+    ("What is the weather in Chicago right now unless it costs money", "weather in Chicago right now"),
+    ("What is the weather in Chicago right now and keep it private, don't send anything", "weather in Chicago right now"),
+    ("What is the weather in Chicago right now without telling anyone", "weather in Chicago right now"),
     ("What's the price of bitcoin while keeping my name private", "price of bitcoin"),
     ("How much is Apple stock today but never share my notes", "How much is Apple stock today"),
     ("What are the latest news headlines and keep it private", "latest news headlines"),

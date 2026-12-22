@@ -4534,8 +4534,8 @@ def _a_live_question(clause: str) -> bool:
 # it" and "look it up" take what to look up from an earlier message, and that
 # message was sent whole: a name, a health word or a password said beside the
 # question left with it. The rest of a message was said to the assistant and
-# is no part of the search, so only its last asking clause is one
-# (_search_of_an_earlier_message). It is shown first (_EarlierSearchToShow)
+# is no part of the search, so only its asking clauses are
+# (_search_of_an_earlier_message). They are shown first (_EarlierSearchToShow)
 # unless the message is one question and nothing else, or one search asked for
 # in the person's own word.
 #
@@ -4549,7 +4549,8 @@ def _a_live_question(clause: str) -> bool:
 # a remark typed on with no mark before it ("weather in Tulsa grandma fell",
 # "in Reno gout") is no part of one. What stays: words typed straight on to a
 # name and written as it is, one small one ("in reno gout") or up to three with
-# a capital ("in Reno Tom Smith"), read as the name and are sent unshown.
+# a capital ("in Reno Tom Smith"), are read as the name and are sent unshown;
+# and one or two small words after "for" ("tomorrow for chemo").
 #
 # The live-data offer reads its message the same way (_current_data_reading),
 # and shows the search it makes of it in every case.
@@ -4591,6 +4592,56 @@ _JOINS_SOMETHING_ELSE = frozenset(
     "and or but because cuz cause since as so while whilst though although yet plus if unless except that then"
     " after before until".split())
 _PLAIN_NAME_WORD_RE = re.compile(r"[\w$][\w&$%+.'-]*")
+# A MARK OF THE QUESTION'S OWN (2026-12-22). A message is cut at its commas and
+# full stops (turn_clauses), and some stand inside a question: "Portland,
+# Maine", "St. Louis", "10,000 yen", "in Reno, tomorrow", "gold, silver and
+# platinum". The question was cut there and the wrong town was looked up. Such a
+# mark ends no question (_question_clauses). What stands behind it decides, by
+# closed lists and never by a capital alone ("in Reno, Ann has cancer"): a state
+# or a country, with nothing after it or a word a question goes on with ("in
+# Reno, Virginia has cancer" is cut at its comma); a time and nothing else; the
+# rest of a list, its things written as the one before the comma is.
+_STATE_OR_COUNTRY = (
+    r"(?:the\s+)?(?:(?-i:A[BKLRZ]|BC|C[AOT]|DE|D\.?C|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ABDEINOST]|N[BCDEHJLMSVY]|O[HKNR]|P[AE]|QC|RI"
+    r"|S[CDK]|T[NX]|U\.?K|U\.?S(?:\.?A)?|UAE|UT|V[AT]|W[AIVY])|" + "|".join(name.replace("_", r"\s+") for name in (
+        "alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois indiana"
+        " iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska"
+        " nevada new_hampshire new_jersey new_mexico new_york north_carolina north_dakota ohio oklahoma oregon pennsylvania"
+        " puerto_rico rhode_island south_carolina south_dakota tennessee texas utah vermont virginia washington west_virginia"
+        " wisconsin wyoming alberta british_columbia manitoba new_brunswick newfoundland nova_scotia ontario"
+        " prince_edward_island quebec saskatchewan england scotland wales northern_ireland new_south_wales queensland tasmania"
+        " victoria argentina australia austria bahamas bangladesh belgium bolivia brazil bulgaria cambodia canada chile china"
+        " colombia costa_rica croatia cuba cyprus czech_republic czechia denmark dominican_republic ecuador egypt el_salvador"
+        " estonia ethiopia finland france germany ghana greece guatemala haiti honduras hungary iceland india indonesia iran iraq"
+        " ireland israel italy jamaica japan jordan kenya kuwait latvia lebanon lithuania luxembourg malaysia malta mexico"
+        " morocco nepal netherlands new_zealand nicaragua nigeria norway pakistan panama paraguay peru philippines poland"
+        " portugal qatar romania russia saudi_arabia senegal serbia singapore slovakia slovenia south_africa south_korea spain"
+        " sri_lanka sweden switzerland syria taiwan tanzania thailand trinidad tunisia turkey uganda ukraine united_arab_emirates"
+        " united_kingdom united_states uruguay venezuela vietnam zambia zimbabwe").split()) + r")\b")
+_A_TIME = "(?:" + "|".join(word for word, letter in _PLAIN_CLASSES.items() if letter in ("t", "l")) + r")\b"
+_A_QUESTION_GOES_ON = "(?:" + "|".join(sorted(
+    {word for word, letter in _PLAIN_CLASSES.items() if letter in ("t", "l", "p", "o")} | _SPEAKS_OF_SOMEONE | _JOINS_SOMETHING_ELSE
+    | set("open close closes closed start starts doing going gonna supposed be get like still worth hot cold warm".split()))) + r")\b"
+_THE_END_OF_IT = r"\s*(?:$|[?!.,;:()\[\]{}\u2013\u2014-])"
+_BEHIND_A_COMMA_RE = re.compile(
+    r"\s*" + _STATE_OR_COUNTRY + r"(?=" + _THE_END_OF_IT + r"|\s+" + _A_QUESTION_GOES_ON + r")"
+    r"|\s*(?!right" + _THE_END_OF_IT + r")" + _A_TIME + r"(?:\s+" + _A_TIME + r")*" + _THE_END_OF_IT, re.IGNORECASE)
+# What such a state names may be a person after all ("in Reno, Virginia in the
+# hospital"), so with a preposition behind it the question is shown first.
+_A_STATE_AND_A_PREPOSITION_RE = re.compile(
+    r",\s*" + _STATE_OR_COUNTRY + r"\s+(?:" + "|".join(word for word, letter in _PLAIN_CLASSES.items() if letter in ("p", "o")) + r")\b",
+    re.IGNORECASE)
+_THE_REST_OF_A_NUMBER_RE = re.compile(r"\d{3}(?!\d)|\s*(?:19|20)\d\d\b")      # 10,000 or March 3, 2026
+_THE_REST_OF_A_LIST = {capital: re.compile(
+    r"\s*" + thing + r"(?:,\s*" + thing + r"){0,6},?\s+(?:and|or)\s+" + thing + r"(?=" + _THE_END_OF_IT + r"|\s+" + _A_TIME + r")")
+    for capital, thing in (
+        (True, r"(?:(?:St|Ste|Mt|Ft)\.\s+)?{0}(?:\s+{0}){{0,2}}".format(r"(?!(?:St|Ste|Mt|Ft|Pt|Dr|Mrs?|Ms)\.)[A-Z][\w'-]*")),
+        (False, r"{0}(?:\s+{0})?".format(r"(?!(?:" + "|".join(sorted(_SPEAKS_OF_SOMEONE | _JOINS_SOMETHING_ELSE | {
+            word for word, letter in _PLAIN_CLASSES.items() if letter in ("q", "x", "qx", "i")})) + r")\b)[a-z][\w'-]*")))}
+_BEFORE_A_FULL_STOP_RE = re.compile(
+    r"(?:^|(?P<before>\S+)\s+)(?:(?:st|ste|mt|ft|pt|dr|mr|mrs|ms)|(?P<against>vs?))$|(?P<initials>\b[a-z]\.[a-z])$", re.IGNORECASE)
+_INITIALS_GO_ON_RE = re.compile(r"\s+(?=[a-z])" + _A_QUESTION_GOES_ON)
+_A_NAME_GOES_ON_RE = re.compile(r"\s+\w")
 # The small words in front of a question ("hey", "ok so", "please,") are no part
 # of it. They go only before a word that opens one, so that a subject keeps its
 # first word ("hello kitty store near me").
@@ -4604,11 +4655,48 @@ _IN_FRONT_OF_A_QUESTION_RE = re.compile(
 _NAMED_BY_THE_QUESTION_RE = re.compile(
     r"\b(?P<at>(?:" + "|".join(word for word, letter in _PLAIN_CLASSES.items() if letter in ("p", "o")) + r")\s+)"
     r"(?:(?P<own>(?:my|our|his|her|their)(?=\s+\w))|(?:him|her|them|us)\b)", re.IGNORECASE)
-_STATE_AFTER_A_PLACE_RE = re.compile(
-    r",(?=\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]"
-    r"|UT|V[AT]|W[AIVY])\b)")
+_AND_OR_RE = re.compile(r"\s+(?:and|or)\s+", re.IGNORECASE)
+_OPENS_SOMETHING_ELSE_RE = re.compile(
+    r"\s+(?=(?:" + "|".join(sorted(_SPEAKS_OF_SOMEONE | _JOINS_SOMETHING_ELSE)) + r")\b)|\s*[(\[{:]", re.IGNORECASE)
 _QUESTION_WORD_RE = re.compile(r"\b(?:what|who|when|where|how|which)(?:['\u2019]?s)?\b", re.IGNORECASE)
 _AT_THE_NEXT_WORD_RE = re.compile(r"(?P<mark>\s*[(\[{])|\s*(?P<colon>:)\s+|\s+(?=(?P<word>\S+))")
+
+
+def _own_marks_as(text: str, comma: str, stop: str) -> str:
+    """``text`` with every comma and full stop of a question's own (the lists
+    above) written as ``comma`` and as ``stop``."""
+    listed = 0      # where the last list read so far ends
+
+    def put(mark):
+        nonlocal listed
+        at, before = mark.end(), text[max(0, mark.start() - 40):mark.start()]
+        if mark.group() == ",":
+            last = (before.split() or [""])[-1]
+            rest = _THE_REST_OF_A_LIST[last[:1].isupper()].match(text, at) if at > listed else None
+            listed = rest.end() if rest else listed
+            own = (at <= listed or _BEHIND_A_COMMA_RE.match(text, at)
+                   or (before[-1:].isdigit() and _THE_REST_OF_A_NUMBER_RE.match(text, at)))
+            return comma if own else ","
+        short = _BEFORE_A_FULL_STOP_RE.search(before)
+        if not short:
+            return "."
+        if short["initials"]:
+            return stop if _INITIALS_GO_ON_RE.match(text, at) else "."
+        # "St." before a name ("in St. Louis"), not behind one ("on Main St. Tom ...").
+        name = short["before"] or ""
+        street = (name[:1].isupper() or name[:1].isdigit()) and name.lower() not in _PLAIN_CLASSES and name.lower() not in (
+            "east", "port", "sault")
+        return stop if _A_NAME_GOES_ON_RE.match(text, at) and (short["against"] or not street) else "."
+
+    return re.sub(r"[,.]", put, text)
+
+
+def _question_clauses(text: str) -> "list[str]":
+    """The clauses of ``text`` (turn_clauses), a line's end ending one as well
+    and a mark of the question's own (_own_marks_as) ending none: the one cut of
+    a message for the live-data offer and for a later reference to it."""
+    return [clause.replace("\ue000", ",").replace("\ue001", ".") for line in (text or "").splitlines()
+            for clause in turn_clauses(_own_marks_as(line, "\ue000", "\ue001"))]
 
 
 def _a_plain_question(query: str) -> bool:
@@ -4617,7 +4705,7 @@ def _a_plain_question(query: str) -> bool:
     question is short; a longer text is none and is not read."""
     if len(query or "") > 300:
         return False
-    words = _STATE_AFTER_A_PLACE_RE.sub("", (query or "").replace("\u2019", "'").rstrip("?!. ")).split()
+    words = _own_marks_as((query or "").replace("\u2019", "'").rstrip("?!. "), "", ".").split()
     letters = ""
     for at, word in enumerate(words):
         low = word.lower()
@@ -4642,17 +4730,31 @@ def _the_question_alone(query: str) -> str:
     person to read. What stands before it is not whole where it ends on a
     preposition ("weather in" my area): the word after it is then the
     question's own, and the reading goes on behind it
-    (_NAMED_BY_THE_QUESTION_RE)."""
+    (_NAMED_BY_THE_QUESTION_RE). An "and" or "or" goes on with the question
+    where what follows it is one more thing it asks about ("in Reno and in
+    Tahoe", "gold and silver")."""
     def whole(kept: str) -> bool:
+        kept = _NAMED_BY_THE_QUESTION_RE.sub(lambda named: named["at"] + ("the" if named["own"] else "me"), kept)
         return (_PLAIN_CLASSES.get((kept.split() or [""])[-1].lower()) not in ("p", "o")
-                and _a_plain_question(_NAMED_BY_THE_QUESTION_RE.sub(
-                    lambda named: named["at"] + ("the" if named["own"] else "me"), kept)))
+                and all(_a_plain_question(part) or _a_plain_question("weather " + part) for part in _AND_OR_RE.split(kept)))
+
+    def one_more(kept: str, rest: str) -> bool:
+        """Whether ``rest``, behind the join, is a plain question or a name; or
+        begins, up to the next word that opens something else, with a time, a
+        live subject or the preposition of a thing named before the join."""
+        part = _OPENS_SOMETHING_ELSE_RE.split(" " + rest, maxsplit=1)[0].split()
+        words = [word.lower() for word in part]
+        while words and _PLAIN_CLASSES.get(words[0]) in ("t", "l"):
+            words.pop(0)
+        return _a_plain_question(rest) or (len(part) > 0 and part != ["right"] and whole(" ".join(part)) and (
+            not words or words[0] in kept.lower().split() or _names_a_live_subject(" ".join(part))))
 
     for found in _AT_THE_NEXT_WORD_RE.finditer(query):
         kept, word = query[:found.start()], (found.group("word") or "").lower().replace("\u2019", "'")
         if ((found.group("mark") or word in _SPEAKS_OF_SOMEONE or word in ("because", "cuz", "but")
              or (found.group("colon") and not _a_plain_question(query[found.end():]))
-             or (word in _JOINS_SOMETHING_ELSE and not _a_plain_question(query[found.end("word"):])))
+             or (word in ("and", "or") and not one_more(kept, query[found.end("word"):]))
+             or (word in _JOINS_SOMETHING_ELSE - {"and", "or"} and not _a_plain_question(query[found.end("word"):])))
                 and whole(kept)
                 and (_names_a_live_subject(kept) or not _names_a_live_subject(query))):
             return kept
@@ -4680,23 +4782,30 @@ def _search_of_an_earlier_message(text: str) -> str:
     points back to it, or says yes to the offer of it (the section above): a
     query to send with nothing shown, the small words in front cut, where the
     message is one plain question, or one search in the person's own word, and
-    holds no word that holds an ask (_ask_held_by_its_words); else its last
-    asking clause, a limit and anything else said in it cut, to be shown first
-    (_EarlierSearchToShow, empty where no clause asks). A line's end ends a
-    clause, and a state is kept with its place ("Gardendale, AL")."""
+    holds no word that holds an ask (_ask_held_by_its_words); else every
+    clause of it that asks, a limit and anything else said in it cut, to be
+    shown first (_EarlierSearchToShow, empty where no clause asks)."""
+    def asks_for_a_search(clause: str) -> bool:
+        return _web_search_target(SemanticMatcher._normalize_input(clause)) is not None
+
+    def query_of(clause: str) -> str:
+        # A question is read with its mark, typed or not, so that its "right now" stays, and shown with none but the full stop of
+        # its own initials ("Washington, D.C.").
+        clause = clause.rstrip("?!. ")
+        query = _distilled_web_query(clause if asks_for_a_search(clause) else clause + "?").rstrip("?, ")
+        return query + "." if re.search(r"\b[A-Za-z]\.[A-Za-z]$", query) else query
+
     text = _IN_FRONT_OF_A_QUESTION_RE.sub("", text or "", count=1)
-    clauses = [clause.replace("\ue000", ",") for line in text.splitlines()
-               for clause in turn_clauses(_STATE_AFTER_A_PLACE_RE.sub("\ue000", line))]
+    clauses = _question_clauses(text)
     asking = [part for part in map(_the_asking_part, clauses) if part]
-    if not asking:
-        return _EarlierSearchToShow("")
-    if len(clauses) == 1 and not _ask_held_by_its_words(text):
-        query, normalized = _distilled_web_query(text), SemanticMatcher._normalize_input(text)
-        if (_web_search_target(normalized) and _is_the_persons_word(normalized)) or _a_plain_question(query):
-            return query.rstrip("? ")
-    explicit = _web_search_target(SemanticMatcher._normalize_input(asking[-1])) is not None
-    return _EarlierSearchToShow(_the_question_alone(_distilled_web_query(
-        _without_its_limits(asking[-1], of_a_question=None if explicit else False))))
+    if len(clauses) == 1 and asking and not _ask_held_by_its_words(text):
+        query, normalized = query_of(text), SemanticMatcher._normalize_input(text)
+        if ((_web_search_target(normalized) and _is_the_persons_word(normalized))
+                or (_a_plain_question(query) and not _A_STATE_AND_A_PREPOSITION_RE.search(query))):
+            return query
+    return _EarlierSearchToShow(" and ".join(dict.fromkeys(
+        _the_question_alone(query_of(_without_its_limits(part, of_a_question=None if asks_for_a_search(part) else False)))
+        for part in asking)))
 
 
 _DATED_RE = re.compile(
@@ -14203,8 +14312,7 @@ class ConversationRouter(RouterInterface):
             if (MemoryManager.is_bare_affirmative(text)
                     or MemoryManager.is_bare_negative(text)):
                 continue
-            if (_web_search_target(text) or _EXTERNAL_LIVE_SUBJECT_RE.search(text)
-                    or _IMPLICIT_LIVE_RE.search(text)):
+            if _web_search_target(text) or _names_a_live_subject(text):
                 query = _search_of_an_earlier_message(text)
                 if subject and not (_content_words(subject) & _content_words(query)):
                     return ""
@@ -14574,7 +14682,7 @@ class ConversationRouter(RouterInterface):
                        "live-data question"), ())
         # Fail OUT as well: the machine answers these itself, so an offer would be a
         # deflection (the shapes are listed above _UNIT_WORD).
-        _clauses = turn_clauses(text)
+        _clauses = _question_clauses(text)
         _asks = [c for c in _clauses if _a_live_question(c)]
         _machine_outs = (
             ("_UNIT_CONVERSION_RE", _UNIT_CONVERSION_RE),
@@ -14680,10 +14788,10 @@ class ConversationRouter(RouterInterface):
         elif has_web and _residue is not None:
             # A TURN THAT SAYS MORE THAN THE QUESTION (the floor by clauses): the
             # offer shows the query its yes sends, the question's own clauses
-            # distilled, and the yes sends exactly that (_SearchQueryAsShown);
-            # nothing of the other clauses leaves the machine.
-            query = _the_question_alone(_distilled_web_query(" ".join(
-                _without_its_limits(c, of_a_question=False) for c in _asks)))
+            # (_search_of_an_earlier_message), and the yes sends exactly that
+            # (_SearchQueryAsShown); nothing of the other clauses leaves the
+            # machine.
+            query = str(_search)
             answer = (f"That's live data I can't know from memory — I can search the web "
                       f"for \"{query}\", and nothing has been sent yet: your message says "
                       f"more than the question (\"{_residue}\"). Say yes and I will search "

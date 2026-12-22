@@ -95,7 +95,7 @@ class OperatorTranscriptRedToGreen(unittest.TestCase):
         answers = [r.route(q).text for q in OPERATOR_TRANSCRIPT]
         # T1: an offer, never a fabricated figure or a flat denial.
         self.assertIn("search the web", answers[0].lower())
-        self.assertIn("?", answers[0])  # it OFFERS (a question), not a fake number
+        self.assertIn("nothing has been sent yet. Say yes", answers[0])  # it OFFERS, not a fake number
         # T2/T3: an affirmative capability answer.
         for a in answers[1:]:
             self.assertIn("yes", a.lower())
