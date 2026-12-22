@@ -1465,12 +1465,13 @@ class MemoryManager:
         """Soft delete ALL facts. User-requested full reset.
 
         Every live index's fact-vector cache goes with them: no stored fact
-        remains, so no cached fact vector is legitimate.
+        remains, so no cached fact vector is legitimate. Answers how many facts
+        were held: one forgotten earlier is not counted again.
         """
         with self._db_lock:
             conn = self._get_conn()
             cursor = conn.execute(
-                "UPDATE facts SET deleted = 1, updated_at = ?",
+                "UPDATE facts SET deleted = 1, updated_at = ? WHERE deleted = 0",
                 (time.time(),)
             )
             conn.commit()
