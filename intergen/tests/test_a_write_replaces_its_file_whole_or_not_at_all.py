@@ -248,7 +248,12 @@ class TheCasesARenameCannotReplaceAreRefusedBeforeTheWrite(_InProcess):
                          EARLIER)
 
     def test_a_group_the_new_file_would_not_have_is_refused(self):
-        others = [gid for gid in os.getgroups() if gid != os.getegid()]
+        # A group no mapping carries in here (the overflow group of a user
+        # namespace) cannot be given to a file.
+        with open("/proc/sys/kernel/overflowgid", encoding="ascii") as f:
+            unmapped = int(f.read())
+        others = [gid for gid in os.getgroups()
+                  if gid not in (os.getegid(), unmapped)]
         if not others:
             self.skipTest("this account is in no group but its own, so no file "
                           "of its can carry another group")

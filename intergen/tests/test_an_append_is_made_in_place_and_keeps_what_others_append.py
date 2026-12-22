@@ -480,7 +480,12 @@ class AnAppendInPlaceKeepsWhatThePersonHad(_InProcess):
         self.assertEqual((after.st_uid, after.st_gid), (before.st_uid, before.st_gid))
 
     def test_a_file_of_another_group_is_appended_to_and_keeps_its_group(self):
-        others = [gid for gid in os.getgroups() if gid != os.getegid()]
+        # A group no mapping carries in here (the overflow group of a user
+        # namespace) cannot be given to a file.
+        with open("/proc/sys/kernel/overflowgid", encoding="ascii") as f:
+            unmapped = int(f.read())
+        others = [gid for gid in os.getgroups()
+                  if gid not in (os.getegid(), unmapped)]
         if not others:
             self.skipTest("this account is in no group but its own, so no file "
                           "of its can carry another group")
