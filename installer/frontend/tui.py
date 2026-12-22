@@ -38,6 +38,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from installer.backend import (bootloader, config, disks, hooks, mok, packages,
                                sshkeys, users)
+from installer.backend._validators import (validate_hostname, validate_locale,
+                                           validate_mok_password,
+                                           validate_password,
+                                           validate_timezone,
+                                           validate_username)
 from installer.frontend import netprobe
 from installer.frontend.install_warnings import (completion_title, count_phrase,
                                                  headed_groups)
@@ -277,6 +282,46 @@ def _ask_password(title, prompt):
                    prompt, "10", "70")
 
 
+def _ask_valid(title, prompt, default, validate, complaint):
+    """Ask for one line until `validate` takes it, naming what is wrong each
+    time. Returns None when the person cancels."""
+    while True:
+        rc, value = _ask_input(title, prompt, default)
+        if rc != 0 or not value:
+            return None
+        error = validate(value)
+        if error is None:
+            return value
+        _dialog("--title", complaint, "--msgbox", error, "10", "70")
+
+
+def _ask_new_password(title, prompt, validate, confirm_title):
+    """Ask for a password twice, until it can be used and both entries agree.
+
+    What is typed here is never shown, so a slip would otherwise be found at the
+    first login, or at the firmware's prompt. Returns None when the person
+    cancels either question. An empty entry that `validate` takes means "none"
+    and is returned without being confirmed.
+    """
+    while True:
+        rc, first = _ask_password(title, prompt)
+        if rc != 0:
+            return None
+        first = first or ""
+        error = validate(first)
+        if error is None:
+            if not first:
+                return first
+            rc, second = _ask_password(confirm_title,
+                                       "Type it again to confirm:")
+            if rc != 0:
+                return None
+            if first == second:
+                return first
+            error = "The two entries did not match. Try again."
+        _dialog("--title", title, "--msgbox", error, "10", "70")
+
+
 def _key_passphrase_prompt_text():
     """What the person is told when they are asked to set the signing passphrase.
 
@@ -463,12 +508,9 @@ def _ask_locale():
     if rc != 0:
         return None
     if tag == "other":
-        rc, custom = _ask_input("Custom locale",
-                                "Enter a glibc locale (e.g. nl_NL.UTF-8):",
-                                "en_US.UTF-8")
-        if rc != 0 or not custom:
-            return None
-        return custom
+        return _ask_valid("Custom locale",
+                          "Enter a glibc locale (e.g. nl_NL.UTF-8):",
+                          "en_US.UTF-8", validate_locale, "Invalid locale")
     return tag
 
 
@@ -477,27 +519,15 @@ def _ask_timezone():
     if rc != 0:
         return None
     if tag == "other":
-        rc, custom = _ask_input("Custom timezone",
-                                "Enter an IANA timezone (e.g. Pacific/Auckland):",
-                                "UTC")
-        if rc != 0 or not custom:
-            return None
-        return custom
+        return _ask_valid("Custom timezone",
+                          "Enter an IANA timezone (e.g. Pacific/Auckland):",
+                          "UTC", validate_timezone, "Invalid timezone")
     return tag
 
 
 def _ask_hostname():
-    from installer.backend._validators import validate_hostname
-    while True:
-        rc, hn = _ask_input("Hostname",
-                            "Enter the hostname for this system:",
-                            "intergenos")
-        if rc != 0 or not hn:
-            return None
-        err = validate_hostname(hn)
-        if err is None:
-            return hn
-        _dialog("--title", "Invalid hostname", "--msgbox", err, "10", "70")
+    return _ask_valid("Hostname", "Enter the hostname for this system:",
+                      "intergenos", validate_hostname, "Invalid hostname")
 
 
 def _ask_package_groups():
@@ -958,20 +988,24 @@ def prompt_install_io():
             )
 
     # Root password
-    rc, root_pw = _ask_password("Root password", "Enter the root password:")
-    if rc != 0 or not root_pw:
+    root_pw = _ask_new_password(
+        "Root password", "Enter the root password:",
+        lambda typed: validate_password(typed, "root password"),
+        "Confirm root password")
+    if root_pw is None:
         return None
 
     # User account
-    rc, username = _ask_input("User account",
-                              "Enter the primary user's username:",
-                              "user")
-    if rc != 0 or not username:
+    username = _ask_valid("User account", "Enter the primary user's username:",
+                          "user", validate_username, "Invalid username")
+    if username is None:
         return None
 
-    rc, user_pw = _ask_password("User password",
-                                f"Enter the password for {username}:")
-    if rc != 0 or not user_pw:
+    user_pw = _ask_new_password(
+        "User password", f"Enter the password for {username}:",
+        lambda typed: validate_password(typed, "user password"),
+        "Confirm user password")
+    if user_pw is None:
         return None
 
     # MOK enrollment password (Secure Boot). Collected on EFI; the backend
@@ -990,9 +1024,10 @@ def prompt_install_io():
         sb_on = sb_state is True
         # D2 / work-plan 1.22: the prompt body (incl. the SB-OFF-on-UEFI
         # future-flip consequence) is built by the pure _mok_prompt_text helper.
-        rc, mok_pw = _ask_password(
-            "Secure Boot MOK password", _mok_prompt_text(sb_state))
-        if rc != 0:
+        mok_pw = _ask_new_password(
+            "Secure Boot MOK password", _mok_prompt_text(sb_state),
+            validate_mok_password, "Confirm Secure Boot MOK password")
+        if mok_pw is None:
             return None  # user cancelled
         if sb_state is False and not mok_pw:
             # D2 / work-plan 1.22 (PI-Z18): UEFI + Secure Boot OFF + blank MOK.
