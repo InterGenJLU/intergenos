@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -385,12 +386,18 @@ def _die_with_parent() -> None:
     daemon crash / SIGKILL / greeter-session teardown can never leave an
     orphaned llama-server holding its port (PI-Z27 facet ii). Kept minimal — a
     single pre-resolved libc.prctl call, no allocation-heavy or lock-taking work
-    — because preexec_fn runs post-fork in the multithreaded daemon. Caveat:
-    PDEATHSIG is delivered on the death of the parent THREAD that spawned us; the
-    daemon starts the server from a long-lived thread (init / the watchdog), and
-    the verified-ownership reap recovers any orphan this does not prevent."""
+    — because preexec_fn runs post-fork in the multithreaded daemon. PDEATHSIG is
+    delivered on the death of the parent THREAD that spawned us, so every engine is
+    spawned by _ENGINES_PARENT; the verified-ownership reap recovers any orphan this
+    does not prevent."""
     if _PRCTL is not None:
         _PRCTL(_PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0)
+
+
+# The one thread every engine is spawned from, whichever thread asked for the start. It
+# lives as long as the daemon, so an engine does too; an engine spawned by the content
+# check's own short-lived start thread was killed the moment its start was done.
+_ENGINES_PARENT = ThreadPoolExecutor(max_workers=1, thread_name_prefix="intergen-engines-parent")
 
 # llama.cpp prints the offload summary to stderr during model load, e.g.
 # "load_tensors: offloaded 33/33 layers to GPU". The count is the authoritative
@@ -1183,7 +1190,8 @@ class LlamaManager(LlamaManagerInterface):
         self._hold_serving_card(device_pci if gpu_layers > 0 else None)
 
         try:
-            self._process = subprocess.Popen(
+            self._process = _ENGINES_PARENT.submit(
+                subprocess.Popen,
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -1198,7 +1206,7 @@ class LlamaManager(LlamaManagerInterface):
                 # enforced), so it can never orphan and hold the port after an
                 # abnormal daemon teardown.
                 preexec_fn=_die_with_parent,
-            )
+            ).result()
             self._start_time = time.time()
 
             # Wait for server to become healthy

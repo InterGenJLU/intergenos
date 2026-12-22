@@ -28,13 +28,16 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
 
+import pytest
+
 from intergen.interfaces.types import StartFailure
 from intergen.llama_manager import LlamaManager, _die_with_parent
-from intergen.tests.standin_engine import locked
+from intergen.tests.standin_engine import bench, key_of, locked  # noqa: F401 — bench is a fixture
 
 
 # A child that binds the --port it is given (SO_REUSEADDR) and then sleeps — a
@@ -271,6 +274,20 @@ class StartIntegrationTests(_RealHolderMixin, unittest.TestCase):
         f.close()
         self.addCleanup(lambda: os.path.exists(f.name) and os.unlink(f.name))
         return f.name
+
+
+@pytest.mark.reaches_a_server_it_starts_itself
+def test_an_engine_outlives_the_thread_that_started_it(bench):  # noqa: F811
+    """The content check starts its engine on a thread that ends with the start, and the
+    kernel's "your parent died" is said of the thread, not of the daemon."""
+    thread = threading.Thread(target=bench.start)
+    thread.start()
+    thread.join()
+    engine = bench.managers[0]
+    assert engine.served, engine.last_error
+    with pytest.raises(subprocess.TimeoutExpired):
+        engine._process.wait(timeout=1)
+    assert bench.ask(Authorization=f"Bearer {key_of(engine)}") == 200
 
 
 class ParentDeathPreventionTests(unittest.TestCase):
