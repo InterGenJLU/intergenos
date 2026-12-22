@@ -339,15 +339,62 @@ _TRANSPARENCY_PATTERNS = [
 # request around them than their own match: the request "don't remember X" is a
 # forget only as an imperative, and the reset decides from the whole request.
 _DONT_REMEMBER_RE = re.compile(r"\bdon't remember (.+)", re.IGNORECASE)
-_RESET_RE = re.compile(r"\bclear (?:all )?(?:my )?(?:memories|facts)\b",
-                       re.IGNORECASE)
-_FORGET_PATTERNS = [
+
+# EVERY ORDINARY WAY OF ASKING FOR ALL OF IT TO GO IS THE RESET.
+#
+# WHY THIS EXISTS. The reset knew one wording, "clear all my memories". Every
+# other was read as the name of ONE thing, or by another route: "forget
+# everything" was answered "I don't have any memories about 'everything'." while
+# every fact stayed stored, "delete my memories" was read as removing a package
+# named memories, and "wipe your memory" was sent to the Settings application.
+#
+# The phrase is a verb that removes and a name for ALL of what is kept: my or
+# your memories or facts, your memory, everything you know (remember, stored)
+# about me, everything about me. "Everything" alone names it only behind
+# "forget": behind another verb ("delete everything") it can mean the person's
+# files. "Everything you know" with no "about me" is the phrase too, so that a
+# subject behind it ("about my car") is read as a reset's subject is.
+#
+# A WORDING THAT LIMITS IT NEVER CLEARS IT, because a clear cannot be undone.
+# The rules below read the whole request around the phrase: one subject behind
+# it makes the request that subject's forget, and anything else behind it ("I
+# just said", "except my car", "from last week") is declined and said.
+_REMOVING = r"(?:clear|delete|erase|wipe|remove|forget|reset|purge|get\s+rid\s+of)"
+_YOU_KEEP = (r"you(?:['\u2019]ve|\s+have)?\s+(?:know|remember|remembered|stored|"
+             r"saved|kept|learned|learnt)")
+_RESET_RE = re.compile(
+    r"\b(?:clear\s+(?:all\s+)?(?:my\s+)?(?:memories|facts)"
+    rf"|{_REMOVING}\s+(?:"
+    r"(?:all\s+)?(?:of\s+)?(?:my|your)\s+(?:memories|facts)(?:\s+(?:of|about)\s+me)?"
+    r"|all\s+(?:the\s+)?memories"
+    r"|your\s+memory(?:\s+(?:of|about)\s+me)?"
+    rf"|(?:everything|all|what|whatever)\s+(?:that\s+)?{_YOU_KEEP}\s+about\s+me"
+    r"|(?:everything|all)\s+about\s+me"
+    rf"|(?:everything|all)\s+(?:that\s+)?{_YOU_KEEP})"
+    r"|forget\s+everything)\b",
+    re.IGNORECASE)
+
+# "Clear my memory" names two things: what the assistant remembers about the
+# person, and this computer's memory (RAM). It is never done on a guess. Only
+# the whole request reads so; "how do i clear my memory" is a question about the
+# computer and keeps its own answer.
+_MY_MEMORY_RE = re.compile(
+    r"\b(?:clear|delete|erase|wipe|reset|purge|empty)\s+my\s+memory\b", re.IGNORECASE)
+
+# "Will you forget everything about me?" can ask whether it will be lost. A clear
+# cannot be undone, so the question is answered with how to ask for the clear;
+# with a "please" it is a request.
+_WILL_YOU_FORGET_RE = re.compile(r"\b(?:will|would)\s+you\s+forget\b", re.IGNORECASE)
+
+# The reset is read first: "forget everything" is the reset, never a forget of a
+# thing named everything.
+_FORGET_PATTERNS = [_RESET_RE] + [
     re.compile(p, re.IGNORECASE) for p in [
         r"\bforget (?:about |that )?(.+)",
         r"\bdelete (?:the )?(?:fact|memory) (?:about |for )?(.+)",
         r"\bremove (?:the )?(?:fact|memory) (?:about |for )?(.+)",
     ]
-] + [_DONT_REMEMBER_RE, _RESET_RE]
+] + [_DONT_REMEMBER_RE]
 
 # What ``is_forget_request`` answers for a forget request it will not carry out:
 # one that carries the reset phrase and is more than the reset, or one whose
@@ -371,11 +418,15 @@ class _ForgetDeclined(str):
 
     subjects: tuple
     beside: str
+    two_meanings: bool
 
-    def __new__(cls, subjects=(), beside: str = "") -> "_ForgetDeclined":
+    def __new__(cls, subjects=(), beside: str = "",
+                two_meanings: bool = False) -> "_ForgetDeclined":
         verdict = super().__new__(cls, _FORGET_DECLINED)
         verdict.subjects = tuple(subjects)
         verdict.beside = beside
+        # "clear my memory": the assistant's memories, or the computer's memory.
+        verdict.two_meanings = two_meanings
         return verdict
 
 # The request's closing marks and closing courtesy: not part of the subject they
@@ -415,7 +466,10 @@ _NAMES_NOTHING = frozenset((
 # reset. Only words that say nothing but "the subject is" qualify: "on", "of"
 # and "for" also name a place, a time or a courtesy ("on this machine", "for
 # good", "for me"), so a request that uses them is not carried out at all.
+# What the person said of it may stand between ("everything I told you about my
+# car"); "just" may not, because it limits the request to what was said just now.
 _RESET_SUBJECT_RE = re.compile(
+    r"(?:\s+(?:that\s+)?i(?:['\u2019]ve|\s+have)?\s+(?:told|said\s+to)\s+you)?"
     r"\s+(?:about|regarding|concerning|related to|relating to|to do with|"
     r"involving|mentioning|that mention)\s+(\S.*)$",
     re.IGNORECASE,
@@ -558,8 +612,18 @@ def _closing_removed(text: str) -> str:
 # full stop inside a word (an address, a version, a decimal) has no space behind
 # it and is no sentence's end.
 _SENTENCE_END_MARKS = ".?!\u2026"
+# A fact said in its own words: its name, "is", and its value.
+_STATED_FACT_RE = re.compile(r"(\S.*?)\s+(?:is|are|was|were)\s+(\S.*)", re.IGNORECASE)
 _TITLE_WORDS = frozenset("mr mrs ms mx dr prof rev fr sr jr st".split())
 _DOTTED_LETTERS_RE = re.compile(r"(?:[^\W\d_]\.)+[^\W\d_]")
+
+
+# "What I told you about my car" names the car: the words in front say only that
+# it was told, kept or known. "just" is not among them: it limits the request.
+_TOLD_ABOUT_RE = re.compile(
+    r"(?:what|whatever|anything|all|everything|the\s+things?)\s+(?:that\s+)?"
+    rf"(?:i(?:['\u2019]ve|\s+have)?\s+(?:told|said\s+to)\s+you|{_YOU_KEEP})\s+about\s+",
+    re.IGNORECASE)
 
 
 def _named_subject(text: str) -> str | None:
@@ -582,6 +646,9 @@ def _named_subject(text: str) -> str | None:
                 if part.strip()] or [words]
 
     subject = _closing_removed(text.strip())
+    told = _TOLD_ABOUT_RE.match(subject)
+    if told is not None:
+        subject = subject[told.end():]
     # The sentinels are answers, not subjects: "forget __ALL__" captured the
     # reset's own sentinel, and every stored fact was cleared.
     if subject in ("__ALL__", _FORGET_DECLINED):
@@ -1235,9 +1302,10 @@ class MemoryManager:
                 forms.append(candidate)
         return forms
 
-    def delete_by_key(self, key: str) -> int:
+    def delete_by_key(self, key: str, value: str | None = None) -> int:
         """Soft delete every fact the user's forget subject names, and drop the
-        copies the running daemon is holding in memory.
+        copies the running daemon is holding in memory. With ``value``, only a
+        fact held under that name with that value: the fact the person stated.
 
         Soft, deliberately: whether a forgotten fact's bytes must leave the
         database file is a separate storage-contract question, scheduled for a
@@ -1267,6 +1335,9 @@ class MemoryManager:
             ).fetchall() if any(_names_as_words(r["key"], form)
                                 or _names_as_words(r["value"], form)
                                 for form in forms)]
+            if value is not None:
+                named = [r for r in named if r["value"].casefold() == value.casefold()
+                         and r["key"].casefold() in {form.casefold() for form in forms}]
             # Read the rows BEFORE hiding them: their text is what names the
             # cached vectors that have to go with them.
             going = [fact_cache_text(r["key"], r["value"]) for r in named]
@@ -1541,6 +1612,13 @@ class MemoryManager:
         return any(p.search(message) for p in _TRANSPARENCY_PATTERNS)
 
     @staticmethod
+    def asks_whether_it_is_lost(message: str) -> bool:
+        """Whether "will you forget ..." in the request as typed may be a
+        question about what will be lost, not a request (_WILL_YOU_FORGET_RE)."""
+        return (_WILL_YOU_FORGET_RE.search(message) is not None
+                and "please" not in message.lower())
+
+    @staticmethod
     def is_forget_request(message: str) -> str | None:
         """Check if user is asking to forget something. Returns the subject or None.
 
@@ -1567,6 +1645,10 @@ class MemoryManager:
         """
         if MemoryManager.is_remember_request(message):
             return None
+        mine = _MY_MEMORY_RE.search(message)
+        if (mine and _only_a_request_frame(message[:mine.start()])
+                and not _closing_removed(message[mine.end():])):
+            return _ForgetDeclined(two_meanings=True)
         for pattern in _FORGET_PATTERNS:
             match = pattern.search(message)
             if match:
@@ -1624,10 +1706,13 @@ class MemoryManager:
                     after = message[match.end():]
                     in_front = _LEADING_SUBJECT_RE.fullmatch(before)
                     behind = _RESET_SUBJECT_RE.match(after)
-                    if in_front is None and not _IMPERATIVE_LEAD_RE.fullmatch(before):
+                    if (in_front is None and not _IMPERATIVE_LEAD_RE.fullmatch(before)
+                            and not _only_a_request_frame(before)):
                         return _FORGET_DECLINED
                     if in_front is None and behind is None:
                         if _closing_removed(after):
+                            return _FORGET_DECLINED
+                        if MemoryManager.asks_whether_it_is_lost(message):
                             return _FORGET_DECLINED
                         return "__ALL__"
                     if in_front is not None and (behind is not None
@@ -1688,6 +1773,11 @@ class MemoryManager:
 
     def format_forget_response(self, subject: str) -> str:
         """Execute a forget request and return the response."""
+        if getattr(subject, "two_meanings", False):
+            return ("I haven't cleared anything, because that can mean two "
+                    "things. To clear what I remember about you, say \"clear all "
+                    "my memories\". If you mean this computer's memory (RAM), "
+                    "ask \"how do I free up memory\".")
         if subject == _FORGET_DECLINED:
             # Nothing was forgotten or cleared: the reply says so, and how to ask
             # for what the request did not make plain. A request that asked for
@@ -1718,9 +1808,26 @@ class MemoryManager:
             return "I don't have any memories to clear."
 
         count = self.delete_by_key(subject)
+        if not count:
+            # "forget that my car is a blue honda" says the fact in its own
+            # words, its name and its value: that one fact goes, and only when
+            # the store holds it with that value.
+            stated = _STATED_FACT_RE.fullmatch(subject)
+            if stated is not None:
+                count = self.delete_by_key(stated.group(1), value=stated.group(2))
         if count:
             return f"Done. I've forgotten {count} thing{'s' if count != 1 else ''} about '{subject}'."
-        return f"I don't have any memories about '{subject}'."
+        reply = f"I don't have any memories about '{subject}'."
+        held = [fact.key for fact in self.list_all()]
+        if not held:
+            return reply
+        # NOTHING MATCHED, AND THE PERSON IS TOLD WHAT STAYS. Without it the
+        # reply reads as if nothing were held, whatever wording the request
+        # used for all of it.
+        named = ", ".join(held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
+        return (f"{reply} Nothing was forgotten: I still remember {len(held)} "
+                f"thing{'s' if len(held) != 1 else ''} about you ({named}). To "
+                "clear everything, say \"clear all my memories\".")
 
     # ── Session awareness ──
 

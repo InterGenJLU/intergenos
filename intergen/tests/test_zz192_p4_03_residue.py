@@ -367,24 +367,37 @@ class NoSubstringTestRemainsOnTheDestructivePathTests(unittest.TestCase):
                     "the reset phrase was taken for the whole request it "
                     "stands in")
 
-    def test_the_dedicated_reset_pattern_is_still_the_last_pattern(self):
-        """It must be tried last, so a named-subject pattern is never shadowed by
-        it, and it must capture nothing, or it would return a subject."""
-        import re as _re
+    def test_the_reset_is_the_one_pattern_that_captures_nothing_and_is_read_first(self):
+        """One pattern captures nothing, the reset: another that did would return
+        the reset sentinel for whatever it matches.
+
+        It is read first. It was once tried last, so that it never shadowed a
+        named subject; but "forget everything" is the reset, and the forget
+        pattern took "everything" for the name of one thing. What keeps a named
+        subject from being shadowed is the reset's own branch, which reads the
+        whole request: each sentence below carries a subject and the reset
+        phrase, and none of them is the reset."""
         patterns = memory_module._FORGET_PATTERNS
-        self.assertTrue(patterns, "there are no forget patterns")
-        last = patterns[-1]
-        self.assertEqual(last.groups, 0,
-                         "the last pattern captures a group, so it can no "
-                         "longer stand for a reset: %r" % last.pattern)
-        self.assertIsNotNone(last.search("clear all my memories"))
-        for p in patterns[:-1]:
+        self.assertIs(patterns[0], memory_module._RESET_RE)
+        self.assertEqual(patterns[0].groups, 0,
+                         "the reset pattern captures a group, so it can no "
+                         "longer stand for a reset: %r" % patterns[0].pattern)
+        for sentence in ("clear all my memories", "forget everything"):
+            self.assertIsNotNone(patterns[0].search(sentence), sentence)
+        for p in patterns[1:]:
             self.assertGreater(
                 p.groups, 0,
-                "a pattern before the last captures nothing, so it would "
+                "a pattern beside the reset captures nothing, so it would "
                 "return the reset sentinel for whatever it matches: %r"
                 % p.pattern)
-        self.assertIsInstance(last, _re.Pattern)
+        for sentence in ("forget my editor and clear all my memories",
+                         "forget my editor and forget everything",
+                         "forget everything about my editor",
+                         "delete the memory about my editor, then clear all my facts"):
+            with self.subTest(sentence=sentence):
+                self.assertNotEqual(
+                    MemoryManager.is_forget_request(sentence), ALL,
+                    "the reset shadowed the subject the request names")
 
 
 # ── the shipped corpus as a guard ───────────────────────────────────────────

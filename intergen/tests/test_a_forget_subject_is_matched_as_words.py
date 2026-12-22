@@ -157,9 +157,13 @@ class ASubjectNamingNothingMatchesNothing(unittest.TestCase):
 
         self.assertEqual(_live_keys(mm), ["carpet colour"], (
             f"a forget of a car nobody stored took the carpet; it said {reply!r}"))
-        self.assertEqual(reply, "I don't have any memories about 'my car'.", (
+        self.assertEqual(reply, (
+            "I don't have any memories about 'my car'. Nothing was forgotten: I "
+            "still remember 1 thing about you (carpet colour). To clear "
+            "everything, say \"clear all my memories\"."), (
             "the subject names nothing that was stored, so the true reply is "
-            f"that there is no such memory; the reply was {reply!r}"))
+            "that there is no such memory and that the carpet stays; the reply "
+            f"was {reply!r}"))
 
 
 class TheForgetVerbsAreWords(unittest.TestCase):

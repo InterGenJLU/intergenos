@@ -10719,7 +10719,15 @@ class ConversationRouter(RouterInterface):
         verdict = MemoryManager.is_forget_request(turn.user_input)
         forget_in_compound = verdict is not None and (
             turn.decomposition.needs_decomposition
-            or _forget_asks_for_more(turn.user_input, verdict))
+            or _forget_asks_for_more(turn.user_input, verdict)
+            # The opening takes "will you" off the text read here. As typed,
+            # "will you forget everything about me?" may ask whether it will be
+            # lost, and a clear cannot be undone: it is said, not done.
+            or (verdict == "__ALL__" and MemoryManager.asks_whether_it_is_lost(
+                turn.original_input)))
+        # "clear my memory" with no store can only mean the computer's memory.
+        if not self._memory and getattr(verdict, "two_meanings", False):
+            forget_in_compound = False
         if forget_in_compound and self._memory:
             return Claim("forget_in_compound", "firm", answerer="code",
                          declining=(("turn:forget_in_compound", True),),
@@ -15485,12 +15493,16 @@ class ConversationRouter(RouterInterface):
         ]):
             return lapses, ("session_recall",)
 
+        # Forget: "forget about my backup drive". Ahead of the question about
+        # what is stored: "forget everything you know about me" holds that
+        # question's words, and was answered with the list it asked to be rid of.
+        subject = MemoryManager.is_forget_request(user_input)
+        if subject is not None and subject != _FORGET_DECLINED:
+            return lapses, ("forget", subject)
+
         # Transparency: "what do you know about me?"
         if MemoryManager.is_transparency_request(user_input):
             return lapses, ("transparency",)
-
-        # Forget: "forget about my backup drive"
-        subject = MemoryManager.is_forget_request(user_input)
         if subject is not None:
             return lapses, ("forget", subject)
 

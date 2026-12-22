@@ -132,9 +132,8 @@ def test_every_act_of_the_memory_slot_belongs_to_an_entry_ahead_of_the_count():
 BEHIND = (
     (KEPT[0][0], "what i said", "show me what takes up the space on my drive"),
     (KEPT[1][0], "my car", "tell me what is taking up the space on my disk"),
-    (KEPT[2][0], "what i told you about my drive",
-     "show me the biggest folders on my disk"),
-    (KEPT[3][0], "everything about my car", "what is eating my disk space"),
+    (KEPT[2][0], "my drive", "show me the biggest folders on my disk"),
+    (KEPT[3][0], "my car", "what is eating my disk space"),
 )
 RESET_AND_MORE = "clear all my memories and tell me what is taking up the space on my disk"
 IN_FRONT = "tell me what is taking up the space on my disk and forget my car"

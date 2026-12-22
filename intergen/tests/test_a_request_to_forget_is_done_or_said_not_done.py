@@ -180,6 +180,21 @@ def test_a_request_that_limits_everything_removes_nothing_and_says_so(h, monkeyp
     _is_true_to_the_store(text, removed, result)
 
 
+@pytest.mark.parametrize("text", ("can you forget everything?", "I want you to forget everything",
+                                  "would you please forget everything about me"))
+def test_a_polite_request_for_everything_clears_the_memory(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == ALL, (text, result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("text", ("will you forget everything about me?", "would you forget everything?"))
+def test_a_question_that_may_ask_whether_it_will_be_lost_clears_nothing_and_says_so(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == NOTHING, text
+    _is_true_to_the_store(text, removed, result)
+
+
 @pytest.mark.parametrize("text", ("don't forget everything I told you", "don't delete my memories",
                                   "never wipe your memory", "did you forget everything", "I forget everything lately"))
 def test_a_sentence_that_asks_for_no_clear_clears_nothing(h, monkeypatch, tmp_path, text):
