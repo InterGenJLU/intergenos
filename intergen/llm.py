@@ -615,7 +615,8 @@ class StreamEndedEarly(Exception):
 
 def transport_failure_kind(exc: BaseException) -> str:
     """Which kind of transport failure this is: "refused", "timeout", "key"
-    (the engine refused the key it was sent) or "other".
+    (the engine refused the key it was sent), "not_ready" (no engine of the
+    assistant's own serves yet, so nothing was sent) or "other".
 
     ONE PLACE DECIDES, because two callers act on the answer: the ladder in
     chat(), which must not retry a connection nobody accepted, and the log,
@@ -637,6 +638,8 @@ def transport_failure_kind(exc: BaseException) -> str:
 
     if isinstance(exc, urllib.error.HTTPError) and exc.code == 401:
         return "key"
+    if isinstance(exc, engine_key.EngineNotReady):
+        return "not_ready"
     seen = exc
     for _ in range(4):                      # bounded: reason chains are short
         if isinstance(seen, ConnectionRefusedError):
@@ -1716,6 +1719,12 @@ class LLMRouter(LLMInterface):
     # An engine that runs and refuses the key it was sent answers nothing either, and it is
     # not "isn't running": the person is told what failed and what mends it.
     _ENGINE_KEY_REFUSED_FALLBACK = "I can't answer that right now. " + engine_key.REFUSED
+    # Nothing was sent, because no engine of the assistant's own has shown its lock: it is
+    # still starting, it is being stopped, or it did not start. True of each of them.
+    _ENGINE_NOT_READY_FALLBACK = (
+        "I can't answer that right now: my model isn't ready. If it is still starting, "
+        "ask again in a minute. If this stays, run `intergen status` to see why."
+    )
 
     def _servable_text(self, response_text: str, quality_issue: str) -> str:
         """The text to serve once the retry ladder is exhausted.
@@ -1759,9 +1768,12 @@ class LLMRouter(LLMInterface):
 
     def down_reply(self) -> tuple[str, str]:
         """What a person is told, and its record's name, when the model endpoint gave no
-        answer: that the engine refused its key, or that no server is running."""
+        answer: that the engine refused its key, that it is not ready, or that no server is
+        running."""
         if self._transport_error_kind == "key":
             return self._ENGINE_KEY_REFUSED_FALLBACK, "engine_key_refused"
+        if self._transport_error_kind == "not_ready":
+            return self._ENGINE_NOT_READY_FALLBACK, "engine_not_ready"
         return self._MODEL_SERVER_DOWN_FALLBACK, "model_server_down"
 
     # The games holding the daemon's pause (PauseForGame), read when the
@@ -1826,11 +1838,21 @@ class LLMRouter(LLMInterface):
         not recorded and reported as a fault.
         """
         self._serving_engine = engine
+        self._an_engine_was_named = True
+
+    # Set by set_serving_engine. The daemon names its engine, or None when it has none; a
+    # router nobody told (a tool of ours, a test) asks the endpoint it was built with.
+    _an_engine_was_named = False
 
     def _request_headers(self) -> dict[str, str]:
         """A model request's headers: the serving engine's key when the endpoint is that
-        engine, and for a server the person configured elsewhere, none (headers_for)."""
+        engine, and for a server the person configured elsewhere, none (headers_for).
+
+        Every request with a person's words is built here first, so this is where none is
+        made while the assistant has no engine of its own that serves (EngineNotReady)."""
         engine = getattr(self, "_serving_engine", None)
+        if engine is None and self._an_engine_was_named:
+            raise engine_key.EngineNotReady()
         return {"Content-Type": "application/json",
                 **(engine.headers_for(self._endpoint) if engine is not None else {})}
 
@@ -1894,6 +1916,10 @@ class LLMRouter(LLMInterface):
                 "the model %s did not complete: %s — %s; this turn "
                 "degrades and no transport failure is recorded",
                 what, e, planned)
+            if kind == "not_ready":
+                # Nothing was sent, and the words for that are true of a stop
+                # as well: without them the person was asked to rephrase.
+                self.note_transport_failure(str(e), kind=kind)
             # DELIBERATELY NOT note_transport_failure(). An engine that was
             # asked to stop is not an engine that failed, and recording it
             # as unreachable is not a log-level detail: that record is what
@@ -2066,10 +2092,10 @@ class LLMRouter(LLMInterface):
             text, code_owned = self._servable_reply(response_text, quality_issue)
             return LLMResponse(text=text, code_owned=code_owned, model="local", local=True,
                                quality_passed=False)
-        if self._transport_error_kind == "refused":
+        if self._transport_error_kind in ("refused", "not_ready"):
             logger.info(
                 "not retrying the local server: the connection was refused, "
-                "so nothing is listening and a second attempt cannot be "
+                "or the engine is not ready, so a second attempt cannot be "
                 "answered either")
         else:
             # Empty (timed out / no generation) or truncated (hit the cap

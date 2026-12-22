@@ -41,6 +41,7 @@ def _urlopen(payload: dict):
 class EmbedTests(unittest.TestCase):
     def setUp(self) -> None:
         self.m = LlamaManager()
+        self.m.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
 
     def _running(self, val: bool = True):
         """A server that is up AND has answered /health.

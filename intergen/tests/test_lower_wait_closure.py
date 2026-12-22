@@ -221,6 +221,7 @@ def test_embedding_slot_and_next_request_survive_an_abandoned_read(monkeypatch):
     manager._config = SimpleNamespace(port=peer.server_port, context_size=2048)
     manager._process = SimpleNamespace(poll=lambda: None)
     manager._ready.set()
+    manager._key, manager._key_shown = 'a-key', True
     try:
         with owner(), pytest.raises(turn_wait.WaitEnded):
             manager.embed(['first'])

@@ -2483,6 +2483,14 @@ class InterGenDaemon(InterGenDBusInterface):
                 "has_vision": model_has_vision,
             }
             self._llm = LLMRouter(llm_config)
+            # Hand the router the engine that serves it, or None when there is
+            # none, before anything else can use the router: what a person said
+            # is sent only to an engine of our own that serves. The router never
+            # drives it; it asks one question when a request has already
+            # failed — was this a fault, or a stop someone asked for — so a
+            # deliberate stop is not recorded as an unreachable endpoint and
+            # then reported to the person as a dead model server.
+            self._llm.set_serving_engine(self._llama)
             # THE IMAGE GATE (intergen.image_ingress): every picture meets it
             # before a model turn. The transcriber is the served vision model;
             # a model without vision leaves the gate refusing every picture
@@ -2495,12 +2503,6 @@ class InterGenDaemon(InterGenDBusInterface):
             log.info("Image gate configured (vision=%s, scanner=%s)",
                      model_has_vision,
                      getattr(self, "_scanner_policy", None) is not None)
-            # Hand the router the engine that serves it. The router never
-            # drives it; it asks one question when a request has already
-            # failed — was this a fault, or a stop someone asked for — so a
-            # deliberate stop is not recorded as an unreachable endpoint and
-            # then reported to the person as a dead model server.
-            self._llm.set_serving_engine(self._llama)
             # And how to read the games that hold a pause, so a turn the
             # paused engine cannot answer is told the planned stop by name —
             # never asked to rephrase, never told the server failed.

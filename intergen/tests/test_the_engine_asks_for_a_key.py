@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 import intergen.llama_manager as llama_manager
+from intergen.engine_key import EngineNotReady
 from intergen.health import HealthAggregator
 from intergen.llama_manager import LlamaManager
 from intergen.llm import LLMRouter
@@ -61,7 +62,8 @@ def test_an_engine_that_asks_nobody_is_never_left_running(bench, monkeypatch, em
     assert "without a key" in engine.last_error
     path, sent, body = bench.received()[0]
     assert (path, sent) == (work, None) and body
-    assert engine.headers_for(engine.get_endpoint()) == {}
+    with pytest.raises(EngineNotReady):
+        engine.headers_for(engine.get_endpoint())
     with pytest.raises(urllib.error.URLError):
         bench.ask()
 
@@ -99,7 +101,8 @@ def test_every_start_has_its_own_key_and_the_old_one_is_dead(bench):
     assert old and new and old != new
     assert bench.ask(**old) == 401 and bench.ask(**new) == 200
     engine.stop()
-    assert engine.headers_for(engine.get_endpoint()) == {}
+    with pytest.raises(EngineNotReady):
+        engine.headers_for(engine.get_endpoint())
 
 
 def test_a_key_file_left_by_a_killed_daemon_never_blocks_the_next_start(bench, monkeypatch):

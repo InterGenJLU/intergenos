@@ -3300,6 +3300,7 @@ class WebServer:
     _CLIENT_TEXT_REASONS = {
         "model_server_down": "the model server could not be reached",
         "engine_key_refused": "the model server refused the assistant's key",
+        "engine_not_ready": "the model server was not ready",
         "empty_response": "the model gave no answer it could serve",
     }
 

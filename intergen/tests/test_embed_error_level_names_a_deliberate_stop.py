@@ -87,6 +87,7 @@ class EmbedFailureLevelTests(unittest.TestCase):
 
     def setUp(self):
         self.mgr = LlamaManager()
+        self.mgr.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
 
     def _failing_request(self):
         """Drive one embedding request whose transport dies, and return the
@@ -159,6 +160,7 @@ class EmbedFailureLevelTests(unittest.TestCase):
         for status in (-signal.SIGSEGV, -signal.SIGKILL, 1, 134):
             with self.subTest(status=status):
                 mgr = LlamaManager()
+                mgr.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
                 child = _Child(mgr)
                 child.status = status
                 mgr._process = child
@@ -186,6 +188,7 @@ class EmbedFailureLevelTests(unittest.TestCase):
     def test_a_manager_without_the_mark_reports_at_error(self):
         bare = LlamaManager.__new__(LlamaManager)
         bare._config = None
+        bare.headers_for = lambda _url: {}
         self.assertFalse(hasattr(bare, "_stopping"))
         records = []
         logger = logging.getLogger("intergen.llama_manager")

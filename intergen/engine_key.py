@@ -12,7 +12,8 @@ browser on this machine can reach it. So each start gives its engine a key of it
     file. The engine reads the file once, as it starts, so the file is removed as soon as the
     engine has shown that it asks for the key.
   * The manager that started the engine gives the key to that engine's callers, for that engine's
-    address and no other (LlamaManager.headers_for).
+    address and no other (LlamaManager.headers_for). While that engine has not shown that it asks
+    for the key, or no longer runs, no request is made to its address at all (EngineNotReady).
 """
 from __future__ import annotations
 
@@ -31,6 +32,15 @@ _FILE_PREFIX = "engine-key-"
 
 # The engine's own line about its keys, which prints the last four characters of one.
 _KEY_LINE = re.compile(r"^[^\n]*\bapi_keys: [^\n]*(?:\n|\Z)", re.M)
+
+
+class EngineNotReady(ConnectionRefusedError):
+    """No engine of the assistant's own serves at its address with its lock shown, so nothing is
+    sent there: another program may hold the port, and a web proxy may be sent what is meant
+    for it. A caller reads it as it reads a connection nobody accepted."""
+
+    def __init__(self) -> None:
+        super().__init__("the assistant's engine is not ready, so nothing was sent to it")
 
 
 class EngineKeyError(RuntimeError):

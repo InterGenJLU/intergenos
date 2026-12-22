@@ -1431,14 +1431,19 @@ class LlamaManager(LlamaManagerInterface):
     def headers_for(self, url: str) -> dict[str, str]:
         """The key's header for a request to the engine this manager started.
 
-        Nothing for any other address, whoever asks, and nothing while no engine of this
-        manager has shown its lock: such a request goes out without a key and is refused.
+        Nothing for any other address, whoever asks. For this engine's own address,
+        EngineNotReady while no engine of this manager runs with its lock shown: another
+        program may hold the port, and what a person said must not reach it.
         """
-        key, port = self._key, self._config.port if self._config else None
-        if self._key_shown and key and url.startswith(
-                f"http://{engine_key.ENGINE_HOST}:{port}/"):
-            return engine_key.bearer(key)
-        return {}
+        # A manager that never came to a launch knows no port of its own: every one is.
+        own = f"http://{engine_key.ENGINE_HOST}:" + (
+            f"{self._config.port}/" if self._config else "")
+        if not url.startswith(own):
+            return {}
+        key, process = self._key, self._process
+        if not (key and self._key_shown) or process is None or isinstance(process.poll(), int):
+            raise engine_key.EngineNotReady()
+        return engine_key.bearer(key)
 
     def _show_the_lock(self, port: int, embedding: bool) -> bool:
         """Show that the engine refuses work without its key, and then that it takes it.
@@ -2049,12 +2054,12 @@ class LlamaManager(LlamaManagerInterface):
         """POST a JSON body to one of this server's endpoints; None on failure."""
         port = self._config.port if self._config else 8080
         url = f"http://{engine_key.ENGINE_HOST}:{port}{path}"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json", **self.headers_for(url)},
-        )
         try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(obj).encode(),
+                headers={"Content-Type": "application/json", **self.headers_for(url)},
+            )
             from intergen import turn_wait
             with turn_wait.open_http(req, timeout=timeout,
                                      label="Embedding " + path) as resp:
@@ -2264,12 +2269,12 @@ class LlamaManager(LlamaManagerInterface):
         """One POST to /v1/embeddings. Vectors in input order, or None."""
         payload = json.dumps({"input": texts, "model": "embedding"}).encode()
         url = self.get_embedding_endpoint()
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json", **self.headers_for(url)},
-        )
         try:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json", **self.headers_for(url)},
+            )
             from intergen import turn_wait
             with turn_wait.open_http(req, timeout=timeout, label="Embedding request") as resp:
                 data = json.loads(resp.read())

@@ -8,6 +8,7 @@ import json
 import socket
 import threading
 import time
+import types
 from unittest import mock
 
 import pytest
@@ -66,9 +67,10 @@ def peer(kind, phase):
 @contextlib.contextmanager
 def operation(kind, endpoint):
     if kind == 'analysis':
-        with mock.patch.object(analyze_file, 'LLM_ENDPOINT', endpoint), \
-                mock.patch.object(analyze_file, 'MODEL_REQUEST_TIMEOUT_SECONDS', 0.15):
-            yield lambda: analyze_file.AnalyzeFileTool()._call_llm('Owned fixture.'), 0.15
+        tool = analyze_file.AnalyzeFileTool()
+        tool.use_engine(types.SimpleNamespace(get_endpoint=lambda: endpoint, headers_for=lambda _url: {}))
+        with mock.patch.object(analyze_file, 'MODEL_REQUEST_TIMEOUT_SECONDS', 0.15):
+            yield lambda: tool._call_llm('Owned fixture.'), 0.15
     else:
         with mock.patch.object(web_search, 'DDG_URL', endpoint), \
                 mock.patch.object(web_search, '_SEARCH_REQUEST_TIMEOUT', 0.05), \

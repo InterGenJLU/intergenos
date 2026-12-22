@@ -114,6 +114,7 @@ class TheChatTransportFailureTests(unittest.TestCase):
         wire = getattr(llm, "set_serving_engine", None)
         if engine is not None and wire is not None:
             wire(engine)
+            engine.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
         return llm
 
     def _one_failing_request(self, llm):

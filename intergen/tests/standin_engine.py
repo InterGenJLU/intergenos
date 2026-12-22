@@ -178,7 +178,7 @@ def router(engine) -> LLMRouter:
 class Listener:
     """A server that is not the engine: what reaches it, whole."""
 
-    def __init__(self, status: int = 502):
+    def __init__(self, status: int = 502, port: int = 0):
         self.heard: list[str] = []
         listener = self
 
@@ -193,7 +193,7 @@ class Listener:
 
             def log_message(self, *_a):
                 pass
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

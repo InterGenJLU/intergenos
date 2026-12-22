@@ -136,6 +136,7 @@ class ReadinessTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.m = LlamaManager()
+        self.m.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
         self.m._config = ServerConfig(
             model_path="m", port=8081, context_size=2048, gpu_layers=0,
             parallel=1, jinja=False, reasoning="off", embedding=True)
@@ -198,6 +199,7 @@ class FitToContextTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.m = LlamaManager()
+        self.m.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
         self.m._config = ServerConfig(
             model_path="m", port=8081, context_size=2048, gpu_layers=0,
             parallel=1, jinja=False, reasoning="off", embedding=True)
@@ -273,6 +275,7 @@ class BoundedRequestTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.m = LlamaManager()
+        self.m.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
         self.m._config = ServerConfig(
             model_path="m", port=8081, context_size=2048, gpu_layers=0,
             parallel=1, jinja=False, reasoning="off", embedding=True)

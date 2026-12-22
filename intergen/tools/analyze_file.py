@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from intergen import dispatch_token, http_deadline, tool_process
+from intergen import dispatch_token, engine_key, http_deadline, tool_process
 from intergen.held_open import HeldOpenRefused
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
@@ -31,7 +31,6 @@ from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 log = logging.getLogger(__name__)
 
 MAX_FILE_SIZE = 65536  # 64 KB — files larger than this are too big for LLM context
-LLM_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions"
 # The analysis request to the model server.
 MODEL_REQUEST_TIMEOUT_SECONDS = 120
 
@@ -39,11 +38,11 @@ MODEL_REQUEST_TIMEOUT_SECONDS = 120
 class AnalyzeFileTool(BaseTool):
     """Read a file and explain its contents using the LLM."""
 
-    # It reads a file here and asks the model on this machine's loopback (LLM_ENDPOINT).
+    # It reads a file here and asks the engine this daemon started, once that has shown its lock.
     leaves_the_machine = MachineReach.NEVER
 
     # The manager of the engine that serves, set by the daemon (use_engine): it names the
-    # engine's address and gives the key for it.
+    # engine's address and gives the key for it. Without one the file's text is sent nowhere.
     _engine = None
 
     def use_engine(self, engine) -> None:
@@ -296,14 +295,13 @@ class AnalyzeFileTool(BaseTool):
                 "temperature": 0.3,
             }).encode()
 
-            endpoint, key = LLM_ENDPOINT, {}
-            if self._engine is not None:
-                endpoint = self._engine.get_endpoint()
-                key = self._engine.headers_for(endpoint)
+            if self._engine is None:
+                raise engine_key.EngineNotReady()
+            endpoint = self._engine.get_endpoint()
             req = urllib.request.Request(
                 endpoint,
                 data=data,
-                headers={"Content-Type": "application/json", **key},
+                headers={"Content-Type": "application/json", **self._engine.headers_for(endpoint)},
             )
 
             with http_deadline.open_url(

@@ -167,6 +167,7 @@ class _Driven(unittest.TestCase):
         llm = LLMRouter({"tool_calling": True})
         if engine is not None:
             llm.set_serving_engine(engine)
+            engine.headers_for = lambda _url: {}   # built while it served: its lock is not the subject here
         return llm
 
     def _run(self, llm, transport, *, tools: bool):
