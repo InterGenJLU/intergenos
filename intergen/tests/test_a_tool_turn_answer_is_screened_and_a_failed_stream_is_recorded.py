@@ -355,15 +355,19 @@ class TheShippedReadersOfTheToolPath(_Case):
                                 ws=_RecordingWS(),
                                 conversation=router.new_conversation())
         route = RouteResult(text="", source="llm_tools", handled=False)
+        # The draft also claims a service state without a reading. Supply
+        # the web screen's single regeneration as well as the flagged draft.
+        correction = "To check whether sshd is enabled, run `systemctl is-enabled sshd`."
         with self.answering(_Response(_text("The sshd service is ",
-                                            "enabled� and running."))), \
+                                            "enabled� and running.")),
+                            _Response(_text(correction))), \
                 glass.turn("turn-w", "web"):
             asyncio.run(server._stream_llm_response(
                 ctx, "turn-w", "is sshd enabled?", route))
         ends = [m for m in ctx.ws.sent if m.get("type") == "stream_end"]
         self.assertEqual(len(ends), 1, ctx.ws.sent)
-        self.assertEqual(ends[0]["full_response"], CORRUPT,
-                         "the web tool route hands on the answer it was handed")
+        self.assertEqual(ends[0]["full_response"], correction)
+        self.assertNotIn(CORRUPT, ends[0]["full_response"])
         flagged = self.model_rows("semantic_health")
         self.assertEqual([r["raw"] for r in flagged], [CORRUPT],
                          "the web server's tool route served an unscreened answer")
