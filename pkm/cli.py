@@ -1136,14 +1136,15 @@ def build_parser():
                                parents=[verbosity])
     p_upgrade.add_argument(
         "packages", nargs="*", metavar="package",
-        help="Specific packages to upgrade. With no packages and no --all, "
-             "pkm refuses to mass-modify the system.",
+        help="Specific packages to upgrade. With no packages, no --all and "
+             "no --security-only, pkm refuses to mass-modify the system.",
     )
     p_upgrade.add_argument(
         "--all", action="store_true", dest="upgrade_all",
         help="Upgrade every upgradable package. Required (with positional "
-             "packages as the alternative) for non-empty scope; bare "
-             "`pkm upgrade` refuses to act per Q3 confirmation gate.",
+             "packages or --security-only as the alternative) for non-empty "
+             "scope; bare `pkm upgrade` refuses to act per Q3 confirmation "
+             "gate.",
     )
     p_upgrade.add_argument(
         "--yes", "-y", action="store_true", dest="upgrade_yes",
@@ -1167,8 +1168,9 @@ def build_parser():
     )
     p_upgrade.add_argument(
         "--security-only", action="store_true", dest="upgrade_security_only",
-        help="Filter upgrade candidates to entries flagged security=true in "
-             "the repository index. The flag is set at index-generation time "
+        help="Upgrade only the entries flagged security=true in the "
+             "repository index: every one, or the packages named. The flag "
+             "is set at index-generation time "
              "from docs/governance/security-advisories.yml, which InterGenOS "
              "maintainers hand-curate as patches land.",
     )
@@ -3950,16 +3952,19 @@ def cmd_upgrade(db, args):
                   "is finished or taken back out.")
         return STOPPED_TRANSACTION_EXIT
     # Q3 (O-027): refuse bare `pkm upgrade` invocations. Bare = no
-    # positional packages AND no --all. Default-deny on destructive
-    # mass-mutate — silent mass-modify is the opposite of "when in
-    # doubt, deny."
-    upgrade_all = getattr(args, "upgrade_all", False)
+    # positional packages, no --all and no --security-only. Default-deny on
+    # destructive mass-mutate — silent mass-modify is the opposite of "when
+    # in doubt, deny." --security-only says which packages are meant, so
+    # without a name it is a request of its own and takes --all's path.
+    upgrade_all = getattr(args, "upgrade_all", False) or (
+        getattr(args, "upgrade_security_only", False) and not args.packages)
     if not args.packages and not upgrade_all:
         emit_error(
             "bare `pkm upgrade` refuses to mass-modify the system. "
-            "Pass --all to upgrade everything (a plan summary + "
-            "confirmation prompt follows), or name specific packages to "
-            "upgrade. Add --dry-run to preview without modifying anything."
+            "Pass --all to upgrade everything or --security-only to take "
+            "only the security fixes (a plan summary + confirmation prompt "
+            "follows), or name specific packages to upgrade. Add --dry-run "
+            "to preview without modifying anything."
         )
         sys.exit(1)
 

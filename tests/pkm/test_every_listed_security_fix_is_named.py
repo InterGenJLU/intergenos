@@ -8,12 +8,17 @@ itself, as ImageMagick 7.1.2-36 does, was split in the wrong place: the
 generator looked for a package named imagemagick-7.1.2, found none and went on
 without a word. The published index did not mark the fix, and
 `pkm upgrade --security-only` answered that no security update was waiting.
+
+Typed as it is written here, without --all, the command was refused, and the
+refusal advised taking every update.
 """
 
 import gzip
 import io
 import json
+import os
 import re
+import sys
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +26,7 @@ from types import SimpleNamespace
 import pytest
 
 from pkm import cli
+from pkm.database import PackageDB
 from pkm.repo import generate_index
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,3 +125,65 @@ def test_the_security_only_queue_holds_each_waiting_fix(tmp_path):
         SimpleNamespace(packages=[], upgrade_security_only=True))
     assert sorted(old["name"] for old, _new in queue) == ["curl", "imagemagick", "ncurses"]
     assert held == []
+
+
+@pytest.fixture
+def typed(tmp_path, monkeypatch, capsys):
+    """Type `pkm upgrade ...` where every installed package has a newer build
+    and FIXES names the ones that are security fixes; the exit and the words."""
+    names = ("curl", "imagemagick", "pkm", "zlib")
+    database = tmp_path / "pkm.db"
+    db = PackageDB(str(database))
+    for name in names:
+        db.add_installed(name, "1.0", release=1, tier="core")
+    db.close()
+
+    def run(*words, fixes=("curl", "imagemagick")):
+        offered = {name: {"name": name, "version": "2.0", "release": 1,
+                          "security": name in fixes} for name in names}
+        monkeypatch.setattr(sys, "argv", ["pkm", "--db", str(database), "upgrade", *words])
+        monkeypatch.setattr(os, "geteuid", lambda: 1000)
+        monkeypatch.delenv(cli._SELF_UPGRADE_CONTINUATION_ENV, raising=False)
+        monkeypatch.setattr(cli, "RepoManager", lambda *a, **k: SimpleNamespace(
+            has_synced_index=lambda: True, get_package=offered.get))
+        code = 0
+        try:
+            cli.main()
+        except SystemExit as stopped:
+            code = stopped.code or 0
+        said = capsys.readouterr()
+        return code, " ".join((said.out + said.err).split())
+    return run
+
+
+def test_security_fixes_only_is_a_request_of_its_own(typed):
+    code, said = typed("--security-only", "--dry-run")
+    assert code == 0, said
+    plan = said[said.index("Upgrade plan"):]
+    assert "curl" in plan and "imagemagick" in plan
+    assert "zlib" not in plan and "pkm 1.0" not in plan
+
+
+def test_a_bare_upgrade_is_still_refused_and_names_every_way_to_ask(typed):
+    code, said = typed("--dry-run")
+    assert code == 1
+    assert "refuses to mass-modify the system" in said
+    assert "--all" in said and "--security-only" in said
+
+
+def test_pkm_goes_first_when_it_is_one_of_the_fixes(typed):
+    code, said = typed("--security-only", "--dry-run", fixes=("curl", "pkm"))
+    assert code == 0, said
+    assert "pkm is in this queue: it upgrades FIRST" in said
+
+
+def test_a_name_still_narrows_the_fixes(typed):
+    code, said = typed("curl", "--security-only", "--dry-run")
+    assert code == 0, said
+    assert "imagemagick" not in said[said.index("Upgrade plan"):]
+
+
+def test_a_local_archive_is_still_refused_beside_it(typed, tmp_path):
+    code, said = typed("--archive", str(tmp_path / "x.igos.tar.gz"), "--security-only",
+                       "--dry-run")
+    assert code == 1 and "Upgrade plan" not in said
