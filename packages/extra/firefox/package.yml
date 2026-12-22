@@ -1,7 +1,7 @@
 name: firefox
 version: "153.9.0esr"
 release: 4  # r4: description corrected — the policies.json Locked semantics stop the browser's own settings interface from re-enabling telemetry, not a root-level edit of the policy file. pkgdesc ships in .PKGINFO, so the archive content changes with it; no build inputs changed.  # gkcodecs system-av1 symbol guard (lld hard-errors on the unguarded aom block); same-version content change, mirror carries r2
-description: Mozilla Firefox ESR web browser -- telemetry-OFF posture via canonical Mozilla policies.json + 19 about:config Preferences locks (toolkit.telemetry.* + datareporting.* + app.normandy.* + app.shield.* per arkenfox canonical set); enforced at runtime by the shipped /usr/lib/firefox/distribution/policies.json (Locked, so the browser's own settings interface cannot re-enable them; root can edit the policy file). Matches docs/users/desktop-experience.md section 7 telemetry-OFF mandate.
+description: Mozilla Firefox ESR web browser with telemetry, studies and the changes Mozilla can send between updates turned off -- by the build's own telemetry switch, the policy file /usr/lib/firefox/distribution/policies.json and the lock file /usr/lib/firefox/firefox.cfg. The browser's own settings cannot turn them back on; root can edit both files. Matches docs/users/desktop-experience.md section 7.
 license: MPL-2.0
 homepage: https://www.mozilla.org/firefox/
 tier: extra
@@ -62,5 +62,7 @@ verify_paths:
   - /usr/lib/firefox/firefox
   - /usr/lib/firefox/libxul.so
   - /usr/lib/firefox/distribution/policies.json
+  - /usr/lib/firefox/firefox.cfg
+  - /usr/lib/firefox/defaults/pref/autoconfig.js
   - /usr/share/applications/firefox.desktop
   - /usr/share/icons/hicolor/48x48/apps/firefox.png

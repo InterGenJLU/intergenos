@@ -101,3 +101,62 @@ def test_both_browsers_are_on_one_release_line():
     lines = {v.split(".")[0] for v in versions.values()}
     assert len(lines) == 1 and all(v.endswith("esr") for v in versions.values()), (
         f"Firefox and Thunderbird are not on one Extended Support line: {versions}")
+
+
+# Under "Preferences" a policy file may lock only settings whose names begin the
+# way Firefox's own list allows (allowedPrefixes in
+# browser/components/enterprisepolicies/Policies.sys.mjs). Firefox drops every
+# other name and says so only in its error console. These two of the list are the
+# ones our file uses.
+ACCEPTED_BY_FIREFOX = ("browser.", "datareporting.policy.")
+
+
+def refused_by_firefox(settings):
+    return [s for s in settings if not s.startswith(ACCEPTED_BY_FIREFOX)]
+
+
+def policies(stage, name):
+    return json.loads((stage / "usr/lib" / name / "distribution/policies.json").read_text())["policies"]
+
+
+def test_firefox_accepts_every_setting_its_policy_file_locks(installed):
+    settings = policies(installed("firefox"), "firefox")["Preferences"]
+    refused = refused_by_firefox(settings)
+    assert not refused, f"the policy file names {len(refused)} settings that Firefox drops unread: {refused}"
+    unlocked = [s for s, rule in settings.items() if rule.get("Status") != "locked"]
+    assert settings and not unlocked, f"these settings are named without being locked: {unlocked}"
+
+
+def test_the_check_on_names_refuses_what_firefox_refuses():
+    """The control: names that Firefox was seen to refuse, and one it takes."""
+    names = ["app.normandy.enabled", "app.shield.optoutstudies.enabled", "toolkit.telemetry.enabled",
+             "browser.discovery.enabled"]
+    assert refused_by_firefox(names) == names[:3]
+
+
+def test_firefox_reports_nothing_and_takes_no_changes_between_updates(installed):
+    keys = policies(installed("firefox"), "firefox")
+    wanted = ("DisableTelemetry", "DisableFirefoxStudies", "DisableRemoteImprovements")
+    missing = [k for k in wanted if keys.get(k) is not True]
+    assert not missing, f"Firefox's policy file does not set {missing}"
+
+
+def test_firefox_locks_its_studies_client_off(installed):
+    program = installed("firefox") / "usr/lib/firefox"
+    pointer = program / "defaults/pref/autoconfig.js"
+    assert pointer.exists(), "nothing tells Firefox to read a lock file, so its studies client is not locked off"
+    text = pointer.read_text()
+    named = re.search(r'^pref\("general\.config\.filename", "([^"/]+)"\);$', text, re.M)
+    assert named, f"{pointer.name} names no lock file: {text}"
+    assert re.search(r'^pref\("general\.config\.obscure_value", 0\);$', text, re.M), (
+        "without obscure_value 0 Firefox reads the lock file as shifted text")
+    first, *rest = (program / named.group(1)).read_text().splitlines()
+    assert first.startswith("//"), f"Firefox skips the first line of a lock file; this one says: {first}"
+    assert 'lockPref("app.normandy.enabled", false);' in rest, f"the lock file locks something else: {rest}"
+
+
+def test_the_description_names_only_files_the_package_installs(installed):
+    stage = installed("firefox")
+    named = re.findall(r"/usr/lib/firefox/[\w./-]*\w", recipe("firefox")["description"])
+    missing = [p for p in named if not (stage / p.lstrip("/")).is_file()]
+    assert len(named) == 2 and not missing, f"the description names {named}; not installed: {missing}"

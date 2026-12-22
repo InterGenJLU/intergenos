@@ -102,24 +102,24 @@ do_install() {
     MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=none \
         DESTDIR="$DESTDIR" ./mach install
 
-    # Mozilla distribution policies (system-wide enforcement). Ships at
-    # /usr/lib/firefox/distribution/policies.json -- the canonical Mozilla
-    # mechanism for enterprise/system-wide policy lockdown. Per
-    # docs/users/desktop-experience.md section 7: "Firefox telemetry is
-    # disabled at build time" -- this is the actual enforcement mechanism.
-    # Mozilla policies.json overrides about:config + cannot be re-enabled
-    # by the user (Locked semantics).
-    #
-    # Canonical keys verified against mozilla.github.io/policy-templates/.
-    # Preferences sub-keys verified against arkenfox/user.js canonical set
-    # (the gold-standard "telemetry off" preference list maintained by the
-    # privacy community).
+    # Mozilla's policy file: what it turns off, the browser's own settings
+    # cannot turn back on.
+    #   DisableTelemetry           no telemetry is uploaded
+    #   DisableFirefoxStudies      no studies
+    #   DisableRemoteImprovements  no change to features or settings sent by
+    #                              Mozilla between two updates (153 and later)
+    # Under "Preferences" Firefox takes only settings whose names begin the
+    # way its own list allows (allowedPrefixes in Policies.sys.mjs). It drops
+    # any other name without a word a person would see, so a name such as
+    # toolkit.telemetry.enabled does nothing here. The one setting we need
+    # that the list refuses is locked in firefox.cfg, below.
     install -dm755 "${DESTDIR}/usr/lib/firefox/distribution"
     cat > "${DESTDIR}/usr/lib/firefox/distribution/policies.json" << 'POLICIES_EOF'
 {
     "policies": {
         "DisableTelemetry": true,
         "DisableFirefoxStudies": true,
+        "DisableRemoteImprovements": true,
         "DisablePocket": true,
         "DisableFeedbackCommands": true,
         "DontCheckDefaultBrowser": true,
@@ -140,21 +140,7 @@ do_install() {
         "OverrideFirstRunPage": "",
         "OverridePostUpdatePage": "",
         "Preferences": {
-            "toolkit.telemetry.unified": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.server": { "Value": "data:,", "Status": "locked" },
-            "toolkit.telemetry.archive.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.newProfilePing.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.shutdownPingSender.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.updatePing.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.bhrPing.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.firstShutdownPing.enabled": { "Value": false, "Status": "locked" },
-            "toolkit.telemetry.coverage.opt-out": { "Value": true, "Status": "locked" },
             "datareporting.policy.dataSubmissionEnabled": { "Value": false, "Status": "locked" },
-            "datareporting.healthreport.uploadEnabled": { "Value": false, "Status": "locked" },
-            "app.normandy.enabled": { "Value": false, "Status": "locked" },
-            "app.normandy.api_url": { "Value": "", "Status": "locked" },
-            "app.shield.optoutstudies.enabled": { "Value": false, "Status": "locked" },
             "browser.discovery.enabled": { "Value": false, "Status": "locked" },
             "browser.crashReports.unsubmittedCheck.autoSubmit2": { "Value": false, "Status": "locked" },
             "browser.newtabpage.activity-stream.showSponsored": { "Value": false, "Status": "locked" },
@@ -163,6 +149,21 @@ do_install() {
     }
 }
 POLICIES_EOF
+
+    # The studies client (app.normandy) keeps asking Mozilla's server for
+    # instructions at the first start and every six hours, even with studies
+    # off, and no policy key stops it. Mozilla's own way to lock any setting
+    # is a lock file beside the program, named by a file in defaults/pref.
+    install -dm755 "${DESTDIR}/usr/lib/firefox/defaults/pref"
+    cat > "${DESTDIR}/usr/lib/firefox/defaults/pref/autoconfig.js" << 'AUTOCONFIG_EOF'
+// Read firefox.cfg beside the program: the settings locked there cannot be changed from the browser.
+pref("general.config.filename", "firefox.cfg");
+pref("general.config.obscure_value", 0);
+AUTOCONFIG_EOF
+    cat > "${DESTDIR}/usr/lib/firefox/firefox.cfg" << 'LOCKS_EOF'
+// The first line of this file is not read by Firefox.
+lockPref("app.normandy.enabled", false);
+LOCKS_EOF
 
     # Menu integration ships IN THE ARCHIVE (owned payload) rather than
     # being written by a target-side hook: hook output lands after pkm
