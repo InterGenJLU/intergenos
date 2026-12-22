@@ -163,7 +163,8 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # The turn's text as typed is read by the typed readers' cut and by the
         # model route (the question the llm_tools entry's act hands the model, a
         # clause's or a reply tail's run of it, and the check on the model's
-        # call), and written in the ladder's opening alone; the hand-over's
+        # call), and by the held offer that distinguishes a request to revert
+        # from an update. Only the ladder's opening writes it. The hand-over's
         # check reads the cut's note of it. Beside them the floor on a call that
         # leaves the machine reads it, and only as the argument of clause_residue
         # or turn_clauses (whether a call is held, where a held search's own
@@ -197,7 +198,8 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                                 "_typed_command": {"read"},
                                 "_typed_arguments": {"read"}, "_typed_search": {"read"},
                                 "_text_as_typed": {"read"},
-                                "_model_call_not_as_typed": {"read"}})
+                                "_model_call_not_as_typed": {"read"},
+                                "offer_a_held_model_call": {"read"}})
 
     def test_layer_0_is_read_word_for_word_by_the_cut(self):
         # Every text Layer 0 normalizes is found again in the text as typed:
