@@ -7,9 +7,11 @@ import os
 import stat
 
 import pytest
+import threading
+from types import SimpleNamespace
 
 from intergen import privileged_request as pr
-from intergen import safety
+from intergen import safety, tool_process
 from intergen.safety import command_needs_root, what_a_stop_keeps
 
 REQUEST = "0123456789abcdef" * 2
@@ -115,6 +117,22 @@ def test_no_tool_writes_where_a_request_and_its_marks_cross(folder):
     assert not write_file.never_written(folder.parent / "another-programs-file")
     assert safety.classify_command(f"touch {mark}") is SafetyTier.BLOCKED
     assert safety.classify_command(f"rm -r {folder}") is SafetyTier.BLOCKED
+
+
+@pytest.mark.parametrize("kept, asked_for, how", [
+    ("package", ["stop"], "stopped"), ("unread", ["stop"], "stopped"),
+    ("", ["stop", "kill"], "cut off")])
+def test_what_is_kept_is_not_cut_even_when_force_stop_was_pressed(
+        kept, asked_for, how, monkeypatch):
+    """No surface offers Force stop for it; the one that would cut it asks again."""
+    asked, returned = [], threading.Event()
+    monkeypatch.setattr(tool_process, "_asked_of_the_manager",
+                        lambda words, unit: asked.append(words[0]) or True)
+    monkeypatch.setattr(tool_process, "service_running", lambda *_a, **_k: False)
+    service = SimpleNamespace(unit="u", kept=kept, returned=returned, ended=lambda: None)
+    wind = SimpleNamespace(begin=lambda _kept: None, forced=lambda: True,
+                           look=lambda _runs: returned.set())
+    assert (tool_process.wind_down(service, wind), asked) == (how, asked_for)
 
 
 def test_a_privileged_call_that_is_one_short_step_never_offers_force_stop():
