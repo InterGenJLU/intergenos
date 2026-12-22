@@ -8,7 +8,8 @@
 # Workflow:
 #   1. Read public-repo's about-to-be-pushed HEAD (passed as $1, or auto-detect)
 #   2. Read TRACKER.md's current ANCHOR line
-#   3. If they match, no-op (push proceeds)
+#   3. If they match and the private repository at home holds that commit,
+#      no-op (push proceeds); if home does not show it, fail and say so
 #   4. Otherwise, rewrite the ANCHOR line in TRACKER.md to point at HEAD
 #   5. git add + commit (conventional-commit-formatted) + push private repo
 #   6. Public repo's pre-push gate then re-verifies + allows the public push
@@ -313,8 +314,22 @@ if [ -z "$CURRENT_ANCHOR" ]; then
 fi
 
 if [ "$CURRENT_ANCHOR" = "$TARGET_SHORT" ] || [ "$CURRENT_ANCHOR" = "$TARGET_SHA" ]; then
-    echo "[anchor-tracker] anchor already at $CURRENT_ANCHOR; no-op"
-    exit 0
+    # The line in the file is not the anchor at home: a commit or a push that
+    # was refused leaves it standing here, and the next try of the same public
+    # push finds it. So "already at" is said only when the ledger is committed
+    # and the address the push goes to shows this very commit; no answer from
+    # there is not a yes. Measured 2026-12-22 on stand-ins: after each of four
+    # refusals the second try ended 0 with the anchor not at home.
+    HOME_HEAD=$(git -C "$PRIVATE_REPO" ls-remote "${PRIV_URLS%%$'\n'*}" "$PRIV_MERGE" | cut -f1) || HOME_HEAD=""
+    LEDGER="committed"; git -C "$PRIVATE_REPO" diff --quiet HEAD -- TRACKER.md || LEDGER="not committed"
+    if [ "$LEDGER" = "committed" ] && [ "$HOME_HEAD" = "$PRIV_HEAD_BEFORE" ]; then
+        echo "[anchor-tracker] anchor already at $CURRENT_ANCHOR; no-op"
+        exit 0
+    fi
+    echo "[anchor-tracker] ERROR: the anchor line names $CURRENT_ANCHOR here, but home does not show this commit" >&2
+    echo "  $PRIVATE_REPO is at $PRIV_HEAD_BEFORE, the line $LEDGER; home shows ${HOME_HEAD:-no answer}." >&2
+    echo "  Commit and push the private repository, then try again: git -C \"$PRIVATE_REPO\" status" >&2
+    exit 1
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
