@@ -446,8 +446,8 @@ def _capture_held(ap, dir_fd, name, held, st, listed_as_directory, staging,
         # Sockets/fifos/devices in a home tree are not user data to restore;
         # record their presence without bytes so the manifest is complete.
         # The hold names their kind; nothing opens them.
-        e = {"path": ap, "type": _manifest.T_FILE, "size": 0,
-             "sha256": _cas.sha256_bytes(b"")}
+        e = {"path": ap, "type": _manifest.T_SPECIAL,
+             "kind": _held.kind_of(st.st_mode)}
         e.update(_stat_meta(st))
         entries.append(e)
         return

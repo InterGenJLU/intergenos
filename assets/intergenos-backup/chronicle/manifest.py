@@ -35,6 +35,9 @@ from . import paths as _paths
 T_FILE = "file"
 T_DIR = "dir"
 T_SYMLINK = "symlink"
+#: A socket, a FIFO or a device in a home, with its "kind" in words: a name a
+#: running program made. There are no bytes to store, check or restore.
+T_SPECIAL = "special"
 
 
 class ManifestInventoryError(Exception):
@@ -234,6 +237,14 @@ def is_canonical_version_id(value):
     return isinstance(value, str) and VERSION_ID_RE.fullmatch(value) is not None
 
 
+def may_store_nothing(entry):
+    """An entry as versions made before T_SPECIAL recorded a socket: a file of
+    no bytes, with no file in the version's tree. A file that was really empty
+    has its empty file there."""
+    return (entry.get("type") == T_FILE and entry.get("size") == 0
+            and entry.get("sha256") == _cas.sha256_bytes(b""))
+
+
 def version_id(manifest):
     return manifest["version_id"]
 
@@ -326,7 +337,7 @@ def _manifest_problem(path, layer, manifest):
             return invalid(f"entry {index} is not an object")
         if not isinstance(entry.get("path"), str):
             return invalid(f"entry {index} has no string path")
-        if entry.get("type") not in (T_FILE, T_DIR, T_SYMLINK):
+        if entry.get("type") not in (T_FILE, T_DIR, T_SYMLINK, T_SPECIAL):
             return invalid(f"entry {index} has an unknown type")
         if entry.get("type") == T_FILE and not isinstance(
             entry.get("sha256"), str

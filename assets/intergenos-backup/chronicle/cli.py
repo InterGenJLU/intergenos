@@ -252,6 +252,8 @@ def cmd_contents(backend, args, rep):
              f"{'y' if len(entries) == 1 else 'ies'}:")
     for e in entries:
         kind = e.get("type", "?")
+        if kind == "special":
+            kind = e.get("kind", kind).removeprefix("a ")
         size = e.get("size")
         # Exact bytes, not a rounded human size: a listing is read to compare
         # entries against each other and against the live file.
@@ -306,7 +308,9 @@ def cmd_restore(backend, args, rep):
         _emit_json(res)
         return 0 if all_ok else 1
     for r in res["results"]:
-        if r["ok"]:
+        if r.get("skipped"):
+            rep.info(f"  SKIP {r['path']!r} — {r['skipped']}")
+        elif r["ok"]:
             rep.info(f"  restored {r['path']!r} -> {r['written_to']!r}")
         else:
             rep.error(f"  {r['path']!r}: {r['reason']}")
@@ -331,6 +335,10 @@ def cmd_verify(backend, args, rep):
                     where = c.get("sha256") or c.get("path")
                     rep.error(f"  {where} — affects versions: "
                               f"{', '.join(c.get('versions', []))}")
+            if res.get("names_only"):
+                rep.info(f"{len(res['names_only'])} name(s) in older versions "
+                         f"were sockets or pipes, or empty files. Nothing is "
+                         f"stored for them and nothing is lost.")
             if res.get("target_refused"):
                 rep.warn(f"Backup target was not checked: {res['target_refused']}")
             if res.get("target_absent"):

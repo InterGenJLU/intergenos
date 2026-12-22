@@ -10,12 +10,13 @@ Judged by the folder alone, the hourly backup filled the system disk and said
 import io
 import json
 import os
+import socket
 import stat
 import threading
 
 import pytest
 
-from chronicle import cas, cli, engine, paths, sentinel, userdata
+from chronicle import cas, cli, engine, manifest, paths, sentinel, userdata
 from chronicle.config import Config
 
 FILES = {"letter.txt": b"first draft\n", "photo.bin": b"\x00\x01" * 400}
@@ -439,3 +440,63 @@ def test_a_large_file_being_written_is_given_up_before_it_is_copied_whole(adopte
     result = adopted.capture(paths.LAYER_USER_DATA)
     assert [u["path"] for u in result["unreadable"]] == [str(image)]
     assert len(chunks) == 3, "three tries, each given up after its first piece"
+
+
+# -- a socket or a pipe in the home -----------------------------------------
+
+
+@pytest.fixture
+def with_a_socket(adopted, monkeypatch):
+    """An agent's socket and a pipe, as every desktop's home holds them."""
+    monkeypatch.chdir(adopted.home)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind("agent.sock")
+    os.mkfifo("pipe")
+    yield adopted
+    server.close()
+
+
+def as_an_older_version(eng, version):
+    """The same version as it was recorded before sockets had a type."""
+    old = eng.get_manifest(paths.LAYER_USER_DATA, version)
+    for entry in old["entries"]:
+        if entry["type"] == "special":
+            entry.pop("kind")
+            entry.update(type="file", size=0, sha256=cas.sha256_bytes(b""))
+    root = eng.target_root()
+    new = manifest.build_manifest(paths.LAYER_USER_DATA, old["sequence"], old["wall_clock"],
+                                  old["reason"], old["entries"])
+    os.rename(userdata.userdata_tree(root, version), userdata.userdata_tree(root, new["version_id"]))
+    os.unlink(old["_path"])
+    return manifest.commit_manifest(root, new)
+
+
+@pytest.mark.parametrize("made", ["now", "before sockets had a type"])
+def test_a_socket_in_the_home_is_no_damage_and_no_failed_restore(with_a_socket, made):
+    eng, home = with_a_socket, with_a_socket.home
+    version = eng.capture(paths.LAYER_USER_DATA)["version_id"]
+    if made == "now":
+        said = said_by(eng, "contents", "user-data", version)
+        assert "socket" in said and "FIFO" in said
+    else:
+        version = as_an_older_version(eng, version)
+    assert eng.verify(paths.LAYER_USER_DATA, version) == {
+        "version_id": version, "ok": True, "problems": []}
+    assert eng.scrub()["clean"]
+    said = said_by(eng, "verify", "--scrub")
+    assert "every stored version verifies" in said
+    assert ("2 name(s) in older versions" in said) == (made != "now")
+
+    plan = eng.restore_plan(paths.LAYER_USER_DATA, version, [str(home)])["actions"]
+    assert sorted(os.path.basename(a["path"]) for a in plan if a["action"] == "skip") == ["agent.sock", "pipe"]
+    results = eng._restore_apply_direct(paths.LAYER_USER_DATA, version, [str(home)], "beside")["results"]
+    assert all(r["ok"] for r in results), results
+    assert not (home / f"pipe.chronicle-restored-{version}").exists()
+
+
+def test_a_file_lost_from_the_disk_is_still_damage(adopted):
+    version = adopted.capture(paths.LAYER_USER_DATA)["version_id"]
+    tree = userdata.userdata_tree(adopted.target_root(), version)
+    (tree / str(adopted.home / "letter.txt").lstrip("/")).unlink()
+    assert not adopted.verify(paths.LAYER_USER_DATA, version)["ok"]
+    assert not adopted.scrub()["clean"]

@@ -782,6 +782,8 @@ class Engine:
             def _check(e):
                 src = _userdata.read_file(root, version_id, e)
                 if not src.exists():
+                    if _manifest.may_store_nothing(e):
+                        return None
                     return f"missing stored file for {e['path']}"
                 if _cas.sha256_file(src) != e.get("sha256"):
                     return f"corrupt stored file for {e['path']}"
@@ -812,6 +814,7 @@ class Engine:
                 roots.append(root)
                 seen_roots.add(key)
 
+        names_only = {}
         for root in roots:
             inventories = {}
             for layer in _paths.LAYERS:
@@ -858,6 +861,10 @@ class Engine:
                     if e.get("type") != _manifest.T_FILE:
                         continue
                     src = _userdata.read_file(root, m["version_id"], e)
+                    if not src.exists() and _manifest.may_store_nothing(e):
+                        names_only.setdefault(e["path"], []).append(
+                            m["version_id"])
+                        continue
                     if not src.exists():
                         report["corrupt"].append({
                             "kind": "missing-user-data",
@@ -886,6 +893,9 @@ class Engine:
                             "versions": [m["version_id"]],
                             "problem": "stored bytes do not match the manifest",
                         })
+        if names_only:
+            report["names_only"] = [{"path": p, "versions": v}
+                                    for p, v in sorted(names_only.items())]
         report["clean"] = not report["corrupt"]
         return report
 
@@ -1374,6 +1384,7 @@ class Engine:
         self._check_restore_paths(paths)
         m = self.get_manifest(layer, version_id)
         by_path = {e["path"]: e for e in m["entries"]}
+        root = self._store_root_for(layer)
         actions = []
         for item in self._restore_work_list(paths, by_path):
             p = item["path"]
@@ -1381,6 +1392,10 @@ class Engine:
             if e is None:
                 actions.append({"path": p, "action": "skip",
                                 "reason": self._missing_restore_path_reason(p, by_path)})
+                continue
+            name_only = self._name_only(layer, version_id, e, root)
+            if name_only:
+                actions.append({"path": p, "action": "skip", "reason": name_only})
                 continue
             live_exists = os.path.lexists(p)
             action = {
@@ -1431,14 +1446,32 @@ class Engine:
                                 "reason": self._missing_restore_path_reason(p, by_path)})
                 continue
             try:
-                dest = self._restore_one(layer, version_id, e, root, store, mode)
-                result = {"path": p, "ok": True, "written_to": str(dest)}
+                name_only = self._name_only(layer, version_id, e, root)
+                if name_only:
+                    result = {"path": p, "ok": True, "skipped": name_only}
+                else:
+                    dest = self._restore_one(
+                        layer, version_id, e, root, store, mode)
+                    result = {"path": p, "ok": True, "written_to": str(dest)}
             except Exception as exc:  # loud per-file abort, keep going
                 result = {"path": p, "ok": False, "reason": str(exc)}
             if item["requested_as"] != p:
                 result["requested_as"] = item["requested_as"]
             results.append(result)
         return {"version_id": version_id, "results": results}
+
+    @staticmethod
+    def _name_only(layer, version_id, entry, root):
+        """Why nothing is restored for this entry, or None: a socket or its
+        kind is a name its program makes again when it runs."""
+        kind = None
+        if entry.get("type") == _manifest.T_SPECIAL:
+            kind = entry.get("kind")
+        elif (layer == _paths.LAYER_USER_DATA
+              and _manifest.may_store_nothing(entry)
+              and not _userdata.read_file(root, version_id, entry).exists()):
+            kind = "a socket or a pipe"
+        return kind and f"it is {kind}: the program that made it makes it again"
 
     def _restore_one(self, layer, version_id, entry, root, store, mode):
         src_type = entry.get("type")

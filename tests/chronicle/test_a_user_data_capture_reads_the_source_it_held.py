@@ -182,7 +182,7 @@ def test_a_fifo_in_a_home_is_recorded_without_being_opened(home):
     assert not was_released
     found = manifest.find_version(target, paths.LAYER_USER_DATA, version)
     entry = next(e for e in found["entries"] if e["path"] == str(fifo))
-    assert entry["size"] == 0
+    assert (entry["type"], entry["kind"]) == ("special", "a FIFO")
 
 
 def test_a_directory_swapped_for_a_link_as_it_is_listed_refuses_the_capture(
