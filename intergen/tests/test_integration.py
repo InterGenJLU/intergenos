@@ -135,7 +135,8 @@ class TestLlamaServerLifecycle(unittest.TestCase):
             req = urllib.request.Request(
                 endpoint,
                 data=req_data,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json",
+                         **self.mgr.headers_for(endpoint)},
             )
 
             with urllib.request.urlopen(req, timeout=120) as resp:
