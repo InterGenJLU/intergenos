@@ -140,6 +140,11 @@ _UNWRITABLE = (errno.EIO, errno.EROFS, errno.ENODEV, errno.ENXIO,
                errno.ESHUTDOWN, errno.EUCLEAN)
 
 
+#: How long the backups in a target's folder itself are counted, in seconds,
+#: before status answers with what it has.
+_COUNT_FOR = 2
+
+
 def _room(size):
     return (f"{size / 2**30:.1f} GiB" if size >= 2**30
             else f"{size / 2**20:.1f} MiB")
@@ -161,6 +166,7 @@ class Engine:
         self.local_store = _cas.ContentStore(self.local_root)
         self.queue = _queue.Queue(self.local_root)
         self._now_fn = now_fn or time.time
+        self._counted_in_the_folder = {}
         self.state = {}
         with self._state_transaction(refresh=False):
             self.state = self._load_state()
@@ -1694,6 +1700,7 @@ class Engine:
         # answered to every account that may ask how the backups are.
         target = {k: v for k, v in (self.state.get("target") or {}).items()
                   if k != "store_id"} or None
+        left = self._left_in_the_folder() if absent else None
         free = None
         if target_root and os.path.isdir(target_root):
             try:
@@ -1713,9 +1720,54 @@ class Engine:
             "pins": self.state.get("pins", []),
             **({"target_refused": refused} if refused else {}),
             **({"target_absent": absent} if absent else {}),
+            **({"left_in_the_folder": left} if left else {}),
             **({"backup_failures": self.state["backup_failures"]}
                if self.state.get("backup_failures") else {}),
         }
+
+    def _left_in_the_folder(self):
+        """The backups in the target's folder itself, with no disk mounted at
+        it: where they are and their size, or None. An engine that judged the
+        disk by its folder wrote them there, onto the machine's own disk.
+
+        They are counted once for this process and for _COUNT_FOR seconds at
+        most, because status is asked often and a copy of every home is slow
+        to walk; "counted" says whether that was the whole of them."""
+        target = self.state["target"]
+        if not _paths.not_a_mounted_disk(target["mountpoint"]):
+            return None   # what is in the folder is on the disk mounted there
+        root = os.fspath(_paths.target_store_root(
+            target["mountpoint"],
+            directory_class=(target.get("class") == "directory")))
+        if root in self._counted_in_the_folder:
+            return self._counted_in_the_folder[root]
+        size, files, counted, seen = 0, 0, True, set()
+        until = time.monotonic() + _COUNT_FOR
+        for name in ("cas", "versions", "userdata"):
+            tree = os.path.join(root, name)
+            try:
+                if not stat.S_ISDIR(os.lstat(tree).st_mode):
+                    continue
+                for path in _store_paths(tree):
+                    info = os.lstat(path)
+                    if stat.S_ISDIR(info.st_mode):
+                        continue
+                    files += 1
+                    if (info.st_dev, info.st_ino) not in seen:
+                        seen.add((info.st_dev, info.st_ino))
+                        size += info.st_blocks * 512
+                    if time.monotonic() > until:
+                        counted = False
+                        break
+            except FileNotFoundError:
+                continue
+            except OSError:
+                counted = False
+        if not files:
+            return None
+        self._counted_in_the_folder[root] = {
+            "path": root, "bytes": size, "counted": counted}
+        return self._counted_in_the_folder[root]
 
     def _newest_unreadable_by_layer(self):
         """Per layer, the newest version and the number of paths it could not

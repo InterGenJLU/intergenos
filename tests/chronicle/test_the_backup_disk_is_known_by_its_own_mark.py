@@ -133,6 +133,35 @@ def test_with_the_disk_gone_nothing_is_written_and_the_person_is_told(machine, d
     assert sentinel.userdata_trigger(machine)["outcome"].startswith("captured:")
 
 
+def test_backups_once_written_into_the_folder_itself_are_named_with_their_size(machine, disk, pulled, monkeypatch):
+    """An older engine wrote them there while no disk was mounted at it. They
+    fill the machine's own disk, and nothing else leads to them."""
+    machine.target_adopt(str(disk))
+    pulled.add(str(disk))
+    assert "itself holds" not in said_by(machine, "status")
+    pulled.clear()
+    (machine.home / "film.bin").write_bytes(os.urandom(3 << 20))
+    machine.capture(paths.LAYER_USER_DATA)
+    assert "itself holds" not in said_by(machine, "status")   # they are on the disk mounted there
+
+    pulled.add(str(disk))
+    before = everything_in(disk)
+    said = said_by(machine, "status")
+    assert f"The folder {disk} itself holds 3.0 MiB of backups" in said
+    assert "not on the backup disk" in said and everything_in(disk) == before
+
+    monkeypatch.setattr(engine, "_store_paths", None)   # asked again, it is not counted again
+    assert said_by(machine, "status") == said
+
+
+def test_a_great_leftover_does_not_keep_the_person_waiting(machine, disk, pulled, monkeypatch):
+    machine.target_adopt(str(disk))
+    machine.capture(paths.LAYER_USER_DATA)
+    pulled.add(str(disk))
+    monkeypatch.setattr(engine, "_COUNT_FOR", 0)
+    assert f"The folder {disk} itself holds at least " in said_by(machine, "status")
+
+
 # -- another disk at the same folder ----------------------------------------
 
 

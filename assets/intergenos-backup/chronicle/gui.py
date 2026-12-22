@@ -393,6 +393,11 @@ class ChronicleWindow(Adw.ApplicationWindow):
             sub = "No external target — only the always-on local history is active."
         self._status_add(Adw.ActionRow(title="Target",
                                        subtitle=GLib.markup_escape_text(sub)))
+        left = _protection.left_in_the_folder(st, _human)
+        if left:
+            self._status_add(Adw.ActionRow(
+                title="Backups that are not on the backup drive",
+                subtitle=GLib.markup_escape_text(left)))
         free = st.get("target_free_bytes")
         if free is not None:
             self._status_add(Adw.ActionRow(

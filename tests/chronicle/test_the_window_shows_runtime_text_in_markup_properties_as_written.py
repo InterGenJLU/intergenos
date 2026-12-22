@@ -474,6 +474,13 @@ def _failed_backup(w):
             f"user-data, never: the backup disk at {MOUNT} is full")
 
 
+def _backups_in_the_folder_itself(w):
+    rows = _status(w, left_in_the_folder={"path": MOUNT, "bytes": 3 << 20, "counted": True})
+    return (rows["Backups that are not on the backup drive"].given["subtitle"],
+            f"The folder {MOUNT} itself holds 3.0 MiB of backups, on this machine and not on the backup disk: they "
+            "were written there while no disk was mounted at it. Chronicle does not use them and does not delete them.")
+
+
 def _queue_summary(w):
     summary = f"1 user-data capture is waiting for a usable backup target. Target refused: {REFUSAL}"
     return _status(w, queue={"summary": summary})["Queue"].given["subtitle"], summary
@@ -605,6 +612,7 @@ FIRED = {
     "a refused target": (_refused_target, [("_add_status_rows", "sub")]),
     "an attached target": (_attached_target, [("_add_status_rows", "sub")]),
     "a failed backup": (_failed_backup, [("_add_status_rows", "why")]),
+    "backups in the folder itself": (_backups_in_the_folder_itself, [("_add_status_rows", "left")]),
     "the queue summary": (_queue_summary, [("_add_status_rows", "q['summary']")]),
     "a stopped prune": (_prune_stopped, [("_add_status_rows", "_retention_event_subtitle(ev)")]),
     "a refused prune": (_prune_refused, [("_add_status_rows", "_retention_event_subtitle(ev)")]),

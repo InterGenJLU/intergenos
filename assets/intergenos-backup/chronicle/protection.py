@@ -174,6 +174,19 @@ def newest_failure(status):
     return max(failures, key=lambda f: f.get("wall_clock", 0), default=None)
 
 
+def left_in_the_folder(status, human):
+    """The sentence on backups that lie in the target's folder itself and on
+    no backup disk, or None. `human` words a size."""
+    left = status.get("left_in_the_folder")
+    if not left:
+        return None
+    size = ("" if left["counted"] else "at least ") + human(left["bytes"])
+    return (f"The folder {left['path']} itself holds {size} of backups, on "
+            f"this machine and not on the backup disk: they were written "
+            f"there while no disk was mounted at it. Chronicle does not use "
+            f"them and does not delete them.")
+
+
 def empty_timeline(layer, status):
     """What an empty timeline means. "None yet" is said only where it is true:
     versions kept on a backup disk that is not attached are not gone."""

@@ -116,6 +116,9 @@ def cmd_status(backend, args, rep):
         rep.info(f"  Target: {t.get('mountpoint')} ({t.get('class')}) — {present}")
     else:
         rep.info("  Target: none adopted — only the always-on local history is active")
+    left = _protection.left_in_the_folder(st, _human)
+    if left:
+        rep.warn(left)
     free = st.get("target_free_bytes")
     if free is not None:
         rep.info(f"  Target free: {_human(free)}")
