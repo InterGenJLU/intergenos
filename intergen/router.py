@@ -11482,7 +11482,8 @@ class ConversationRouter(RouterInterface):
             # so the turn holds no word for it (_ladder_search_word); a turn
             # with another clause is held and offered by the clause floor at
             # the staged dispatch, as before. Nothing is sent here: the
-            # query is shown as typed and staged as shown, so the yes sends
+            # query is shown in the person's words, the limit cut from it
+            # (_without_its_limits), and staged as shown, so the yes sends
             # exactly it. A query whose own words say not to use tools is not
             # offered, because its yes would send nothing
             # (_act_search_offer_run); the person is told so.
@@ -14284,10 +14285,10 @@ class ConversationRouter(RouterInterface):
         _resolve_pending_search_offer and "no" declines it. Returns the words
         for the person; every surface that can hold such a call renders these.
 
-        ``query``: the held call's own query. It is shown in the offer and
-        staged as shown (_SearchQueryAsShown), so the yes sends exactly the
-        query the model asked for and the person saw, never one distilled again
-        from the question.
+        ``query``: the held call's own query. It is shown in the offer, a
+        limit on the search cut from it (_without_its_limits), and staged as
+        shown (_SearchQueryAsShown), so the yes sends exactly what the person
+        saw, never a query distilled again from the question.
         """
         # THE OFFER NAMES WHAT A YES WOULD SEARCH: the query the offer resolver
         # sends on a plain yes is the staged question with no place added,

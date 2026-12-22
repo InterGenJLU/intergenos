@@ -6,9 +6,9 @@ rest of the sentence is its target, so a restriction written into the target
 ("search the web for today news with no outbound traffic") used to leave with
 it, on both floors. A turn that holds a negator, a keep-it-here word or a
 framing word anywhere in it (_ask_held_by_its_words) gives no word for the
-search: nothing is sent, the query is offered as typed, and one yes sends
-exactly that query. The lists are closed, so a restriction worded with none of
-their words is still sent at once.
+search: nothing is sent, the query is offered with the restriction cut from it
+(_without_its_limits), and one yes sends exactly the query shown. The lists are
+closed, so a restriction worded with none of their words is still sent at once.
 
 Every row runs through the shipped ToolRegistry.execute with the web_search
 tool's own execute replaced by a recorder, so "nothing sent" is read where a
