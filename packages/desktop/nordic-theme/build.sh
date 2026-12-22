@@ -28,24 +28,30 @@ build() {
 
 do_install() {
     set -e
-    install -dm755 "${DESTDIR}/usr/share/themes/Nordic"
-    # Copy all theme content (gtk-2.0, gtk-3.0, gtk-4.0, gnome-shell,
-    # cinnamon, xfce, etc.) verbatim. The cinnamon + xfce dirs are
-    # harmless dead bytes for GNOME-only InterGenOS but it is
-    # simpler to copy the whole tree than to selectively cherry-pick
-    # GNOME-relevant subdirs.
+    local theme="${DESTDIR}/usr/share/themes/Nordic" dead
+    install -dm755 "${theme}"
+    # The parts of the theme, each by name: one that a later source renames
+    # or drops stops the build here. The rest of the source does not ship:
+    # kde/ (KDE does not look for it here, and twelve of its links lead
+    # nowhere), the previews, the drawings' sources and upstream's own build
+    # files. The license text ships in /usr/share/licenses.
     cp -a \
         gtk-2.0 \
         gtk-3.0 \
         gtk-4.0 \
         gnome-shell \
         cinnamon \
-        xfce-notify-4.0 \
+        metacity-1 \
+        xfwm4 \
         assets \
         index.theme \
-        "${DESTDIR}/usr/share/themes/Nordic/" 2>/dev/null || cp -a . "${DESTDIR}/usr/share/themes/Nordic/"
-    rm -f "${DESTDIR}/usr/share/themes/Nordic/.gitignore" \
-          "${DESTDIR}/usr/share/themes/Nordic/.editorconfig" 2>/dev/null || true
+        "${theme}/"
+    # `pkm verify` reports such a link as a problem on every machine.
+    dead=$(find "${theme}" -xtype l)
+    if [ -n "${dead}" ]; then
+        printf 'FATAL: links that lead nowhere:\n%s\n' "${dead}" >&2
+        return 1
+    fi
 }
 
 post_install() {

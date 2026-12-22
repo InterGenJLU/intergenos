@@ -23,6 +23,16 @@ configure() {
     set -e
     # Neutralize gtk-update-icon-cache calls — defer caching to post_install.
     sed -i 's|gtk-update-icon-cache|true|g' install.sh
+    # In the 22-pixel status folder 36 links, the phases of the moon, look for
+    # weather-clear-night.svg. Upstream ships that drawing there only as
+    # weather-clear-night-symbolic.svg, so the links get the name they look
+    # for. A source that brings the name itself stops the build: this link is
+    # then no longer wanted.
+    if [ -e src/status/22/weather-clear-night.svg ]; then
+        echo "FATAL: the source has src/status/22/weather-clear-night.svg itself; remove the link this recipe makes" >&2
+        return 1
+    fi
+    ln -s weather-clear-night-symbolic.svg links/status/22/weather-clear-night.svg
 }
 
 build() {
@@ -32,8 +42,15 @@ build() {
 
 do_install() {
     set -e
+    local dead
     install -dm755 "${DESTDIR}/usr/share/icons"
     bash install.sh -d "${DESTDIR}/usr/share/icons"
+    # `pkm verify` reports such a link as a problem on every machine.
+    dead=$(find "${DESTDIR}/usr/share/icons" -xtype l)
+    if [ -n "${dead}" ]; then
+        printf 'FATAL: links that lead nowhere:\n%s\n' "${dead}" >&2
+        return 1
+    fi
 }
 
 post_install() {
