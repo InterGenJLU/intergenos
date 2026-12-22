@@ -45,7 +45,10 @@ WHAT IS ASSERTED
 * a real anchor run pushes through an ssh stand-in that serves the private
   repository's URL from a local bare repository, and lands there;
 * a refused anchor push shows the refusal's reason on the anchor step's
-  standard error, whichever stream the refusing hook wrote it to.
+  standard error, whichever stream the refusing hook wrote it to;
+* the anchor step says "already at" only when the private repository at home
+  holds the anchor: after a refused commit or push the line already stands in
+  the file, and the next try must not end as a success.
 
 Every check below runs the REAL scripts as subprocesses.  Nothing here is a
 re-implementation of the logic under test.
@@ -780,6 +783,119 @@ class TestAnchorTrackerShowsWhyItsPushWasRefused(_TrackerHarness):
             remote_master, self.private_head_before,
             "a refused push still reached the private remote",
         )
+
+
+class TestAnchorTrackerSaysAlreadyOnlyWhenHomeHasIt(_TrackerHarness):
+    """The line in the file is not the anchor at home.
+
+    The anchor step writes the line, commits it and pushes it. When the commit
+    or the push is refused the line stays in the file, so a second try of the
+    same public push finds it there. That try used to say "already at", end 0
+    and let the public push go on, with the anchor never at home. Each case
+    here fails once for its own reason and is then tried again as it stands.
+    """
+
+    COAUTHOR = "Test Author <noreply@example.invalid>"
+
+    def attempt(self):
+        return self.run_tracker(self.public_head, coauthor=self.COAUTHOR)
+
+    def home_line(self):
+        return _git(
+            self.private_bare, "show", "refs/heads/master:" + LEDGER_FILENAME,
+            env=self.env,
+        ).stdout
+
+    def assert_second_try_is_no_success(self, first_code):
+        first = self.attempt()
+        self.assertEqual(
+            first.returncode, first_code,
+            "the case did not fail the first time the way it sets out to\n"
+            "stdout=%r stderr=%r" % (first.stdout, first.stderr),
+        )
+        self.assertIn(
+            self.public_short, self.tracker.read_text(),
+            "the first try did not leave the line in the file, so the second "
+            "one does not meet what this case is about",
+        )
+        second = self.attempt()
+        self.assertNotIn(
+            self.public_short, self.home_line(),
+            "the anchor reached the private repository at home, so this case "
+            "does not show a success said too early",
+        )
+        self.assertEqual(
+            second.returncode, 1,
+            "the second try ended %d although the anchor is not at home\n"
+            "stdout=%r stderr=%r"
+            % (second.returncode, second.stdout, second.stderr),
+        )
+        self.assertNotIn("already at", second.stdout + second.stderr)
+        self.assertIn(
+            "home does not show this commit", second.stderr,
+            "the second try does not say what is missing",
+        )
+        self.assertIn(
+            str(self.private), second.stderr,
+            "the second try does not name the repository to look at",
+        )
+
+    def test_an_anchor_that_is_at_home_is_already_there(self):
+        """The other side of the rule: a true "already at" stays a success."""
+        first = self.attempt()
+        self.assertEqual(
+            first.returncode, 0,
+            "stdout=%r stderr=%r" % (first.stdout, first.stderr))
+        self.assertIn(self.public_short, self.home_line())
+        head = self.private_head()
+        second = self.attempt()
+        self.assertEqual(
+            second.returncode, 0,
+            "stdout=%r stderr=%r" % (second.stdout, second.stderr))
+        self.assertIn("already at", second.stdout)
+        self.assertEqual(self.private_head(), head)
+
+    def test_after_a_refused_push(self):
+        hook = self.private_bare / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'no room' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.assert_second_try_is_no_success(1)
+
+    def test_after_a_push_from_a_clone_that_is_behind(self):
+        other = self.tmp / "other"
+        _git(self.tmp, "clone", "-q", PRIVATE_URL, str(other), env=self.env)
+        (other / "note.txt").write_text("another machine pushed first\n")
+        _git(other, "add", "note.txt", env=self.env)
+        _git(other, "commit", "-qm", "another", env=self.env)
+        _git(other, "push", "-q", "origin", "HEAD:master", env=self.env)
+        self.assert_second_try_is_no_success(1)
+
+    def test_after_a_refused_commit(self):
+        hook = self.private / ".git" / "hooks" / "commit-msg"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'the message is refused' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.assert_second_try_is_no_success(1)
+
+    def test_after_the_after_commit_check_refused(self):
+        (self.private / "other.txt").write_text("staged by someone else\n")
+        _git(self.private, "add", "other.txt", env=self.env)
+        self.assert_second_try_is_no_success(2)
+
+    def test_when_home_gives_no_answer(self):
+        """No answer is not a yes: the anchor may be there, and nobody knows."""
+        first = self.attempt()
+        self.assertEqual(
+            first.returncode, 0,
+            "stdout=%r stderr=%r" % (first.stdout, first.stderr))
+        self.env["GIT_SSH_COMMAND"] = "false"
+        second = self.attempt()
+        self.assertEqual(
+            second.returncode, 1,
+            "stdout=%r stderr=%r" % (second.stdout, second.stderr))
+        self.assertNotIn("already at", second.stdout + second.stderr)
+        self.assertIn("no answer", second.stderr)
 
 
 if __name__ == "__main__":
