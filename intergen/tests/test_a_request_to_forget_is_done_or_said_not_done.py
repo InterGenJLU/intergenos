@@ -93,12 +93,15 @@ def _held(store) -> frozenset:
     return frozenset(fact.key for fact in store.list_all())
 
 
-def _asked(h, monkeypatch, tmp_path, text, before=(), beside=None):
-    """Route ``text`` with a store of its own: what the store lost, the reply, and the store."""
+def _asked(h, monkeypatch, tmp_path, text, before=(), beside=None, facts=FACTS, told=()):
+    """Route ``text`` with a store of its own: what the store lost, the reply, and the store. ``told`` is what the person
+    said, stored by the product's own writer."""
     h._fresh("")
     store = MemoryManager(db_path=tmp_path / "facts.db")
-    for key, value in FACTS + ((beside,) if beside else ()):
+    for key, value in facts + ((beside,) if beside else ()):
         store.store(key, value)
+    for sentence in told:
+        assert store.extract_and_store(sentence), sentence
     monkeypatch.setattr(h.router, "_memory", store)
     monkeypatch.setattr(h.router._conv, "memory_session_id", None)
     for turn in before:
@@ -274,3 +277,76 @@ def test_a_forget_with_nothing_held_says_there_is_nothing(h, monkeypatch, tmp_pa
     monkeypatch.setattr(h.router._conv, "memory_session_id", None)
     assert h.router.route("forget everything", decide_only=True).text == "I don't have any memories to clear."
     assert h.router.route("forget my boat", decide_only=True).text == "I don't have any memories about 'my boat'."
+
+
+# A request for one owner's fact takes that owner's alone: the person's own name, never the dog's. Each row: what the
+# person told the assistant, what is asked, and what goes. Where only another owner's fact is held, nothing goes and the
+# reply says so.
+NAMES_TOLD = ("my name is Sam", "my dog's name is Rex")
+NUMBERS_TOLD = ("my number is 555 0100", "my sister's number is 555 0101")
+OWNED = {
+    "my-name-beside-the-dogs": (NAMES_TOLD, "forget my name", frozenset({"name"})),
+    "a-bare-name-beside-the-dogs": (NAMES_TOLD, "forget the name", frozenset({"name"})),
+    "the-dogs-name-beside-mine": (NAMES_TOLD, "forget my dog's name", frozenset({"dog's name"})),
+    "my-name-with-the-dogs-alone": (NAMES_TOLD[1:], "forget my name", NOTHING),
+    "my-number-beside-my-sisters": (NUMBERS_TOLD, "forget my number", frozenset({"number"})),
+    "my-sisters-number-beside-mine": (NUMBERS_TOLD, "forget my sister's number", frozenset({"sister's number"})),
+    "my-number-with-my-sisters-alone": (NUMBERS_TOLD[1:], "forget my number", NOTHING),
+    # Another owner, in every other ordinary way of writing one.
+    "no-apostrophe": (("my dogs name is Rex",), "forget my name", NOTHING),
+    "no-mark-at-all": (("my wife name is Anna",), "forget my name", NOTHING),
+    "a-doctor-with-no-apostrophe": (("my doctors name is Lee",), "forget my name", NOTHING),
+    "in-law": (("my mother in law name is Eve",), "forget my name", NOTHING),
+    "of-my-dog": (("remember that the name of my dog is Rex",), "forget my name", NOTHING),
+    "of-my-company": (("remember that the name of my company is Acme",), "forget my name", NOTHING),
+    "of-a-name": (("remember that the birthday of Anna is May 3",), "forget my birthday", NOTHING),
+    "for-my-sister": (("remember that the number for my sister is 555 0101",), "forget my number", NOTHING),
+    "her": (("remember that her name is Anna",), "forget my name", NOTHING),
+    "my-parents": (("my parents' address is 4 Elm Street",), "forget my address", NOTHING),
+    "words-between": (("my sister\u2019s new phone number is 555 0101",), "forget my number", NOTHING),
+    "an-owner-of-the-owner": (("my sister's dog's name is Rex",), "forget my dog's name", NOTHING),
+    "in-the-value": (("my wifi password is my dog's name",), "forget my name", NOTHING),
+    "in-the-value-of-anothers-fact": (("my son's school is Hill School",), "forget my school", NOTHING),
+    "in-the-value-beside-my-own": (("my son's favorite toy is a red car",), "forget my car", CAR),
+    # What is the person's own, and what is about the thing named, still goes.
+    "my-full-name": (("my full name is Sam Hill",), "forget my name", frozenset({"full name"})),
+    "my-list-of-groceries": (("my list of groceries is milk",), "forget my list", frozenset({"list of groceries"})),
+    "my-password-for-the-router": (("remember that the password for the router is swordfish",), "forget my password",
+                                   frozenset({"password for the router"})),
+    "a-value-by-its-own-name": (("my son's school is Hill School",), "forget Hill School", frozenset({"son's school"})),
+    "my-dog-takes-its-name": (("my dog's name is Rex",), "forget my dog", frozenset({"dog's name"})),
+    "a-contraction-is-no-owner": (("my neighbour is Anna, she's my sister",), "forget my sister",
+                                  frozenset({"neighbour"})),
+}
+
+
+@pytest.mark.parametrize("key", OWNED)
+def test_a_forget_takes_the_named_owners_fact_and_no_others(h, monkeypatch, tmp_path, key):
+    told, text, removes = OWNED[key]
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text, told=told)
+    assert removed == removes, (text, sorted(removed), result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+# Ten more wordings, over four facts of which two are names.
+FOUR_TOLD = ("my bike is purple", "my dog's name is Milo", "my favorite color is green", "my name is Jo")
+FOUR = frozenset({"bike", "dog's name", "favorite color", "name"})
+TEN = {
+    "Could you please forget everything about me?": FOUR,
+    "Please erase all of my memories.": FOUR,
+    "Please remove my name from your memory.": frozenset({"name"}),
+    "forget that my bike is purple, please": BIKE,
+    "Could you forget my favorite color?": frozenset({"favorite color"}),
+    "Forget everything about my bike, thanks.": BIKE,
+    "Forget everything except my favorite color.": NOTHING,
+    "Forget everything I told you yesterday.": NOTHING,
+    "Forget my bike and show me how to check disk space.": NOTHING,
+    "What's the time? Also forget my favorite color.": NOTHING,
+}
+
+
+@pytest.mark.parametrize("text", TEN)
+def test_ten_more_wordings_remove_what_they_name(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text, facts=(), told=FOUR_TOLD)
+    assert removed == TEN[text], (text, sorted(removed), result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
