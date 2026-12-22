@@ -91,8 +91,12 @@ class TestWrapScan:
         assert "wrapped" in r.stdout
 
     def test_whole_token_reported_once_not_twice(self, tmp_path):
+        # The second line gives the wrap scan a pair to join, and it opens with a
+        # bracket so that the joined text still ends the token: with one line
+        # alone there is no pair, and nothing could report the token twice.
         r = _scan_tree(tmp_path, "script.sh",
-                       "# see context_" + "carry" "over" + "_20260101_example_note.md\n")
+                       "# see context_" + "carry" "over" + "_20260101_example_note.md\n"
+                       "# (the note for this step)\n")
         assert r.returncode == 1
         assert r.stdout.count("INTERNAL-FILE") == 1
 
