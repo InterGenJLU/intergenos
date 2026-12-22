@@ -170,6 +170,7 @@ SITES = {
     ("intergen/llm.py",
      "LLMRouter._the_instruction_after_the_tool_exchange"): "screen",
     ("intergen/console/shell.py", "startup_messages"): "display",
+    ("intergen/cli.py", "_glass_turn_page"): "display",
     ("intergen/session_manager.py",
      "SessionManager._dict_to_message"): "restored",
 }

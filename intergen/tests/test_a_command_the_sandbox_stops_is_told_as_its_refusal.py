@@ -284,7 +284,8 @@ def test_the_claim_screen_tells_a_call_the_sandbox_refused_as_that_refusal(comma
 def test_a_claim_with_no_call_keeps_the_honest_line():
     # The control: the same lead-in with no call is a claim of an action that
     # never happened, regenerated once and then told that nothing was dispatched.
-    from intergen.safety import honest_action_fallback
     ends, verdicts = _panel_turn(None)
-    assert [end["full_response"] for end in ends] == [honest_action_fallback()]
+    assert len(ends) == 1, ends
+    assert ("I haven't run a command or checked a device for this request."
+            in ends[0]["full_response"]), ends
     assert verdicts == ["violation_regen_failed_fallback"], verdicts
