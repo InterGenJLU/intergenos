@@ -87,8 +87,9 @@ def _syntax_ok(text: str) -> bool:
     if not _bash_available():
         return True
     try:
-        r = subprocess.run(["bash", "-n"], input=text, text=True,
-                           capture_output=True, timeout=30)
+        r = subprocess.run(  # trace-coverage: allow — a syntax check (bash -n): it runs nothing, and what it refuses is never sealed
+            ["bash", "-n"], input=text, text=True,
+            capture_output=True, timeout=30)
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return True

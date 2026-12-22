@@ -1363,7 +1363,17 @@ class BuildExecutor(PackageTracker):
                                   str(root / "build/configure-drift-reference.json")),
                    "--log" if signal == "transcript" else "--archive", str(input_path)]
         try:
-            result = subprocess.run(command, capture_output=True, text=True)
+            if _TRACE_AVAILABLE:
+                result = _trace.traced_run(
+                    command,
+                    phase="pkg_configure_drift",
+                    intent=f"check the {signal} of {pkg.name} against its reference",
+                    pkg=pkg.name,
+                )
+            else:
+                result = subprocess.run(  # trace-coverage: allow — _trace shim unavailable fallback
+                    command, capture_output=True, text=True,
+                )
         except OSError as error:
             self.logger.error(f"RED configure-drift: cannot execute gate: {error}")
             return False

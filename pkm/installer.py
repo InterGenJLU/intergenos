@@ -4423,7 +4423,7 @@ class PackageInstaller:
         try:
             env = helper_environment()
             env["PKM_HELPER_INVOCATION"] = "1"
-            result = subprocess.run(
+            result = subprocess.run(  # trace-coverage: allow — a read-only question; its errors reach the person and its answer is checked below
                 [str(helper), "--check-upgrade", installed_version], env=env,
                 capture_output=True, text=True, timeout=180,
             )
