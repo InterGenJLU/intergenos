@@ -17,8 +17,8 @@ FILE = "docs/governance/security-advisories.yml"
 NUMBER = re.compile(r"CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3}")
 # A build step's own copy of a package. It is never published; the package it is a copy of is.
 BUILD_COPY = re.compile(r"-(?:pass\d|tmp|bootstrap)$")
-# Package names that stand in a security line for something else: ordinary words, a program that only uses the repaired one, a build tool.
-OTHER_WORDS = {"at", "cbindgen", "file", "gvfs", "patch", "time"}
+# Package names that stand in a security line for something else: ordinary words, a build tool.
+OTHER_WORDS = {"at", "cbindgen", "file", "patch", "time", "which"}
 # Built from the same source as a repaired package, but without the code the repair is in.
 WITHOUT_THE_CODE = {"linux-headers": "the kernel's headers; no kernel code runs from them"}
 Recipe = namedtuple("Recipe", "version numbers sources built_with")

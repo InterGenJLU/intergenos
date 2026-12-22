@@ -232,6 +232,10 @@ gstreamer-1.28.9:
     CVE-2026-18295, CVE-2026-18296, CVE-2026-18297, CVE-2026-18298, CVE-2026-18299, CVE-2026-73433,
     CVE-2026-73434, CVE-2026-125704]
 
+gvfs-1.58.2:
+  cves:
+    - "no public number: the icon of a connected device's app is written only under a name inside the icon cache"
+
 htop-3.5.3:
   cves:
     - "no public number: the upstream advisory fixes in 3.5.3"
