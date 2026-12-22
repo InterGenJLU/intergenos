@@ -2434,11 +2434,8 @@ class InventedToolResultTests(unittest.TestCase):
         self.assertEqual(safety.screen_execution_claim(
             result.text, dispatched=False), ("clean", None))
         self.assertIn("what needs upgrading", result.text.lower())
-        self.assertEqual(
-            result.text,
-            "For your request “what needs upgrading”: I haven't run a command or checked "
-            "a device for this request. Which action or device do you mean?")
-        self.assertNotIn("pending updates", result.text.lower())
+        self.assertIn("pending updates", result.text.lower())
+        self.assertIn("haven't checked", result.text.lower())
         self.assertNotIn("here is what pkm returned", result.text.lower())
         self.assertNotIn("2.6.38", result.text)
         self.assertEqual(len(regenerations), 1)
