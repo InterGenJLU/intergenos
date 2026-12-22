@@ -6,8 +6,8 @@ Manages the llama-server process (from llama.cpp) that serves the local
 LLM via an OpenAI-compatible HTTP API. Handles startup, health checks,
 auto-restart on crash, and graceful shutdown.
 
-Default endpoint: http://localhost:8080/v1/chat/completions
-Health check:     http://localhost:8080/health
+Default endpoint: http://127.0.0.1:8080/v1/chat/completions
+Health check:     http://127.0.0.1:8080/health
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from intergen import glass
+from intergen import engine_key, glass
 from intergen.interfaces.hardware import LlamaManagerInterface
 from intergen.interfaces.types import ServerHealth, StartFailure
 
@@ -1140,6 +1140,8 @@ class LlamaManager(LlamaManagerInterface):
         log.info("model-load budget for this launch: %.0fs",
                  self._startup_budget)
 
+        # What is sent to this engine goes to it, never to a proxy.
+        engine_key.keep_off_the_proxy()
         log.info("Starting llama-server: %s", " ".join(cmd))
 
         # Not ready until /health says so for this launch.
@@ -1816,7 +1818,7 @@ class LlamaManager(LlamaManagerInterface):
         port = self._config.port if self._config else 8080
 
         try:
-            req = urllib.request.Request(f"http://localhost:{port}/health")
+            req = urllib.request.Request(f"http://{engine_key.ENGINE_HOST}:{port}/health")
             with urllib.request.urlopen(req, timeout=HEALTH_CHECK_TIMEOUT) as resp:
                 data = json.loads(resp.read())
 
@@ -1871,12 +1873,12 @@ class LlamaManager(LlamaManagerInterface):
     def get_endpoint(self) -> str:
         """Return the server's chat completions endpoint URL."""
         port = self._config.port if self._config else 8080
-        return f"http://localhost:{port}/v1/chat/completions"
+        return f"http://{engine_key.ENGINE_HOST}:{port}/v1/chat/completions"
 
     def get_embedding_endpoint(self) -> str:
         """Return the server's OpenAI-compatible embeddings endpoint URL."""
         port = self._config.port if self._config else 8080
-        return f"http://localhost:{port}/v1/embeddings"
+        return f"http://{engine_key.ENGINE_HOST}:{port}/v1/embeddings"
 
     def is_ready(self) -> bool:
         """True when this launch has answered /health as our own child.
@@ -1924,7 +1926,7 @@ class LlamaManager(LlamaManagerInterface):
         """POST a JSON body to one of this server's endpoints; None on failure."""
         port = self._config.port if self._config else 8080
         req = urllib.request.Request(
-            f"http://localhost:{port}{path}",
+            f"http://{engine_key.ENGINE_HOST}:{port}{path}",
             data=json.dumps(obj).encode(),
             headers={"Content-Type": "application/json"},
         )
@@ -2627,7 +2629,7 @@ class LlamaManager(LlamaManagerInterface):
         if not (expect_tools or expect_vision):
             return True
         try:
-            req = urllib.request.Request(f"http://localhost:{port}/props")
+            req = urllib.request.Request(f"http://{engine_key.ENGINE_HOST}:{port}/props")
             with urllib.request.urlopen(req, timeout=HEALTH_CHECK_TIMEOUT) as resp:
                 data = json.loads(resp.read())
         except Exception as e:  # noqa: BLE001 — any /props read failure = can't confirm → fail-loud
@@ -3037,7 +3039,7 @@ class LlamaManager(LlamaManagerInterface):
                 return False
 
             try:
-                req = urllib.request.Request(f"http://localhost:{port}/health")
+                req = urllib.request.Request(f"http://{engine_key.ENGINE_HOST}:{port}/health")
                 with urllib.request.urlopen(req, timeout=HEALTH_CHECK_TIMEOUT) as resp:
                     data = json.loads(resp.read())
                     if data.get("status") == "ok":
