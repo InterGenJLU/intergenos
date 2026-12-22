@@ -2,13 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# bluez 5.86 — Bluetooth protocol stack
+# bluez 5.88 — Bluetooth protocol stack
 # BLFS 13.0
 
 configure() {
     set -e
-    # BLFS required fixes
-    sed -i '4967,4968d' src/adapter.c
     ./configure --prefix=/usr \
                 --sysconfdir=/etc \
                 --localstatedir=/var \
@@ -25,7 +23,8 @@ do_install() {
     set -e
     make DESTDIR="$DESTDIR" install
 
-    # Convenience symlink for bluetoothd
+    # A fresh staging root may have no sbin directory yet.
+    install -d "${DESTDIR}/usr/sbin"
     ln -svf ../libexec/bluetooth/bluetoothd "${DESTDIR}/usr/sbin/bluetoothd"
 }
 
