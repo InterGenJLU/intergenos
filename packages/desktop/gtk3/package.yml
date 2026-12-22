@@ -11,6 +11,10 @@ source:
 - url: https://download.gnome.org/sources/gtk/3.24/gtk-${version}.tar.xz
   filename: gtk-${version}.tar.xz
   sha256: 0013877c6bd23c2dbe42ad7c70a053d0e449be66736574e37867c49c5f905a4f
+patches:
+  # Allow an unbroken link to wrap when it cannot fit on one line.
+  - file: gtk3-3.24.51-wrap-long-message-links.patch
+    sha256: b7619e0f4b2fcd55989fb22b3c73095f6737173f56ce0258b532524cd9c3e72e
 dependencies:
   build:
   - at-spi2-core
