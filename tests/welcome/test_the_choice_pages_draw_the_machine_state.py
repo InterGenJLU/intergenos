@@ -330,6 +330,8 @@ OUT["said"] = {n: description(page, n) for n, _ in rows(page)}
         for uuid in (DTP, ARCMENU):
             self.assertNotIn(uuid, out["enabled"], "the image's default list runs the taskbar")
         self.assertIn(STOCK_ROW, out["rows"], "the page offers no row for the stock layout")
+        self.assertEqual(out["rows"], [DOCK_ROW, STOCK_ROW, TASKBAR_ROW],
+                         "the default is first and the two GNOME layouts are side by side")
         self.assertEqual(out["drawn"], [DOCK_ROW])
         starts = [n for n, words in out["said"].items()
                   if words.startswith("The layout InterGenOS starts with")]

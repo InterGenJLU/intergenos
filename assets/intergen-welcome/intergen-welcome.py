@@ -1383,6 +1383,13 @@ LAYOUT_DTD = 'dash-to-dock@micxgx.gmail.com'
 
 LAYOUT_CHOICES = [
     {
+        'id': 'gnome',
+        'name': 'GNOME top bar + dock',
+        'description': 'The layout InterGenOS starts with: a top bar with '
+                       'Activities and a dock for your apps.',
+        'detail': 'Top bar  •  app dock  •  Activities overview',
+    },
+    {
         'id': 'stock',
         'name': 'GNOME top bar',
         'description': 'The stock GNOME layout: a top bar with Activities, '
@@ -1395,13 +1402,6 @@ LAYOUT_CHOICES = [
         'description': 'A familiar bottom taskbar with a start button — the '
                        'easiest move from Windows.',
         'detail': 'Bottom bar  •  start menu  •  system tray',
-    },
-    {
-        'id': 'gnome',
-        'name': 'GNOME top bar + dock',
-        'description': 'The layout InterGenOS starts with: a top bar with '
-                       'Activities and a dock for your apps.',
-        'detail': 'Top bar  •  app dock  •  Activities overview',
     },
 ]
 
