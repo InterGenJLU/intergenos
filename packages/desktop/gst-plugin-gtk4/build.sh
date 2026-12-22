@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# gst-plugin-gtk4 1.28.9 — GStreamer GTK4 video sink (gtk4paintablesink)
+# gst-plugin-gtk4 1.28.10 — GStreamer GTK4 video sink (gtk4paintablesink)
 # from the gst-plugins-rs workspace. Rust cdylib plugin — built from
 # pre-vendored Cargo crates for the offline chroot build.
 #

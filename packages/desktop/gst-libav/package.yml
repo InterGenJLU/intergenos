@@ -1,5 +1,5 @@
 name: gst-libav
-version: "1.28.9"
+version: "1.28.10"
 release: 1
 description: GStreamer FFmpeg-backed broad codec coverage
 license: LGPL-2.0-or-later
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-${version}.tar.xz
-  sha256: 4b3df21fa70972a80891d2298cf32c14a62c3db4483d545c7ac018230399186b
+  sha256: 0a1988dff6fee52a238544187c58a843091d054b2c93bcb559cb505153930153
 dependencies:
   build:
   - gst-plugins-base
