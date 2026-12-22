@@ -179,7 +179,12 @@ post_install() {
     # user disabled stays exactly as the user left it. `is-enabled` is a
     # file-state read and works without a running systemd; `start` still
     # tolerates the chroot/offline case where there is no bus to talk to.
+    #
+    # An engine that is running goes on running the code it started with, so an
+    # update would take effect only at the next boot. try-restart restarts a
+    # unit that runs and leaves one that does not as it is.
     if command -v systemctl >/dev/null 2>&1; then
+        systemctl try-restart chronicled.service 2>/dev/null || true
         for _unit in chronicled.service \
             chronicle-userdata.timer \
             chronicle-offpeak.timer \

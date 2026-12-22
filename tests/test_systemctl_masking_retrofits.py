@@ -382,6 +382,25 @@ def test_every_start_is_guarded_by_the_unit_own_enablement(pkg):
         f"the start no longer obeys the user's enablement")
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_an_update_has_the_running_backup_engine_take_the_new_code(tmp_path, enabled):
+    """The hook, run as pkm runs it, against a systemctl that writes down what
+    it was asked. try-restart is systemd's own "only if it runs": an engine a
+    person stopped or turned off stays as it is."""
+    asked = tmp_path / "asked"
+    stub = tmp_path / "bin" / "systemctl"
+    stub.parent.mkdir()
+    stub.write_text(f'#!/bin/sh\necho "$*" >> {asked}\n'
+                    f'[ "$1" != is-enabled ] || exit {0 if enabled else 1}\n')
+    stub.chmod(0o755)
+    recipe = REPO_ROOT / "packages/desktop/intergenos-backup/build.sh"
+    subprocess.run(["/bin/bash", "-c", f". {recipe}; post_install"], check=True,
+                   env={"PATH": str(stub.parent)})
+    lines = asked.read_text().splitlines()
+    assert lines.count("try-restart chronicled.service") == 1
+    assert ("start chronicled.service" in lines) == enabled
+
+
 @pytest.mark.parametrize("pkg", sorted(START_IS_CONDITIONAL))
 def test_no_multi_unit_or_bare_start_remains(pkg):
     """The pre-fix shape was one `systemctl start` naming four units,
