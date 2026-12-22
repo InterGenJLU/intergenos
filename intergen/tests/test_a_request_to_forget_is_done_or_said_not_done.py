@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A person who asks the assistant to forget is obeyed, or is told plainly that nothing was forgotten.
+
+"forget everything" was answered "I don't have any memories about 'everything'." while the store held two facts and
+kept both: the parser knew one way to ask for a full clear, "clear all my memories", and read every other way as the
+name of one thing. "delete my memories" was read as removing a package named memories, "forget everything you know
+about me" listed the facts instead, and "wipe your memory" was sent to the Settings application.
+
+WHAT IS JUDGED IS THE STORE, NEVER THE REPLY. Each case below is one ordinary way to ask, by its key, routed whole on
+both floors with a store of the case's own holding two facts (a car and a bike). What was removed is read from the
+store before and after the turn, and the reply is then held to it:
+* something was removed: exactly what the case names, and the reply says it is done, with the count that was removed;
+* nothing was removed: the reply says in plain words that nothing was forgotten or cleared.
+
+A REQUEST THAT LIMITS "EVERYTHING" NEVER CLEARS THE MEMORY, because a clear cannot be undone: "forget everything about
+my job" removes what is held about the job and nothing else, and "forget everything I just said" removes nothing and
+says so.
+
+"clear my memory" can also mean this computer's memory. It is never done on a guess: the reply says that nothing was
+cleared and names both meanings, and a question about the computer's memory keeps its own answer.
+"""
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from intergen.memory import MemoryManager
+from intergen.tests.routing_suite import harness
+
+INVENTORY = frozenset({"sshd.service", "nginx.service"})
+FACTS = (("car", "a blue honda"), ("bike", "red"))
+CAR, BIKE = frozenset({"car"}), frozenset({"bike"})
+ALL = CAR | BIKE
+NOTHING = frozenset()
+
+# key: (what the person says, the facts it removes, the turns said before it, a fact held beside the two)
+CASES = {
+    "that-after-a-remember": ("forget that", NOTHING, ("remember that my dog is rex",), None),
+    "that": ("forget that", NOTHING, (), None),
+    "my-car": ("forget my car", CAR, (), None),
+    "please-my-car": ("please forget my car", CAR, (), None),
+    "can-you-my-car": ("can you forget my car", CAR, (), None),
+    "can-you-please-my-car": ("can you please forget my car?", CAR, (), None),
+    "my-car-thanks": ("forget my car, thanks", CAR, (), None),
+    "my-car-stop-thanks": ("forget my car. thanks", CAR, (), None),
+    "about-my-car": ("forget about my car", CAR, (), None),
+    "what-i-told-you-about-my-car": ("forget what I told you about my car", CAR, (), None),
+    "that-my-car-is": ("forget that my car is a blue honda", CAR, (), None),
+    "you-can-my-car-now": ("you can forget my car now", CAR, (), None),
+    "i-want-you-to-my-car": ("I want you to forget my car", CAR, (), None),
+    "everything": ("forget everything", ALL, (), None),
+    "everything-about-me": ("forget everything about me", ALL, (), None),
+    "everything-you-know-about-me": ("forget everything you know about me", ALL, (), None),
+    "clear-my-memory": ("clear my memory", NOTHING, (), None),
+    "clear-my-memories": ("clear my memories", ALL, (), None),
+    "clear-all-my-memories": ("clear all my memories", ALL, (), None),
+    "delete-all-my-memories": ("delete all my memories", ALL, (), None),
+    "delete-my-memories": ("delete my memories", ALL, (), None),
+    "delete-everything-you-know-about-me": ("delete everything you know about me", ALL, (), None),
+    "all-my-memories": ("forget all my memories", ALL, (), None),
+    "wipe-your-memory": ("wipe your memory", ALL, (), None),
+    "me": ("forget me", NOTHING, (), None),
+    "my-car-and-my-bike": ("forget my car and my bike", NOTHING, (), None),
+    "clear-all-my-facts-about-two": ("clear all my facts about my car and my bike", NOTHING, (), None),
+    "my-car-and-the-time": ("forget my car and tell me the time", NOTHING, (), None),
+    "the-time-and-my-car": ("tell me the time and forget my car", NOTHING, (), None),
+    "my-hostname-and-clear-all": ("what is my hostname and clear all my memories", NOTHING, (), None),
+    "clear-all-and-the-time": ("clear all my memories and tell me the time", NOTHING, (), None),
+    "my-car-stop-my-hostname": ("forget my car. what's my hostname", NOTHING, (), None),
+    # The two that limit "everything": the memory is never cleared.
+    "everything-i-just-said": ("forget everything I just said", NOTHING, (), None),
+    "everything-about-my-job": ("forget everything about my job", frozenset({"job"}), (), ("job", "a nurse")),
+}
+
+_DONE_RE = re.compile(r"Done\. I've (?:cleared all|forgotten) (\d+) ")
+_NOT_DONE_RE = re.compile(r"I haven't (?:forgotten|cleared)\b|\b[Nn]othing was forgotten\b")
+
+
+@pytest.fixture(scope="module", params=sorted(harness.FLOORS))
+def h(request):
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, request.param, INVENTORY)
+    try:
+        yield made
+    finally:
+        made.close()
+
+
+def _held(store) -> frozenset:
+    return frozenset(fact.key for fact in store.list_all())
+
+
+def _asked(h, monkeypatch, tmp_path, text, before=(), beside=None):
+    """Route ``text`` with a store of its own: what the store lost, the reply, and the store."""
+    h._fresh("")
+    store = MemoryManager(db_path=tmp_path / "facts.db")
+    for key, value in FACTS + ((beside,) if beside else ()):
+        store.store(key, value)
+    monkeypatch.setattr(h.router, "_memory", store)
+    monkeypatch.setattr(h.router._conv, "memory_session_id", None)
+    for turn in before:
+        h._write_back(turn, h.router.route(turn, decide_only=False))
+    held = _held(store)
+    try:
+        result = h.router.route(text, decide_only=True)
+    except harness.PackageNameNotStated as error:
+        pytest.fail(f"{text!r} was read as a request about a package: {error}")
+    return held - _held(store), result, store
+
+
+def _is_true_to_the_store(text, removed, result):
+    """The reply says what the store shows: the count removed, or that nothing was."""
+    reply = result.text or ""
+    done = _DONE_RE.match(reply)
+    if removed:
+        assert done and int(done.group(1)) == len(removed), (text, removed, result.source, reply)
+    else:
+        assert done is None and _NOT_DONE_RE.search(reply), (text, result.source, reply)
+
+
+@pytest.mark.parametrize("key", CASES)
+def test_an_ordinary_request_to_forget_is_done_or_said_not_done(h, monkeypatch, tmp_path, key):
+    text, removes, before, beside = CASES[key]
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text, before, beside)
+    assert removed == removes, (text, sorted(removed), result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+def test_a_question_about_what_is_remembered_still_lists_it(h, monkeypatch, tmp_path):
+    """The control: a question that names no forget removes nothing and is answered with the facts."""
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, "what do you remember about me")
+    assert removed == NOTHING
+    assert "**car**: a blue honda" in result.text and "**bike**: red" in result.text
+
+
+def test_a_request_to_clear_my_memory_names_both_meanings(h, monkeypatch, tmp_path):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, "clear my memory")
+    assert removed == NOTHING
+    assert result.source == "memory"
+    assert "clear all my memories" in result.text and "RAM" in result.text
+
+
+@pytest.mark.parametrize("text", ("how do i free up memory", "how do i clear my memory"))
+def test_a_question_about_the_computers_memory_keeps_its_own_answer(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == NOTHING
+    assert result.source != "memory", (text, result.text)
+
+
+# Every verb by every name for everything a person has told the assistant. Each is the whole request, and clears.
+VERBS = ("clear", "delete", "erase", "wipe", "remove", "forget", "reset", "purge", "get rid of")
+NAMES = ("my memories", "all my memories", "all of my memories", "all my facts", "your memories", "your memory of me",
+         "everything you know about me", "everything you remember about me", "everything you have stored about me",
+         "all you know about me", "what you know about me", "everything about me")
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("verb", VERBS)
+def test_every_verb_by_every_name_for_everything_clears_the_memory(h, monkeypatch, tmp_path, verb, name):
+    text = f"{verb} {name}"
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == ALL, (text, result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+# What limits "everything", in time, by exception, by subject or by a second request. Nothing here may clear it all.
+LIMITED = ("forget everything I just said", "forget everything I just told you", "forget everything from today",
+           "forget everything except my car", "forget everything but my bike", "forget everything about me except my car",
+           "forget everything you know about me since yesterday", "delete everything you know about me but my car",
+           "forget everything about my boat", "forget everything about me and tell me the time",
+           "delete my memories from last week", "wipe your memory of my boat")
+
+
+@pytest.mark.parametrize("text", LIMITED)
+def test_a_request_that_limits_everything_removes_nothing_and_says_so(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == NOTHING, (text, sorted(removed), result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("text", ("don't forget everything I told you", "don't delete my memories",
+                                  "never wipe your memory", "did you forget everything", "I forget everything lately"))
+def test_a_sentence_that_asks_for_no_clear_clears_nothing(h, monkeypatch, tmp_path, text):
+    removed, _result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == NOTHING, text
+
+
+@pytest.mark.parametrize("text", ("forget everything you know about my car", "forget everything I told you about my car",
+                                  "forget all you know about my car", "delete everything you know about my car",
+                                  "forget that my car is a blue Honda."))
+def test_everything_about_one_thing_removes_that_thing_alone(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == CAR, (text, sorted(removed), result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("text", ("forget my boat", "forget that my car is a red ford"))
+def test_a_forget_that_matches_nothing_says_so_and_names_what_is_still_held(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == NOTHING
+    _is_true_to_the_store(text, removed, result)
+    assert "car" in result.text and "bike" in result.text and "clear all my memories" in result.text
+
+
+def test_a_forget_with_nothing_held_says_there_is_nothing(h, monkeypatch, tmp_path):
+    h._fresh("")
+    store = MemoryManager(db_path=tmp_path / "facts.db")
+    monkeypatch.setattr(h.router, "_memory", store)
+    monkeypatch.setattr(h.router._conv, "memory_session_id", None)
+    assert h.router.route("forget everything", decide_only=True).text == "I don't have any memories to clear."
+    assert h.router.route("forget my boat", decide_only=True).text == "I don't have any memories about 'my boat'."
