@@ -68,7 +68,10 @@ TOOLLESS = "hey, tell me what's taking up the disk space right now?"
 # After a turn, a request of class 3 (margin 8) that the follow-up's entry
 # claims for a re-entry: the class's row does not allow that entry.
 EARLIER = "what time is it"
-CARRIED = "run the command du, what takes up the space on my drive"
+CARRIED = "try the command du, what takes up the space on my drive"
+# The same request with "run" names the command it asks to run: it refers to
+# nothing said before it, and the follow-up's entry claims nothing of it.
+NAMES_ITS_OWN = "run the command du, what takes up the space on my drive"
 # An identity question inside a request of class 3 (margin 9): the identity
 # entry claims it, and the class's row does not allow that entry.
 NAMED = "what is your name, you show what takes up the space on my drive"
@@ -527,6 +530,31 @@ def test_an_entry_passed_over_commits_what_it_owes_the_entries_below(
         for section, fields in path if section == "ladder"]
     assert read == [dict(claimed[0].declining)["turn:carried_subject"]]
     assert result.source and result.text
+
+
+@pytest.mark.parametrize("text", [
+    NAMES_ITS_OWN, NAMES_ITS_OWN.replace("the command ", "")])
+def test_a_request_to_run_the_command_it_names_refers_to_nothing_before_it(
+        walked, monkeypatch, text):
+    """After an earlier turn "run the command du, ..." goes the way of "run
+    du, ...": the follow-up's entry claims nothing of it, and the split takes
+    its two clauses, the command and the question."""
+    walker = walked.router
+    walker.reset_conversation_state()
+    assert walker.route(EARLIER, decide_only=True).handled
+    assert rc.classify([], text)[:2] == (3, 8)
+    claimed, real_claim = [], walker._claim_follow_up_action
+
+    def follow_up(turn):  # noqa: ANN001
+        claimed.append(real_claim(turn))
+        return claimed[-1]
+
+    monkeypatch.setattr(walker, "_claim_follow_up_action", follow_up)
+    acted = _acts(monkeypatch, walker)
+    result = walker.route(text, decide_only=True)
+    assert [(claim.outcome, claim.answerer) for claim in claimed] == [
+        ("none", None)]
+    assert acted == ["decomposed"] and result.source == "decomposed"
 
 
 def test_an_identity_question_inside_a_turn_of_the_class_leaves_no_reading_unset(
