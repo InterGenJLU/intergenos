@@ -356,6 +356,7 @@ generated from the recipes (§ 6); the release pass checks that table.
 | `packages/core/intel-ucode` | Intel-Microcode-License | No (vendor-signed binary blobs; redistribute unmodified) |
 | `packages/core/linux-firmware` | "Various (redistributable)" — see /lib/firmware/LICENCE.* | No (vendor blobs) |
 | AMD microcode (in `linux-firmware`) | AMD-Linux-Firmware-License | No |
+| `packages/core/sof-firmware` | BSD-3-Clause AND LicenseRef-Intel-SOF-Binary | No (vendor blobs) |
 
 Each must ship its upstream LICENSE text under `/usr/share/licenses/<package>/`.
 
