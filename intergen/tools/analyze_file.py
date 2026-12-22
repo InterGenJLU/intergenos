@@ -42,6 +42,14 @@ class AnalyzeFileTool(BaseTool):
     # It reads a file here and asks the model on this machine's loopback (LLM_ENDPOINT).
     leaves_the_machine = MachineReach.NEVER
 
+    # The manager of the engine that serves, set by the daemon (use_engine): it names the
+    # engine's address and gives the key for it.
+    _engine = None
+
+    def use_engine(self, engine) -> None:
+        """Ask the model of `engine`'s manager from now on."""
+        self._engine = engine
+
     @property
     def name(self) -> str:
         return "analyze_file"
@@ -288,10 +296,14 @@ class AnalyzeFileTool(BaseTool):
                 "temperature": 0.3,
             }).encode()
 
+            endpoint, key = LLM_ENDPOINT, {}
+            if self._engine is not None:
+                endpoint = self._engine.get_endpoint()
+                key = self._engine.headers_for(endpoint)
             req = urllib.request.Request(
-                LLM_ENDPOINT,
+                endpoint,
                 data=data,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", **key},
             )
 
             with http_deadline.open_url(

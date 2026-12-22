@@ -20,8 +20,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from intergen.interfaces.types import StartFailure
 from intergen.llama_manager import LlamaManager, ServerConfig
+from intergen.tests.standin_engine import locked
+
+
+@pytest.fixture(autouse=True)
+def _the_mocked_engine_asks_for_its_key(monkeypatch):
+    """The engine here is a mocked child, so its lock is answered for it; the lock itself is
+    test_the_engine_asks_for_a_key.py's."""
+    monkeypatch.setattr(LlamaManager, "_answer_to", staticmethod(locked))
 
 
 def _free_port() -> int:

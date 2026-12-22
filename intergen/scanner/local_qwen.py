@@ -76,7 +76,8 @@ _START_LABEL = "Content check start-up"
 HttpPost = Callable[[str, bytes, float], dict]
 
 
-def _default_http_post(url: str, payload: bytes, timeout: float) -> dict:
+def _default_http_post(url: str, payload: bytes, timeout: float, *,
+                       headers_for: Callable[[str], dict]) -> dict:
     """POST JSON to a local llama-server endpoint and return the parsed body.
 
     The open and every read are a turn's lower wait (turn_wait.open_http). On a
@@ -87,7 +88,7 @@ def _default_http_post(url: str, payload: bytes, timeout: float) -> dict:
     """
     from intergen import turn_wait
     req = urllib.request.Request(
-        url, data=payload, headers={"Content-Type": "application/json"}
+        url, data=payload, headers={"Content-Type": "application/json", **headers_for(url)}
     )
     with turn_wait.open_http(req, timeout=timeout, label=_REQUEST_LABEL) as resp:
         return json.loads(resp.read())
@@ -118,7 +119,10 @@ class LocalQwenScanner(Scanner):
         self._model_path = model_path
         self._port = port
         self._manager = manager if manager is not None else LlamaManager()
-        self._http_post = http_post if http_post is not None else _default_http_post
+        # The plain transport sends the key of the engine this scanner started.
+        self._http_post = http_post if http_post is not None else (
+            lambda url, payload, timeout: _default_http_post(
+                url, payload, timeout, headers_for=self._manager.headers_for))
         self._clock = clock if clock is not None else time.monotonic
         self._idle_timeout = idle_timeout
         self._request_timeout = request_timeout

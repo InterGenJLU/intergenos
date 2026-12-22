@@ -1083,6 +1083,13 @@ class InterGenDaemon(InterGenDBusInterface):
                 "source": "error", "sent": False,
             })
 
+    def _hand_the_file_tool_its_engine(self) -> None:
+        """Have analyze_file ask the engine this daemon started: at the address its manager
+        names, with the key only that manager gives out."""
+        tool = self._tools.get_tool("analyze_file")
+        if tool is not None and self._llama is not None:
+            tool.use_engine(self._llama)
+
     def _model_server_down_now(self) -> "str | None":
         """Why the chat model cannot answer right now, or None when it can.
 
@@ -2370,6 +2377,7 @@ class InterGenDaemon(InterGenDBusInterface):
             log.info("Tool registry: %d tools discovered (Sentinel scan active, "
                      "depth=%s)", count, depth.value)
             self._attach_deep_scanner()
+            self._hand_the_file_tool_its_engine()
         except Exception as e:
             log.warning("Tool registry init failed: %s", e)
 
@@ -3055,6 +3063,7 @@ class InterGenDaemon(InterGenDBusInterface):
                 # whether the address it binds answers.
                 panel_state=self._panel_down_now,
                 panel_address=(host, port),
+                model_server_down=self._model_server_down_now,
             )
 
             self._web_server = WebServer(

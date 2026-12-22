@@ -51,11 +51,12 @@ def _chat_manager(port: int) -> mock.Mock:
     llama.health.return_value = mock.Mock(model_loaded=True)
     llama.get_endpoint.return_value = (
         f"http://127.0.0.1:{port}/v1/chat/completions")
+    llama.headers_for.return_value = {"Authorization": "Bearer a-key"}
     return llama
 
 
 class _Answer:
-    """What a server answering /health with 200 hands back."""
+    """What a server answering /props with 200 hands back."""
     status = 200
 
     def __enter__(self):
@@ -81,7 +82,7 @@ class TheChatServersLineAsksTheAddressItsManagerNames(unittest.TestCase):
 
     def test_the_line_asks_the_configured_address_and_names_it(self):
         line, asked = self.api_line(_Answer)
-        self.assertEqual(asked, [f"http://127.0.0.1:{CHAT_PORT}/health"])
+        self.assertEqual(asked, [f"http://127.0.0.1:{CHAT_PORT}/props"])
         self.assertEqual(line["status"], "green")
         self.assertIn(f"127.0.0.1:{CHAT_PORT}", line["summary"])
 
@@ -90,7 +91,7 @@ class TheChatServersLineAsksTheAddressItsManagerNames(unittest.TestCase):
             raise ConnectionRefusedError(111, "Connection refused")
 
         line, asked = self.api_line(refused)
-        self.assertEqual(asked, [f"http://127.0.0.1:{CHAT_PORT}/health"])
+        self.assertEqual(asked, [f"http://127.0.0.1:{CHAT_PORT}/props"])
         self.assertEqual(line["status"], "red")
         self.assertIn(f"127.0.0.1:{CHAT_PORT}", line["summary"])
         self.assertIn("Connection refused", line["summary"])

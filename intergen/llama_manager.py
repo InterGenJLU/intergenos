@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -138,6 +139,9 @@ def _configured_layer_pin() -> int | None:
     return _explicit_layer_count(value)
 
 HEALTH_CHECK_TIMEOUT = 5      # seconds per health check request
+# Seconds for each request of the lock check. A locked engine answers it before it does any
+# work; the room is for a machine still busy with the load, which must not read as unlocked.
+LOCK_CHECK_TIMEOUT = 30
 # Tokens held back from an embedding input's budget for whatever the model adds
 # around it (a beginning-of-sequence marker and the like). Small on purpose: it
 # costs a few tokens of a long document and removes an off-by-a-token refusal.
@@ -510,6 +514,13 @@ def planned_teardown_of(manager) -> str | None:
 
 class LlamaManager(LlamaManagerInterface):
     """Manages the llama-server subprocess lifecycle."""
+
+    # THE KEY OF THIS LAUNCH (engine_key): made at every start, forgotten at every stop,
+    # and given to a caller (headers_for) only once this engine has refused work without
+    # it and taken it. _key_file is where the engine reads it, while that is still there.
+    _key: str | None = None
+    _key_file: str | None = None
+    _key_shown: bool = False
 
     def __init__(self) -> None:
         self._process: subprocess.Popen | None = None
@@ -1142,6 +1153,19 @@ class LlamaManager(LlamaManagerInterface):
 
         # What is sent to this engine goes to it, never to a proxy.
         engine_key.keep_off_the_proxy()
+
+        # THE ENGINE ASKS FOR A KEY, a new one at every start. The command line names
+        # the file it is read from and never the key itself.
+        self._key = engine_key.new_key()
+        try:
+            self._key_file = engine_key.write_key_file(port, self._key)
+        except engine_key.EngineKeyError as e:
+            self._last_error = str(e)
+            self._last_failure = StartFailure.SPAWN_ERROR
+            log.error(self._last_error)
+            self._forget_the_key()
+            return False
+        cmd += ["--api-key-file", self._key_file]
         log.info("Starting llama-server: %s", " ".join(cmd))
 
         # Not ready until /health says so for this launch.
@@ -1179,6 +1203,10 @@ class LlamaManager(LlamaManagerInterface):
 
             # Wait for server to become healthy
             if self._wait_for_healthy(port):
+                # Nothing uses an engine that would do anybody's work.
+                if not self._show_the_lock(port, embedding):
+                    self.stop()
+                    return False
                 # The server has loaded its model and answered /health as our
                 # own child: callers waiting on readiness are released here,
                 # and this manager is serving again (_mark_ready is the one
@@ -1284,6 +1312,7 @@ class LlamaManager(LlamaManagerInterface):
             # once when there is no child, so the hold is let go here — a card
             # held on for a model that does not exist would never be released.
             self._release_serving_card()
+            self._forget_the_key()
             return False
 
     def stop(self) -> None:
@@ -1315,8 +1344,11 @@ class LlamaManager(LlamaManagerInterface):
         # closes under it. Marking after the SIGTERM would leave exactly the
         # request this exists for still reading "not stopping".
         self._stopping = True
+        # And no caller is given this engine's key from here on.
+        self._key_shown = False
 
         if self._process is None:
+            self._forget_the_key()
             # No child to stop. A hold can still be outstanding if a launch
             # failed before Popen returned, so let the card go here too.
             self._release_serving_card()
@@ -1380,12 +1412,95 @@ class LlamaManager(LlamaManagerInterface):
                 if self._process.stderr:
                     self._process.stderr.close()
             self._process = None
+            self._forget_the_key()
             # The child is gone, so nothing is holding the card open any more:
             # put power/control back exactly as it was found. Released AFTER
             # the teardown and never before — the teardown itself touches the
             # card, and releasing first would hand it back to the kernel in
             # the middle of the close path this whole hold exists to avoid.
             self._release_serving_card()
+
+    def headers_for(self, url: str) -> dict[str, str]:
+        """The key's header for a request to the engine this manager started.
+
+        Nothing for any other address, whoever asks, and nothing while no engine of this
+        manager has shown its lock: such a request goes out without a key and is refused.
+        """
+        key, port = self._key, self._config.port if self._config else None
+        if self._key_shown and key and url.startswith(
+                f"http://{engine_key.ENGINE_HOST}:{port}/"):
+            return engine_key.bearer(key)
+        return {}
+
+    def _show_the_lock(self, port: int, embedding: bool) -> bool:
+        """Show that the engine refuses work without its key, and then that it takes it.
+
+        An engine whose key file held no key does everybody's work and says nothing of it,
+        and a request that carries the key cannot tell it from a locked one. So the first
+        request carries none: one piece of the work this engine is for, which it must
+        answer 401. Then the key is tried, its file removed, and the key given out
+        (headers_for). An engine that answers anything else is not left running: the
+        caller stops it.
+        """
+        address = f"http://{engine_key.ENGINE_HOST}:{port}"
+        path, work = ("/v1/embeddings", {"input": ["."]}) if embedding else (
+            "/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "."}], "max_tokens": 1})
+        answer = self._answer_to(urllib.request.Request(
+            address + path, data=json.dumps(work).encode(),
+            headers={"Content-Type": "application/json"}))
+        locked = answer == 401
+        if locked:
+            answer = self._answer_to(urllib.request.Request(
+                address + "/props", headers=engine_key.bearer(self._key)))
+            if answer == 200:
+                self._drop_the_key_file()
+                self._key_shown = True
+                return True
+        if isinstance(self._process.poll(), int):
+            self._record_exit()
+            self._last_failure = StartFailure.UNHEALTHY
+            return False
+        if isinstance(answer, str):
+            self._last_error = f"the engine did not answer the check of its lock: {answer}"
+            self._last_failure = StartFailure.UNHEALTHY
+        else:
+            self._last_error = (
+                f"{engine_key.REFUSED} The engine answered {answer} to the key it was "
+                f"started with." if locked else
+                f"the engine did not refuse work asked of it without a key (it answered "
+                f"{answer}), so any page open in a browser could use it; it was stopped")
+            self._last_failure = StartFailure.KEY_NOT_HONORED
+        log.error(self._last_error)
+        return False
+
+    @staticmethod
+    def _answer_to(request: urllib.request.Request) -> int | str:
+        """The status a request was answered with, or why it got no answer."""
+        try:
+            with urllib.request.urlopen(request, timeout=LOCK_CHECK_TIMEOUT) as reply:
+                return reply.status
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code
+        except Exception as error:  # noqa: BLE001 — said by the caller, never raised at a start
+            return f"{type(error).__name__}: {error}"
+
+    def _drop_the_key_file(self) -> None:
+        """Remove the file the key crossed in; a failure is said and stops nothing."""
+        path, self._key_file = self._key_file, None
+        if path is None:
+            return
+        try:
+            engine_key.remove_key_file(path)
+        except OSError as e:
+            log.error("the engine's key file %s could not be removed: %s", path, e)
+
+    def _forget_the_key(self) -> None:
+        """This launch is over: its key is given to nobody and its file is gone."""
+        self._key_shown = False
+        self._drop_the_key_file()
+        self._key = None
 
     def _hold_serving_card(self, pci_id: str | None) -> None:
         """Hold the named card's runtime power ON until _release_serving_card.
@@ -1925,10 +2040,11 @@ class LlamaManager(LlamaManagerInterface):
     def _post_json(self, path: str, obj: dict, timeout: float):
         """POST a JSON body to one of this server's endpoints; None on failure."""
         port = self._config.port if self._config else 8080
+        url = f"http://{engine_key.ENGINE_HOST}:{port}{path}"
         req = urllib.request.Request(
-            f"http://{engine_key.ENGINE_HOST}:{port}{path}",
+            url,
             data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **self.headers_for(url)},
         )
         try:
             from intergen import turn_wait
@@ -2139,10 +2255,11 @@ class LlamaManager(LlamaManagerInterface):
                            timeout: float) -> list[list[float]] | None:
         """One POST to /v1/embeddings. Vectors in input order, or None."""
         payload = json.dumps({"input": texts, "model": "embedding"}).encode()
+        url = self.get_embedding_endpoint()
         req = urllib.request.Request(
-            self.get_embedding_endpoint(),
+            url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **self.headers_for(url)},
         )
         try:
             from intergen import turn_wait
@@ -2629,7 +2746,8 @@ class LlamaManager(LlamaManagerInterface):
         if not (expect_tools or expect_vision):
             return True
         try:
-            req = urllib.request.Request(f"http://{engine_key.ENGINE_HOST}:{port}/props")
+            url = f"http://{engine_key.ENGINE_HOST}:{port}/props"
+            req = urllib.request.Request(url, headers=self.headers_for(url))
             with urllib.request.urlopen(req, timeout=HEALTH_CHECK_TIMEOUT) as resp:
                 data = json.loads(resp.read())
         except Exception as e:  # noqa: BLE001 — any /props read failure = can't confirm → fail-loud
@@ -2919,7 +3037,8 @@ class LlamaManager(LlamaManagerInterface):
                 if not data:
                     break
                 chunks.append(data)
-            return b"".join(chunks).decode(errors="replace")
+            return engine_key.left_out(
+                b"".join(chunks).decode(errors="replace"), self._key)
         except (OSError, ValueError, TypeError):
             # TypeError: a stderr object whose fileno() yields a non-integer
             # (seen with test doubles; conceivable with exotic file-likes).
@@ -2958,6 +3077,7 @@ class LlamaManager(LlamaManagerInterface):
             fd = proc.stderr.fileno()
         except (OSError, ValueError, TypeError, AttributeError):
             return
+        key = self._key                     # this child's, whatever starts after it
         buf = b""
         while True:
             try:
@@ -2969,10 +3089,10 @@ class LlamaManager(LlamaManagerInterface):
             buf += data
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
-                text = line.decode(errors="replace").rstrip()
+                text = engine_key.left_out(line.decode(errors="replace").rstrip(), key)
                 if text:
                     log.info("llama-server[%s] %s", proc.pid, text)
-        tail = buf.decode(errors="replace").rstrip()
+        tail = engine_key.left_out(buf.decode(errors="replace").rstrip(), key)
         if tail:                            # a final unterminated line at exit
             log.info("llama-server[%s] %s", proc.pid, tail)
 
@@ -3011,7 +3131,8 @@ class LlamaManager(LlamaManagerInterface):
         stderr = ""
         if self._process.stderr:
             try:
-                stderr = self._process.stderr.read().decode(errors="replace")
+                stderr = engine_key.left_out(
+                    self._process.stderr.read().decode(errors="replace"), self._key)
             except (OSError, ValueError) as e:
                 stderr = f"(its output could not be read: {e})"
         self._exit_stderr = stderr

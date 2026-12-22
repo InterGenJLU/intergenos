@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from intergen import engine_key
 from intergen.config import panel_netloc
 
 logger = logging.getLogger(__name__)
@@ -70,8 +71,12 @@ class HealthAggregator:
                  web_server: Any = None,
                  panel_state: Callable[[], str | None] | None = None,
                  panel_address: tuple[str, int] | None = None,
+                 model_server_down: Callable[[], str | None] | None = None,
                  ) -> None:
         self._llama = llama_manager
+        # Why the chat model cannot answer, in the daemon's own record, or None: read when
+        # the daemon keeps no manager because it will not start that engine again.
+        self._model_server_down = model_server_down
         self._watchdog = watchdog
         self._governance = governance
         self._audit_log_count = audit_log_count
@@ -127,10 +132,11 @@ class HealthAggregator:
                          f"(PID {self._llama.pid or '?'})"),
             ))
         else:
+            why = self._model_server_down() if self._model_server_down else None
             checks.append(HealthCheck(
                 name="llama-server process",
-                status="yellow",
-                summary="llama_manager not initialized",
+                status="red" if why else "yellow",
+                summary=why or "llama_manager not initialized",
             ))
 
         # Model loaded
@@ -157,29 +163,32 @@ class HealthAggregator:
                 summary="llama_manager not initialized",
             ))
 
-        # API reachable: the chat server's /health on the address its own
-        # manager names, which follows the configured port.
+        # API reachable: a request with the engine's key, on the address its own
+        # manager names, which follows the configured port. /health answers
+        # everybody, so it would stay green while every question is refused.
         if self._llama:
             reachable = False
             where = "the chat server's address"
             reason = ""
+            refused = False
             try:
                 import urllib.parse
                 import urllib.request
                 endpoint = urllib.parse.urlsplit(self._llama.get_endpoint())
                 where = endpoint.netloc
+                url = f"{endpoint.scheme}://{endpoint.netloc}/props"
                 req = urllib.request.Request(
-                    f"{endpoint.scheme}://{endpoint.netloc}/health",
-                    method="GET",
-                )
+                    url, headers=self._llama.headers_for(url), method="GET")
                 with urllib.request.urlopen(req, timeout=2) as resp:
                     reachable = resp.status == 200
             except Exception as e:  # noqa: BLE001 — a health read never raises
                 reason = f": {e}"
+                refused = getattr(e, "code", None) == 401
             checks.append(HealthCheck(
                 name="API reachable",
                 status="green" if reachable else "red",
                 summary=f"{where} responding" if reachable
+                        else engine_key.REFUSED if refused
                         else f"{where} unreachable{reason}",
             ))
         else:

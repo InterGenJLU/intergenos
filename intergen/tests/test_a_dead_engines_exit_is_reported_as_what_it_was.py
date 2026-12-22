@@ -62,15 +62,20 @@ NEVER_ANSWERS = """#!/bin/sh
 exec sleep 60
 """
 
-# Answers /health as the engine does, on the port it is given.
+# Answers /health as the engine does, on the port it is given, and asks for its key.
 COMES_UP = f"""#!{sys.executable} -I
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port = int(sys.argv[sys.argv.index("--port") + 1])
+key = open(sys.argv[sys.argv.index("--api-key-file") + 1]).read().strip()
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.do_GET()
     def do_GET(self):
         body = json.dumps({{"status": "ok"}}).encode()
-        self.send_response(200 if self.path == "/health" else 404)
+        known = self.headers.get("Authorization") == "Bearer " + key
+        self.send_response(200 if known or self.path == "/health" else 401)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(body)

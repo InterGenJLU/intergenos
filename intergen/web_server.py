@@ -3299,6 +3299,7 @@ class WebServer:
     # back is the model client's own, by the name the client gave it.
     _CLIENT_TEXT_REASONS = {
         "model_server_down": "the model server could not be reached",
+        "engine_key_refused": "the model server refused the assistant's key",
         "empty_response": "the model gave no answer it could serve",
     }
 
@@ -3865,8 +3866,8 @@ class WebServer:
                 full_response = LLMRouter.paused_for_game_text(_games)
                 _code_owned.append("paused_for_game")
             elif isinstance(getattr(self._llm, "transport_error", None), str):
-                full_response = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
-                _code_owned.append("model_server_down")
+                full_response, _owned = self._llm.down_reply()
+                _code_owned.append(_owned)
             else:
                 full_response = (
                     "Sorry — I didn't quite catch that. Could you rephrase it for me?"

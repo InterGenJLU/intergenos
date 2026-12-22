@@ -478,6 +478,7 @@ class StartFailure(Enum):
     CHAT_TEMPLATE_MISSING = auto()  # a tool-capable template was configured but is absent
     TOOLS_NOT_ADVERTISED = auto()   # /props lacks chat_template_caps.supports_tools
     VISION_NOT_ADVERTISED = auto()  # /props lacks modalities.vision for a vision model
+    KEY_NOT_HONORED = auto()        # the engine did work asked of it without its key, or refused the key it was started with — never left running
 
     @property
     def is_integrity(self) -> bool:
@@ -496,6 +497,7 @@ class StartFailure(Enum):
 
 
 _INTEGRITY_START_FAILURES = frozenset({
+    StartFailure.KEY_NOT_HONORED,
     StartFailure.MMPROJ_MISSING,
     StartFailure.CHAT_TEMPLATE_MISSING,
     StartFailure.TOOLS_NOT_ADVERTISED,

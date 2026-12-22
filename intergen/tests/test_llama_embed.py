@@ -106,7 +106,7 @@ class EmbedTests(unittest.TestCase):
             parallel=1, jinja=False, reasoning="off", embedding=True,
         )
         self.assertEqual(
-            self.m.get_embedding_endpoint(), "http://localhost:8081/v1/embeddings",
+            self.m.get_embedding_endpoint(), "http://127.0.0.1:8081/v1/embeddings",
         )
 
     def test_config_carries_embedding_flag(self):

@@ -80,6 +80,12 @@ ThreadingHTTPServer(("127.0.0.1", port), Engine).serve_forever()
 '''
 
 
+def locked(request) -> int:
+    """What an engine that asks for its key answers one request: for a test that stands in for
+    LlamaManager._answer_to because its engine is a mock and the lock is not its subject."""
+    return 200 if request.has_header("Authorization") else 401
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

@@ -26,6 +26,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Iterator
 
+from intergen import engine_key
 from intergen import glass
 from intergen import image_ingress
 from intergen import persona
@@ -613,8 +614,8 @@ class StreamEndedEarly(Exception):
 
 
 def transport_failure_kind(exc: BaseException) -> str:
-    """Which kind of transport failure this is: "refused", "timeout" or
-    "other".
+    """Which kind of transport failure this is: "refused", "timeout", "key"
+    (the engine refused the key it was sent) or "other".
 
     ONE PLACE DECIDES, because two callers act on the answer: the ladder in
     chat(), which must not retry a connection nobody accepted, and the log,
@@ -634,6 +635,8 @@ def transport_failure_kind(exc: BaseException) -> str:
     """
     import errno as _errno
 
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 401:
+        return "key"
     seen = exc
     for _ in range(4):                      # bounded: reason chains are short
         if isinstance(seen, ConnectionRefusedError):
@@ -1130,7 +1133,7 @@ class LLMRouter(LLMInterface):
                 req = urllib.request.Request(
                     self._endpoint,
                     data=_body,
-                    headers={"Content-Type": "application/json"},
+                    headers=self._request_headers(),
                 )
                 _t0 = time.monotonic()
                 response = _open_model_request(req, timeout=self._request_timeout)
@@ -1340,7 +1343,7 @@ class LLMRouter(LLMInterface):
                 req = urllib.request.Request(
                     self._endpoint,
                     data=_body,
-                    headers={"Content-Type": "application/json"},
+                    headers=self._request_headers(),
                 )
                 _t0 = time.monotonic()
                 response = _open_model_request(req, timeout=self._request_timeout)
@@ -1362,7 +1365,7 @@ class LLMRouter(LLMInterface):
                             req = urllib.request.Request(
                                 self._endpoint,
                                 data=_body,
-                                headers={"Content-Type": "application/json"},
+                                headers=self._request_headers(),
                             )
                             _t0 = time.monotonic()
                             response = _open_model_request(req, timeout=self._request_timeout)
@@ -1710,6 +1713,9 @@ class LLMRouter(LLMInterface):
         "service needs to be restarted. Run `intergen status` to see the "
         "recorded reason."
     )
+    # An engine that runs and refuses the key it was sent answers nothing either, and it is
+    # not "isn't running": the person is told what failed and what mends it.
+    _ENGINE_KEY_REFUSED_FALLBACK = "I can't answer that right now. " + engine_key.REFUSED
 
     def _servable_text(self, response_text: str, quality_issue: str) -> str:
         """The text to serve once the retry ladder is exhausted.
@@ -1747,9 +1753,16 @@ class LLMRouter(LLMInterface):
             if games:
                 return self.paused_for_game_text(games), "paused_for_game"
             if self._transport_error:
-                return self._MODEL_SERVER_DOWN_FALLBACK, "model_server_down"
+                return self.down_reply()
             return self._EMPTY_RESPONSE_FALLBACK, "empty_response"
         return text, ""
+
+    def down_reply(self) -> tuple[str, str]:
+        """What a person is told, and its record's name, when the model endpoint gave no
+        answer: that the engine refused its key, or that no server is running."""
+        if self._transport_error_kind == "key":
+            return self._ENGINE_KEY_REFUSED_FALLBACK, "engine_key_refused"
+        return self._MODEL_SERVER_DOWN_FALLBACK, "model_server_down"
 
     # The games holding the daemon's pause (PauseForGame), read when the
     # last-resort text is chosen. Wired by the daemon, as the serving engine
@@ -1813,6 +1826,13 @@ class LLMRouter(LLMInterface):
         not recorded and reported as a fault.
         """
         self._serving_engine = engine
+
+    def _request_headers(self) -> dict[str, str]:
+        """A model request's headers: the serving engine's key when the endpoint is that
+        engine, and for a server the person configured elsewhere, none (headers_for)."""
+        engine = getattr(self, "_serving_engine", None)
+        return {"Content-Type": "application/json",
+                **(engine.headers_for(self._endpoint) if engine is not None else {})}
 
     @staticmethod
     def _a_failed_call(e: Exception) -> dict:
@@ -2040,6 +2060,12 @@ class LLMRouter(LLMInterface):
         # when a configured cloud provider is the one route left to an answer;
         # returning here instead would have taken that route away in the one
         # case it exists for.
+        if self._transport_error_kind == "key":
+            # An engine that refused its key refuses the next request as well, and a fault
+            # of this machine's own never moves the conversation to a cloud: it is said.
+            text, code_owned = self._servable_reply(response_text, quality_issue)
+            return LLMResponse(text=text, code_owned=code_owned, model="local", local=True,
+                               quality_passed=False)
         if self._transport_error_kind == "refused":
             logger.info(
                 "not retrying the local server: the connection was refused, "
@@ -2530,7 +2556,7 @@ class LLMRouter(LLMInterface):
                 req = urllib.request.Request(
                     self._endpoint,
                     data=_body,
-                    headers={"Content-Type": "application/json"},
+                    headers=self._request_headers(),
                 )
                 response = _open_model_request(req, timeout=self._request_timeout)
             except Exception as e:
@@ -3308,7 +3334,7 @@ class LLMRouter(LLMInterface):
         req = urllib.request.Request(
             self._endpoint,
             data=_body,
-            headers={"Content-Type": "application/json"},
+            headers=self._request_headers(),
         )
         _t0 = time.monotonic()
         # Part of the work of the tool that produced the picture, when one did
