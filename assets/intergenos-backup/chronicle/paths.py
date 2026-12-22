@@ -176,6 +176,18 @@ def not_a_mounted_disk(folder):
     return None
 
 
+def no_longer_connected(folder):
+    """Why the disk mounted at `folder` is not there any more, in words, or
+    None. A disk that is pulled out can leave its mount behind, which goes on
+    answering from memory for a while; its device is gone at once. A mount
+    with no device of its own (major 0) is not asked."""
+    device = os.stat(folder).st_dev
+    name = f"{os.major(device)}:{os.minor(device)}"
+    if os.major(device) and not os.path.exists(f"/sys/dev/block/{name}"):
+        return f"the disk mounted at {folder} is no longer connected"
+    return None
+
+
 #: The mark a store carries, so that a backup disk is known by what is on it
 #: and never by the folder it is mounted at. Root alone can read it.
 STORE_ID_NAME = "store-id"

@@ -289,7 +289,8 @@ class Engine:
         if not t or not t.get("mountpoint"):
             return None, None
         mount = t["mountpoint"]
-        why = _paths.not_a_mounted_disk(mount)
+        why = (_paths.not_a_mounted_disk(mount)
+               or _paths.no_longer_connected(mount))
         if why:
             return None, why
         root = _paths.target_store_root(
@@ -498,7 +499,8 @@ class Engine:
         # The mountpoint and every directory above it, then the store root
         # made in it, must be ones no other account can change: the store
         # holds what a restore writes as root (paths.require_trusted_root).
-        why = _paths.not_a_mounted_disk(mountpoint)
+        why = (_paths.not_a_mounted_disk(mountpoint)
+               or _paths.no_longer_connected(mountpoint))
         if why:
             raise EngineError(
                 f"{why}: mount the backup disk first, then choose the folder "

@@ -284,6 +284,18 @@ def test_a_disk_pulled_out_during_a_backup_leaves_nothing_recorded_and_nothing_b
     assert machine.verify(paths.LAYER_USER_DATA, version)["ok"]
 
 
+def test_a_disk_pulled_out_with_its_mount_left_behind_is_said_as_that(adopted, disk, monkeypatch):
+    """A disk mounted by hand or by fstab: the mount outlives it and answers
+    from memory, or with an input/output error that reads like a broken disk."""
+    adopted.capture(paths.LAYER_USER_DATA)
+    monkeypatch.setattr(os, "major", lambda _device: 4000)   # a device the machine does not have
+    gone = f"the disk mounted at {disk} is no longer connected"
+    said = said_by(adopted, "status")
+    assert f"NOT attached: {gone}" in said and "itself holds" not in said
+    with pytest.raises(engine.EngineError, match=f"not attached: {gone}"):
+        adopted.capture(paths.LAYER_USER_DATA)
+
+
 def test_a_disk_changed_for_another_during_a_backup_leaves_the_other_untouched(
         machine, disk, tmp_path, pulled, monkeypatch):
     machine.target_adopt(str(disk))
