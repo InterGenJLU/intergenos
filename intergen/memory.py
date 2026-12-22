@@ -125,9 +125,44 @@ _ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                             "abcdefghijklmnopqrstuvwxyz")
 _WORD_CHAR_RE = re.compile(r"\w")
 
+# ANOTHER OWNER beside a noun: the "name" in "dog's name" and in "name of your dog"
+# is the dog's. In front of the noun, with at most three words between, another
+# owner is a possessive ("dog's", "parents'"), a third person's pronoun, or a person
+# or a pet written without the apostrophe ("dogs name", "wife name", "doctors
+# name"). Behind the noun it is "of" with a determiner or a proper name, or "of" or
+# "for" with one of the family, a friend or a pet. A word that opens a phrase of its
+# own ends the reach: the car in "my wife's birthday and my car" is the person's.
+_SOMEONE = (
+    r"(?:wife|husband|spouse|partner|fianc[eé]e?|girlfriend|boyfriend|son|daughter|"
+    r"child|children|kid|baby|mother|mom|mum|father|dad|parent|brother|sister|sibling|"
+    r"aunt|uncle|cousin|niece|nephew|friend|roommate|flatmate|neighbou?r|boss|"
+    r"grand(?:mother|father|ma|pa|son|daughter|parent|child|children|kid)|"
+    r"dog|cat|puppy|kitten|pet)(?:e?s)?(?:[\s-]in[\s-]laws?)?")
+_SOMEONES = (  # without the "s" these name the person's own: "dentist appointment"
+    r"(?:doctor|dentist|vet|teacher|landlord|colleague|co-?worker|manager|lawyer|therapist)s")
+_OWN_PHRASE = (
+    r"(?:my|your|our|the|an?|this|that|these|those|and|or|but|is|are|was|were|be|am|"
+    r"has|have|had|do|does|did|in|on|at|to|for|from|with|by|of|near|beside|as|than|"
+    r"when|where|which|who|if|i|you|he|she|it|we|they|not)")
+_ANOTHERS_BEFORE_RE = re.compile(
+    rf"(?:\w['\u2019]s|s['\u2019]|(?<!\w)(?:his|her|its|their|{_SOMEONE}|{_SOMEONES}))"
+    rf"(?:\s+(?!{_OWN_PHRASE}\b)[\w-]+){{0,3}}\s+$", re.IGNORECASE)
+_ANOTHERS_AFTER_RE = re.compile(
+    rf"\s+(?:of|for)\s+(?:[\w-]+\s+){{0,2}}{_SOMEONE}\b"
+    r"|\s+of\s+(?:my|your|our|the|his|her|its|their|this|that|an?)\s+\w"
+    r"|\s+of(?-i:(?:\s+[A-Z][\w.-]*)+)\s*$", re.IGNORECASE)
+
+
+def _is_anothers_fact(key: str) -> bool:
+    """True when the fact held under ``key`` is another owner's: "son's school"."""
+    head = key.rfind(" ") + 1
+    return (_ANOTHERS_BEFORE_RE.search(key[:head]) is not None
+            or _ANOTHERS_AFTER_RE.search(key) is not None)
+
 
 def _names_as_words(text: str, subject: str) -> bool:
-    """True when ``subject`` stands in ``text`` as a word, or as words.
+    """True when ``subject`` stands in ``text`` as a word, or as words, and is not
+    another owner's there.
 
     An occurrence counts only where no letter, digit or underscore runs on from
     it at either end: "car" stands in "car insurance", "rental car" and
@@ -138,6 +173,10 @@ def _names_as_words(text: str, subject: str) -> bool:
 
     Containment alone is what made "forget my car" take "carpet colour" too: a
     word is not a substring.
+
+    And the word alone is what made "forget my name" take the dog's: a subject
+    names its own owner's fact, so an occurrence that another owner stands
+    beside does not count. "forget my dog's name" names that owner itself.
     """
     needle = subject.translate(_ASCII_FOLD)
     if not needle:
@@ -147,7 +186,9 @@ def _names_as_words(text: str, subject: str) -> bool:
         pattern = r"(?<!\w)" + pattern
     if _WORD_CHAR_RE.match(needle[-1]):
         pattern += r"(?!\w)"
-    return re.search(pattern, text.translate(_ASCII_FOLD)) is not None
+    return any(not _ANOTHERS_BEFORE_RE.search(text[:found.start()])
+               and not _ANOTHERS_AFTER_RE.match(text[found.end():])
+               for found in re.finditer(pattern, text.translate(_ASCII_FOLD)))
 
 
 def fact_cache_text(key: str, value: str) -> str:
@@ -1329,8 +1370,9 @@ class MemoryManager:
         as far as the store side widened what it wrote. A subject naming nothing
         the user stored still matches nothing: each form is matched as text, so
         a ``%`` or ``_`` the user typed is not a wildcard
-        (:func:`_contains_pattern`), and as a word or words, so "car" does not
-        name "carpet colour" (:func:`_names_as_words`).
+        (:func:`_contains_pattern`), and as a word or words of its own owner, so
+        "car" does not name "carpet colour" and "my name" does not name "dog's
+        name" (:func:`_names_as_words`).
         """
         forms: list[str] = []
         for candidate in (subject,
@@ -1364,16 +1406,21 @@ class MemoryManager:
                                      _contains_pattern(form)])
             # The clause finds the rows whose text CONTAINS a form; a row is
             # taken only where a form stands in its key or value as a word or
-            # words. Containment alone took "carpet colour" for "forget my car",
-            # and the reply counted it as asked for. The word test runs on the
-            # rows the clause selected, so a forget can take fewer rows than
-            # containment did and never more.
+            # words, and is not another owner's there. Containment alone took
+            # "carpet colour" for "forget my car", and the word alone took the
+            # dog's name for "forget my name"; the reply counted each as asked
+            # for. The word test runs on the rows the clause selected, so a forget
+            # can take fewer rows than containment did and never more. A subject
+            # with "my" or "the" in front is not looked for in the VALUE of another
+            # owner's fact: "son's school: Hill School" is the son's.
+            of_an_owner = _LEADING_DETERMINER_RE.match(key) is not None
             named = [r for r in conn.execute(
                 "SELECT fact_id, key, value FROM facts "
                 f"WHERE deleted = 0 AND ({clause})",
                 match_params
             ).fetchall() if any(_names_as_words(r["key"], form)
-                                or _names_as_words(r["value"], form)
+                                or (_names_as_words(r["value"], form)
+                                    and not (of_an_owner and _is_anothers_fact(r["key"])))
                                 for form in forms)]
             if value is not None:
                 named = [r for r in named if r["value"].casefold() == value.casefold()
