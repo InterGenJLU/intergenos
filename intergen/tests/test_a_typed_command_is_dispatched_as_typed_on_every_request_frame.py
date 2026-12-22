@@ -166,11 +166,12 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # call), and by the held offer that distinguishes a request to revert
         # from an update. Only the ladder's opening writes it. The hand-over's
         # check reads the cut's note of it. Beside them the floor on a call that
-        # leaves the machine reads it, and only as the argument of clause_residue
-        # or turn_clauses (whether a call is held, where a held search's own
+        # leaves the machine reads it, and only as the argument of clause_residue,
+        # _asked_clauses or turn_clauses (whether a call is held, where a held search's own
         # target ends, and which typed clauses a follow-up's reader read whole)
         # or of offered_tool_schemas: a check that holds a call, never the text
-        # a call is built from.
+        # a call is built from. The offer of a call the model made reads it too,
+        # for the words it is told in (offer_a_held_model_call).
         source = inspect.getsource(router_module)
         uses, through_a_check = {}, {}
         for node in ast.walk(ast.parse(source)):
@@ -178,7 +179,7 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                 checked = set()
                 for call in ast.walk(node):
                     if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) \
-                            and call.func.id in ("clause_residue", "turn_clauses",
+                            and call.func.id in ("clause_residue", "_asked_clauses", "turn_clauses",
                                                  "offered_tool_schemas"):
                         checked.update(id(n) for arg in call.args for n in ast.walk(arg))
                 for inner in ast.walk(node):

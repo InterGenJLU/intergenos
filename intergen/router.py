@@ -3907,15 +3907,18 @@ def _no_clause_asks_for_a_search(clauses: "list[str]") -> bool:
 _THE_SEARCH_ASKED_IN_ANOTHER_FORM = frozenset({"go online"})
 
 
-def clause_residue(text: str, *, carried: "tuple[str, ...]" = ()) -> "str | None":
+def clause_residue(text: str, *, carried: "tuple[str, ...]" = (), a_search: bool = False) -> "str | None":
     """The first clause of ``text`` (decomposer.turn_clauses) that no
     code-owned carrier reads as an ask, as typed; None when every clause is
     read (the bare ask). ``carried``: the part of the turn a site's own carrier
     claimed and is dispatching, read as an ask when it is a single clause. A
     framing is carried only before a request of the same turn
-    (_first_residue)."""
-    own = {_clause_key(part) for part in carried if len(turn_clauses(part)) == 1}
-    return _first_residue(turn_clauses(text or ""),
+    (_first_residue). ``a_search``: the call is a web search the person asked
+    for, and a mark inside a name, a number or a time of what is looked up ends
+    no clause (_asked_clauses): "hotels in Portland, Maine" is the bare ask."""
+    clauses = _asked_clauses if a_search else turn_clauses
+    own = {_clause_key(part) for part in carried if len(clauses(part)) == 1}
+    return _first_residue(clauses(text or ""),
                           lambda clause: _clause_key(clause) in own or _clause_read_as_an_ask(clause))
 
 
@@ -4601,6 +4604,17 @@ _PLAIN_NAME_WORD_RE = re.compile(r"[\w$][\w&$%+.'-]*")
 # or a country, with nothing after it or a word a question goes on with ("in
 # Reno, Virginia has cancer" is cut at its comma); a time and nothing else; the
 # rest of a list, its things written as the one before the comma is.
+#
+# A search the person asks for in so many words is read to the same marks by the
+# floor on a call that leaves (_asked_clauses), a list's left out. Nothing cuts
+# a remark from it later, so a word that speaks of someone or joins something
+# else behind a state ends its clause there ("hotels in Portland, Maine my knee
+# hurts"), and the search is held.
+#
+# NOTHING GOES UNSEEN BECAUSE OF SUCH A MARK. The search goes at once only where
+# the name, or a time, ends it ("hotels in Portland, Maine", "in St. Louis
+# tonight"); with anything else behind the mark ("in Reno, Virginia in the
+# hospital") it is shown first, whole (_shown_before_it_is_sent).
 _STATE_OR_COUNTRY = (
     r"(?:the\s+)?(?:(?-i:A[BKLRZ]|BC|C[AOT]|DE|D\.?C|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ABDEINOST]|N[BCDEHJLMSVY]|O[HKNR]|P[AE]|QC|RI"
     r"|S[CDK]|T[NX]|U\.?K|U\.?S(?:\.?A)?|UAE|UT|V[AT]|W[AIVY])|" + "|".join(name.replace("_", r"\s+") for name in (
@@ -4619,18 +4633,20 @@ _STATE_OR_COUNTRY = (
         " sri_lanka sweden switzerland syria taiwan tanzania thailand trinidad tunisia turkey uganda ukraine united_arab_emirates"
         " united_kingdom united_states uruguay venezuela vietnam zambia zimbabwe").split()) + r")\b")
 _A_TIME = "(?:" + "|".join(word for word, letter in _PLAIN_CLASSES.items() if letter in ("t", "l")) + r")\b"
-_A_QUESTION_GOES_ON = "(?:" + "|".join(sorted(
-    {word for word, letter in _PLAIN_CLASSES.items() if letter in ("t", "l", "p", "o")} | _SPEAKS_OF_SOMEONE | _JOINS_SOMETHING_ELSE
-    | set("open close closes closed start starts doing going gonna supposed be get like still worth hot cold warm".split()))) + r")\b"
-_THE_END_OF_IT = r"\s*(?:$|[?!.,;:()\[\]{}\u2013\u2014-])"
+_A_PREPOSITION = r"(?:for(?!\s+me\b)|" + "|".join(
+    [word for word, letter in _PLAIN_CLASSES.items() if letter in ("p", "o") and word != "for"] + ["with", "under", "within", "during"]) + r")\b"
+_A_QUESTION_GOES_ON = (
+    "(?:" + _A_TIME + "|" + _A_PREPOSITION + r"|(?:open|close[sd]?|starts?|doing|going|gonna|supposed|be|get|like|still|worth|hot|cold|warm)\b"
+    r"|(?P<else>(?:" + "|".join(sorted(_SPEAKS_OF_SOMEONE | _JOINS_SOMETHING_ELSE)) + r")\b))")
+_THE_END_OF_IT = r"(?:\s+(?:for\s+me|please|thanks|thank\s+you))*\s*(?:$|[?!.,;:()\[\]{}\u2013\u2014-])"
 _BEHIND_A_COMMA_RE = re.compile(
     r"\s*" + _STATE_OR_COUNTRY + r"(?=" + _THE_END_OF_IT + r"|\s+" + _A_QUESTION_GOES_ON + r")"
-    r"|\s*(?!right" + _THE_END_OF_IT + r")" + _A_TIME + r"(?:\s+" + _A_TIME + r")*" + _THE_END_OF_IT, re.IGNORECASE)
-# What such a state names may be a person after all ("in Reno, Virginia in the
-# hospital"), so with a preposition behind it the question is shown first.
-_A_STATE_AND_A_PREPOSITION_RE = re.compile(
-    r",\s*" + _STATE_OR_COUNTRY + r"\s+(?:" + "|".join(word for word, letter in _PLAIN_CLASSES.items() if letter in ("p", "o")) + r")\b",
-    re.IGNORECASE)
+    r"|\s*(?!right" + _THE_END_OF_IT + r")" + _A_TIME + r"(?:\s+" + _A_TIME + r")*(?=" + _THE_END_OF_IT + ")", re.IGNORECASE)
+_TIMES = _A_TIME + r"(?:\s+" + _A_TIME + r")*"
+_THE_NAME_ENDS_IT_RE = re.compile(
+    r"(?:,\s*" + _STATE_OR_COUNTRY + r"|(?=,)"
+    r"|(?:(?<=\bst)|(?<=\bste)|(?<=\bmt)|(?<=\bft)|(?<=\bpt))\.\s+[a-z][\w'-]*(?:,\s*" + _STATE_OR_COUNTRY + r")?)"
+    r"(?:,?\s*" + _TIMES + r")?(?:\s+(?:for\s+me|please|thanks|thank\s+you))*[?!.\s]*\Z", re.IGNORECASE)
 _THE_REST_OF_A_NUMBER_RE = re.compile(r"\d{3}(?!\d)|\s*(?:19|20)\d\d\b")      # 10,000 or March 3, 2026
 _THE_REST_OF_A_LIST = {capital: re.compile(
     r"\s*" + thing + r"(?:,\s*" + thing + r"){0,6},?\s+(?:and|or)\s+" + thing + r"(?=" + _THE_END_OF_IT + r"|\s+" + _A_TIME + r")")
@@ -4662,41 +4678,65 @@ _QUESTION_WORD_RE = re.compile(r"\b(?:what|who|when|where|how|which)(?:['\u2019]
 _AT_THE_NEXT_WORD_RE = re.compile(r"(?P<mark>\s*[(\[{])|\s*(?P<colon>:)\s+|\s+(?=(?P<word>\S+))")
 
 
-def _own_marks_as(text: str, comma: str, stop: str) -> str:
+def _own_marks_as(text: str, comma: str, stop: str, *, a_search: bool = False) -> str:
     """``text`` with every comma and full stop of a question's own (the lists
-    above) written as ``comma`` and as ``stop``."""
+    above) written as ``comma`` and as ``stop``. ``a_search``: as the floor
+    reads a search the person asked for: a list's commas are left, and a
+    semicolon is put behind a state that something else follows."""
     listed = 0      # where the last list read so far ends
+    ends: "list[int]" = []
 
     def put(mark):
         nonlocal listed
         at, before = mark.end(), text[max(0, mark.start() - 40):mark.start()]
         if mark.group() == ",":
             last = (before.split() or [""])[-1]
-            rest = _THE_REST_OF_A_LIST[last[:1].isupper()].match(text, at) if at > listed else None
+            rest = _THE_REST_OF_A_LIST[last[:1].isupper()].match(text, at) if at > listed and not a_search else None
             listed = rest.end() if rest else listed
-            own = (at <= listed or _BEHIND_A_COMMA_RE.match(text, at)
-                   or (before[-1:].isdigit() and _THE_REST_OF_A_NUMBER_RE.match(text, at)))
+            place = _BEHIND_A_COMMA_RE.match(text, at)
+            if a_search and place and place["else"]:
+                ends.append(place.end())
+            own = at <= listed or place or (before[-1:].isdigit() and _THE_REST_OF_A_NUMBER_RE.match(text, at))
             return comma if own else ","
         short = _BEFORE_A_FULL_STOP_RE.search(before)
         if not short:
             return "."
         if short["initials"]:
-            return stop if _INITIALS_GO_ON_RE.match(text, at) else "."
+            goes_on = _INITIALS_GO_ON_RE.match(text, at)
+            return stop if goes_on and not (a_search and goes_on["else"]) else "."
         # "St." before a name ("in St. Louis"), not behind one ("on Main St. Tom ...").
         name = short["before"] or ""
         street = (name[:1].isupper() or name[:1].isdigit()) and name.lower() not in _PLAIN_CLASSES and name.lower() not in (
             "east", "port", "sault")
         return stop if _A_NAME_GOES_ON_RE.match(text, at) and (short["against"] or not street) else "."
 
-    return re.sub(r"[,.]", put, text)
+    text_read = re.sub(r"[,.]", put, text)
+    for end in reversed(ends):
+        text_read = text_read[:end] + ";" + text_read[end:]
+    return text_read
+
+
+def _asked_clauses(text: str, *, a_search: bool = True) -> "list[str]":
+    """The clauses of ``text`` (turn_clauses) as typed, a mark of the question's
+    own (_own_marks_as) ending none: how the floor on a call that leaves reads a
+    turn that asks for a web search in so many words (clause_residue)."""
+    return [clause.replace("\ue000", ",").replace("\ue001", ".")
+            for clause in turn_clauses(_own_marks_as(text or "", "\ue000", "\ue001", a_search=a_search))]
 
 
 def _question_clauses(text: str) -> "list[str]":
-    """The clauses of ``text`` (turn_clauses), a line's end ending one as well
-    and a mark of the question's own (_own_marks_as) ending none: the one cut of
-    a message for the live-data offer and for a later reference to it."""
-    return [clause.replace("\ue000", ",").replace("\ue001", ".") for line in (text or "").splitlines()
-            for clause in turn_clauses(_own_marks_as(line, "\ue000", "\ue001"))]
+    """The clauses of ``text`` read as _asked_clauses reads them, a list's
+    commas ending none either and a line's end ending one: the one cut of a
+    message for the live-data offer and for a later reference to it."""
+    return [clause for line in (text or "").splitlines() for clause in _asked_clauses(line, a_search=False)]
+
+
+def _shown_before_it_is_sent(text: str) -> bool:
+    """Whether a search asked for in ``text`` is shown before it is sent for
+    its own words: one of them holds an ask (_ask_held_by_its_words), or
+    something goes on behind its first mark of its own (_THE_NAME_ENDS_IT_RE)."""
+    mark = re.search("[\ue000\ue001]", _own_marks_as(text or "", "\ue000", "\ue001", a_search=True))
+    return _ask_held_by_its_words(text) or (mark is not None and _THE_NAME_ENDS_IT_RE.match(text, mark.start()) is None)
 
 
 def _a_plain_question(query: str) -> bool:
@@ -4782,7 +4822,7 @@ def _search_of_an_earlier_message(text: str) -> str:
     points back to it, or says yes to the offer of it (the section above): a
     query to send with nothing shown, the small words in front cut, where the
     message is one plain question, or one search in the person's own word, and
-    holds no word that holds an ask (_ask_held_by_its_words); else every
+    holds no word that shows it first (_shown_before_it_is_sent); else every
     clause of it that asks, a limit and anything else said in it cut, to be
     shown first (_EarlierSearchToShow, empty where no clause asks)."""
     def asks_for_a_search(clause: str) -> bool:
@@ -4798,10 +4838,9 @@ def _search_of_an_earlier_message(text: str) -> str:
     text = _IN_FRONT_OF_A_QUESTION_RE.sub("", text or "", count=1)
     clauses = _question_clauses(text)
     asking = [part for part in map(_the_asking_part, clauses) if part]
-    if len(clauses) == 1 and asking and not _ask_held_by_its_words(text):
+    if len(clauses) == 1 and asking and not _shown_before_it_is_sent(text):
         query, normalized = query_of(text), SemanticMatcher._normalize_input(text)
-        if ((_web_search_target(normalized) and _is_the_persons_word(normalized))
-                or (_a_plain_question(query) and not _A_STATE_AND_A_PREPOSITION_RE.search(query))):
+        if (_web_search_target(normalized) and _is_the_persons_word(normalized)) or _a_plain_question(query):
             return query
     return _EarlierSearchToShow(" and ".join(dict.fromkeys(
         _the_question_alone(query_of(_without_its_limits(part, of_a_question=None if asks_for_a_search(part) else False)))
@@ -11054,11 +11093,11 @@ class ConversationRouter(RouterInterface):
         # sentence, as the two gates read it.
         _asked = self._recognised_web_dispatch(turn.original_input)
         # Only on the bare ask: a search accompanied by another clause, or
-        # whose turn holds a word that holds an explicit ask anywhere in it
-        # (_ask_held_by_its_words), is held by the registry and offered with
+        # whose turn holds a word that shows it first anywhere in it
+        # (_shown_before_it_is_sent), is held by the registry and offered with
         # its query shown.
-        if (_asked and clause_residue(turn.original_input) is None
-                and not _ask_held_by_its_words(turn.original_input)):
+        if (_asked and clause_residue(turn.original_input, a_search=True) is None
+                and not _shown_before_it_is_sent(turn.original_input)):
             self._turn_search_ask = SearchAsk(how="explicit_ask",
                                               target=_asked)
             glass.emit("decision", "search_asked", detail={
@@ -12023,10 +12062,11 @@ class ConversationRouter(RouterInterface):
                 turn.original_input, "dispatch_failed", call, tool_result,
                 source="explicit_web_search")
         elif (isinstance(target, _EarlierSearchToShow)
-              or (_ask_held_by_its_words(turn.original_input)
-                  and clause_residue(turn.original_input) is None)):
+              or (_shown_before_it_is_sent(turn.original_input)
+                  and clause_residue(turn.original_input, a_search=True) is None)):
             # HELD BY ITS OWN WORDS: the turn's one clause says, somewhere,
             # that nothing should leave or that the search is only supposed,
+            # or goes on behind a mark of its own (_shown_before_it_is_sent),
             # so the turn holds no word for it (_ladder_search_word); a turn
             # with another clause is held and offered by the clause floor at
             # the staged dispatch, as before. Nothing is sent here: the
@@ -18122,7 +18162,7 @@ class ConversationRouter(RouterInterface):
                 carried += _search_acceptance_clauses_read(clauses, offered)
                 residue = next((clause for clause in clauses if clause not in carried), None)
             else:
-                residue = clause_residue(self._turn_typed_text or "", carried=carried)
+                residue = clause_residue(self._turn_typed_text or "", carried=carried, a_search=True)
             if residue is not None:
                 self._withhold_network_call(display, residue, path="staged_action",
                                             tool=call.name)
@@ -18454,7 +18494,7 @@ class ConversationRouter(RouterInterface):
                 # words are the call's own (as typed), the clause only says
                 # where its target ends. A query taken from an earlier question
                 # is kept as it is.
-                for clause in turn_clauses(self._turn_typed_text or ""):
+                for clause in _asked_clauses(self._turn_typed_text or ""):
                     target = _web_search_target(
                         SemanticMatcher._normalize_input(_without_search_courtesy(clause)))
                     if target and _without_search_courtesy(query).startswith(
@@ -24367,7 +24407,8 @@ class ConversationRouter(RouterInterface):
                                                    user_input, turn_clauses(self._turn_typed_text or "")),
                                                *self._reentry_clauses_read())
                             if part)
-            residue = clause_residue(self._turn_typed_text or "", carried=carried)
+            a_search = tool_name == "web_search"
+            residue = clause_residue(self._turn_typed_text or "", carried=carried, a_search=a_search)
             if residue is not None:
                 # The clause named is the one that says more than the ask. A
                 # turn handed on whole ("install htop, i am curious") is no one
@@ -24377,7 +24418,7 @@ class ConversationRouter(RouterInterface):
                 # only, so "i am curious" is named. Whether the call is held is
                 # decided above, unchanged.
                 residue = clause_residue(
-                    self._turn_typed_text or "",
+                    self._turn_typed_text or "", a_search=a_search,
                     carried=carried + self._clauses_read_as_this_call(
                         tool_name, arguments, turn_clauses(self._turn_typed_text or ""))) or residue
                 held = ToolCall(name=tool_name, arguments=arguments,
