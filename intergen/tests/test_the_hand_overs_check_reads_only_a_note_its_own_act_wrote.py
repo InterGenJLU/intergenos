@@ -53,7 +53,7 @@ STORE_NAMES = ("_typed_storage", "_turn_typed")
 CENSUS = {
     "_turn_typed_text": (("text",), ()),
     "_turn_typed_text.setter": ((), ("act_plain_form", "ambiguous", "moved", "plain_form", "read", "text", "withheld")),
-    "_typed_command": ((), ("ambiguous", "moved", "read")),
+    "_typed_command": (("reentry",), ("ambiguous", "moved", "read")),
     "_typed_arguments": (("act_plain_form", "plain_form", "reentry"), ("read",)),
     "_not_as_typed": (("ambiguous", "moved", "read"), ("ambiguous", "moved", "read")),
     "_execute_tool_for_intent": ((), ("read",)),
