@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 #
-# NSS 3.121 — 32-bit multilib runtime (GE arc, the sixth decided twin)
+# NSS 3.126 — 32-bit multilib runtime (GE arc, the sixth decided twin)
 # Sibling: packages/core/nss (same tarball, same version — RT-9 lock).
 # Profile: scripts/lib32-env.sh.
 # Method: NSS's first-class build.sh gyp path with --target ia32

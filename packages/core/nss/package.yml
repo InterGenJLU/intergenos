@@ -1,5 +1,5 @@
 name: nss
-version: "3.121"
+version: "3.126"
 release: 1
 description: Network Security Services
 license: MPL-2.0
@@ -9,8 +9,8 @@ build_style: custom
 install_func: do_install
 
 source:
-  - url: https://archive.mozilla.org/pub/security/nss/releases/NSS_3_121_RTM/src/nss-${version}.tar.gz
-    sha256: cb3a8f8781bea78b7b8edd3afb7a2cb58e4881bb0160d189a39b98216ba7632e
+  - url: https://archive.mozilla.org/pub/security/nss/releases/NSS_3_126_RTM/src/nss-${version}.tar.gz
+    sha256: 7aa07c758be1453d82d739240b249ffb7aef0041be488067e1c0f348e1f9e337
 
 dependencies:
   build:
@@ -25,4 +25,3 @@ patches:
 verify_paths:
   - /usr/bin/nss-config
   - /usr/bin/certutil
-  - /usr/lib/libcrmf.a

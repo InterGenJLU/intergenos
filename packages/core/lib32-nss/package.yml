@@ -1,5 +1,5 @@
 name: lib32-nss
-version: "3.121"
+version: "3.126"
 release: 3  # r3: no recipe content changed: the two shared 32-bit build inputs the build style injects — scripts/lib32-env.sh and config/lib32/lib32-cross.ini — now fold into this package's content fingerprint, so a change to either rebuilds it instead of leaving it skipped under an older profile; r2: no built-byte change: the shared 32-bit build profile scripts/lib32-env.sh, declared in this recipe's source_tree, now records what the staging root already held before this package stages into it, so its staged-payload assertion judges what THIS build staged instead of everything in the root
 content_hash: d0c903aec8ddd4af
 description: Network Security Services (32-bit multilib runtime)
@@ -19,7 +19,7 @@ tier: core
 # the patch reworks the raw-make coreconf plumbing this recipe never
 # invokes; the shipped libraries are compiled from the same sources.
 #
-# Flag provenance (every flag verified against the pinned 3.121
+# Flag provenance (every flag verified against the pinned 3.126
 # build.sh + help.txt + coreconf/config.gypi): --opt (Release),
 # --target ia32 (gyp target_arch, agreeing with the profile's -m32 CC),
 # --system-nspr + --system-sqlite (sibling parity — NSPR_INCLUDE_DIR +
@@ -35,7 +35,7 @@ tier: core
 # sed-generated exactly like the sibling's (libdir=/usr/lib32), and the
 # sibling-parity trust symlink libnssckbi.so -> ./pkcs11/
 # p11-kit-trust.so, resolving to lib32-p11-kit's 32-bit trust module.
-# Headers + certutil/nss-config/pk12util + libcrmf.a stay with the
+# Headers + certutil/nss-config/pk12util stay with the
 # 64-bit sibling (a lib32 twin is runtime libs + .pc files).
 build_style: custom
 install_func: do_install
@@ -44,8 +44,8 @@ elf_class: "32"
 # Mirror-only (D-W0-7: only lib32-glibc is ISO-resident).
 iso_include: false
 source:
-- url: https://archive.mozilla.org/pub/security/nss/releases/NSS_3_121_RTM/src/nss-${version}.tar.gz
-  sha256: cb3a8f8781bea78b7b8edd3afb7a2cb58e4881bb0160d189a39b98216ba7632e
+- url: https://archive.mozilla.org/pub/security/nss/releases/NSS_3_126_RTM/src/nss-${version}.tar.gz
+  sha256: 7aa07c758be1453d82d739240b249ffb7aef0041be488067e1c0f348e1f9e337
 dependencies:
   build:
   - lib32-glibc

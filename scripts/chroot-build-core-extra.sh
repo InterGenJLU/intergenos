@@ -652,8 +652,8 @@ run_package "libssh2" "libssh2" "1.11.1" \
 
 # --- Group D+E: NSS ---
 
-run_package "nss" "nss" "3.121" \
-    "nss-3.121.tar.gz" \
+run_package "nss" "nss" "3.126" \
+    "nss-3.126.tar.gz" \
     "Network Security Services"
 
 run_package "ca-certificates" "ca-certificates" "2026.10.20" \
@@ -1523,8 +1523,8 @@ run_package "lib32-p11-kit" "lib32-p11-kit" "0.26.2" \
     "p11-kit-0.26.2.tar.xz" \
     "PKCS11 module loading library (32-bit multilib runtime)"
 
-run_package "lib32-nss" "lib32-nss" "3.121" \
-    "nss-3.121.tar.gz" \
+run_package "lib32-nss" "lib32-nss" "3.126" \
+    "nss-3.126.tar.gz" \
     "Network Security Services (32-bit multilib runtime)"
 
 # lib32-llvm needs lib32-{zlib,zstd,libffi} above (LLVM links all three).

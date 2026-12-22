@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# NSS 3.121 — Network Security Services
-# BLFS 13.0
+# NSS 3.126 — Network Security Services
+# BLFS 13.0 (which carries 3.121; Firefox and Thunderbird 153 ask for 3.125.1)
 # Non-standard build: uses raw make, no configure
 
 configure() {
@@ -32,7 +32,7 @@ do_install() {
 
     install -v -m755 -d "${DESTDIR}/usr/lib"
     install -v -m755 Linux*/lib/*.so              "${DESTDIR}/usr/lib"
-    install -v -m644 Linux*/lib/{*.chk,libcrmf.a} "${DESTDIR}/usr/lib"
+    install -v -m644 Linux*/lib/*.chk             "${DESTDIR}/usr/lib"
 
     install -v -m755 -d                           "${DESTDIR}/usr/include/nss"
     cp -v -RL {public,private}/nss/*              "${DESTDIR}/usr/include/nss"
