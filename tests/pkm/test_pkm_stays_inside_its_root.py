@@ -384,7 +384,7 @@ class UnderARootACommandRefusesBeforeAnyChange(_Commands):
                     self.assertEqual(_snapshot(outside), before,
                                      f"{words[0]} changed something outside the root:\n{done.stdout}")
                     self.assertEqual(done.returncode, 1, done.stdout)
-                    self.assertIn("Nothing was changed", done.stdout)
+                    self.assertIn("Nothing was changed", " ".join(done.stdout.split()))
                     self.assertIn(str(link), done.stdout)
 
     def test_cache_clean_rollback_through_a_link_refuses(self):
@@ -396,7 +396,7 @@ class UnderARootACommandRefusesBeforeAnyChange(_Commands):
         done = self._pkm(root, "cache", "clean", "--rollback")
         self.assertEqual(_snapshot(outside), before, done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("Nothing was changed", done.stdout)
+        self.assertIn("Nothing was changed", " ".join(done.stdout.split()))
 
     def test_upgrade_under_a_root_is_refused_before_it_reaches_the_rollback_cache(self):
         root, outside = self._fresh("upgrade")
@@ -441,7 +441,7 @@ class ARemovalStaysInsideTheRoot(_Commands):
         self.assertEqual(_snapshot(outside), before,
                          f"the removal changed something outside the root:\n{done.stdout}")
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("Nothing was changed", done.stdout)
+        self.assertIn("Nothing was changed", " ".join(done.stdout.split()))
         self.assertTrue(_still_recorded(root), "the package's record went")
         return done
 
@@ -498,7 +498,7 @@ class AStoppedInstallIsTakenOutInsideTheRoot(_Commands):
         self.assertEqual(_snapshot(outside), before,
                          f"the take-out changed something outside the root:\n{done.stdout}")
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("Nothing was changed", done.stdout)
+        self.assertIn("Nothing was changed", " ".join(done.stdout.split()))
         self.assertTrue((root / "var/lib/igos/pkm.transaction").is_file())
 
     def test_a_record_that_climbs_out_refuses_the_take_out(self):
