@@ -1,6 +1,6 @@
 # InterGenOS — Privacy Notice
 
-**Effective date:** 2026-05-18 (initial publication); revised 2026-11-03
+**Effective date:** 2026-05-18 (initial publication); revised 2026-12-22
 
 InterGenOS is designed to be a **local-first operating system**. The
 default posture is that nothing leaves your machine without you knowing
@@ -78,8 +78,9 @@ the InterGenOS model mirror (with the model author's distribution,
 HuggingFace, as a fallback), which reveal your IP and User-Agent to
 whichever source serves the file; (c) **explicit user-invoked network
 actions** (the InterGen assistant's web searches and the network
-commands you ask it to run; your web browser; any package you install
-that makes network calls),
+commands you ask it to run; your web browser and your mail program,
+which also ask a few servers for things of their own each time you
+start them (§5.7); any package you install that makes network calls),
 which behave according to those tools' own network behavior; and
 (d) the opt-in **Phone-A-Friend (Frontier/Cloud Escalation)**
 feature, which sends conversation content to a cloud AI provider
@@ -88,7 +89,7 @@ telemetry**, no analytics ping, no usage reporting, and no crash
 reporting transmitted off your machine. The few connections the
 system makes on its own are mechanical (keeping the clock right and
 looking up names), and none of them carries anything of yours beyond
-your machine's network address (§5.6). We do not
+your machine's network address and the name looked up (§5.6). We do not
 sell, share, or transfer any data we do not have.
 
 The rest of this document is the detail behind that paragraph.
@@ -157,8 +158,9 @@ terms, which we do not control.
 
 These are the points where your data crosses the network in the
 system as we ship it (§5.1-§5.5), each a deliberate, documented data
-flow with a stated purpose, and the mechanical exchanges the system
-makes on its own (§5.6).
+flow with a stated purpose, the mechanical exchanges the system
+makes on its own (§5.6), and what Firefox and Thunderbird ask when you
+start them (§5.7).
 
 ### 5.1 Package downloads to / from the InterGenOS mirror
 
@@ -363,8 +365,8 @@ provider. We do not see, log, or proxy the request.
 
 ### 5.6 Mechanical exchanges the system makes on its own
 
-These carry nothing of yours beyond your machine's network address:
-no content, no record of what you do, and no identifier.
+These carry nothing of yours beyond your machine's network address
+and, in a name lookup, the name: no content and no identifier.
 
 - **Time synchronization.** `systemd-timesyncd` keeps the clock right
   by asking the NTP Pool's public time servers (`0.pool.ntp.org` to
@@ -377,12 +379,46 @@ no content, no record of what you do, and no identifier.
   Finding Websites page. If the network names none, `systemd-resolved`
   falls back to its built-in public servers (Cloudflare, Google and
   Quad9).
-- **The web browser's own updates.** While Firefox runs, it fetches
-  its certificate-revocation and add-on block lists from Mozilla once
-  a day and checks the connection at `detectportal.firefox.com`;
-  `network.connectivity-service.enabled` in `about:config` turns that
-  check off. Firefox's telemetry, studies and crash reporting are off
-  and locked.
+
+### 5.7 What Firefox and Thunderbird ask when you start them
+
+**What.** Both programs are made by Mozilla. Each time you start one, and
+from time to time while it runs, it asks a few servers for things of
+its own, before you open any page or mailbox. We started the versions we
+ship with a new profile and no account, and wrote down every address
+they asked in the first minutes. These are all of them.
+
+| Firefox asks | For what | What it is told |
+|---|---|---|
+| `firefox.settings.services.mozilla.com`, `firefox-settings-attachments.cdn.mozilla.net`, `content-signature-2.cdn.mozilla.net` | Mozilla's lists: revoked certificates, blocked add-ons, known data leaks, trackers | which list |
+| `services.addons.mozilla.org` | newer versions of your add-ons | the names of your add-ons, and your language |
+| `aus5.mozilla.org` | which video plug-ins are current | Firefox's build, your language, and the versions of your kernel, GTK and PulseAudio; the kernel's version shows that this is InterGenOS |
+| `ciscobinary.openh264.org` | the OpenH264 video plug-in, from Cisco | |
+| `location.services.mozilla.com` | which country you are in | |
+| `detectportal.firefox.com` | whether a sign-in page, such as a hotel's, blocks the network | |
+| `push.services.mozilla.com` | the line for notifications from websites | a random identifier this server gave your Firefox profile |
+| `edgedl.me.gvt1.com`, or `www.google.com` if that one fails, both Google's | the plug-in for protected video, only once you turn on "Play DRM-controlled content" in the settings | |
+
+| Thunderbird asks | For what | What it is told |
+|---|---|---|
+| `live.thunderbird.net`, `start.thunderbird.net` | the start page | Thunderbird's build, and your language |
+| `services.addons.thunderbird.net` | newer versions of your add-ons | the names of your add-ons, and your language |
+| `location.services.mozilla.com` | which country you are in | |
+| `notifications.thunderbird.net` | Thunderbird's own messages, not in the first minutes | |
+
+**Who sees what.** Like any web server, each of these sees your network
+address, the program's name and version, and that it runs on Linux. None
+of it reaches us.
+
+**What is off.** The telemetry and the crash reporter of both programs are
+compiled out. Firefox's studies and the changes Mozilla can send between
+two updates, and Thunderbird's data and error reports, are off and
+locked.
+
+**Your control.** In Firefox's `about:config`,
+`network.captive-portal-service.enabled` and
+`network.connectivity-service.enabled` together turn off the check at
+`detectportal.firefox.com`.
 
 ---
 
@@ -687,7 +723,8 @@ California Privacy Protection Agency (CPPA).
 
 This notice was authored 2026-05-18 as the initial privacy notice
 for the first public release line, R001, and revised 2026-11-03 to
-name the mechanical exchanges and correct the local data paths.
+name the mechanical exchanges and correct the local data paths, and
+2026-12-22 to name every address Firefox and Thunderbird ask.
 
 **License of this document.** This `PRIVACY.md` is licensed
 **CC0-1.0** (public domain dedication) so other projects may adapt
