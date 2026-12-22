@@ -27,6 +27,7 @@ import functools
 import json
 import logging
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -1642,6 +1643,13 @@ def review_not_decided(answer: object) -> tuple[str, str]:
 # reads no origin: a web_search of ANY origin runs only beside the router's
 # SearchAsk, and the router reads the turn for one on every floor. ``origin``
 # is still stated by every caller and recorded with every held call.
+#
+# THE WORD IS FOR THE SEARCH IT NAMES (2026-12-22). A model answering a turn
+# that holds the word could put anything of the conversation into its query,
+# a name from an earlier message among it, and the word opened that query
+# too. A query the code did not build is therefore the person's only where
+# each of its words is one the SearchAsk names (search_ask_names); with any
+# other word it is held, and the caller's offer shows it before it is sent.
 
 
 class CallOrigin(Enum):
@@ -1661,8 +1669,9 @@ class SearchAsk:
 
     ``how`` is ``"explicit_ask"`` when the router's recogniser read the turn as
     a request to search, or ``"accepted_offer"`` when the person accepted a
-    search the assistant offered; ``target`` is what they named, for the
-    record. The registry accepts nothing else as the person's word.
+    search the assistant offered; ``target`` is what they named: for the
+    record, and the only words a query the code did not build may hold
+    (search_ask_names). The registry accepts nothing else as the person's word.
     """
 
     how: str
@@ -1689,6 +1698,19 @@ SEARCH_NOT_ASKED_SUMMARY = (
 def is_search_ask(value: object) -> bool:
     """True only for a SearchAsk the router made, of a kind it makes."""
     return isinstance(value, SearchAsk) and value.how in SEARCH_ASK_KINDS
+
+
+def search_ask_names(ask: object, call: ToolCall, origin: object) -> bool:
+    """True when ``ask`` is the person's word for the search ``call`` makes: a
+    SearchAsk, and either the code built the query from the turn or each word
+    of the query is one the ask names, in any order and case."""
+    if not is_search_ask(ask):
+        return False
+    if origin is CallOrigin.CODE:
+        return True
+    query = call.arguments.get("query") if isinstance(call.arguments, dict) else None
+    words, named = (set(re.findall(r"\w+", str(text or "").casefold())) for text in (query, ask.target))
+    return words <= named
 
 
 def is_search_hold(result: "ToolResult | None") -> bool:
@@ -2485,9 +2507,10 @@ class ToolRegistry:
         # search sends nothing and asks nothing. No origin is exempt: a search
         # the code built from the turn's text sends that text off the machine
         # as surely as one the model built. Only a SearchAsk the router made
-        # opens it; the call's own arguments are never consulted.
+        # opens it, and only for the search it names (search_ask_names); what
+        # the arguments say of the person's word is never consulted.
         if (tool_name in _PERSONS_WORD_TOOLS
-                and not is_search_ask(search_ask)):
+                and not search_ask_names(search_ask, call, origin)):
             self._audit_log_decision(
                 call, decision, ingress_tracker,
                 user_outcome=SEARCH_NOT_ASKED,
