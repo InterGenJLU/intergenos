@@ -201,12 +201,14 @@ or component that enters the InterGenOS tree:
 
 ### 4.3 Patent-encumbered without redistributable status
 
-- `FDK-AAC` license — **rejected** as a shipped-binary default
-  due to patent restrictions (audit finding P-003 / P-015). The
-  `packages/desktop/fdk-aac` package is allowed in the tree
-  **only** to support an opt-in `ffmpeg-nonfree` flow
-  where the user explicitly accepts the patent posture; see
-  § 6 below and [`docs/legal/PATENTS.md`](../legal/PATENTS.md).
+- `FDK-AAC` license — patent restrictions (audit finding
+  P-003 / P-015). The FDK-AAC library ships on the default
+  image, because PipeWire and gst-plugins-bad link it; the
+  default ffmpeg does not. Its license stays rejected for every
+  other package of the default image. The opt-in
+  `ffmpeg-nonfree` builds an ffmpeg with it, after the user
+  explicitly accepts the patent posture; see § 6 below and
+  [`docs/legal/PATENTS.md`](../legal/PATENTS.md).
 
 ### 4.4 Project-incompatible
 
@@ -333,7 +335,7 @@ is required in the same change.
 
 | Package | Path | Disposition |
 |---|---|---|
-| fdk-aac | `packages/desktop/fdk-aac/` | Allowed only as a source dep for opt-in ffmpeg-nonfree; never linked into default ffmpeg |
+| fdk-aac | `packages/desktop/fdk-aac/` | The library ships on the default image, because PipeWire and gst-plugins-bad link it; the default ffmpeg does not. Its license stays rejected for every other package of the default image. |
 | ffmpeg | `packages/desktop/ffmpeg/` | Default build **drops** `--enable-nonfree` and `--enable-libfdk-aac`; opt-in nonfree variant ships as `ffmpeg-nonfree` |
 | x264 / x265 | `packages/desktop/x264/`, `packages/desktop/x265/` | The default ffmpeg is built with both; see [`PATENTS.md`](../legal/PATENTS.md), section 4.2. |
 
