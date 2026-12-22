@@ -13,8 +13,8 @@ declined verdict), and that verdict now holds the request whole too.
 What these cases hold, at both floors, with a store of the case's own holding two facts:
 * every wording of seven requests by three forgets (a named fact, a second named fact, the reset phrase) by two orders
   by four joins whose parser verdict asks for more than the forget is answered by the memory slot with the reply to
-  the parser's declined verdict for the whole request, which names what it asked for (the split form's own reply
-  where the decomposer splits it), and every fact is still stored;
+  the parser's declined verdict for the whole request, which names what it asked for (where the decomposer splits
+  it, the reply names the request it read from the split's clauses), and every fact is still stored;
 * each forget asked on its own is done (the control: the instrument sees a forget happen);
 * with no store, such a request is held whole: no entry above the memory entry answers it;
 * the hold's act forgets nothing, whatever the request it is handed reads as.
@@ -84,10 +84,13 @@ def test_a_forget_joined_to_a_request_is_answered_by_the_declined_reply_and_noth
     assert verdict == _FORGET_DECLINED, (text, verdict)   # the reply below is read from the verdict: it must decline
     module = h.router_module
     split = module.analyze_query(module.read_request_frame(text).text, h.router._hardware_tier).needs_decomposition
-    # The memory slot's reply to the parser's own verdict, which names what the request asked for; the split form
-    # keeps its own reply.
-    expected = store.format_forget_response(_FORGET_DECLINED if split else verdict)
-    assert result.text == expected, (text, split)
+    # The memory slot's reply to the parser's own verdict, which names what the request asked for. Where the decomposer
+    # splits the request, the entry reads the rest from the split's clauses, and the reply names the request too.
+    if split:
+        asked = next(request for request in REQUESTS if request in text)
+        assert result.text.startswith("I haven't forgotten ") and f"(\"{asked}\")" in result.text, (text, result.text)
+    else:
+        assert result.text == store.format_forget_response(verdict), text
     assert {fact.key for fact in store.list_all()} == {key for key, _value in FACTS}
 
 
