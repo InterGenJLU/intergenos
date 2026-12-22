@@ -59,7 +59,7 @@ The desktop installation provides a fully functional workstation out of the box 
 
 | Application | Purpose |
 |---|---|
-| **Firefox 140 ESR** | Web browser (Extended Support Release, security-patched by Mozilla through the ESR window) |
+| **Firefox 153 ESR** | Web browser (Extended Support Release, security-patched by Mozilla through the ESR window) |
 | **Files (Nautilus)** | File manager with Samba, SFTP, and WebDAV remote mount support |
 | **GNOME Text Editor** | Modern GTK4 text editor with syntax highlighting |
 | **GNOME Terminal** | Terminal emulator with Wayland-native rendering |

@@ -446,7 +446,7 @@ Cargo C-ABI helpers for building and installing C-compatible libraries
 - License: `MIT`
 - Homepage: https://github.com/lu-zero/cargo-c
 
-### cbindgen (0.29.2)
+### cbindgen (0.29.4)
 
 C bindings generator for Rust
 
@@ -1121,7 +1121,7 @@ Netscape Portable Runtime (32-bit multilib runtime)
 - License: `MPL-2.0`
 - Homepage: https://developer.mozilla.org/en-US/docs/Mozilla/Projects/NSPR
 
-### lib32-nss (3.121)
+### lib32-nss (3.126)
 
 Network Security Services (32-bit multilib runtime)
 
@@ -1720,7 +1720,7 @@ Netscape Portable Runtime
 - License: `MPL-2.0`
 - Homepage: https://developer.mozilla.org/en-US/docs/Mozilla/Projects/NSPR
 
-### nss (3.121)
+### nss (3.126)
 
 Network Security Services
 
@@ -6320,9 +6320,9 @@ Platform-independent file lock
 - License: `MIT`
 - Homepage: https://github.com/tox-dev/filelock
 
-### firefox (140.9.0esr)
+### firefox (153.9.0esr)
 
-Mozilla Firefox ESR web browser -- telemetry-OFF posture via canonical Mozilla policies.json + 19 about:config Preferences locks (toolkit.telemetry.* + datareporting.* + app.normandy.* + app.shield.* per arkenfox canonical set); enforced at runtime by the shipped /usr/lib/firefox/distribution/policies.json (Locked, so the browser's own settings interface cannot re-enable them; root can edit the policy file). Matches docs/users/desktop-experience.md section 7 telemetry-OFF mandate.
+Mozilla Firefox ESR web browser with telemetry, studies and the changes Mozilla can send between updates turned off -- by the build's own telemetry switch, the policy file /usr/lib/firefox/distribution/policies.json and the lock file /usr/lib/firefox/firefox.cfg. The browser's own settings cannot turn them back on; root can edit both files. Matches docs/users/desktop-experience.md section 7.
 
 - License: `MPL-2.0`
 - Homepage: https://www.mozilla.org/firefox/
@@ -7275,7 +7275,7 @@ Apache Thrift RPC framework (C++ library + compiler; parquet metadata dep)
 - License: `Apache-2.0`
 - Homepage: https://thrift.apache.org/
 
-### thunderbird (140.8.0esr)
+### thunderbird (153.9.0esr)
 
 Mozilla Thunderbird email and news client
 

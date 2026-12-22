@@ -27,6 +27,7 @@ landed is in the repository README, not here.
 - Build cups-filters without the foomatic-rip filter, which passes a PPD's FoomaticRIPCommandLine to the shell (CVE-2024-47177, no released upstream fix). No PPD, filter rule or driver the system ships uses it.
 - Update libcupsfilters to 2.1.2 and carry upstream corrections for libppd and cups-browsed while preserving shipped build selections.
 - Update the three systemd recipes together to 259.11 for the upstream advisory fixes in the 259 release line. The core recipe uses the publisher's 259.5 manual pages alongside the 259.11 binaries.
+- Update Firefox and Thunderbird from the 140 to the 153 Extended Support line, both at 153.9.0, because the 140 line gets no more security fixes; update NSS and its 32-bit build to 3.126 and cbindgen to 0.29.4, which 153 needs. Firefox's studies client, which asked Mozilla's server for instructions at the first start and every six hours, is locked off, and so are the changes Mozilla can send between two updates. Thunderbird ships a policy file that turns its data reporting off, so its new services add-on does not start an outside error-reporting service. The windows of both carry the name of their menu entry, so the dock shows the program's own icon.
 - Update Valkey to 9.0.7 with the upstream advisory fixes.
 - Apply the upstream libmtp date-property compatibility patch for devices that report integer timestamps.
 - Apply the upstream libmtp bounds checks so object, property and camera event data from a device is not read past its end.
