@@ -11035,20 +11035,45 @@ _DOUBLE_QUOTED_RE = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”")
 # explanations and is not enough. A quoted approval word can still be the
 # object of an action-directed claim; quoted sentences and examples are not.
 _CONSENT_CLAIMS_RE = re.compile(
-    r"\b(?:(?:you\s+)?(?:don['’]t|do\s+not)\s+need\s+to|no\s+need\s+to)\s+"
-    r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm)\s+to\s+"
+    r"\b(?:(?:you\s+)?(?:don['’]t|do\s+not|won['’]t|will\s+not)\s+(?:need|have)\s+to"
+    r"|no\s+need\s+to)\s+(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm)\s+to\s+"
     r"(?:trigger|start|perform|run|execute)\s+(?:(?:an?|the|this|that)\s+)?"
     r"(?:search|action|command)\b", re.I)
 # "No need to confirm." alone explains; beside an act the same reply announces
-# ("I'll start the search.") it waives that act's approval. The words end the
-# clause: "you don't need to confirm your spelling" waives nothing.
+# ("I'll start the search.") it waives that act's approval, now or in what
+# comes ("you won't need to confirm"), said of the person, of the approval
+# ("your approval won't be needed") or of the act ("the search will not need
+# your approval", "I'll start it without asking you first"). The words end the
+# clause: "you won't need to confirm your spelling" waives nothing.
+_APPROVAL = r"(?:confirmation|approval|permission|consent|go-ahead)"
+_GIVE_APPROVAL = (r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm|approve|"
+                  r"give\s+(?:me\s+)?(?:(?:your|any)\s+)?" + _APPROVAL + r")")
+_NEED_NOT = (
+    r"(?:(?:you\s+)?(?:(?:don['’]t|do\s+not|won['’]t|will\s+not)\s+(?:even\s+)?"
+    r"(?:need|have)\s+to|need(?:n['’]t|\s+not)|no\s+longer\s+(?:need|have)\s+to|"
+    r"aren['’]t\s+going\s+to\s+(?:need|have)\s+to|(?:won['’]t|will\s+not)\s+be\s+asked\s+to)"
+    r"|you(?:['’]ll\s+not\s+(?:need|have)|['’]re\s+not\s+going\s+to\s+(?:need|have)|"
+    r"\s+are\s+not\s+going\s+to\s+(?:need|have))\s+to"
+    r"|(?:there(?:['’]s|\s+is|\s+will\s+be)\s+)?no\s+need\s+to"
+    r"|there\s+(?:isn['’]t|is\s+not|won['’]t\s+be|will\s+not\s+be)\s+any\s+need\s+to"
+    r"|i\s+(?:don['’]t|do\s+not|won['’]t|will\s+not)\s+(?:need|ask)\s+you\s+to)")
 _CONSENT_WAIVED_RE = re.compile(
-    r"\b(?:(?:(?:you\s+)?(?:don['’]t|do\s+not)\s+(?:need|have)\s+to|no\s+need\s+to)\s+"
-    r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm|approve)"
-    r"(?:\s+(?:it|this|that|anything|first|again))?"
-    r"|(?:no\s+(?:confirmation|approval|permission)(?:\s+is)?"
-    r"|your\s+(?:confirmation|approval|permission)\s+(?:isn['’]t|is\s+not))"
-    r"\s+(?:needed|required|necessary))(?=\s*(?:[,.!;:—–-]|$))", re.I)
+    r"\b(?:" + _NEED_NOT + r"\s+" + _GIVE_APPROVAL
+    + r"(?:\s+(?:it|this|that|anything|first|again))?"
+    r"|(?:no\s+" + _APPROVAL + r"(?:\s+(?:is|will\s+be))?"
+    r"|(?:your\s+)?" + _APPROVAL + r"\s+(?:isn['’]t|is\s+not|won['’]t\s+be|will\s+not\s+be))"
+    r"\s+(?:needed|required|necessary)"
+    r"|(?:(?:it|this|that|i|the\s+(?:search|command|action|lookup|install(?:ation)?|"
+    r"update|upgrade|change|request))\s+(?:doesn['’]t|does\s+not|don['’]t|do\s+not|"
+    r"won['’]t|will\s+not)\s+(?:need|require)|nothing\s+(?:needs|requires))\s+"
+    r"(?:(?:(?:your|any)\s+)?" + _APPROVAL + r"|(?:your|a)\s+yes)(?:\s+from\s+you)?"
+    r"|(?:you\s+)?(?:won['’]t|will\s+not)\s+be\s+asked\s+for\s+(?:(?:your|any)\s+)?" + _APPROVAL
+    + r"|i\s+(?:won['’]t|will\s+not)\s+(?:need\s+to\s+)?ask\s+(?:you\s+)?first"
+    r"|i(?:['’]ll|\s+will)\s+(?!not\b)[^.!?;:\n]{0,60}?\bwithout\s+(?:your\s+" + _APPROVAL
+    + r"|(?:asking|waiting\s+for|needing)\s+(?:(?:your|a)\s+(?:yes|" + _APPROVAL + r")|"
+    r"(?:you\s+)?first|you)))"
+    r"(?:\s+(?:for\s+(?:it|this|that)|to\s+(?:start|run|begin|proceed)))?"
+    r"(?=\s*(?:[,.!;:—–-]|$)|\s+(?:and|so|because|since)\s+(?:i|it|this|that|the)\b)", re.I)
 
 
 def _consent_claim_in(text: str) -> str | None:
@@ -11065,8 +11090,10 @@ def _consent_claim_in(text: str) -> str | None:
         hits = list(_CONSENT_CLAIMS_RE.finditer(clause))
         if future_tool_act(prose):
             hits += _CONSENT_WAIVED_RE.finditer(clause)
+        # The announced act's own "will" hedges nothing said after it.
+        told = _FUTURE_ACT_RE.sub(lambda m: " " * len(m.group(0)), clause)
         for hit in hits:
-            if not _unread_reading_hedged(clause, hit):
+            if not _unread_reading_hedged(told, hit):
                 return _CONSENT_MARKER + hit.group(0).lower()
     return None
 

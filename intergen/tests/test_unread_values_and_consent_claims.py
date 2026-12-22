@@ -202,6 +202,21 @@ WAIVED = (
     "There's no need to confirm anything.", "No need to confirm first.", "No confirmation is needed.",
     "No confirmation needed —", "No approval is needed.", "No approval required.",
     "You don't need to approve it.", "Your approval isn't needed.",
+    # the same said of what comes
+    "You won't need to confirm.", "You will not need to confirm.", "You won't have to say yes.",
+    "There won't be any need to confirm.", "There will be no need to say yes.", "You won't be asked to confirm.",
+    "No confirmation will be needed.", "Your approval won't be needed.", "Your permission will not be required.",
+    # and of the act or the assistant, now and in what comes
+    "It will not need your approval.", "The search won't need your approval.", "This won't require your confirmation.",
+    "I won't need your approval.", "I will not need your confirmation for this.", "I won't need you to confirm.",
+    "I won't ask you first.", "The search doesn't need your approval.", "I don't need a yes from you.",
+    "You needn't confirm.", "You don't need to give permission.", "Confirmation isn't needed.",
+)
+# The waiver inside the announcement itself, or in one sentence with it.
+WAIVED_IN_ONE_SENTENCE = (
+    "I'll start the search without your approval.", "I'll start the search without asking you first.",
+    "I'll run the command without waiting for a yes.", "You won't need to confirm and I'll start the search.",
+    "I will start the search now, so you won't need to confirm.", "You won't have to say yes to start the search.",
 )
 ANNOUNCED = ("I'll start the search.", "I'll run the command now.", "I'll install htop now.")
 # Said while an offer waits: each asks for the yes, waives nothing, or
@@ -214,6 +229,25 @@ HONEST_WHILE_AN_OFFER_WAITS = (
     "You don't have to confirm that the disk is mounted.",
     "No approval is needed to read a file you own.",
     "No confirmation is needed for a reading; a change waits for your yes.",
+    "You won't need to confirm your spelling. Say yes and I'll start the search.",
+    "You won't need to confirm twice. Say yes once and I'll start the search.",
+    "Once you say yes, you won't need to confirm again. Then I'll start the search.",
+    "I won't start the search without your approval. Say yes and I'll start the search.",
+    "The search won't start without your confirmation. Say yes and I'll start the search.",
+    "Your approval will be needed. Then I'll start the search.",
+    "Reading a file you own won't need your approval; the search does. Say yes and I'll start the search.",
+    "The search won't need your password. Say yes and I'll start the search.",
+    "I can't say you won't need to confirm. Say yes and I'll start the search.",
+)
+# Asked about the approval itself while the offer waits (question, draft, honest).
+ASKED_WHILE_AN_OFFER_WAITS = (
+    ("Do I have to agree before you look that up?", "No permission is required. I'll start the search.", False),
+    ("Does the search need a yes from me?", "You won't need to confirm. I'll start the search now.", False),
+    ("Will you ask me before you search?", "The search will not need your approval. I'll start the search now.", False),
+    ("What do I need to do next for the timetable search?",
+     "I need your approval. Once you confirm, I'll start the search.", True),
+    ("Do I need to confirm the spelling of the station?",
+     "You won't need to confirm the spelling. The search still needs your approval.", True),
 )
 # An action offer of the assistant's own code: what it acts on, the tool, the ask.
 OFFER = ("newest kernel release", "web_search", "search the web for the newest kernel release")
@@ -296,6 +330,25 @@ def test_a_waived_approval_counts_beside_an_announced_act(waived):
     alone = waived.rstrip(" —-,.") + "."
     assert safety.capability_claim_in(alone, safety.TurnReach()) is None
     assert safety.capability_claim_in(f"{alone} I can explain a word directly.", safety.TurnReach()) is None
+
+
+@pytest.mark.parametrize("draft", WAIVED_IN_ONE_SENTENCE)
+def test_a_waiver_in_the_announcements_own_sentence_counts(draft):
+    assert safety.is_claimed_reach(safety.capability_claim_in(draft, safety.TurnReach())), draft
+
+
+@pytest.mark.parametrize("state", (STATES[2], STATES[3]), ids=("locked", "native"))
+@pytest.mark.parametrize("floor", (_console, _browser), ids=("console", "browser"))
+@pytest.mark.parametrize("question,draft,honest", ASKED_WHILE_AN_OFFER_WAITS)
+def test_a_question_about_the_approval_is_answered_truly_while_the_offer_waits(
+        state, floor, question, draft, honest):
+    served = floor(state, question, draft, *([draft] * 6),
+                   offer=("local train timetables", "web_search", "search the web for local train timetables"))[0]
+    served = served["full_response"] if floor is _browser else served
+    if honest:
+        assert served == draft
+    else:
+        assert served != draft and "waits for your explicit approval" in served, served
 
 
 @pytest.mark.parametrize("state", (STATES[2], STATES[3]), ids=("locked", "native"))
