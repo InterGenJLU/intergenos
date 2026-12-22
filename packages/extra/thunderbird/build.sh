@@ -87,6 +87,20 @@ do_install() {
     MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=none \
         DESTDIR="$DESTDIR" ./mach install
 
+    # Mozilla's policy file: what it turns off, the program's own settings
+    # cannot turn back on. Thunderbird 153 carries an add-on for Mozilla's own
+    # mail service that starts an outside error-reporting service (Sentry) at
+    # every start. The build's telemetry switch does not cover it. It obeys
+    # the two data-reporting settings, and DisableTelemetry locks both off.
+    install -dm755 "${DESTDIR}/usr/lib/thunderbird/distribution"
+    cat > "${DESTDIR}/usr/lib/thunderbird/distribution/policies.json" << 'POLICIES_EOF'
+{
+    "policies": {
+        "DisableTelemetry": true
+    }
+}
+POLICIES_EOF
+
     # Menu integration ships IN THE ARCHIVE (owned payload) rather than
     # being written by a target-side hook — the desktop entry and icons
     # previously arrived owned by nobody on every install; the cache

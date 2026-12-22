@@ -155,6 +155,15 @@ def test_firefox_locks_its_studies_client_off(installed):
     assert 'lockPref("app.normandy.enabled", false);' in rest, f"the lock file locks something else: {rest}"
 
 
+def test_thunderbird_reports_nothing(installed):
+    """DisableTelemetry locks off the two settings that Thunderbird's built-in
+    services add-on asks before it starts an outside error-reporting service."""
+    stage = installed("thunderbird")
+    assert (stage / "usr/lib/thunderbird/distribution/policies.json").exists(), (
+        "Thunderbird has no policy file, so its services add-on reports to an outside service at every start")
+    assert policies(stage, "thunderbird").get("DisableTelemetry") is True
+
+
 def test_the_description_names_only_files_the_package_installs(installed):
     stage = installed("firefox")
     named = re.findall(r"/usr/lib/firefox/[\w./-]*\w", recipe("firefox")["description"])

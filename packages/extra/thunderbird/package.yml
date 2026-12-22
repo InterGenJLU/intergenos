@@ -50,5 +50,6 @@ dependencies:
 verify_paths:
   - /usr/bin/thunderbird
   - /usr/lib/thunderbird
+  - /usr/lib/thunderbird/distribution/policies.json
   - /usr/share/applications/thunderbird.desktop
   - /usr/share/icons/hicolor/48x48/apps/thunderbird.png
