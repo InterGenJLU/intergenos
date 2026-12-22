@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# gdk-pixbuf 2.44.5 — Pass 2 rebuild with glycin support
+# gdk-pixbuf 2.44.6 — Pass 2 rebuild with glycin support
 # BLFS 13.0
 #
 # Pass 1 builds gdk-pixbuf without glycin because glycin depends on
