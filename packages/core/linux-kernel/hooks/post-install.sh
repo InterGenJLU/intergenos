@@ -223,10 +223,28 @@ log_tool_output() {
     } >> "$LOGFILE" 2>/dev/null || true
 }
 
-# Identify the newly-installed kernel — pick the most-recently-modified
-# /boot/vmlinuz-*-igos* image. Forge install + pkm install land vmlinuz at
-# /boot/vmlinuz-<version>-igos-<release> per the package's do_install convention
-# (the trailing -<release> is why the glob is *-igos* and not *-igos).
+# Which kernel this fire is for.
+#
+# Fired for the package this hook belongs to — by the package manager after it
+# put that package's kernel in /boot, or by the installer — it is THE KERNEL THAT
+# PACKAGE SHIPS: its recipe writes the release as the one line of kernel-release
+# beside this hook. Every other start is not about a new kernel: intel-ucode and
+# nvidia, which leave their own name in PKM_PACKAGE_NAME, and a person at a
+# terminal, after changing the command line or after copying a kernel of their own
+# to /boot/vmlinuz-<version>-igos-<name>. For those, and where that line is
+# missing, it is the kernel that landed on this disk last.
+#
+# NOT THE KERNEL WITH THE LATEST FILE DATE (%Y), which is what this hook went by
+# until 2026-12-22. The package manager keeps the date a file had when its package
+# was built, and the installer signs the kernel it installed, which dates that one
+# at the installation. So on a machine installed after an update was built the OLD
+# kernel had the later date: the update rebuilt the old one's boot image, left the
+# menu on it and reported success (measured on an installed R001.4). %Z is when the
+# file landed, or was last changed, on this disk.
+#
+# Image names are /boot/vmlinuz-<version>-igos-<release> per the package's
+# do_install convention (the trailing -<release> is why the glob is *-igos* and
+# not *-igos).
 # Bash-builtin only (no sed/awk dependency). Forge install fires this
 # hook at PHASE_PACKAGES while linux-kernel is extracting (~496/790),
 # BEFORE sed-core (alphabetical 's' > 'l'). Any external-command
@@ -236,22 +254,36 @@ log_tool_output() {
 # vmlinuz with no initramfs -> kernel panic on first boot. The deeper
 # fix is install-order (essentials-first in installer/backend/packages.py);
 # this hook stays sed-free as defense-in-depth.
+HOOK_DIR="${BASH_SOURCE[0]%/*}"
 NEW_KVER=""
-NEW_KVER_MTIME=0
-shopt -s nullglob
-for vmlinuz_path in /boot/vmlinuz-*-igos*; do
-    mtime=$(stat -c %Y "$vmlinuz_path" 2>/dev/null || echo 0)
-    if [ "$mtime" -gt "$NEW_KVER_MTIME" ]; then
-        NEW_KVER_MTIME=$mtime
-        NEW_KVER="${vmlinuz_path##*/vmlinuz-}"
+if [ "${HOOK_DIR##*/}" = "${PKM_PACKAGE_NAME:-}" ] && [ -r "$HOOK_DIR/kernel-release" ]; then
+    read -r NEW_KVER < "$HOOK_DIR/kernel-release"
+fi
+if [ -n "$NEW_KVER" ]; then
+    NEW_KVER_IS="the kernel this package ships"
+    # Never another kernel in its place: its image would be built, and the
+    # update reported finished, with the new kernel nowhere on the machine.
+    if [ ! -f "/boot/vmlinuz-$NEW_KVER" ]; then
+        boot_path_stale "the kernel this package ships is not in /boot (there is no /boot/vmlinuz-$NEW_KVER), so no boot image was built"
     fi
-done
-shopt -u nullglob
+else
+    NEW_KVER_IS="the kernel that landed on this disk last"
+    NEW_KVER_LANDED=0
+    shopt -s nullglob
+    for vmlinuz_path in /boot/vmlinuz-*-igos*; do
+        landed=$(stat -c %Z "$vmlinuz_path" 2>/dev/null || echo 0)
+        if [ "$landed" -gt "$NEW_KVER_LANDED" ]; then
+            NEW_KVER_LANDED=$landed
+            NEW_KVER="${vmlinuz_path##*/vmlinuz-}"
+        fi
+    done
+    shopt -u nullglob
+fi
 if [ -z "$NEW_KVER" ]; then
     boot_path_stale "no /boot/vmlinuz-*-igos* found, so no boot image was built: the kernel this package installs is not in /boot"
 fi
 
-log "regenerating UKI for kernel $NEW_KVER (PKM package: ${PKM_PACKAGE_NAME:-?} ${PKM_PACKAGE_VERSION:-?})"
+log "regenerating UKI for kernel $NEW_KVER, $NEW_KVER_IS (PKM package: ${PKM_PACKAGE_NAME:-?} ${PKM_PACKAGE_VERSION:-?})"
 
 # The image goes to the EFI system partition, mounted at /boot/efi. On a machine
 # that booted through EFI an unmounted /boot/efi is a directory on the same

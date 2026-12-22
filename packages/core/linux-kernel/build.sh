@@ -439,6 +439,11 @@ do_install() {
     install -v -dm755 "${DESTDIR}/var/lib/pkm/hooks/linux-kernel"
     install -vm755 "/mnt/intergenos/packages/core/linux-kernel/hooks/post-install.sh" \
         "${DESTDIR}/var/lib/pkm/hooks/linux-kernel/post-install"
+    # The release this package ships, one line beside its hook: installed or
+    # updated, the hook builds the boot image of this kernel and no other. No date
+    # of a kernel's file says which one a package brought (the hook says why).
+    printf '%s\n' "${KVER}" > "${DESTDIR}/var/lib/pkm/hooks/linux-kernel/kernel-release"
+    chmod 644 "${DESTDIR}/var/lib/pkm/hooks/linux-kernel/kernel-release"
 
     # Ship the four kernel-lifecycle helpers the hook above consumes
     # (keep-N retention prune, microcode-cpio regen, FDE initramfs builder

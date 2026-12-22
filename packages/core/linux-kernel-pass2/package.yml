@@ -171,3 +171,4 @@ verify_paths:
   # last kernel deploy that happens; without it the UKI keeps embedding pass 1's
   # kernel while the modules on disk are this one's.
   - /var/lib/pkm/hooks/linux-kernel-pass2/post-install
+  - /var/lib/pkm/hooks/linux-kernel-pass2/kernel-release

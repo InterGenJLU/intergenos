@@ -245,14 +245,17 @@ do_install() {
     # The hook file is the SAME one pass 1 ships — one script, two registrations
     # — so the two passes cannot drift apart in what they rebuild.
     #
-    # Firing both on a dual upgrade is safe and is the intended behaviour: the
-    # hook rebuilds the UKI from whatever kernel is staged when it runs, so on a
-    # dual upgrade the LAST rebuild wins, and the last one is this pass's,
-    # which is also the pass whose bytes are on disk. A rebuild that runs twice
-    # costs time, not correctness.
+    # Firing both on a dual upgrade is safe and is the intended behaviour: each
+    # fire rebuilds the UKI of the release its own package ships (the line beside
+    # its hook), which is one release for both passes, from the bytes on disk when
+    # it runs. The LAST rebuild wins, and the last one is this pass's, which is
+    # also the pass whose bytes are on disk. A rebuild that runs twice costs time,
+    # not correctness.
     install -v -dm755 "${DESTDIR}/var/lib/pkm/hooks/linux-kernel-pass2"
     install -vm755 "/mnt/intergenos/packages/core/linux-kernel/hooks/post-install.sh" \
         "${DESTDIR}/var/lib/pkm/hooks/linux-kernel-pass2/post-install"
+    printf '%s\n' "${KVER}" > "${DESTDIR}/var/lib/pkm/hooks/linux-kernel-pass2/kernel-release"
+    chmod 644 "${DESTDIR}/var/lib/pkm/hooks/linux-kernel-pass2/kernel-release"
 
     # Ship the canonical source tarball for byte-identity verification
     # against upstream + clean-rebuild scenarios

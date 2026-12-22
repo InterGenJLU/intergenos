@@ -169,3 +169,6 @@ verify_paths:
   - /usr/lib/intergen/fde-init.sh
   - /usr/lib/intergen/build-fde-initramfs.sh
   - /usr/lib/intergen/check-initramfs-commands.py
+  # The release this package ships, read by its post-install hook: without it an
+  # update can only go by when a kernel's file landed.
+  - /var/lib/pkm/hooks/linux-kernel/kernel-release

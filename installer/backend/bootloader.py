@@ -584,9 +584,10 @@ def ingest_kernel_hook_log(target):
 def installed_kernel_release(target):
     """The release of the kernel this install boots: <version>-igos-<release>.
 
-    The same choice the kernel's post-install hook makes — the most recently
-    written /boot/vmlinuz-*-igos* — so the image this checks for is the image
-    the hook built. Raises when the target has no InterGenOS kernel at all.
+    A target just installed holds the one kernel its kernel package put there,
+    which is the one that package's post-install hook builds the image of, so the
+    image this checks for is the image the hook built. Raises when the target has
+    no InterGenOS kernel at all.
     """
     boot = Path(target) / "boot"
     images = [p for p in boot.glob("vmlinuz-*-igos*") if p.is_file()]
