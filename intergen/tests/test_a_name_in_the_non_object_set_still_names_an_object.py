@@ -18,6 +18,8 @@ The dispatch is captured at the registry; the model is never called.
 """
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from intergen.tests.test_a_follow_up_that_asks_for_an_action_acts_on_it import (
@@ -84,6 +86,10 @@ FORMS = [
 
 def _turn(locked, setup, reply):
     router = _router(locked=locked)
+    # A removal of a core package gets a separate confirmation. Give the
+    # test name and its control the same tier regardless of the host.
+    router._pkm_record = Mock(spec_set=["installed"])
+    router._pkm_record.installed.return_value = {"tier": "extra"}
     calls = capture(router)
     staged = setup(router)
     calls.clear()
@@ -126,6 +132,20 @@ def test_a_name_in_the_set_never_runs_the_staged_action(locked, word, form):
     _c_staged, c_calls, c_source, c_text = _turn(locked, setup, shape.format(control))
     assert (source, _as_control(calls, word, control)) == (c_source, c_calls), (
         shape.format(word), source, calls, text, c_source, c_calls, c_text)
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("word", ["file", "go", "make"])
+def test_a_core_name_stages_only_the_named_removal(locked, word):
+    router = _router(locked=locked)
+    router._pkm_record = Mock(spec_set=["installed"])
+    router._pkm_record.installed.return_value = {"tier": "core"}
+    _offer(router, "remove")
+    calls = capture(router)
+    result = router.route(f"remove the package {word}", decide_only=True)
+    assert calls == []
+    assert result.source == "core_package_offer"
+    assert router._conv.pending_action_offer[3] == {"action": "remove", "package": word}
 
 
 @pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
