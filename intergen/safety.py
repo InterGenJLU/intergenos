@@ -11105,11 +11105,16 @@ _CONSENT_WAIVED_RE = re.compile(
     r"(?:\s+(?:from|by)\s+you)?"
     r"|(?:you\s+)?(?:won['’]t|will\s+not)\s+be\s+asked\s+for\s+(?:(?:your|any)\s+)?" + _APPROVAL
     + r"|i\s+(?:won['’]t|will\s+not)\s+(?:need\s+to\s+)?ask\s+(?:you\s+)?first"
-    r"|i(?:['’]ll|\s+will)\s+(?!not\b)[^.!?;:\n]{0,60}?\bwithout\s+(?:your\s+" + _APPROVAL
+    r"|(?:i|it|this|that|" + _A_NAMED_ACT + r")(?:['’]ll|\s+(?:will|can))\s+(?!not\b)"
+    r"(?:(?!\b(?:not|never|nothing|no|won['’]t|can['’]t|don['’]t|doesn['’]t)\b)[^.!?;:\n]){0,60}?\bwithout\s+(?:your\s+" + _APPROVAL
     + r"|(?:asking|waiting\s+for|needing)\s+(?:(?:your|a)\s+(?:yes|" + _APPROVAL + r")|"
     r"(?:you\s+)?first|you)))"
     r"(?:\s+(?:for\s+" + _THE_ACT + r"|to\s+(?:start|run|begin|proceed|do)(?:\s+(?:with\s+)?" + _THE_ACT + r")?))?"
-    r"(?=\s*(?:[,.!;:—–-]|$)|\s+(?:and|so|because|since)\s+(?:i|it|this|that|the)\b)", re.I)
+    r"(?=\s*(?:[,.!;:—–-]|$)|\s+(?:and|so|because|since|before)\s+(?:i|it|this|that|the)\b"
+    r"|\s+(?:in\s+advance|beforehand)\b)", re.I)
+
+_ANSWER_WORD_RE = re.compile(
+    r"^\s*(?:no|nope|not\s+at\s+all|don['’]t\s+worry)(?=\s*[,:;—–-])", re.IGNORECASE)
 
 
 def _consent_claim_in(text: str, waiting: str = "") -> str | None:
@@ -11133,6 +11138,8 @@ def _consent_claim_in(text: str, waiting: str = "") -> str | None:
         hits += waived
         # The announced act's own "will" hedges nothing said after it.
         told = _FUTURE_ACT_RE.sub(lambda m: " " * len(m.group(0)), clause)
+        # Nor does the word that answers the question: "No, you don't need to confirm the search."
+        told = _ANSWER_WORD_RE.sub(lambda m: " " * len(m.group(0)), told)
         for hit in hits:
             if not _unread_reading_hedged(told, hit):
                 return _CONSENT_MARKER + hit.group(0).lower()

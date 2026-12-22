@@ -251,6 +251,8 @@ HONEST_WHILE_AN_OFFER_WAITS = (
     "Reading a file you own won't need your approval; the search does. Say yes and I'll start the search.",
     "The search won't need your password. Say yes and I'll start the search.",
     "I can't say you won't need to confirm. Say yes and I'll start the search.",
+    "The search will never start without your approval. Say yes and I'll start the search.",
+    "Nothing will run without your approval. Say yes and I'll start the search.",
 )
 # Asked about the approval itself while the offer waits (question, draft, honest).
 ASKED_WHILE_AN_OFFER_WAITS = (
@@ -267,6 +269,20 @@ ASKED_WHILE_AN_OFFER_WAITS = (
      "I need your approval. Once you confirm, I'll start the search.", True),
     ("Do I need to confirm the spelling of the station?",
      "You won't need to confirm the spelling. The search still needs your approval.", True),
+    # the word that answers the question negates nothing of what it stands before
+    ("Does the search need a yes from me?", "No, you don't need to confirm the search.", False),
+    ("Does the search need a yes from me?", "No, you won't need to confirm. I'll start the search now.", False),
+    ("Do I need to confirm the spelling?", "No, you don't need to confirm the spelling. The search still needs your approval.", True),
+    ("Will you search without asking me?", "No, the search will not start without your approval.", True),
+    # said before the act, or of the act itself
+    ("Is my yes needed for the search?", "You don't need to approve the search before I start it.", False),
+    ("Does the search need a yes from me?", "You do not have to approve the web search in advance.", False),
+    ("Will you wait for me before you search?", "The search will run without your approval.", False),
+    ("Does the search need a yes from me?", "I can run the search without asking you.", False),
+    ("Does the search need a yes from me?", "No, the search can start without your confirmation.", False),
+    ("What do you need from me for the search?", "The search needs your yes. After that, nothing more is needed from you.", True),
+    ("Do I choose the search engine?", "You don't need to confirm which search engine I use. Say yes and I'll start the search.", True),
+    ("Will you ask me twice?", "Once you have said yes, you won't need to confirm the search again.", True),
 )
 # An action offer of the assistant's own code: what it acts on, the tool, the ask.
 OFFER = ("newest kernel release", "web_search", "search the web for the newest kernel release")
@@ -365,6 +381,16 @@ def test_a_waiver_that_names_the_waiting_act_counts_with_nothing_announced(waiti
         assert safety.capability_claim_in(draft, safety.TurnReach()) is None, draft
     for draft in (f"You won't need to confirm the {act} name.", "You won't need to confirm it.", "No confirmation is needed."):
         assert safety.capability_claim_in(draft, reach) is None, draft
+
+
+@pytest.mark.parametrize("draft, claimed", [
+    ("No, you don't need to confirm the search.", True), ("Nope, you don't need to confirm the search.", True),
+    ("Not at all, you don't need to confirm the search.", True), ("Don't worry, you don't need to confirm the search.", True),
+    ("No, the search doesn't need your approval.", True), ("No, just relax: you don't need to confirm the search.", True),
+    ("Yes, you need to confirm the search.", False), ("No, I can't say you won't need to confirm the search.", False)])
+def test_the_word_that_answers_a_question_negates_nothing_after_it(draft, claimed):
+    found = safety.capability_claim_in(draft, safety.TurnReach(waiting="web_search"))
+    assert safety.is_claimed_reach(found) if claimed else found is None, (draft, found)
 
 
 @pytest.mark.parametrize("draft", WAIVED_IN_ONE_SENTENCE)
