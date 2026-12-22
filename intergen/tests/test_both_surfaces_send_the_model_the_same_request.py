@@ -246,7 +246,7 @@ def _router(case: Case, root: Path, capture: _Capture,
         # The lane's model, named as the engine the daemon wires in names it:
         # the system prompt's identity line carries it.
         llm._serving_engine = SimpleNamespace(
-            model_name=MODEL_CATALOG[lane].name)
+            model_name=MODEL_CATALOG[lane].name, headers_for=lambda _url: {})
     cache = _StateCache(case.system_map) if case.system_map else None
     router = ConversationRouter(
         tool_registry=registry, semantic_matcher=matcher, llm=llm,

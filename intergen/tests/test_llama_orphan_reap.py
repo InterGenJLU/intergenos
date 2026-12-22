@@ -34,6 +34,7 @@ from unittest import mock
 
 from intergen.interfaces.types import StartFailure
 from intergen.llama_manager import LlamaManager, _die_with_parent
+from intergen.tests.standin_engine import locked
 
 
 # A child that binds the --port it is given (SO_REUSEADDR) and then sleeps — a
@@ -227,6 +228,7 @@ class StartIntegrationTests(_RealHolderMixin, unittest.TestCase):
                 mock.patch.object(self.mgr, "_read_startup_stderr",
                                   return_value=""), \
                 mock.patch.object(self.mgr, "_start_stderr_pump"), \
+                mock.patch.object(self.mgr, "_answer_to", locked), \
                 mock.patch("intergen.llama_manager.subprocess.Popen",
                            side_effect=_fake_popen):
             ok = self.mgr.start(model_file, port=self.port)

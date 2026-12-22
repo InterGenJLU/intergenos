@@ -162,7 +162,8 @@ class _Wait:
             self.release = self.peer.release
             peer = self.peer
             manager = SimpleNamespace(is_running=lambda: True, get_endpoint=lambda: peer.url,
-                                      start=lambda *a, **k: True, stop=lambda: None)
+                                      start=lambda *a, **k: True, stop=lambda: None,
+                                      headers_for=lambda _url: {})
             self.scanner = LocalQwenScanner(model_path="owned-fixture", manager=manager,
                                             request_timeout=0.5)
             self.entered = self.peer.entered
@@ -334,7 +335,7 @@ def test_the_start_carries_on_and_serves_the_next_scan(tmp_path):
 
     manager = SimpleNamespace(is_running=lambda: state["running"], start=start,
                               get_endpoint=lambda: "http://owned.invalid/v1/chat/completions",
-                              stop=lambda: None)
+                              headers_for=lambda _url: {}, stop=lambda: None)
     verdict = {"choices": [{"message": {"content": json.dumps({
         "disposition": "allow", "reason": "owned fixture", "score": 0.0, "categories": []})}}]}
     model = tmp_path / "scanner-model-presence-fixture"
@@ -367,7 +368,7 @@ def test_without_a_bound_turn_a_scan_waits_for_its_start_and_request(tmp_path):
 
     manager = SimpleNamespace(is_running=lambda: state["running"], start=start,
                               get_endpoint=lambda: "http://owned.invalid/v1/chat/completions",
-                              stop=lambda: None)
+                              headers_for=lambda _url: {}, stop=lambda: None)
     model = tmp_path / "scanner-model-presence-fixture"
     model.write_bytes(b"presence fixture")
     scanner = LocalQwenScanner(

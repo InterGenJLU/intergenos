@@ -315,7 +315,7 @@ class APausedEngineIsToldByTheGameItIsPausedForTests(unittest.TestCase):
     def _paused_router(self):
         router = _router()
         llm = LLMRouter({"endpoint": REFUSED})
-        llm.set_serving_engine(SimpleNamespace(_stopping=True))
+        llm.set_serving_engine(SimpleNamespace(_stopping=True, headers_for=lambda _url: {}))
         # Read by the tip's client; an attribute nothing reads before it.
         llm._pause_reader = lambda: [GAME]
         router._llm = llm
