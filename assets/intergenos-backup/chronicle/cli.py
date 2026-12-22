@@ -19,6 +19,7 @@ import sys
 
 from . import api as _api
 from . import engine as _engine
+from . import manifest as _manifest
 from . import paths as _paths
 from . import protection as _protection
 
@@ -133,7 +134,7 @@ def cmd_status(backend, args, rep):
         if not short:
             continue
         rep.info(f"  Newest {layer}: {newest.get('version_id')} — "
-                 f"{short} path(s) could not be read")
+                 f"{short} path(s) could not be saved")
     q = st.get("queue", {})
     if q.get("summary"):
         rep.info(f"  {q['summary']}")
@@ -174,7 +175,7 @@ def cmd_list(backend, args, rep):
     for v in vs:
         pin = " [pinned]" if v.get("pinned") else ""
         short = v.get("unreadable") or 0
-        warn = f"  [{short} path(s) could not be read]" if short else ""
+        warn = f"  [{short} path(s) could not be saved]" if short else ""
         rep.info(f"  {v['version_id']}  {_ts(v['wall_clock'])}  "
                  f"{v['files']} files  {v.get('reason','')}{pin}{warn}")
 
@@ -197,7 +198,7 @@ def cmd_capture(backend, args, rep):
     # exited 1. Release 23 set the same rule for restore — the exit status
     # follows the payload in plain and --json output alike — and the man page
     # this command ships says a script is told.
-    missed = res.get("unreadable") or []
+    missed = _manifest.not_saved(res.get("unreadable"))
     if args.json:
         _emit_json(res)
         return 1 if missed else 0
@@ -211,9 +212,12 @@ def cmd_capture(backend, args, rep):
         rep.info(f"Captured {args.layer} version {res['version_id']}")
         if res.get("target_refused"):
             rep.warn(f"Local version kept, not mirrored: {res['target_refused']}")
+        for u in res.get("unreadable") or []:
+            if u not in missed:
+                rep.info(f"  Not in it: {u['path']} — {u['error']}")
         if missed:
-            rep.error(f"{len(missed)} path(s) could not be read and are NOT in "
-                      "this version:")
+            rep.error(f"{len(missed)} path(s) could not be saved and are NOT "
+                      "in this version:")
             for u in missed:
                 rep.error(f"  {u['path']} — {u['error']}")
             return 1

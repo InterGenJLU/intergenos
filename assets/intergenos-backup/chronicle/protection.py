@@ -175,8 +175,8 @@ def short_version_note(status):
     for layer, newest in sorted((status.get("newest_unreadable") or {}).items()):
         count = (newest or {}).get("unreadable") or 0
         if count:
-            short.append(f"the newest {layer} version could not read "
-                         f"{count} path(s)")
+            short.append(f"{count} path(s) could not be saved in the "
+                         f"newest {layer} version")
     return f" — {'; '.join(short)}" if short else ""
 
 

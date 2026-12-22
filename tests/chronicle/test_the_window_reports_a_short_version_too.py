@@ -48,7 +48,8 @@ pytestmark = pytest.mark.skipif(
     reason="the store below is written as this user; root would read it anyway")
 
 _SHORT = {"version_id": "0000000002-2be713ba6d4f",
-          "unreadable": ["/home/someone/.cache/one-locked-directory"]}
+          "unreadable": [{"path": "/home/someone/.cache/one-locked-directory",
+                         "error": "PermissionError: Permission denied"}]}
 _CLEAN = {"version_id": "0000000003-9c1f0a2b77de", "unreadable": []}
 
 
@@ -63,7 +64,7 @@ class TheCaptureToast(unittest.TestCase):
         text = toast("user-data", _SHORT)
         self.assertIn("Captured user-data", text)
         self.assertIn(_SHORT["version_id"], text)
-        self.assertIn("1 path(s) could not be read", text, (
+        self.assertIn("1 path(s) could not be saved", text, (
             f"the toast reports a short version as a clean one: {text!r}"))
 
     def test_a_complete_capture_says_nothing_about_omissions(self):
@@ -72,7 +73,7 @@ class TheCaptureToast(unittest.TestCase):
         self.assertIsNotNone(toast)
         text = toast("config", _CLEAN)
         self.assertIn("Captured config", text)
-        self.assertNotIn("could not be read", text)
+        self.assertNotIn("could not be saved", text)
 
     def test_the_two_toasts_differ(self):
         """CONTROL: the count is what makes them different, not the layer."""
@@ -99,7 +100,7 @@ class TheVerdictLine(unittest.TestCase):
             "version_id": _SHORT["version_id"], "unreadable": 1}}))
         self.assertIn("user-data", text)
         self.assertIn("1 path(s)", text)
-        self.assertIn("could not read", text)
+        self.assertIn("could not be saved", text)
 
     def test_the_verdict_stays_protected(self):
         """The verdict itself does not move: this is a disclosure, not a state

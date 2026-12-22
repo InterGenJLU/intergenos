@@ -101,17 +101,12 @@ def _walk_into(base, store, entries, excludes, unreadable=None, stores=()):
     read, for the same reason userdata.capture collects them: without an
     onerror, os.walk drops an unreadable directory silently and the committed
     config-state version is short with nothing said."""
-    def record_unreadable(error):
-        if unreadable is None:
-            return
-        unreadable.append({
-            "path": error.filename if error.filename is not None else "",
-            "error": f"{type(error).__name__}: {error.strerror or error}",
-        })
-
     def record(path, error):
         if unreadable is not None:
             unreadable.append(_manifest.refusal_record(path, error))
+
+    def record_unreadable(error):
+        record(error.filename if error.filename is not None else "", error)
 
     for dirpath, dirnames, filenames in os.walk(
         base, topdown=True, onerror=record_unreadable

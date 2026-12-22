@@ -512,7 +512,7 @@ def _capture_reason_on_the_timeline(w):
                                  "wall_clock": 0, "unreadable": 2}]
     w._reload_timeline()
     return _rows(w._version_rows)["never"].given["subtitle"], (
-        "v1 · 3 files · before <upgrade> & reboot · 2 path(s) could not be read")
+        "v1 · 3 files · before <upgrade> & reboot · 2 path(s) could not be saved")
 
 
 def _empty_timeline_with_the_disk_away(w):

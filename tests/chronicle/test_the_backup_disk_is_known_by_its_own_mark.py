@@ -296,3 +296,97 @@ def test_a_write_the_disk_never_took_is_no_backup(machine, disk, monkeypatch):
     assert machine.list_versions(paths.LAYER_USER_DATA) == []
     kept = sorted(p.name for p in (disk / "userdata").iterdir())
     assert kept == []
+
+
+# -- a file that could not be saved -----------------------------------------
+
+
+@pytest.fixture
+def adopted(machine, disk):
+    machine.target_adopt(str(disk))
+    return machine
+
+
+def deleting_before(monkeypatch, name, *victims):
+    """Delete `victims` as the backup reaches the function `name`."""
+    real = getattr(userdata, name)
+
+    def delete_then_act(*args, **kwargs):
+        for victim in victims:
+            if victim.is_dir():
+                victim.rmdir()
+            else:
+                victim.unlink(missing_ok=True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(userdata, name, delete_then_act)
+
+
+def test_a_file_deleted_while_the_backup_runs_is_named_and_is_no_fault(adopted, monkeypatch):
+    gone = adopted.home / "letter.txt"
+    deleting_before(monkeypatch, "_capture_file_or_link", gone)
+    said = said_by(adopted, "capture", "user-data")
+    assert f"Not in it: {gone} — deleted while the backup ran" in said
+    assert "ERROR" not in said and "could not be saved" not in said
+    assert "could not be saved" not in said_by(adopted, "list", "user-data") + said_by(adopted, "status")
+    monkeypatch.undo()
+    outcome = sentinel.report_unreadable(
+        {"unreadable": [{"path": str(gone), "error": "deleted while the backup ran"}]}, "hourly")
+    assert outcome == []
+
+
+def test_a_folder_deleted_while_the_backup_runs_does_not_stop_it(adopted, monkeypatch):
+    folder = adopted.home / "a folder"
+    folder.mkdir()
+    real = userdata._held_source_directory
+
+    def delete_then_hold(dirpath):
+        if dirpath == str(folder):
+            folder.rmdir()
+        return real(dirpath)
+
+    monkeypatch.setattr(userdata, "_held_source_directory", delete_then_hold)
+    result = adopted.capture(paths.LAYER_USER_DATA)
+    assert result["unreadable"] == [{"path": str(folder), "error": "deleted while the backup ran"}]
+    assert adopted.verify(paths.LAYER_USER_DATA, result["version_id"])["ok"]
+
+
+@pytest.mark.parametrize("fails", ["the open", "the first read", "the second read"])
+def test_a_file_that_cannot_be_read_is_named_and_the_rest_is_saved(adopted, monkeypatch, fails):
+    bad = adopted.home / "photo.bin"
+    reopened, read = userdata._held.reopened, userdata._read_source
+    the_bad_one = []
+
+    def reopen(held, info, flags, text):
+        if text == str(bad) and fails == "the open":
+            raise PermissionError(13, "Permission denied")
+        fd, now = reopened(held, info, flags, text)
+        if text == str(bad):
+            the_bad_one.append(fd)
+        return fd, now
+
+    calls = []
+
+    def read_a_bad_sector(fd):
+        if fd in the_bad_one:
+            calls.append(fd)
+            if len(calls) == {"the first read": 1, "the second read": 2}.get(fails):
+                with userdata._reading():
+                    raise OSError(5, "Input/output error")
+        return read(fd)
+
+    monkeypatch.setattr(userdata._held, "reopened", reopen)
+    monkeypatch.setattr(userdata, "_read_source", read_a_bad_sector)
+    result = adopted.capture(paths.LAYER_USER_DATA)
+    ((named),) = result["unreadable"]
+    assert named["path"] == str(bad)
+    assert named["error"] == ("PermissionError: Permission denied" if fails == "the open"
+                              else "OSError: Input/output error")
+    monkeypatch.undo()
+    monkeypatch.setattr(paths, "not_a_mounted_disk", lambda folder: None)
+    version = adopted.get_manifest(paths.LAYER_USER_DATA, result["version_id"])
+    saved = {os.path.basename(e["path"]) for e in version["entries"] if e["type"] == "file"}
+    assert saved == {"letter.txt"}
+    stored = [p.name for p in (adopted.target_root() / "userdata").rglob("*") if p.is_file()]
+    assert stored == ["letter.txt"], "half a file is left in the version's own tree"
+    assert "1 path(s) could not be saved" in said_by(adopted, "status")

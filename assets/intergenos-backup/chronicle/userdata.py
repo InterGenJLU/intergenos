@@ -52,6 +52,22 @@ class SourceChangedError(RuntimeError):
     """A source changed while its capture was being prepared."""
 
 
+class SourceUnreadable(Exception):
+    """One file of a home could not be read; __cause__ says why."""
+
+
+@contextmanager
+def _reading():
+    """What fails in here is the reading of a home's file, never the writing
+    to the backup disk: the one costs that file, the other the backup."""
+    try:
+        yield
+    except _held.HeldOpenRefused:
+        raise
+    except OSError as error:
+        raise SourceUnreadable() from error
+
+
 def userdata_tree(target_root, version_id):
     """The version's tree directory. Refuses any id that is not in the canonical
     shape, refuses a store whose ``userdata`` directory is itself a symlink, and
@@ -176,13 +192,9 @@ def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
         directory the engine cannot read leaves no trace anywhere and the
         version commits looking complete. Measured on an installed machine on
         2026-09-30: one locked directory turned a 2762-file corpus into a
-        committed version of 2562 files with nothing said. An unreadable FILE
-        already fails the capture loudly, because the open() raises; this makes
-        the directory case visible instead of silent."""
-        unreadable.append({
-            "path": error.filename if error.filename is not None else "",
-            "error": f"{type(error).__name__}: {error.strerror or error}",
-        })
+        committed version of 2562 files with nothing said."""
+        unreadable.append(_manifest.refusal_record(
+            error.filename if error.filename is not None else "", error))
 
     try:
         with store_identities((target_root, *store_roots)) as stores:
@@ -201,7 +213,12 @@ def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
                         ]
                     # The names os.walk listed are only names: each is acted on
                     # through this directory's descriptor, walked to from /.
-                    dir_fd = _held_source_directory(dirpath)
+                    try:
+                        dir_fd = _held_source_directory(dirpath)
+                    except FileNotFoundError as gone:
+                        unreadable.append(_manifest.refusal_record(dirpath, gone))
+                        dirnames[:] = []
+                        continue
                     try:
                         if is_store_directory(dir_fd, stores):
                             dirnames[:] = []
@@ -215,7 +232,7 @@ def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
                                 continue
                             _capture_file_or_link(
                                 ap, dir_fd, fn, fn in dirnames, staging,
-                                prev_index, prev_tree, entries
+                                prev_index, prev_tree, entries, unreadable
                             )
                     finally:
                         os.close(dir_fd)
@@ -264,9 +281,11 @@ def _stat_meta(st):
 def _held_source_directory(dirpath):
     """An O_PATH descriptor on a directory os.walk listed, walked from / by
     descriptor. A link on the way (a directory swapped while the capture
-    ran) or a component that is gone is a source that changed."""
+    ran) is a source that changed; one that is gone is FileNotFoundError."""
     try:
         return _held.held_directory(dirpath)
+    except FileNotFoundError:
+        raise
     except OSError as error:
         raise SourceChangedError(
             f"source changed during capture: {dirpath}: {error}"
@@ -313,6 +332,11 @@ def _sha256_fd(fd):
     return h.hexdigest()
 
 
+def _read_source(fd):
+    with _reading():
+        return os.read(fd, _CHUNK)
+
+
 def _copy_xattrs(src_fd, dst_fd):
     """The extended attributes shutil.copy2 carried, copied between
     descriptors, skipping the same errors it skips."""
@@ -320,7 +344,7 @@ def _copy_xattrs(src_fd, dst_fd):
         names = os.listxattr(src_fd)
     except OSError as error:
         if error.errno not in (errno.ENOTSUP, errno.ENODATA, errno.EINVAL):
-            raise
+            raise SourceUnreadable() from error
         return
     for name in names:
         try:
@@ -339,7 +363,7 @@ def _copy_from_descriptor(fd, st, tp):
                   | os.O_CLOEXEC, 0o600)
     try:
         os.lseek(fd, 0, os.SEEK_SET)
-        for chunk in iter(lambda: os.read(fd, _CHUNK), b""):
+        for chunk in iter(lambda: _read_source(fd), b""):
             view = memoryview(chunk)
             while view:
                 view = view[os.write(out, view):]
@@ -353,14 +377,21 @@ def _copy_from_descriptor(fd, st, tp):
 
 
 def _capture_file_or_link(ap, dir_fd, name, listed_as_directory, staging,
-                          prev_index, prev_tree, entries):
+                          prev_index, prev_tree, entries, unreadable):
+    """Capture one name of a held directory, or record in `unreadable` why it
+    is not in the version. One file that cannot be read costs that file."""
     try:
         held, st = _held.hold_at(dir_fd, name)
-    except OSError:
+    except OSError as error:
+        if not listed_as_directory:  # os.walk goes there next, and records it
+            unreadable.append(_manifest.refusal_record(ap, error))
         return
     try:
         _capture_held(ap, dir_fd, name, held, st, listed_as_directory,
                       staging, prev_index, prev_tree, entries)
+    except SourceUnreadable as unread:
+        _tree_path(staging, ap).unlink(missing_ok=True)
+        unreadable.append(_manifest.refusal_record(ap, unread.__cause__))
     finally:
         os.close(held)
 
@@ -400,7 +431,8 @@ def _capture_held(ap, dir_fd, name, held, st, listed_as_directory, staging,
         entries.append(e)
         return
 
-    fd, _opened = _held.reopened(held, st, os.O_RDONLY, ap)
+    with _reading():
+        fd, _opened = _held.reopened(held, st, os.O_RDONLY, ap)
     try:
         prev = prev_index.get(ap)
         unchanged = (
@@ -415,7 +447,8 @@ def _capture_held(ap, dir_fd, name, held, st, listed_as_directory, staging,
             # Timestamp-preserving copies and a damaged previous version
             # must not make different bytes look eligible for hardlink reuse.
             # The source is hashed from the held descriptor, not its path.
-            source_sha = _sha256_fd(fd)
+            with _reading():
+                source_sha = _sha256_fd(fd)
             _require_unchanged_source(ap, dir_fd, name, fd, st)
             unchanged = (
                 source_sha == prev.get("sha256")

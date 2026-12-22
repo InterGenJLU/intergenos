@@ -123,11 +123,25 @@ def capture_entry_at(dir_fd, name, abs_path, rel_path, store):
         os.close(held)
 
 
+#: The reason recorded for a path that was listed and then gone. It is told
+#: where the capture is told; it is no fault of the version, which holds what
+#: there was to hold (not_saved).
+DELETED = "deleted while the backup ran"
+
+
 def refusal_record(path, error):
     """The unreadable-path record for a path a capture refused or could not
     read, in the shape every capture records."""
+    if isinstance(error, FileNotFoundError):
+        return {"path": str(path), "error": DELETED}
     return {"path": str(path),
             "error": f"{type(error).__name__}: {error.strerror or error}"}
+
+
+def not_saved(unreadable):
+    """Of the paths a capture recorded, those a person still has and the
+    version does not: every one but what was deleted while it ran."""
+    return [u for u in unreadable or () if u.get("error") != DELETED]
 
 
 def canonical_bytes(entries):

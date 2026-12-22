@@ -205,13 +205,13 @@ class TheHourlyUserDataTask(_ScheduledTaskCase):
             f"exited 0, so the unit is green in systemctl; it printed {out!r}"))
         self.assertIn(str(self.locked), out + journal, (
             "nothing in the task's output or its journal names the path that "
-            "could not be read, so the omission is only in the store"))
+            "could not be saved, so the omission is only in the store"))
 
     def test_a_complete_capture_still_exits_zero_and_says_nothing(self):
         """CONTROL."""
         rc, out, journal = self.run_task("capture-userdata")
         self.assertEqual(rc, 0, out)
-        self.assertNotIn("could not be read", out + journal)
+        self.assertNotIn("could not be saved", out + journal)
 
 
 class TheScheduledConfigTask(_ScheduledTaskCase):
@@ -310,7 +310,7 @@ class TheTimelineRow(unittest.TestCase):
         self.assertIn("2561 files", text)
         self.assertIn("1", text.split("files", 1)[1], (
             f"the row does not say the version is short of its source: {text!r}"))
-        self.assertIn("could not be read", text)
+        self.assertIn("could not be saved", text)
 
     def test_a_complete_version_says_nothing_about_omissions(self):
         """CONTROL."""
@@ -319,7 +319,7 @@ class TheTimelineRow(unittest.TestCase):
         text = subtitle({"version_id": "0000000005-b15634aa7439", "files": 2761,
                          "reason": "hourly user-data", "unreadable": 0})
         self.assertIn("2761 files", text)
-        self.assertNotIn("could not be read", text)
+        self.assertNotIn("could not be saved", text)
 
 
 if __name__ == "__main__":

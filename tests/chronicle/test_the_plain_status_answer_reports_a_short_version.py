@@ -69,7 +69,7 @@ class ThePlainStatusAnswer(unittest.TestCase):
         self.assertIn("0000000004-6b2dc07a701c", written, (
             "the plain status answer did not name the newest user-data version "
             f"that could not read everything; it said {written!r}"))
-        self.assertIn("1 path(s) could not be read", written, (
+        self.assertIn("1 path(s) could not be saved", written, (
             "the count was not disclosed in the wording every other shipped "
             f"path uses; it said {written!r}"))
         self.assertNotIn("0000000009-1f0a2b3c4d5e", written, (
@@ -83,7 +83,7 @@ class ThePlainStatusAnswer(unittest.TestCase):
         }))
         written = out + err
         self.assertEqual(rc, 0)
-        self.assertNotIn("could not be read", written)
+        self.assertNotIn("could not be saved", written)
         self.assertNotIn("Newest", written)
 
     def test_the_json_form_is_untouched(self):

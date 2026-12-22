@@ -16,6 +16,7 @@ import os
 import stat
 import time
 
+from . import manifest as _manifest
 from . import paths as _paths
 from . import userdata as _userdata
 
@@ -23,7 +24,8 @@ _LOG = logging.getLogger("chronicle.sentinel")
 
 
 def report_unreadable(result, where):
-    """Log every path a capture could not read and hand the record back.
+    """Log every path a capture could not save and hand the record back,
+    less what was deleted while it ran: that is no fault of the version.
 
     The capture surfaces a person drives already report this. The captures this
     machine makes on its own had nowhere to report it: the hourly trigger below
@@ -35,10 +37,12 @@ def report_unreadable(result, where):
     WARNING, not INFO: this is the line a person reads when they ask why a
     restore is missing a folder, and the journal's default filter keeps it.
     """
-    missed = list((result or {}).get("unreadable") or [])
-    for u in missed:
-        _LOG.warning("%s: %s could not be read and is NOT in this version — %s",
-                     where, u.get("path"), u.get("error"))
+    recorded = (result or {}).get("unreadable")
+    missed = _manifest.not_saved(recorded)
+    for u in recorded or ():
+        _LOG.log(logging.WARNING if u in missed else logging.INFO,
+                 "%s: %s could not be saved and is NOT in this version — %s",
+                 where, u.get("path"), u.get("error"))
     return missed
 
 

@@ -725,7 +725,7 @@ class Engine:
                 # version visible in the timeline, while capture and the
                 # manifest verb carry the paths for callers authorized to see
                 # them.
-                "unreadable": len(m.get("unreadable", [])),
+                "unreadable": len(_manifest.not_saved(m.get("unreadable"))),
             })
         return out
 
@@ -1617,7 +1617,8 @@ class Engine:
                                                   m.get("wall_clock", 0)))
             out[layer] = {
                 "version_id": newest["version_id"],
-                "unreadable": len(newest.get("unreadable", [])),
+                "unreadable": len(_manifest.not_saved(
+                    newest.get("unreadable"))),
             }
         return out
 

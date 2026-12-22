@@ -30,6 +30,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, Gio, GLib  # noqa: E402
 
 from . import api as _api          # noqa: E402
+from . import manifest as _manifest  # noqa: E402
 from . import paths as _paths       # noqa: E402
 from . import protection as _protection  # noqa: E402
 
@@ -108,7 +109,7 @@ def timeline_subtitle(v):
     verb, and the shipped policy keeps paths out of that tier.
     """
     short = v.get("unreadable") or 0
-    warn = f" · {short} path(s) could not be read" if short else ""
+    warn = f" · {short} path(s) could not be saved" if short else ""
     return (f"{v['version_id']} · {v['files']} files · "
             f"{v.get('reason','')}{warn}")
 
@@ -129,8 +130,8 @@ def capture_toast(layer, result):
     toast states the COUNT, as every other surface does, and the paths stay
     where the tier put them.
     """
-    short = len(result.get("unreadable") or ())
-    warn = f" · {short} path(s) could not be read" if short else ""
+    short = len(_manifest.not_saved(result.get("unreadable")))
+    warn = f" · {short} path(s) could not be saved" if short else ""
     if result.get("target_refused"):
         warn += f" · Local version not mirrored: {result['target_refused']}"
     return f"Captured {layer} {result.get('version_id', '')}{warn}"
