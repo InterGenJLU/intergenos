@@ -4,7 +4,7 @@ Thanks for your interest in InterGenOS. R001.x is the first public release line;
 
 InterGenOS is a Linux distribution built from
 source, with a custom package manager (`pkm`), the Forge installer, a signed
-boot chain that Secure Boot can enforce, and a tiered local AI assistant (InterGen). The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them, and its Rust compiler is bootstrapped from a binary seed at build time. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, and the WebAssembly runtime inside InfluxDB as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK and the CUDA-enabled packages; each of these binary inputs is pinned by sha256 in its recipe. Today it ships
+boot chain that Secure Boot can enforce, and a tiered local AI assistant (InterGen). The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them. At build time its Rust compiler is bootstrapped from a binary seed, and its adw-gtk3 theme is compiled with the vendor-built Dart Sass compiler. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, the Dart Sass compiler, and the WebAssembly runtime inside InfluxDB as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK and the CUDA-enabled packages; each of these binary inputs is pinned by sha256 in its recipe. Today it ships
 GNOME 49 on Wayland; contributions of all kinds are welcome.
 
 ## Our Guiding Principle
