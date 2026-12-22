@@ -13,9 +13,11 @@ offer are shortened to one.
 
 import asyncio
 import json
+import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -274,6 +276,18 @@ def test_the_terminal_waits_for_a_stopped_command_past_its_own_limit_while_it_is
     state.update(dict(under_way, stopping={"force_stop": True, "text": OFFER}))
     assert not state.expired(now + 1)
     assert state.expired(now + 2 + bus_progress.WORK_GRACE_S)
+
+
+def test_what_the_page_hides_by_its_class_its_style_takes_off_the_screen():
+    """The driven page (web_page_harness) has no style: it only shows that the class is there."""
+    web = Path(web_server.__file__).with_name("web")
+    hidden = re.findall(r'id="([\w-]+)" class="(?:[^"]* )?hidden"',
+                        (web / "index.html").read_text(encoding="utf-8"))
+    assert {"btn-stop", "thinking-indicator"} <= set(hidden), hidden
+    style = (web / "style.css").read_text(encoding="utf-8")
+    seen = [name for name in hidden
+            if not re.search(rf"#{name}\.hidden\b[^{{}}]*{{\s*display: none", style)]
+    assert not seen, f"these stay on the screen when the page hides them: {seen}"
 
 
 def test_a_press_that_cannot_be_handed_on_says_that_the_command_still_runs():

@@ -537,6 +537,7 @@ body {
 #buffer-indicator.hidden { display: none; }
 #image-indicator.hidden { display: none; }   /* was missing — kept the empty 🖼 ✕ chip permanently visible */
 
+#btn-stop.hidden { display: none; }
 #input-row { display: flex; gap: 8px; align-items: flex-end; }
 
 #user-input {
