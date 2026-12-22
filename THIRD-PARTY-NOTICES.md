@@ -2800,7 +2800,7 @@ Markup language compiler for GTK UI files
 
 - License: `LGPL-3.0-or-later`
 
-### bluez (5.86)
+### bluez (5.88)
 
 Bluetooth protocol stack
 
@@ -3174,14 +3174,14 @@ GNOME crypto and certificate library
 - License: `LGPL-2.1-or-later`
 - Homepage: https://wiki.gnome.org/Projects/GnomeCrypto
 
-### gdk-pixbuf (2.44.5)
+### gdk-pixbuf (2.44.6)
 
 Image loading library for GTK
 
 - License: `LGPL-2.1-or-later`
 - Homepage: https://wiki.gnome.org/Projects/GdkPixbuf
 
-### gdk-pixbuf-pass2 (2.44.5)
+### gdk-pixbuf-pass2 (2.44.6)
 
 gdk-pixbuf (pass 2 — rebuild with glycin support for GTK4 image loading)
 
@@ -3572,56 +3572,56 @@ Spell checking library for GTK applications
 - License: `LGPL-2.1-or-later`
 - Homepage: https://gitlab.gnome.org/GNOME/gspell
 
-### gst-libav (1.28.9)
+### gst-libav (1.28.10)
 
 GStreamer FFmpeg-backed broad codec coverage
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugin-gtk4 (1.28.9)
+### gst-plugin-gtk4 (1.28.10)
 
 GStreamer GTK4 video sink plugin (gtk4paintablesink)
 
 - License: `MPL-2.0`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-bad (1.28.9)
+### gst-plugins-bad (1.28.10)
 
 GStreamer bad plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-base (1.28.9)
+### gst-plugins-base (1.28.10)
 
 GStreamer base plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-base-pass2 (1.28.9)
+### gst-plugins-base-pass2 (1.28.10)
 
 GStreamer base plugins (pass 2 — with Mesa GL support)
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-good (1.28.9)
+### gst-plugins-good (1.28.10)
 
 GStreamer good plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-ugly (1.28.9)
+### gst-plugins-ugly (1.28.10)
 
 GStreamer ugly plugins (MP3 + patent-encumbered codecs)
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gstreamer (1.28.9)
+### gstreamer (1.28.10)
 
 GStreamer multimedia framework
 
@@ -4820,14 +4820,14 @@ Apple Tatsu Signing Stuff (TSS) library
 - License: `LGPL-2.1-or-later`
 - Homepage: https://libimobiledevice.org/
 
-### libtiff (4.7.1)
+### libtiff (4.7.2)
 
 TIFF image library
 
 - License: `libtiff`
 - Homepage: http://www.libtiff.org/
 
-### libtiff-pass2 (4.7.1)
+### libtiff-pass2 (4.7.2)
 
 libtiff (pass 2 — rebuild with libwebp support)
 
@@ -6391,7 +6391,7 @@ The Glasgow Haskell Compiler
 - License: `BSD-3-Clause`
 - Homepage: https://www.haskell.org/ghc/
 
-### gimp (3.2.4)
+### gimp (3.2.8)
 
 GNU Image Manipulation Program — advanced image editor
 
