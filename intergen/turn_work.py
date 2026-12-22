@@ -71,6 +71,53 @@ class WorkUnderWay:
         return now - self.started > self.bound_s + grace_s
 
 
+#: How long after the Stop a command that still runs may be force-stopped.
+FORCE_STOP_AFTER_SECONDS = 3.0
+
+
+class WindDown:
+    """A stopped command on its way to its end, for the surface that shows it.
+
+    The closer that ends the command writes it (tool_process.wind_down): when the
+    command was told to end, and why nothing cuts it when nothing may (`kept`). A
+    Force stop is offered once FORCE_STOP_AFTER_SECONDS have passed and the manager
+    says the command still runs, never for a kept one; the person's second press is
+    taken only once it was offered, so a double press of Stop is one Stop."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._forced = threading.Event()
+        self.since: float | None = None  # time.monotonic() when it was told to end
+        self.kept = ""
+        self.offered = False
+
+    def begin(self, kept: str = "") -> None:
+        with self._lock:
+            if self.since is None:
+                self.since = time.monotonic()
+            self.kept = kept
+
+    def look(self, still_runs: Callable[[], bool | None]) -> None:
+        """Offer Force stop when it is due; `still_runs` asks the manager."""
+        with self._lock:
+            due = (self.since is not None and not self.kept and not self.offered
+                   and time.monotonic() - self.since >= FORCE_STOP_AFTER_SECONDS)
+        if due and still_runs():
+            with self._lock:
+                self.offered = True
+
+    def force(self) -> bool:
+        """The person's second press: True when it was offered and is taken."""
+        with self._lock:
+            if not self.offered:
+                return False
+        self._forced.set()
+        return True
+
+    def forced(self) -> bool:
+        return self._forced.is_set()
+
+
 class TurnWork:
     """The marks of one turn's work under way, innermost last."""
 
@@ -87,6 +134,8 @@ class TurnWork:
         self._closing_wait = False
         self._expired_wait_mark: WorkUnderWay | None = None
         self.wait_text = ""
+        #: The turn's stopped command, once one is told to end (turn_wait.run).
+        self.wind = WindDown()
 
     def configure_waits(self, stop, budget: "TurnBudget", grace_s: float = 15.0) -> None:
         """Bind the owner's existing cancellation and working-time budget."""

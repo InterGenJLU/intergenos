@@ -14,8 +14,8 @@ Two links are stood in by real processes, so the boundary is the one in
 production: the user manager's systemd-run client, which starts the command's
 service as a process of its own, in a session of its own, that outlives the
 client and shares its pipes (--wait --pipe); and the user manager's
-systemctl, which stops a service by its process and returns once it has
-ended, as a stop job does, and answers whether a service is running. The
+systemctl, which tells a service to end by its process, as a stop job that
+is not waited for does, and answers whether a service is running. The
 service's process stands in for the command: while it runs it writes one line
 every 20 ms, so what it did after the Stop is read from its own record.
 Nothing contacts a real manager, and every other program is refused.
@@ -45,7 +45,8 @@ from intergen.tools.run_command import RunCommandTool
 
 REQUEST = "Run sleep 30"
 CALL = {"command": "sleep 30", "timeout": 60}
-STOPPED = "The action that was running was stopped, and nothing more was sent from it."
+STOPPED = "The command was stopped. It may have left partial output."
+NOT_BEGUN = "The action that was running was stopped, and nothing more was sent from it."
 
 SYSTEMD_RUN = """\
     import os, subprocess, sys
@@ -87,7 +88,7 @@ SYSTEMCTL = """\
     argv = sys.argv[1:]
     with open(os.path.join(d, "systemctl-calls"), "a") as f:
         f.write(" ".join(argv) + "\\n")
-    verb, unit = argv[1], argv[2]
+    verb, unit = argv[1], argv[-1] if argv[1] == "stop" else argv[2]
     pid_path = os.path.join(d, unit + ".pid")
     ended_path = os.path.join(d, unit + ".ended")
     started = os.path.exists(pid_path)
@@ -100,10 +101,6 @@ SYSTEMCTL = """\
                 os.killpg(int(open(pid_path).read()), signal.SIGTERM)
             except ProcessLookupError:
                 pass
-            # A stop job ends with the service.
-            end = time.monotonic() + 5
-            while not os.path.exists(ended_path) and time.monotonic() < end:
-                time.sleep(0.01)
         sys.exit(0)
     if verb == "show":
         running = started and not os.path.exists(ended_path)
@@ -360,7 +357,7 @@ def test_a_stop_before_the_service_is_started_starts_nothing(chain):
     figures = {
         "services started": len(units),
         "ticks": len(ticks),
-        "words say it was stopped": STOPPED in words,
+        "words say it was stopped": NOT_BEGUN in words,
         "words say it may still complete": "may still complete" in words,
     }
     assert figures == {

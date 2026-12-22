@@ -155,6 +155,17 @@ def _account_words(account: dict) -> str:
     return " ".join(words)
 
 
+#: A pkm that ended after the stop and did not say what it had done.
+NO_ACCOUNT_WORDS = ("pkm ended after the stop without its account of what it had done, "
+                    "so what it changed is not known here.")
+
+
+def pkm_stop_words(stdout: str) -> str | None:
+    """What a stopped pkm says it did and did not do, or None without its account."""
+    account = _pkm_stop_account(stdout)
+    return None if account is None else _account_words(account)
+
+
 def _stopped_words(commands: list[list[str]], index: int, verb: str, *,
                    began: bool, account: dict | None = None, returncode: int = 0) -> str:
     """What the person's Stop left done and not done, from the command it came

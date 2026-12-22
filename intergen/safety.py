@@ -1784,6 +1784,45 @@ def command_needs_root(command: str) -> bool:
     return classify_command(command, _root=found) is SafetyTier.CONFIRM and bool(found)
 
 
+#: The programs whose act as root is one change of their own, or one asked of a
+#: running service: a stop may end them at once. None of them writes a system package.
+_ROOT_ACTS_A_STOP_MAY_CUT = frozenset({
+    "systemctl", "chown", "kill", "killall", "pkill", "timedatectl", "hostnamectl",
+    "hostname", "date", "dmesg", "ifconfig", "journalctl", "pip", "pip3"})
+
+
+def what_a_stop_keeps(command: str) -> str:
+    """Why a command run as administrator is asked to end and never cut: "package"
+    when it changes the system's packages (pkm, by any subcommand outside its
+    reads), since a package half written can leave the machine unable to start;
+    "unread" when what its act writes cannot be told from its words; "" when it may
+    be ended at once.
+
+    Read from classify_command's own parse, the one that sends a command to the
+    administrator (command_needs_root), so every wrapper it sees through is seen
+    through here too."""
+    found: list[str] = []
+    classify_command(command, _root=found)
+    kept = "" if found else "unread"
+    for act in found:
+        parts = act.split()
+        program = os.path.basename(parts[0])
+        if program == "pkm":
+            return "package"
+        if program in _ROOT_ACTS_A_STOP_MAY_CUT:
+            continue
+        if program in _PREFIX_SPECS:
+            # A wrapper's own act (strace on a process): what it runs, if anything,
+            # is a read, or an act of root's found and judged on its own.
+            wrapped = _prefix_wrapped_command(parts)
+            inner: list[str] = []
+            if wrapped is None or classify_command(
+                    wrapped, _root=inner) is SafetyTier.AUTO or inner:
+                continue
+        kept = "unread"
+    return kept
+
+
 #: The Kerberos library's cache and keytab types whose residual is a path
 #: (TYPE:residual: krb5 1.22's krb5_cc_resolve and krb5_kt_resolve split a name at
 #: its first colon and match the type exactly; a DIR residual opening with a

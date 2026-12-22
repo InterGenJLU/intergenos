@@ -69,9 +69,11 @@ args against the same allowlist + schema the gate consulted.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import sys
+import threading
 import time
 
 from intergen import dispatch_token
@@ -82,7 +84,7 @@ from intergen.tool_registry import (ToolRegistry, _PRIVILEGED_TOOLS,
                                     _on_the_users_own_manager,
                                     privileged_result_line)
 from intergen.interfaces.provenance import ToolRiskTier
-from intergen.interfaces.types import SafetyTier
+from intergen.interfaces.types import SafetyTier, ToolResult
 
 
 #: Persistent, root-owned consumed-nonce store for single-use enforcement of
@@ -134,8 +136,63 @@ STOPPED_BEFORE_IT_BEGAN = ("stopped at the person's request before it began; "
 #: outward requests was refused for it.
 STOPPED_WHILE_IT_RAN = ("The action was stopped while it ran, and nothing more "
                         "was sent from it.")
+#: The same two moments when nobody may have pressed Stop: the runner could not
+#: check whether they had, which stops the action as a Stop does and says so.
+STOP_NOT_CHECKED = ("whether Stop was pressed could not be checked, so it was not "
+                    "begun; nothing was run")
+STOP_NOT_CHECKED_WHILE_IT_RAN = ("Whether Stop was pressed could not be checked while "
+                                 "the action ran, so it was told to end.")
+#: Said after the words of a command's end when a Force stop was there and was not
+#: certainly the person's (privileged_request.force_state).
+FORCE_STOP_NOT_READ = "Force stop could not be read, so it ended nothing."
 _INVALID_ARGUMENTS = "invalid_arguments"
 _BLOCKED = "blocked"
+
+#: How often the runner looks for the person's Stop while the tool runs.
+STOP_LOOK_SECONDS = 0.2
+
+
+class _ThePersonsForceStop:
+    """The second press as the closer of a running command asks for it
+    (tool_process.wind_down): the mark beside the request, looked for on this side
+    and never believed when it is not certainly theirs. When the press is offered is
+    the person's side's to say (turn_work.WindDown)."""
+
+    def __init__(self, request_id: str, uid: int):
+        self._request = (request_id, uid)
+        self.not_read = False
+
+    def begin(self, kept: str = "") -> None:
+        pass
+
+    def look(self, still_runs) -> None:
+        pass
+
+    def forced(self) -> bool:
+        state = privileged_request.force_state(*self._request)
+        self.not_read = state == privileged_request.MARK_UNREADABLE
+        return state == privileged_request.MARK_LEFT
+
+
+@contextlib.contextmanager
+def _ended_at_the_stop(started: http_deadline.StartedAction):
+    """While the tool runs, end the process it started as soon as the person's Stop
+    is seen: the close returns once that process has ended, and the block with it."""
+    over = threading.Event()
+
+    def watch() -> None:
+        while not over.wait(STOP_LOOK_SECONDS):
+            if started.stopped():
+                started.close()
+                return
+
+    watcher = threading.Thread(target=watch, name="the-persons-stop", daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        over.set()
+        watcher.join()
 
 
 class _NonceReplay(Exception):
@@ -595,7 +652,10 @@ def main(argv: list[str] | None = None) -> int:
     # for here, the last point before the approval is spent and the tool
     # begins, so a Stop made at any moment since the request was read, or as it
     # was read, ends the dispatch with nothing run and the approval unspent.
-    if privileged_request.stop_requested(request_id, uid):
+    stop = privileged_request.stop_state(request_id, uid)
+    if stop == privileged_request.MARK_UNREADABLE:
+        _refuse(f"privileged_dispatch: {STOP_NOT_CHECKED}.", refusal=STOP_NOT_CHECKED)
+    if stop:
         _refuse(
             "privileged_dispatch: the person stopped this action before it "
             "began; nothing was run.",
@@ -662,11 +722,24 @@ def main(argv: list[str] | None = None) -> int:
     # own looks at it between that process's steps and stops it at a point of
     # its own (manage_packages hands it to pkm, which never stops inside a
     # package's write); a tool's outward request made through http_deadline is
-    # refused once it is set.
-    started = http_deadline.StartedAction(
-        stopped=lambda: privileged_request.stop_requested(request_id, uid))
+    # refused once it is set. A command's service (run_command) is ended from here,
+    # as the person's own is by their turn: told to end, waited for, and force-stopped
+    # by the second mark alone. It is named by this request, so nothing the person's
+    # side leaves here ever names a service, a process or a group.
+    force = _ThePersonsForceStop(request_id, uid)
+    seen: list[str] = []
+
+    def stopped() -> bool:
+        state = privileged_request.stop_state(request_id, uid)
+        if state and not seen:
+            seen.append(state)
+        return bool(state)
+
+    started = http_deadline.StartedAction(stopped=stopped, name=request_id, wind=force)
     try:
-        result = http_deadline.run_as_action(started, lambda: tool.execute(arguments))
+        with _ended_at_the_stop(started):
+            result = http_deadline.run_as_action(
+                started, lambda: tool.execute(arguments))
     except http_deadline.ActionStopped:
         _record_state(payload.nonce, payload.exp, STATE_TERMINAL_STOPPED,
                       detail="an outward request refused after the stop")
@@ -684,6 +757,14 @@ def main(argv: list[str] | None = None) -> int:
             f"{type(exc).__name__}: {exc}",
             request_id=request_id, executed=True, outcome="", refusal="",
         )
+
+    if any(end != "finished" for end in started.processes):
+        words = " ".join(([STOP_NOT_CHECKED_WHILE_IT_RAN]
+                          if seen[:1] == [privileged_request.MARK_UNREADABLE] else [])
+                         + started.words
+                         + ([FORCE_STOP_NOT_READ] if force.not_read else []))
+        result = ToolResult(call_id="", name=tool_name, content=words, success=False,
+                            executed=True, outcome="stopped", refusal=words)
 
     if result.outcome == "stopped":
         _record_state(payload.nonce, payload.exp, STATE_TERMINAL_STOPPED,

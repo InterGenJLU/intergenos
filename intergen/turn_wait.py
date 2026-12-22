@@ -110,9 +110,8 @@ class ActionReport(NamedTuple):
     running; "running" otherwise, which includes a handed-over process not
     seen to end and an action ended through its owner's close callback (a
     process killed), whose own end this side cannot see. `detail`, when an
-    action's own answer was read (run's judge), or when the action was
-    stopped and a process it handed over said what was stopped with it, is
-    that sentence in place of the state's."""
+    action's own answer was read (run's judge), or when a process it handed
+    over said what became of it, is that sentence in place of the state's."""
 
     contacted: tuple[str, ...]  # each host a connection was made to, in order
     state: str
@@ -297,7 +296,8 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
         _workers.add(slot)
     # The action is handed the turn's stop alone, as its is_set.
     stop = getattr(work, "_wait_stop", None)
-    action = http_deadline.StartedAction(stop.is_set if stop is not None else None)
+    action = http_deadline.StartedAction(stop.is_set if stop is not None else None,
+                                         wind=getattr(work, "wind", None))
 
     def perform():
         try:
@@ -353,7 +353,7 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
                              "finished" if worker_ended and close is None else "running")
                     ended.action_report = ActionReport(
                         contacted=tuple(action.contacted), state=state,
-                        detail=" ".join(action.words) if state == "stopped" else "")
+                        detail=" ".join(action.words) if state != "finished" else "")
         finally:
             if judge is not None:
                 slot.abandon()

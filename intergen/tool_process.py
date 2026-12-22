@@ -625,9 +625,11 @@ def own_service_unit() -> str | None:
     return None
 
 
-def new_unit_name() -> str:
-    """A fresh name for one tool process's service."""
-    return f"intergen-tool-{secrets.token_hex(8)}.service"
+def new_unit_name(name: str = "") -> str:
+    """The name of one tool process's service: fresh, or `name`'s own when the action
+    it runs for has one (StartedAction.name, a privileged request's identifier, by
+    which the side that waits for the answer can ask whether the service runs)."""
+    return f"intergen-tool-{name or secrets.token_hex(8)}.service"
 
 
 def read_back_link_counts(paths: tuple[Path, ...] | None = None) -> list[str]:
@@ -1047,7 +1049,8 @@ def launch_argv(argv: list[str], *, unit: str,
                 setenv_names: tuple[str, ...] = (),
                 write_environment: bool = False,
                 collect: bool = True,
-                umask: str | None = None) -> list[str]:
+                umask: str | None = None,
+                kept: bool = False) -> list[str]:
     """The command line that starts `argv` as a tool service behind the boundary.
 
     With `write_environment` (every command the executor runs), the service
@@ -1067,6 +1070,11 @@ def launch_argv(argv: list[str], *, unit: str,
     With `umask` (an octal string), the service runs under that umask
     instead of the manager's default: a write that runs as the person asks for
     0077, so what it creates has the modes the privileged path gives it.
+
+    A service told to end has STOP_GRACE_SECONDS to do it, then the manager kills
+    what is left of it. With `kept` (safety.what_a_stop_keeps) nothing ever does,
+    its own time limit included: its main process is told to end, once, and the
+    service lasts until it has.
 
     Under the privileged runner the service is the system manager's
     (systemd-run --system, joining no namespace); everywhere else it is the user
@@ -1135,6 +1143,9 @@ def launch_argv(argv: list[str], *, unit: str,
             for p in manager_socket_paths()]
     if runtime_max_sec is not None:
         run.append(f"--property=RuntimeMaxSec={int(runtime_max_sec)}")
+    run += (["--property=KillMode=mixed", "--property=SendSIGKILL=no",
+             "--property=TimeoutStopSec=infinity"] if kept
+            else [f"--property=TimeoutStopSec={STOP_GRACE_SECONDS}"])
     if umask is not None:
         if not umask or any(c not in "01234567" for c in umask):
             raise ToolProcessNotStarted(
@@ -1268,6 +1279,105 @@ def service_end(unit: str, *, deadline: float | None = None) -> ServiceEnd | Non
             logger.warning("clearing the failed tool service %s exited %d: %s", unit,
                            cleared.returncode, str(cleared.stderr or "").strip())
     return ended
+
+
+#: How long a service told to end has before the manager kills what is left of it.
+#: Written on every service, so no default of the machine's decides it (launch_argv).
+STOP_GRACE_SECONDS = 90
+
+#: How often a command that was told to end is looked at (wind_down).
+WIND_DOWN_LOOK_SECONDS = 0.1
+
+
+class ToolService:
+    """One command's service, shared by the worker that waits for it and the closer
+    that ends it when its turn stops (wind_down).
+
+    `kept` says why it is told to end and never cut, "" when it may be
+    (safety.what_a_stop_keeps). `result` is what its client returned, once it has.
+    How it ended is read from the manager once, by whichever of the two asks first,
+    since that read clears the failed service (service_end)."""
+
+    def __init__(self, unit: str, kept: str = ""):
+        self.unit = unit
+        self.kept = kept
+        self.returned = threading.Event()
+        self.result: subprocess.CompletedProcess | None = None
+        self._lock = threading.Lock()
+        self._read = False
+        self._end: ServiceEnd | None = None
+
+    def ended(self, *, deadline: float | None = None) -> ServiceEnd | None:
+        with self._lock:
+            if not self._read:
+                self._end = service_end(self.unit, deadline=deadline)
+                self._read = True
+            return self._end
+
+    def ended_by_a_signal(self) -> bool:
+        """Whether the client's own summary says a signal ended the main process
+        (a service that ended on the stop's own signal reads as a success)."""
+        report = self.result.stderr if self.result is not None else ""
+        return " code=killed" in (report or "").rpartition(_LAUNCH_ENDED[:-1])[2]
+
+
+def _asked_of_the_manager(verb: list[str], unit: str) -> bool:
+    """Ask the manager that started `unit` for one thing; True when it took it."""
+    manager = "--system" if under_the_privileged_runner() else "--user"
+    try:
+        completed = subprocess.run(
+            [SYSTEMCTL, manager, *verb, unit], capture_output=True, text=True,
+            timeout=CLIENT_GRACE_SECONDS, check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("%s of the tool service %s: %s", verb[0], unit, exc)
+        return False
+    return completed.returncode == 0
+
+
+def wind_down(service: ToolService, wind) -> str:
+    """End a command's service when its turn stopped, wait until it has ended, and
+    say how, as the manager saw it:
+
+    "finished"   it had ended before the stop
+    "stopped"    it was told to end, and ended
+    "cut off"    Force stop ended it (`wind`.forced)
+    "timed out"  it did not end, and the manager ended it STOP_GRACE_SECONDS later
+    "running"    whether it has ended could not be read
+
+    Every process of the service is told to end; of one that is kept, its main
+    process alone, and nothing ever ends that one but itself. The request that
+    started the command stays open until this returns. `wind` (turn_work.WindDown)
+    is told that it began, and is asked for the person's second press."""
+    if service.returned.is_set() and service_running(service.unit) is False:
+        return "finished"
+    wind.begin(service.kept)
+    asked_at = None
+    cut = False
+    unread_since = None
+    while True:
+        # A stop that comes while the client is still asking the manager for the
+        # service finds no service yet, so it is asked again until it is taken.
+        if asked_at is None and _asked_of_the_manager(["stop", "--no-block"], service.unit):
+            asked_at = time.monotonic()
+        if service.returned.wait(WIND_DOWN_LOOK_SECONDS):
+            running = service_running(service.unit)
+            if running is False:
+                break
+            now = time.monotonic()
+            unread_since = (unread_since or now) if running is None else None
+            if unread_since is not None and now - unread_since >= CLIENT_GRACE_SECONDS:
+                return "running"
+            time.sleep(WIND_DOWN_LOOK_SECONDS)
+        if not cut and not service.kept and wind.forced():
+            cut = _asked_of_the_manager(["kill", "--signal=SIGKILL"], service.unit)
+        wind.look(lambda: service_running(service.unit))
+    end = service.ended()
+    if cut:
+        return "cut off"
+    if (end is not None and end.result == "timeout" and asked_at is not None
+            and time.monotonic() - asked_at >= STOP_GRACE_SECONDS - 1):
+        return "timed out"
+    return "stopped"
 
 
 #: How long the turn's owner gives a tool's service it stops at the turn's end

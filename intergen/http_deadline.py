@@ -46,10 +46,18 @@ class StartedAction:
     service) is handed over before it is started (hand_over): the close ends
     it, `processes` holds what each close saw of its process's end, and
     `words` each sentence a close gave for what it stopped.
+
+    `name`, when the action has one, names the process it starts
+    (tool_process.new_unit_name); `wind` is where a close that waits for a
+    process's end says so, and reads the person's second press
+    (turn_work.WindDown).
     """
 
-    def __init__(self, stopped: Callable[[], bool] | None = None):
+    def __init__(self, stopped: Callable[[], bool] | None = None, *,
+                 name: str = "", wind=None):
         self._stopped = stopped
+        self.name = name
+        self.wind = wind
         self._lock = threading.Lock()
         self._sockets = []
         self._closers = []

@@ -26,11 +26,12 @@ import threading
 import time
 from typing import Any
 
-from intergen import http_deadline, tool_process
+from intergen import http_deadline, tool_process, turn_work
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 from intergen.safety import (classify_command, command_leaves_the_machine, default_in_private_tmp,
-                             names_private_tmp, protected_path_refusal)
+                             names_private_tmp, protected_path_refusal,
+                             what_a_stop_keeps)
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +67,38 @@ SANDBOX_REFUSED_WORDS = (
     "The assistant's sandbox refused a system call this command made, and "
     "stopped the command before it finished: it ended on signal SYS. That limit "
     "is the assistant's own, not your account's.")
+
+
+#: What a person reads of a command their Stop ended, by how the manager saw it end
+#: (tool_process.wind_down).
+STOPPED_WORDS = {
+    "stopped": "The command was stopped. It may have left partial output.",
+    "cut off": ("The command was cut off by Force stop. It may have left something "
+                "half-done."),
+    "timed out": ("The command did not end when it was told to, so the system ended "
+                  "it 90 seconds later. It may have left something half-done."),
+    "running": ("The command was told to end, and whether it has ended could not be "
+                "read. It may still be running."),
+}
+
+
+def end_stopped_command(service: tool_process.ToolService, wind) -> str | tuple[str, str]:
+    """The closer a started command hands its action (http_deadline.hand_over): end
+    it, wait until it has ended, and say what the person reads of it. A package
+    change says what pkm's own account says was done and was not."""
+    how = tool_process.wind_down(service, wind if wind is not None else turn_work.WindDown())
+    if how == "finished":
+        return how
+    if how == "stopped" and service.kept == "package":
+        from intergen.tools.manage_packages import NO_ACCOUNT_WORDS, pkm_stop_words
+        result = service.result
+        words = pkm_stop_words(result.stdout) if result is not None else None
+        if words is None and result is not None and result.returncode == 0 \
+                and not service.ended_by_a_signal():
+            # It had no further point at which to stop, so it did the whole of it.
+            return "finished"
+        return how, words or NO_ACCOUNT_WORDS
+    return ("running" if how == "running" else "stopped"), STOPPED_WORDS[how]
 
 
 def private_tmp_record(word: str, directory: str) -> str:
@@ -343,14 +376,22 @@ class RunCommandTool(BaseTool):
         program = argv[0]
         resolved = (os.path.abspath(program) if "/" in program
                     else shutil.which(program, path=tool_process.TOOL_PATH))
-        unit = tool_process.new_unit_name()
+        # What a stop must not cut is asked of a command run as administrator alone:
+        # one run as the person has no root and can gain none (DAEMON_HARDENING, and
+        # sudo and pkexec refused), so it writes no system package.
+        action = http_deadline.current_action()
+        kept = (what_a_stop_keeps(command)
+                if tool_process.under_the_privileged_runner() else "")
+        unit = tool_process.new_unit_name(action.name if action is not None else "")
+        service = tool_process.ToolService(unit, kept)
         try:
             # Not collected: a service that fails keeps the manager's record of
             # how it ended until it is read below (tool_process.service_end).
             launch = tool_process.launch_argv(
                 [resolved] + argv[1:], unit=unit,
                 runtime_max_sec=max(1, int(timeout)),
-                write_environment=True, collect=False) if resolved else None
+                write_environment=True, collect=False,
+                kept=bool(kept)) if resolved else None
         except tool_process.ToolProcessNotStarted as e:
             log.error("Command not started: %s — %s", command, e)
             return ToolResult(
@@ -381,13 +422,12 @@ class RunCommandTool(BaseTool):
                 )
             # The service outlives its client, so it is the started action's
             # own before the client asks for it: when the turn that started it
-            # ends (the person's Stop or its time limit), the turn's owner stops
-            # it as its own limit does and the reply says whether it was seen
-            # to end (tool_process.end_with_the_turn). A turn already stopped
-            # starts nothing (http_deadline.ActionStopped).
-            client_returned = threading.Event()
-            http_deadline.hand_over(
-                lambda: tool_process.end_with_the_turn(unit, client_returned))
+            # ends (the person's Stop or its time limit), the turn's owner ends it,
+            # the request stays open until it has ended, and the reply says how
+            # (end_stopped_command). A turn already stopped starts nothing
+            # (http_deadline.ActionStopped).
+            http_deadline.hand_over(lambda: end_stopped_command(
+                service, action.wind if action is not None else None))
             try:
                 result = subprocess.run(
                     launch,
@@ -396,11 +436,13 @@ class RunCommandTool(BaseTool):
                     capture_output=True,
                     text=True,
                     # The command gets its own limit. The declared additional
-                    # grace belongs to cleanup, not to a second full wait.
-                    timeout=min(timeout, remaining),
+                    # grace belongs to cleanup, not to a second full wait. One
+                    # that is never cut is told to end at its limit by its
+                    # service's own, and is waited for until it has.
+                    timeout=None if kept else min(timeout, remaining),
                 )
             except subprocess.TimeoutExpired:
-                client_returned.set()
+                service.returned.set()
                 # The service outlives a client that gave up, so stop it rather
                 # than leave the command running after its answer is given, and
                 # clear it if the stop left it failed.
@@ -408,9 +450,10 @@ class RunCommandTool(BaseTool):
                 tool_process.service_end(unit, deadline=deadline)
                 raise
             except BaseException:
-                client_returned.set()
+                service.returned.set()
                 raise
-            client_returned.set()
+            service.result = result
+            service.returned.set()
             launched, stderr = tool_process.read_launch_report(result.stderr, unit)
             if not launched:
                 # The manager never started the command (systemd-run's start
@@ -431,9 +474,11 @@ class RunCommandTool(BaseTool):
             # How a service that ended non-zero ended, from the manager's own
             # record (and the failed unit cleared): systemd-run's 1 is the same
             # for a program that exited 1 and one the sandbox stopped.
-            ended = (tool_process.service_end(unit, deadline=deadline)
+            ended = (service.ended(deadline=None if kept else deadline)
                      if result.returncode != 0 else None)
-            if result.returncode != 0 and time.monotonic() - started >= timeout:
+            at_its_limit = (result.returncode != 0
+                            and time.monotonic() - started >= timeout)
+            if at_its_limit and not kept:
                 # The service's own RuntimeMaxSec ended the command.
                 raise subprocess.TimeoutExpired(argv, timeout)
             stdout = result.stdout
@@ -449,7 +494,10 @@ class RunCommandTool(BaseTool):
                 output_parts.append(stdout)
             if stderr:
                 output_parts.append(f"[stderr]\n{stderr}")
-            if ended is not None and ended.signal:
+            if at_its_limit:
+                output_parts.append(f"[told to end at its limit of {timeout:g} seconds, "
+                                    f"and waited for until it had]")
+            elif ended is not None and ended.signal:
                 output_parts.append(
                     f"[ended by signal {ended.signal}"
                     f"{' (core dumped)' if ended.code == 'dumped' else ''}]")

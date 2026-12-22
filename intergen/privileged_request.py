@@ -113,6 +113,14 @@ REQUEST_PREFIX = "privileged-request-"
 #: answered; this directory, which the request itself crossed, does.
 STOP_PREFIX = "privileged-stop-"
 
+#: The person's Force stop for a request, beside its Stop (write_force, force_state).
+FORCE_PREFIX = "privileged-force-"
+
+#: What the root side can say of such a mark: it is there, or that could not be
+#: checked. "" says that it is not there.
+MARK_LEFT = "left"
+MARK_UNREADABLE = "unreadable"
+
 #: On-disk format version. read_request refuses anything else rather than
 #: guessing at a payload written by a different version of this code — a
 #: misread request is a privileged action running on the wrong arguments.
@@ -364,7 +372,7 @@ def prune_stale_requests(*, max_age_seconds: int | None = None,
     except OSError:
         return removed
     for name in names:
-        if not name.startswith((REQUEST_PREFIX, STOP_PREFIX)):
+        if not name.startswith((REQUEST_PREFIX, STOP_PREFIX, FORCE_PREFIX)):
             continue
         path = os.path.join(directory, name)
         try:
@@ -464,13 +472,13 @@ def discard_request(path: str, *,
         os.close(dir_fd)
 
 
-def _stop_name(request_id: str) -> str:
+def _mark_name(prefix: str, request_id: str) -> str:
     if not isinstance(request_id, str) or not REQUEST_ID_RE.match(request_id):
         raise RequestError(
             f"privileged request identifier {request_id!r} is not the expected "
             f"shape; no stop is named by it"
         )
-    return STOP_PREFIX + request_id
+    return prefix + request_id
 
 
 def write_stop(request_id: str) -> None:
@@ -481,7 +489,16 @@ def write_stop(request_id: str) -> None:
     the same Stop. Raises OSError or RequestError when it cannot be written,
     and the caller then claims nothing about the runner.
     """
-    path = os.path.join(_ensure_request_dir(), _stop_name(request_id))
+    _write_mark(STOP_PREFIX, request_id)
+
+
+def write_force(request_id: str) -> None:
+    """Leave the person's Force stop beside the request, as write_stop does."""
+    _write_mark(FORCE_PREFIX, request_id)
+
+
+def _write_mark(prefix: str, request_id: str) -> None:
+    path = os.path.join(_ensure_request_dir(), _mark_name(prefix, request_id))
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
                      | os.O_CLOEXEC, _REQUIRED_MODE)
@@ -491,36 +508,65 @@ def write_stop(request_id: str) -> None:
 
 
 def stop_requested(request_id: str, expected_uid: int) -> bool:
-    """Whether the person stopped the request `request_id`. Runs as root.
+    """Whether the request `request_id` is to stop: the person stopped it, or that
+    could not be checked (stop_state). Runs as root."""
+    return bool(stop_state(request_id, expected_uid))
+
+
+def stop_state(request_id: str, expected_uid: int) -> str:
+    """The person's Stop for the request `request_id`: "", MARK_LEFT or
+    MARK_UNREADABLE. Runs as root.
 
     The directory is verified as resolve_request verifies it (a real directory
     of the calling user's, mode 0700), so only that user or root could have put
     an entry there, and any entry under the stop's name is the Stop: it is
     looked at, never followed or read. A directory that can no longer be
-    trusted, or a name that cannot be examined, also reads as a Stop: nothing
-    new begins on a Stop this side cannot rule out.
+    trusted, or a name that cannot be examined, stops the request too, since
+    nothing new begins on a Stop this side cannot rule out; it is told apart
+    because the person may have pressed nothing.
     """
+    state, _info = _mark(STOP_PREFIX, request_id, expected_uid)
+    return state
+
+
+def force_state(request_id: str, expected_uid: int) -> str:
+    """The person's Force stop for the request: "", MARK_LEFT or MARK_UNREADABLE.
+    Runs as root.
+
+    A command is cut only on a mark that is certainly theirs: a plain file of the
+    calling user's, with this one name, beside the request in the directory
+    stop_state trusts. Anything else under the name, or a name that cannot be
+    examined, is MARK_UNREADABLE, and cuts nothing.
+    """
+    state, info = _mark(FORCE_PREFIX, request_id, expected_uid)
+    if info is not None and not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                                 and info.st_uid == expected_uid):
+        return MARK_UNREADABLE
+    return state
+
+
+def _mark(prefix: str, request_id: str,
+          expected_uid: int) -> tuple[str, os.stat_result | None]:
     try:
         request_path = resolve_request(request_id, expected_uid)
-    except RequestError:
-        return True
-    path = os.path.join(os.path.dirname(request_path), _stop_name(request_id))
-    try:
-        os.lstat(path)
+        info = os.lstat(os.path.join(os.path.dirname(request_path),
+                                     _mark_name(prefix, request_id)))
     except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
+        return "", None
+    except (RequestError, OSError):
+        return MARK_UNREADABLE, None
+    return MARK_LEFT, info
 
 
 def discard_stop(request_id: str) -> None:
-    """Remove the Stop of a dispatch whose runner has answered. Unprivileged side."""
-    try:
-        name = _stop_name(request_id)
-    except RequestError:
-        return
-    discard_request(os.path.join(request_dir(), name))
+    """Remove the Stop, and the Force stop, of a dispatch whose runner has answered.
+    Unprivileged side."""
+    for prefix in (STOP_PREFIX, FORCE_PREFIX):
+        try:
+            name = _mark_name(prefix, request_id)
+        except RequestError:
+            return
+        discard_request(os.path.join(request_dir(), name))
 
 
 def request_id_for(path: str) -> str:
