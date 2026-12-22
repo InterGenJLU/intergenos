@@ -72,11 +72,13 @@ SANDBOX_REFUSED_WORDS = (
 #: What a person reads of a command their Stop ended, by how the manager saw it end
 #: (tool_process.wind_down).
 STOPPED_WORDS = {
-    "stopped": "The command {} was stopped. It may have left partial output.",
+    "stopped": ("The command {} was stopped. It may have left partial output, and what it had "
+                "already asked a service to do may still happen."),
     "cut off": ("The command {} was cut off by Force stop. It may have left something "
-                "half-done."),
+                "half-done, and what it had already asked a service to do may still happen."),
     "timed out": ("The command {} did not end when it was told to, so the system ended "
-                  "it 90 seconds later. It may have left something half-done."),
+                  "it 90 seconds later. It may have left something half-done, and what it "
+                  "had already asked a service to do may still happen."),
     "running": ("The command {} was told to end, and whether it has ended could not be "
                 "read. It may still be running."),
     "not begun": "The command {} was stopped before it started, so nothing ran.",

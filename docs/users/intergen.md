@@ -174,10 +174,10 @@ Every action InterGen takes is classified before it runs:
 **Stop** ends the request and the command it started, yours or the
 administrator's. If that command is still running three seconds later, a second
 button, **Force stop**, ends it at once. If you do not press it, the system ends
-the command 90 seconds after Stop. The reply says how it ended. A package that is
-being written is always finished first, so your system is never left half-changed;
-InterGen says so while you wait. In a terminal, Ctrl+C is Stop, and it is Force
-stop once InterGen says that it is available.
+the command 90 seconds after Stop. The reply says how it ended. A system package
+that is being written is always finished first, so your system is never left
+half-changed; InterGen says so while you wait. In a terminal, Ctrl+C is Stop, and
+it is Force stop once InterGen says that it is available.
 
 The classifier is conservative by design. If a command looks dangerous,
 you will be asked. For a system assistant, the annoying-but-safe end of

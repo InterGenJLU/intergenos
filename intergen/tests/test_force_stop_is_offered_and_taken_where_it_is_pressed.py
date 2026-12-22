@@ -43,9 +43,9 @@ pytestmark = pytest.mark.reaches_a_server_it_starts_itself
 ASK, NEXT_ASK = "run the long command", "and then show me the time"
 OFFERED_AFTER = 1.0
 STOPPED = ("Stopped at your request. The command `long` was stopped. It may have left "
-           "partial output.")
+           "partial output, and what it had already asked a service to do may still happen.")
 CUT_OFF = ("Stopped at your request. The command `long` was cut off by Force stop. It may "
-           "have left something half-done.")
+           "have left something half-done, and what it had already asked a service to do may still happen.")
 OFFER = "The command is still running. Force stop ends it at once."
 
 

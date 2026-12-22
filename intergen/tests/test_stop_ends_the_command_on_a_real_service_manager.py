@@ -36,7 +36,7 @@ def test_stop_ends_the_command_and_every_process_it_started(exchanges, case):
     assert seen["left at the reply"] == 0, seen
     assert seen["seconds"] < 3, seen
     assert seen["words"] == (f"Stopped at your request. The command `{seen['command']}` was "
-                             "stopped. It may have left partial output."), seen
+                             "stopped. It may have left partial output, and what it had already asked a service to do may still happen."), seen
 
 
 def test_an_approved_command_stopped_before_it_starts_runs_nothing_and_says_so(exchanges):
@@ -59,7 +59,7 @@ def test_a_command_that_does_not_end_is_force_stopped_and_only_when_it_was_offer
     assert seen["the other command still runs"] is True, seen
     assert seen["left at the reply"] == 0, seen
     assert seen["words"] == (f"Stopped at your request. The command `{seen['command']}` was "
-                             "cut off by Force stop. It may have left something half-done."), seen
+                             "cut off by Force stop. It may have left something half-done, and what it had already asked a service to do may still happen."), seen
 
 
 def test_a_mark_that_is_not_a_plain_file_cuts_nothing_and_the_reply_says_so(exchanges):
@@ -68,7 +68,7 @@ def test_a_mark_that_is_not_a_plain_file_cuts_nothing_and_the_reply_says_so(exch
     assert seen["left at the reply"] == 0, seen
     assert seen["words"] == (
         f"Stopped at your request. The command `{seen['command']}` was stopped. It may have "
-        "left partial output. Force stop could not be read, so it ended nothing."), seen
+        "left partial output, and what it had already asked a service to do may still happen. Force stop could not be read, so it ended nothing."), seen
 
 
 @pytest.mark.parametrize("case", ["person, a mark of its own",
@@ -89,7 +89,7 @@ def test_a_command_nobody_force_stops_is_ended_by_the_system_and_the_reply_says_
     assert seen["words"] == (
         f"Stopped at your request. The command `{seen['command']}` did not end when it was "
         "told to, so the system ended it 90 seconds later. It may have left something "
-        "half-done."), seen
+        "half-done, and what it had already asked a service to do may still happen."), seen
 
 
 def test_a_package_being_written_is_finished_whatever_is_pressed(exchanges):

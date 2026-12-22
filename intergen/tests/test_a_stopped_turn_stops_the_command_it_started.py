@@ -45,7 +45,7 @@ from intergen.tools.run_command import RunCommandTool
 
 REQUEST = "Run sleep 30"
 CALL = {"command": "sleep 30", "timeout": 60}
-STOPPED = "The command `%s` was stopped. It may have left partial output." % CALL["command"]
+STOPPED = "The command `%s` was stopped. It may have left partial output, and what it had already asked a service to do may still happen." % CALL["command"]
 NOT_BEGUN = "The command `%s` was stopped before it started, so nothing ran." % CALL["command"]
 
 SYSTEMD_RUN = """\
