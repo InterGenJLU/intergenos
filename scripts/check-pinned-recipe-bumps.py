@@ -1,54 +1,57 @@
 #!/usr/bin/env python3
-"""Fail-closed gate: an UNTRACKED recipe whose build.sh changed must carry a hand bump.
+"""Fail-closed gate: a recipe whose package changed must carry a new version or release.
 
-THE HOLE THIS CLOSES, measured before it was written (2026-08-16).
+WHY. pkm offers an update only when the version or the release is newer than the
+installed one. A recipe that changes at the same version and release reaches fresh
+installs and no machine that has the package already, and nothing says so.
 
-`bump-changed-releases.py` is the machine that owns `release:` and `content_hash:`, and
-the pre-push release checker (gate 9b) enforces it. But that machine only evaluates
-packages `_is_trackable()` accepts: a package that (1) pins a sha256 upstream source,
-(2) declares no `source_tree:`, and (3) ships no first-party sibling file beyond
-build.sh / package.yml is never enumerated at all. Its build.sh is real, installed
-bytes — `content_fingerprint` would happily hash it — but nothing ever asks.
+WHO ASKS WHAT. `bump-changed-releases.py` owns `release:` and `content_hash:` for the
+packages `_is_trackable()` accepts, and the pre-push release checker (gate 9b) enforces
+it. It never enumerates the others: a package that pins a sha256 upstream source,
+declares no `source_tree:` and ships no file of ours beyond build.sh and package.yml.
+Those are 993 of the tree's 1,195 recipes. Of a package it does track it reads build.sh,
+the files beside it, the source trees and a few keys of package.yml, and nothing else.
+This gate asks about what is left: everything of the first kind, the rest of the second.
 
-Measured on the real tree at cf6fe6b05, pristine worktree, checker clean at baseline
-(exit 0, zero drift lines, zero refusals):
+WHAT COUNTS AS A CHANGE between the two ends of the push range:
 
-    packages/compute/rocminfo   _is_trackable=False, recorded content_hash ABSENT
-    edit build.sh (sha 2026e253... -> 0e8873be...), version/release untouched
-    -> `bump-changed-releases.py --check` names NOTHING
+  * build.sh, or any other file in the recipe's directory;
+  * package.yml, read as data, so a comment does not count. Every key counts except the
+    few in NOT_IN_THE_PACKAGE, so a key added to the schema tomorrow counts too;
+  * a file under build/patches that the recipe names, in package.yml or in build.sh.
 
-with the positive control proving the instrument is not simply mute: the same edit to
-packages/ai/intergen (which IS tracked) produced
-`intergen: content changed but release not bumped (recorded 1090327c1ad7 != now ...)`.
+It read build.sh alone until 2026-12-22. Measured from the last release's commit to
+9601e5e54: nine published packages had changed at an unchanged version and release. The
+gate named four. The five others had gained a patch, four of them for a security fix.
 
-That is the rocminfo class recorded in the project's release ledger, and it reached the
-publish preflight before anything refused it. Worse than a late refusal: mirror-only
-delivery means an unbumped fix reaches no machine at all. The recipe's own r2 note,
-hand-written 2026-08-13, says the same thing in the author's words — "no instrument
-catches this class here. Any future content change to this recipe needs the same hand
-bump." This gate is that instrument.
+THE BOUNDARY IT DOES NOT CROSS: it VERIFIES, it never bumps.
 
-WHAT IT DOES, and the boundary it does not cross: it VERIFIES, it never bumps. The
-machine owns the numbers. For every package whose build.sh changed across the push
-range and which the machine does NOT track, the pushed content must advance `release:`
-or `version:`. Tracked packages are skipped entirely — gate 9b already covers them, and
-firing on both would double-report and fight the branch/co-bump flow.
-
-The trackability predicate is IMPORTED from bump-changed-releases.py rather than
-restated, so the two can never disagree about which packages the machine watches. A
-second copy of that rule would drift, and the drift would be silent.
+The trackability predicate and the list of keys the machine reads are IMPORTED rather
+than restated, so the two can never disagree about who watches what. A second copy of
+either would drift, and the drift would be silent.
 """
 
 import argparse
+import collections
 import importlib.util
 import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "igos-build"))
 
-PKG_BUILD_RE = "packages/*/*/build.sh"
+PATCHES = "build/patches/"
+# Keys of package.yml that put nothing into the package: the two numbers this gate asks
+# about, the release machine's own record, and what only a check of the build, the
+# notices file, the source archive or the installation medium reads.
+NOT_IN_THE_PACKAGE = frozenset({
+    "version", "release", "content_hash",
+    "tests", "validation", "verify_paths", "silent_loss_accepted", "elf_class_exempt",
+    "homepage", "sources_extra", "iso_include",
+})
 
 
 def _git(repo, *args):
@@ -94,33 +97,58 @@ def _show(repo, sha, path):
         return None
 
 
+def _data(text):
+    return yaml.load(text or "{}", getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
+
+
+def _what_enters_the_package(text):
+    return {key: value for key, value in _data(text).items() if key not in NOT_IN_THE_PACKAGE}
+
+
+def _patches_named(yml_text, script, names):
+    """Which of these files under build/patches the recipe names: in package.yml as data,
+    in build.sh on a line that is not a comment."""
+    data = _data(yml_text)
+    entries = {e.get("file") if isinstance(e, dict) else e for e in data.get("patches") or []}
+    entries |= {e.removeprefix(PATCHES) for e in data.get("sources_extra") or []}
+    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+    return [name for name in names if name in entries or name in code]
+
+
+def _exempt(repo, base, head, path):
+    """NO-GATE honored the same way every other pre-push gate honors it: if any commit in
+    the range that touched this file declares it, the file is exempt for this push."""
+    log = _git(repo, "log", "--format=%B%x00", f"{base}..{head}", "--", path)
+    return any(body.lstrip().startswith("NO-GATE:") or "\nNO-GATE:" in body
+               for body in log.split("\x00"))
+
+
 def check(repo, base, head, worktree):
     """Violations across base..head. `worktree` is a checkout AT head, used to parse
     recipes with the real parser (parse_template needs files on disk)."""
     bump = _load_bump_module(worktree)
+    from content_hash import _BUILD_AFFECTING_YML_KEYS as machine_reads  # noqa: E402
     from parser import parse_template  # noqa: E402  (resolved via igos-build on sys.path)
 
-    changed = _git(repo, "diff", "--name-only", f"{base}..{head}", "--",
-                   PKG_BUILD_RE).split()
+    changed = _git(repo, "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}",
+                   "--", "packages", PATCHES).split("\0")[:-1]
+    patches = [path[len(PATCHES):] for path in changed if path.startswith(PATCHES)]
+    beside = collections.defaultdict(list)
+    for path in changed:
+        if path.startswith("packages/") and path.count("/") > 2:
+            beside["/".join(path.split("/")[:3])].append(path)
+
     violations = []
-    for build_sh in changed:
-        pkg_dir = str(Path(build_sh).parent)
+    for yml_path in sorted(Path(worktree).glob("packages/*/*/package.yml")):
+        pkg_dir = yml_path.parent.relative_to(worktree).as_posix()
         yml_rel = f"{pkg_dir}/package.yml"
-        yml_head = _show(repo, head, yml_rel)
-        if yml_head is None:
-            continue  # recipe deleted in this range: nothing published to bump
-
-        # NO-GATE honored the same way every other pre-push gate honors it: if any
-        # commit in the range that touched this build.sh declares it, the package is
-        # exempt for this push.
-        log = _git(repo, "log", "--format=%B%x00", f"{base}..{head}", "--", build_sh)
-        if any(body.lstrip().startswith("NO-GATE:") or "\nNO-GATE:" in body
-               for body in log.split("\x00")):
+        yml_head = yml_path.read_text()
+        build_sh = yml_path.with_name("build.sh")
+        script = build_sh.read_text(errors="replace") if build_sh.is_file() else ""
+        spoken_of = [name for name in patches if name in yml_head or name in script]
+        if not beside[pkg_dir] and not spoken_of:
             continue
 
-        yml_path = Path(worktree) / yml_rel
-        if not yml_path.exists():
-            continue
         try:
             pkg = parse_template(yml_path)
         except Exception as e:                       # noqa: BLE001
@@ -132,28 +160,37 @@ def check(repo, base, head, worktree):
                               f"as in sync")
             continue
 
-        if bump._is_trackable(pkg):
-            continue  # the machine watches this one; gate 9b enforces it
-
-        old_rel, old_ver = _release_and_version(_show(repo, base, yml_rel))
+        yml_base = _show(repo, base, yml_rel)
+        old_rel, old_ver = _release_and_version(yml_base)
         new_rel, new_ver = _release_and_version(yml_head)
         if old_rel is None and new_rel is None:
             continue  # no release line at all: preflight-tier territory, not ours
-        advanced = (
-            (old_ver is not None and new_ver is not None and new_ver != old_ver)
-            or (old_rel is not None and new_rel is not None and new_rel > old_rel)
-            or (old_rel is None and new_rel is not None)
-        )
-        if not advanced:
+        if ((old_ver is not None and new_ver is not None and new_ver != old_ver)
+                or (old_rel is not None and new_rel is not None and new_rel > old_rel)
+                or (old_rel is None and new_rel is not None)):
+            continue
+
+        tracked = bump._is_trackable(pkg)
+        applied = [PATCHES + name for name in _patches_named(yml_head, script, spoken_of)]
+        parts = []
+        for path in beside[pkg_dir] + applied:
+            if path == yml_rel:
+                old, new = _what_enters_the_package(yml_base), _what_enters_the_package(yml_head)
+                keys = [key for key in sorted(old.keys() | new.keys()) if old.get(key) != new.get(key)
+                        and not (tracked and key in machine_reads)]
+                part = f"package.yml ({', '.join(keys)})" if keys else None
+            elif path.startswith(PATCHES):
+                part = path
+            else:  # the machine reads the files in the directory of a package it tracks
+                part = None if tracked else path[len(pkg_dir) + 1:]
+            if part and not _exempt(repo, base, head, path):
+                parts.append(part)
+        if parts:
+            more = f" and {len(parts) - 4} more" if len(parts) > 5 else ""
             violations.append(
-                f"{pkg_dir}: build.sh changed but (version,release) did not advance "
-                f"— version {old_ver!r}->{new_ver!r}, release {old_rel}->{new_rel}. "
-                f"This recipe pins an upstream source and ships no first-party sibling "
-                f"files, so bump-changed-releases.py does NOT track it and will never "
-                f"name it. Measured: a build.sh edit here moves a COUPLED tracked "
-                f"package's fingerprint instead, so the release checker refuses the "
-                f"push while pointing at a package you did not touch — and its resolve "
-                f"steps bump that one, leaving this recipe unbumped.")
+                f"{pkg_dir}: {', '.join(parts[:4] if more else parts)}{more} changed but "
+                f"(version,release) did not advance — version {old_ver!r}->{new_ver!r}, "
+                f"release {old_rel}->{new_rel}.")
     return violations
 
 
@@ -170,8 +207,9 @@ def main():
         print("pinned-recipe bump gate: FAIL")
         for v in violations:
             print(f"  {v}")
-        print("  The machine owns release: for the packages it tracks; these are the "
-              "ones it does not.")
+        print("  bump-changed-releases.py does not see these changes and will not name them. "
+              "When it refuses the same push, it points at another package, one that "
+              "bundles the recipe; bumping that one leaves these as they are.")
         print("  Hand-bump release: (and write the matching `# rNN:` note at the chain "
               "head in the same commit), or NO-GATE: <reason>.")
         return 1
