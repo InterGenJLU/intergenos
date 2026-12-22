@@ -20,10 +20,9 @@
 #
 # Format: one CONFIG_X name per entry, no value. Comments and blanks ignored.
 
+# The eMMC block driver and its SDHCI hosts are not here: a machine can start from
+# them, so required-security-symbols.txt requires them built in.
 CONFIG_MMC
-CONFIG_MMC_BLOCK
-CONFIG_MMC_SDHCI
-CONFIG_MMC_SDHCI_PCI
 CONFIG_MMC_REALTEK_PCI
 CONFIG_MISC_RTSX_PCI
 CONFIG_TYPEC

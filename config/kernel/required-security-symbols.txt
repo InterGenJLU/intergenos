@@ -59,3 +59,24 @@ CONFIG_MOUSE_PS2_VMMOUSE=y
 CONFIG_DRM_VBOXVIDEO=y
 CONFIG_VBOXGUEST=y
 CONFIG_VBOXSF_FS=y
+
+# The controllers a machine starts its disk from. A plain install starts with an
+# early image that holds no drivers, so the kernel finds the root disk only with
+# what is built in. The install medium loads modules, so with any of these at =m
+# the installer sees the disk, installs on it and finishes, and the installed
+# machine then waits for that disk for ever. Reproduced 2026-12-22 on an LSI
+# Logic SAS and on an eMMC disk in a virtual machine.
+# LSI Logic parallel and SAS (both are choices VMware offers), MegaRAID, the
+# SAS2/SAS3 host adapters, and the older 53C8xx parallel cards:
+CONFIG_FUSION_SPI=y
+CONFIG_FUSION_SAS=y
+CONFIG_MEGARAID_SAS=y
+CONFIG_SCSI_MPT3SAS=y
+CONFIG_SCSI_SYM53C8XX_2=y
+# Built-in eMMC storage. RPMB is part of it: MMC_BLOCK depends on
+# "RPMB || !RPMB", so with RPMB=m a requested MMC_BLOCK=y is produced as =m.
+CONFIG_RPMB=y
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_SDHCI=y
+CONFIG_MMC_SDHCI_PCI=y
+CONFIG_MMC_SDHCI_ACPI=y

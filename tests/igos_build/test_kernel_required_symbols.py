@@ -175,6 +175,42 @@ def test_an_exact_value_requirement_demoted_to_module_is_refused(tmp_path):
     )
 
 
+# Every controller a plain install can start its disk from. Its early image holds
+# no drivers, so a module here is a machine that installs and never starts.
+BOOT_DISK_DRIVERS = (
+    "CONFIG_FUSION_SPI", "CONFIG_FUSION_SAS", "CONFIG_MEGARAID_SAS",
+    "CONFIG_SCSI_MPT3SAS", "CONFIG_SCSI_SYM53C8XX_2",
+    "CONFIG_RPMB", "CONFIG_MMC_BLOCK", "CONFIG_MMC_SDHCI",
+    "CONFIG_MMC_SDHCI_PCI", "CONFIG_MMC_SDHCI_ACPI",
+)
+
+
+@pytest.mark.parametrize("symbol", BOOT_DISK_DRIVERS)
+def test_a_boot_disk_driver_built_as_a_module_is_refused(tmp_path, symbol):
+    """The measured shape: the installer finished on an LSI Logic SAS and on an
+    eMMC disk, and the installed machine waited for its root disk for ever,
+    because the driver was a module and nothing loads modules before the root
+    disk is mounted."""
+    result = run_gate(satisfying_config(tmp_path, demote={symbol}))
+    assert result.returncode == FINDINGS, (
+        f"a kernel with {symbol}=m passes; a machine that starts from it would not start\n{result.stdout}"
+    )
+    assert f"MISSING (finding)  {symbol}=y   [produced: {symbol}=m]" in result.stdout
+
+
+@pytest.mark.parametrize("symbol", BOOT_DISK_DRIVERS)
+def test_the_fragments_ask_for_every_boot_disk_driver_built_in(symbol):
+    """The recipes concatenate fragments/*.config in name order and the last
+    request for a symbol wins, so the last one is what the build asks for."""
+    asked = [
+        line.strip()
+        for fragment in sorted((REPO_ROOT / "config/kernel/fragments").glob("*.config"))
+        for line in fragment.read_text().splitlines()
+        if re.match(rf"^({symbol}=|# {symbol} is not set$)", line)
+    ]
+    assert asked and asked[-1] == f"{symbol}=y", f"the build asks for {asked[-1:] or 'nothing'}"
+
+
 def test_a_dropped_hardware_class_is_refused(tmp_path):
     """The measured shape: the parent symbol was never requested, so olddefconfig
     discarded thirteen MMC host-controller drivers without a word."""
