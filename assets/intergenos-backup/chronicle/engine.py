@@ -13,6 +13,7 @@ and flagged, never allowed to mis-order.
 """
 
 import contextlib
+import errno
 import fcntl
 import functools
 import hashlib
@@ -123,6 +124,25 @@ class EngineError(Exception):
 
 class TargetAbsent(EngineError):
     """The chosen backup disk is not the one mounted at its folder."""
+
+
+class TargetFailing(EngineError):
+    """The backup disk is there and did not take a backup. `reason` says why:
+    "full" or "unwritable"."""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+_FULL = (errno.ENOSPC, errno.EDQUOT)
+_UNWRITABLE = (errno.EIO, errno.EROFS, errno.ENODEV, errno.ENXIO,
+               errno.ESHUTDOWN, errno.EUCLEAN)
+
+
+def _room(size):
+    return (f"{size / 2**30:.1f} GiB" if size >= 2**30
+            else f"{size / 2**20:.1f} MiB")
 
 
 class Engine:
@@ -329,9 +349,58 @@ class Engine:
                 # What failed, the clean-up after it included, failed because
                 # the disk is gone.
                 raise TargetAbsent(self._went_away_words()) from error
+            failing = self._disk_failure(error, fd)
+            if failing is not None:
+                raise failing from error
             raise
         finally:
             os.close(fd)
+
+    def _disk_failure(self, error, fd):
+        """What `error` says of the backup disk in a person's words, or None
+        when it is of something else. The homes' own read errors do not come
+        this far (userdata.SourceUnreadable)."""
+        while error is not None and not isinstance(error, OSError):
+            error = error.__cause__
+        if error is None or isinstance(error, _held.HeldOpenRefused):
+            return None
+        mount = self.state["target"]["mountpoint"]
+        kept = "Nothing was recorded on it; the backups already there are kept."
+        if error.errno in _FULL:
+            room = os.fstatvfs(fd)
+            fits = (f"this backup does not fit in the "
+                    f"{_room(room.f_bavail * room.f_frsize)} left on it"
+                    if room.f_favail or not room.f_files
+                    else "it can hold no more files")
+            return TargetFailing("full", (
+                f"the backup disk at {mount} is full: {fits}. {kept} Old "
+                f"versions are not deleted by themselves: make room on the "
+                f"disk, or choose a larger one."))
+        if error.errno in _UNWRITABLE:
+            return TargetFailing("unwritable", (
+                f"the backup disk at {mount} could not be written: "
+                f"{os.strerror(error.errno)}. {kept} The disk may be failing, "
+                f"or its connection."))
+        return None
+
+    def _record_failure(self, layer, error):
+        """Keep why the newest backup of a layer failed until one succeeds, so
+        that status and the window say it: nobody watches a scheduled run. The
+        words name no path of a home; every account may ask for status."""
+        self.state.setdefault("backup_failures", {})[layer] = {
+            "wall_clock": int(self._now_fn()),
+            "reason": getattr(error, "reason", "failed"),
+            "error": str(error) if isinstance(error, TargetFailing) else (
+                "the last backup did not succeed; the journal says why"),
+        }
+        try:
+            self._save_state()
+        except OSError as unsaved:
+            logging.getLogger("chronicle.capture").warning(
+                "The failed %s backup could not be noted: %s", layer, unsaved)
+
+    def _forget_failure(self, layer):
+        self.state.get("backup_failures", {}).pop(layer, None)
 
     def _still_attached(self, fd):
         """The directory held at `fd` is the adopted disk's store, and is the
@@ -440,6 +509,7 @@ class Engine:
             "class": target_class, "mountpoint": str(mountpoint),
             "device": device, "cap_bytes": cap_bytes, "store_id": mark,
         }
+        self.state["backup_failures"] = {}
         self._save_state()
         return {"adopted": True, "root": str(root), "class": target_class}
 
@@ -460,7 +530,14 @@ class Engine:
             self._save_state()
             result["queue_summary"] = self.queue_status()["summary"]
             return result
-        vid, refused = self._capture_now(layer, scope, reason)
+        try:
+            vid, refused = self._capture_now(layer, scope, reason)
+        except TargetAbsent:
+            raise  # status says so by itself, for as long as it is so
+        except Exception as error:
+            if layer in _paths.TARGET_ONLY_LAYERS:
+                self._record_failure(layer, error)
+            raise
         result = {"version_id": vid,
                   "unreadable": self._unreadable_of(layer, vid)}
         if refused:
@@ -516,6 +593,7 @@ class Engine:
                     store_roots=self._capture_store_roots(), confirm=confirm,
                 )
             self._finalize_target_candidate(target_root, layer, vid)
+            self._forget_failure(layer)
         else:  # pragma: no cover - guarded above
             raise EngineError(f"unhandled layer: {layer}")
         if layer in _paths.LOCAL_LAYERS:
@@ -636,9 +714,15 @@ class Engine:
             # As with a disk that was away from the start: the local version
             # is what the disk's copy is a copy of, and it is kept.
             return str(gone)
+        except TargetFailing as failing:
+            # A full backup disk must not take the machine's own history, or
+            # the undo of a package change, with it.
+            self._record_failure(layer, failing)
+            return str(failing)
         self._finalize_target_candidate(
             target_root, layer, version_id, created=created
         )
+        self._forget_failure(layer)
 
     def _copy_to_target(self, m, target_root, confirm):
         """Write one local version to the backup disk; returns the blobs made."""
@@ -1623,6 +1707,8 @@ class Engine:
             "pins": self.state.get("pins", []),
             **({"target_refused": refused} if refused else {}),
             **({"target_absent": absent} if absent else {}),
+            **({"backup_failures": self.state["backup_failures"]}
+               if self.state.get("backup_failures") else {}),
         }
 
     def _newest_unreadable_by_layer(self):

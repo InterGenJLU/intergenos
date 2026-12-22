@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The protection-status state model: six-state classification, the copy
+"""The protection-status state model: nine-state classification, the copy
 table, and the lock between the engine's authorization-refused reason string
 and the GUI-side detection marker (decided 2026-07-30; NO_ACCESS added
 2026-08-04 with the engine socket's group gate)."""
@@ -56,6 +56,10 @@ class CopyTableTest(unittest.TestCase):
         "verdict.protected": "Protected — last capture {when}",
         "verdict.no_captures": "Not protected yet — nothing has been captured",
         "verdict.target_absent": "Paused — the backup drive is not attached",
+        "verdict.target_full": "Paused — the backup drive is full",
+        "verdict.target_unwritable":
+            "Paused — the backup drive could not be written",
+        "verdict.backup_failed": "The last backup did not succeed",
         "verdict.service_down":
             "Backups are paused — the Chronicle service isn't running",
         "verdict.unauthorized":
@@ -89,7 +93,9 @@ class CopyTableTest(unittest.TestCase):
 
     def test_every_state_has_verdict_tone_and_tag(self):
         states = {_protection.PROTECTED, _protection.NO_CAPTURES,
-                  _protection.TARGET_ABSENT, _protection.SERVICE_DOWN,
+                  _protection.TARGET_ABSENT, _protection.TARGET_FULL,
+                  _protection.TARGET_UNWRITABLE, _protection.BACKUP_FAILED,
+                  _protection.SERVICE_DOWN,
                   _protection.UNAUTHORIZED, _protection.NO_ACCESS}
         self.assertEqual(set(_protection.VERDICT_KEY), states)
         self.assertEqual(set(_protection.TONE), states)

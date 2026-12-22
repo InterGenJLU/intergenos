@@ -356,9 +356,10 @@ class ChronicleWindow(Adw.ApplicationWindow):
     def _action_button(self, state):
         """The verdict's action, rendered at the card's foot. Each state has
         a different remedy; a button that could not work is never shown."""
-        if state == _protection.NO_CAPTURES:
+        if state in (_protection.NO_CAPTURES, _protection.BACKUP_FAILED):
             label, cb = _protection.COPY["action.capture"], self._on_capture_all
-        elif state == _protection.TARGET_ABSENT:
+        elif state in (_protection.TARGET_ABSENT, _protection.TARGET_FULL,
+                       _protection.TARGET_UNWRITABLE):
             label, cb = (_protection.COPY["action.choose_drive"],
                          self._on_choose_drive)
         elif state == _protection.SERVICE_DOWN:
@@ -399,6 +400,11 @@ class ChronicleWindow(Adw.ApplicationWindow):
         for layer, w in sorted(st.get("last_capture", {}).items()):
             self._status_add(Adw.ActionRow(
                 title=f"Last {layer}", subtitle=_ts(w)))
+        for layer, failed in sorted((st.get("backup_failures") or {}).items()):
+            why = f"{layer}, {_ts(failed['wall_clock'])}: {failed['error']}"
+            self._status_add(Adw.ActionRow(
+                title="The last backup did not succeed",
+                subtitle=GLib.markup_escape_text(why)))
         q = st.get("queue", {})
         if q.get("summary"):
             self._status_add(Adw.ActionRow(

@@ -135,6 +135,13 @@ def cmd_status(backend, args, rep):
             continue
         rep.info(f"  Newest {layer}: {newest.get('version_id')} — "
                  f"{short} path(s) could not be saved")
+    told = {}
+    for layer, failed in sorted((st.get("backup_failures") or {}).items()):
+        told.setdefault(failed["error"], []).append((layer, failed["wall_clock"]))
+    for error, layers in told.items():
+        rep.warn(f"The newest {' and '.join(name for name, _w in layers)} "
+                 f"backup is NOT on the disk, "
+                 f"{_ts(max(w for _name, w in layers))}: {error}")
     q = st.get("queue", {})
     if q.get("summary"):
         rep.info(f"  {q['summary']}")

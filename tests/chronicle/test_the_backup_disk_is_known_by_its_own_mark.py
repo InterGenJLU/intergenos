@@ -7,6 +7,8 @@ Judged by the folder alone, the hourly backup filled the system disk and said
 "captured", or copied every home onto a disk that was not the person's.
 """
 
+import errno
+import importlib.util
 import io
 import json
 import os
@@ -14,9 +16,11 @@ import socket
 import stat
 import threading
 
+from importlib.machinery import SourceFileLoader
+
 import pytest
 
-from chronicle import cas, cli, engine, manifest, paths, sentinel, userdata
+from chronicle import cas, cli, engine, manifest, paths, protection, sentinel, userdata
 from chronicle.config import Config
 
 FILES = {"letter.txt": b"first draft\n", "photo.bin": b"\x00\x01" * 400}
@@ -518,3 +522,74 @@ def test_what_an_interrupted_backup_left_is_removed_by_the_next(adopted, disk, m
     assert sorted(p.name for p in store.iterdir()) == [
         ".staging-3-file", ".staging-notes", kept, version]
     assert "could not be removed" in caplog.text and ".staging-3-file" in caplog.text
+
+
+# -- a full disk, and one that cannot be written ----------------------------
+
+
+def failing_with(monkeypatch, code):
+    """The backup disk answers every new file with `code`; the machine's own
+    disk goes on working."""
+    def refuse(*_args):
+        raise OSError(code, os.strerror(code))
+
+    put = cas.ContentStore.put_bytes
+    monkeypatch.setattr(userdata, "_copy_from_descriptor", refuse)
+    monkeypatch.setattr(cas.ContentStore, "put_bytes", lambda store, data: (
+        refuse() if "/proc/self/fd/" in str(store.root) else put(store, data)))
+
+
+@pytest.mark.parametrize("code, words, state", [
+    (errno.ENOSPC, "is full: this backup does not fit in the", protection.TARGET_FULL),
+    (errno.EIO, "could not be written: Input/output error", protection.TARGET_UNWRITABLE),
+    (errno.EROFS, "could not be written: Read-only file system", protection.TARGET_UNWRITABLE)])
+def test_a_disk_that_takes_no_backup_is_said_until_one_succeeds(
+        adopted, disk, monkeypatch, code, words, state):
+    before = adopted.capture(paths.LAYER_USER_DATA)["version_id"]
+    (adopted.home / "new.txt").write_text("new")
+    with monkeypatch.context() as patch:
+        failing_with(patch, code)
+        with pytest.raises(engine.EngineError) as told:
+            adopted.capture(paths.LAYER_USER_DATA)
+    assert f"the backup disk at {disk} {words}" in str(told.value)
+    assert "the backups already there are kept" in str(told.value)
+    assert [v["version_id"] for v in adopted.list_versions(paths.LAYER_USER_DATA)] == [before]
+    assert protection.classify(adopted.status()) == state
+    assert str(adopted.home) not in json.dumps(adopted.status())
+    assert "The newest user-data backup is NOT on the disk" in said_by(adopted, "status")
+
+    adopted.capture(paths.LAYER_USER_DATA)
+    assert protection.classify(adopted.status()) == protection.PROTECTED
+    assert "NOT on the disk" not in said_by(adopted, "status")
+
+
+def test_a_full_backup_disk_does_not_take_the_machines_own_copy_with_it(adopted, monkeypatch):
+    footprint = {"verb": "install", "reason": "install example", "packages": ["example"],
+                 "files": adopted.scope, "paths": adopted.scope}
+    with monkeypatch.context() as patch:
+        failing_with(patch, errno.ENOSPC)
+        settings = adopted.capture(paths.LAYER_CONFIG_STATE, scope=adopted.scope)
+        undo = adopted.capture(paths.LAYER_RESTORE_POINT, scope=footprint)
+    for layer, made in ((paths.LAYER_CONFIG_STATE, settings), (paths.LAYER_RESTORE_POINT, undo)):
+        assert "is full" in made["target_refused"]
+        assert adopted.verify(layer, made["version_id"])["ok"]
+        assert layer in adopted.status()["backup_failures"]
+    adopted.capture(paths.LAYER_CONFIG_STATE, scope=adopted.scope)
+    assert set(adopted.status()["backup_failures"]) == {paths.LAYER_RESTORE_POINT}
+
+
+def test_the_hourly_task_says_it_in_one_line(adopted, monkeypatch, capsys):
+    loader = SourceFileLoader("chronicled_for_a_full_disk", str(paths_of_the_tool() / "chronicled"))
+    program = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(program)
+    monkeypatch.setattr(program._engine, "Engine", lambda **_kw: adopted)
+    failing_with(monkeypatch, errno.ENOSPC)
+    monkeypatch.setattr(adopted.config, "exceeds_threshold", lambda *_a: False)
+    assert program.main(["--task", "capture-userdata"]) == 1
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err.startswith("ERROR: the backup disk at ") and said.err.count("\n") == 1
+
+
+def paths_of_the_tool():
+    return paths.Path(paths.__file__).resolve().parents[1]

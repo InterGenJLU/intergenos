@@ -2,13 +2,15 @@
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 """Chronicle's protection-status state model (decided 2026-07-30).
 
-The Overview window renders one of six distinguishable protection states —
+The Overview window renders one of nine distinguishable protection states —
 the honest replacement for the binary socket-exists probe that left the
 status group a bare heading whenever the engine was unreachable:
 
   PROTECTED     engine reachable, captures exist
   NO_CAPTURES   engine reachable, nothing captured yet
   TARGET_ABSENT engine reachable, a target is configured but not attached
+  TARGET_FULL, TARGET_UNWRITABLE, BACKUP_FAILED
+                engine reachable, the newest backup did not succeed, and why
   SERVICE_DOWN  socket absent, or present but refusing / timing out
   UNAUTHORIZED  engine reachable, authorization refused by polkit
   NO_ACCESS     engine running, but this account may not open its socket
@@ -33,10 +35,13 @@ rows render — never from a second, differently-timed probe — so the headline
 and the detail cannot disagree.
 """
 
-# The six states.
+# The nine states.
 PROTECTED = "protected"
 NO_CAPTURES = "no_captures"
 TARGET_ABSENT = "target_absent"
+TARGET_FULL = "target_full"
+TARGET_UNWRITABLE = "target_unwritable"
+BACKUP_FAILED = "backup_failed"
 SERVICE_DOWN = "service_down"
 UNAUTHORIZED = "unauthorized"
 NO_ACCESS = "no_access"
@@ -50,6 +55,10 @@ COPY = {
     "verdict.protected": "Protected — last capture {when}",
     "verdict.no_captures": "Not protected yet — nothing has been captured",
     "verdict.target_absent": "Paused — the backup drive is not attached",
+    "verdict.target_full": "Paused — the backup drive is full",
+    "verdict.target_unwritable":
+        "Paused — the backup drive could not be written",
+    "verdict.backup_failed": "The last backup did not succeed",
     "verdict.service_down":
         "Backups are paused — the Chronicle service isn't running",
     "verdict.unauthorized":
@@ -84,6 +93,9 @@ VERDICT_KEY = {
     PROTECTED: "verdict.protected",
     NO_CAPTURES: "verdict.no_captures",
     TARGET_ABSENT: "verdict.target_absent",
+    TARGET_FULL: "verdict.target_full",
+    TARGET_UNWRITABLE: "verdict.target_unwritable",
+    BACKUP_FAILED: "verdict.backup_failed",
     SERVICE_DOWN: "verdict.service_down",
     UNAUTHORIZED: "verdict.unauthorized",
     NO_ACCESS: "verdict.no_access",
@@ -95,6 +107,9 @@ TONE = {
     PROTECTED: "success",
     NO_CAPTURES: "warning",
     TARGET_ABSENT: "warning",
+    TARGET_FULL: "error",
+    TARGET_UNWRITABLE: "error",
+    BACKUP_FAILED: "error",
     SERVICE_DOWN: "error",
     UNAUTHORIZED: "warning",
     NO_ACCESS: "error",
@@ -105,6 +120,9 @@ TAG = {
     PROTECTED: "PROTECTED",
     NO_CAPTURES: "NOT YET",
     TARGET_ABSENT: "PAUSED",
+    TARGET_FULL: "PAUSED",
+    TARGET_UNWRITABLE: "PAUSED",
+    BACKUP_FAILED: "FAILED",
     SERVICE_DOWN: "STOPPED",
     UNAUTHORIZED: "WAITING",
     NO_ACCESS: "NOT ALLOWED",
@@ -132,16 +150,28 @@ def is_unauthorized(error_message):
 
 def classify(status):
     """Classify a successful `status` payload into PROTECTED / NO_CAPTURES /
-    TARGET_ABSENT. A configured-but-absent target outranks the capture
-    history — captures cannot currently reach it. "No external target" is a
+    TARGET_ABSENT / a failed newest backup. A configured-but-absent target and
+    a backup that did not succeed outrank the capture history — captures do
+    not currently reach the disk. "No external target" is a
     supported configuration, not a defect: the always-on local history still
     runs, so it classifies by capture history alone."""
     target = status.get("target")
     if target and not status.get("target_present"):
         return TARGET_ABSENT
+    failed = newest_failure(status)
+    if failed:
+        return {"full": TARGET_FULL, "unwritable": TARGET_UNWRITABLE}.get(
+            failed.get("reason"), BACKUP_FAILED)
     if status.get("last_capture"):
         return PROTECTED
     return NO_CAPTURES
+
+
+def newest_failure(status):
+    """The newest backup that did not succeed and was not made good since, as
+    the engine keeps it, or None."""
+    failures = (status.get("backup_failures") or {}).values()
+    return max(failures, key=lambda f: f.get("wall_clock", 0), default=None)
 
 
 def empty_timeline(layer, status):

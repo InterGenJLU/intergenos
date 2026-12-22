@@ -467,6 +467,13 @@ def _attached_target(w):
     return rows["Target"].given["subtitle"], f"{MOUNT} (whole-volume) — attached"
 
 
+def _failed_backup(w):
+    rows = _status(w, backup_failures={"user-data": {
+        "wall_clock": 0, "reason": "full", "error": f"the backup disk at {MOUNT} is full"}})
+    return (rows["The last backup did not succeed"].given["subtitle"],
+            f"user-data, never: the backup disk at {MOUNT} is full")
+
+
 def _queue_summary(w):
     summary = f"1 user-data capture is waiting for a usable backup target. Target refused: {REFUSAL}"
     return _status(w, queue={"summary": summary})["Queue"].given["subtitle"], summary
@@ -597,6 +604,7 @@ FIRED = {
     "the status card's engine error": (_engine_error_on_the_status_card, [("_refresh_overview", "reason")]),
     "a refused target": (_refused_target, [("_add_status_rows", "sub")]),
     "an attached target": (_attached_target, [("_add_status_rows", "sub")]),
+    "a failed backup": (_failed_backup, [("_add_status_rows", "why")]),
     "the queue summary": (_queue_summary, [("_add_status_rows", "q['summary']")]),
     "a stopped prune": (_prune_stopped, [("_add_status_rows", "_retention_event_subtitle(ev)")]),
     "a refused prune": (_prune_refused, [("_add_status_rows", "_retention_event_subtitle(ev)")]),

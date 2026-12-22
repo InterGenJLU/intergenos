@@ -124,13 +124,22 @@ def main(argv=None):
     # the unit is not green — and a task that only drains what was already
     # decided keeps the record and logs it without changing its status.
     short = []
-    if args.task == "capture-config":
-        out = eng.capture(_paths.LAYER_CONFIG_STATE,
-                          reason=args.reason or "scheduled config-state capture")
-        short = _sentinel.report_unreadable(out, "scheduled config-state capture")
-    elif args.task == "capture-userdata":
-        out = _sentinel.userdata_trigger(eng)
-        short = out.get("unreadable") or []
+    if args.task in ("capture-config", "capture-userdata"):
+        try:
+            if args.task == "capture-config":
+                out = eng.capture(
+                    _paths.LAYER_CONFIG_STATE,
+                    reason=args.reason or "scheduled config-state capture")
+                short = _sentinel.report_unreadable(
+                    out, "scheduled config-state capture")
+            else:
+                out = _sentinel.userdata_trigger(eng)
+                short = out.get("unreadable") or []
+        except _engine.EngineError as exc:
+            # The words are for the person who reads the journal; the engine
+            # keeps them for status and the window too.
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
     elif args.task == "drain-queue":
         drained, remaining, unreadable = _sentinel.drain_offpeak(eng)
         out = {"drained": drained, "remaining": remaining,
