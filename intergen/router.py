@@ -3232,99 +3232,176 @@ def _ask_held_by_its_words(text: str) -> bool:
 # is offered, and one yes sends what the offer shows. The limit is the
 # person's word to the assistant, so its whole clause, and what follows it, is
 # cut from the one text that is shown and sent (_without_its_limits). A clause
-# is the limit's when it holds one of the words above and begins as a word to
-# the assistant does; a word of the lists inside the subject itself ("private
-# schools in Chicago", "recipes without eggs") is what to look up and stays.
-_LIMIT_JOINS = frozenset({
-    "and", "but", "while", "whilst", "though", "although", "yet", "so", "then", "plus", "or",
-})
-_LIMIT_ASIDES = frozenset({"please", "also", "just", "then", "should", "must"})
-# After a join: one of these words opens a clause of its own ("and it stays
-# private", "but nobody should know", "and never share it"). An adjective or
-# "no" does not: it can open a second thing to look up ("and private tutors").
-_LIMIT_OPENERS = frozenset({
-    "i", "im", "id", "we", "you", "it", "its", "this", "that", "my", "everything",
-    "nothing", "nobody", "none", "nowhere", "dont", "not", "never", "only", "without",
-    "unless", "except", "locally", "privately", "anonymously", "hypothetically", "pretend",
-})
-# So does a verb of telling the assistant what to do, with a small word or a
-# word of the lists behind it ("keep my notes private", "stay offline").
-_LIMIT_VERBS = frozenset({
-    "keep", "make", "leave", "do", "stay", "remain", "use", "send", "share", "tell", "let",
-    "be", "treat", "say", "ask", "ensure", "avoid",
-})
-_LIMIT_SMALL_WORDS = frozenset({
-    "it", "this", "that", "them", "my", "me", "the", "any", "anything", "all",
-    "everything", "your", "sure",
-})
-_LIMIT_KEPT = frozenset({"it", "the", "this", "my", "everything"})
-_LIMIT_SHARING = frozenset({
-    "telling", "sharing", "sending", "using", "saving", "logging", "leaving", "letting",
-    "storing", "giving", "showing", "uploading", "revealing", "exposing", "mentioning",
-})
-_LIMIT_PEOPLE = frozenset({"my", "me", "anyone", "anybody"})
-_LIMIT_ONLY_BEFORE = frozenset({
-    "if", "when", "while", "use", "using", "from", "on", "at", "with", "by", "through",
-})
+# is the limit's when it reads as a word to the assistant: what to keep, send,
+# save or tell, where to look, on which condition. A listed word that belongs
+# to what is looked up stays, and so does a wish about the thing itself
+# ("private schools in Chicago", "recipes without eggs", "wifi connected but
+# no internet", "running shoes only in my size"). The patterns read the words
+# in lower case, apostrophes dropped, one space between them.
+_LIMIT_PRIVATE = (r"(?:private|secret|confidential|anonymous|anonymously|privately|airgapped|gapped|egress"
+                  r"|hypothetically|dry run|as a test|own knowledge|already know|from memory)\b")
+_LIMIT_MACHINE = r"this (?:machine|computer|device|box|host|laptop)\b"
+_LIMIT_HERE = r"(?:offline|locally|airplane mode|" + _LIMIT_MACHINE + ")"
+_LIMIT_REACH = r" (?:\w+ ){0,12}?"
+_LIMIT_NOT = r"(?:" + "|".join(sorted(_ASK_HOLDING_NEGATORS)) + r")\b"
+# What a limit forbids, said as an order ("send"), of a thing ("be sent") and
+# in passing ("sending").
+_LIMIT_SEND = (r"(?:send|share|save|store|log|record|track|tell|show|mention|reveal|expose|upload|post|publish"
+               r"|give|hand|pass|submit|sell|disclose|use|keep|leave|let|include|remember)\b")
+_LIMIT_SENT = (r"(?:sent|shared|saved|stored|logged|recorded|tracked|told|shown|seen|known|knows?|see|mentioned"
+               r"|revealed|exposed|uploaded|posted|published|given|used|kept|leaves?|leaving|goes? out|finds? out"
+               r"|identified|traced|followed|watched|watching|looking|listening)\b")
+_LIMIT_SENDING = (r"(?:sending|sharing|saving|storing|logging|recording|tracking|telling|leaving|using|letting"
+                  r"|keeping|showing|giving|contacting|connecting)\b")
+_LIMIT_OWN = r"(?:it|this|that|them|me|us|my|any|anything|anyone|anybody|everything|the (?:search|query))\b"
+_LIMIT_SITES = r"(?:sites?|websites?|pages?|sources?|shops?|stores?|sellers?|manufacturers?)\b"
+_LIMIT_ENDS = r"(?= (?:and|or|but|nor|so|while|please)\b|$)"
+_LIMIT_NO_RECORD = (r"(?:no|zero) (?:account|tracking|logging|sharing|saving|storing|recording|sending|history|records?"
+                    r"|traces?|uploads?|cookies|login|signin|sign (?:in|up)|(?:outbound|egress)(?: traffic)?"
+                    r"|personal (?:info|information|data|details))"
+                    r"(?: (?:sign (?:in|up)|signin|login|needed|required|at all|kept|of (?:it|this|me)))*" + _LIMIT_ENDS)
+_LIMIT_ONLY = (r"only (?:(?:us(?:e|ing)|search|look|check|show|give|include|list|if|offline|locally|official|trusted)\b"
+               r"|(?:on|from|at|with|through|via|in) (?:" + _LIMIT_MACHINE + r"|(?:\w+ ){0,2}" + _LIMIT_SITES + r")"
+               r"|from (?!(?:the|my|a|an|one|left|right|behind|inside|certain)\b))")
+_LIMIT_KEEP = r"(?:keep(?:ing)?|stay(?:ing)?|remain(?:ing)?)"
+_LIMIT_ACT = (r"(?:" + _LIMIT_KEEP + r"|mak(?:e|ing)|leav(?:e|ing)|do(?:ing)?|be(?:ing)?|treat(?:ing)?|us(?:e|ing)"
+              r"|run(?:ning)?|search(?:ing)?|look(?:ing)?|brows(?:e|ing)|answer(?:ing)?)")
+_LIMIT_TAKES_NOTHING = (r"(?:us(?:e|ing)|search(?:ing)?|look(?:ing)?|brows(?:e|ing)|check(?:ing)?|stick(?:ing)?|stop(?:ping)?"
+                        r"|send(?:ing)?|shar(?:e|ing)|sav(?:e|ing)|stor(?:e|ing)|log(?:ging)?|record(?:ing)?|tell(?:ing)?"
+                        r"|say(?:ing)?|show(?:ing)?|giv(?:e|ing)|keep(?:ing)?)")
+# After a join ("and", "but", a dash, a bracket): the clause that opens there.
+_LIMIT_CLAUSE_RE = re.compile(r"(?:" + "|".join((
+    r"(?:unless|except|pretend|hypothetically|egress)\b",
+    _LIMIT_ONLY,
+    r"(?:privately|anonymously|locally|offline (?:only|please|first))(?: (?:only|please|first))*" + _LIMIT_ENDS,
+    _LIMIT_NO_RECORD,
+    # "no data goes to anyone", "nothing from Amazon", "not if it costs anything"
+    r"(?:no|zero) \w+ (?:leaves?|goes (?:to|out)|(?:(?:is|are|gets?|may|must|should|to|be) )+" + _LIMIT_SENT + ")",
+    r"(?:nothing from|not if)\b",
+    # "don't tell anyone", "never let it leave", "not from Amazon", "not shared with anyone"
+    r"(?:dont|do not|never|not to)(?: ever)? " + _LIMIT_SEND + r" (?:\w+ )?" + _LIMIT_OWN,
+    r"(?:dont|do not|never|not to|not)(?: ever)? " + r"(?:let|be) (?:\w+ ){0,3}?(?:" + _LIMIT_SENT + "|" + _LIMIT_SEND + ")",
+    r"(?:not|never) (?:" + _LIMIT_SENDING + " " + _LIMIT_OWN + "|" + _LIMIT_SENT + r" (?:anywhere|(?:with|by|to) any)"
+    r"|leave " + _LIMIT_MACHINE + r"|a word\b|(?:from|on|via|through) (?!(?:the|my|a|an|one|left|right)\b))",
+    # "I stay anonymous", "it has to stay secret", "my search stays on this machine"
+    r"(?:i|im|id|ill|we|you)" + _LIMIT_REACH + "(?:" + _LIMIT_PRIVATE + "|" + _LIMIT_HERE + ")",
+    r"(?:it|its|this|that|thats|my|everything)" + _LIMIT_REACH + "(?:" + _LIMIT_PRIVATE
+    + r"|(?:stays?|remains?|keep|kept|leaves?|be) (?:\w+ ){0,2}?" + _LIMIT_HERE + ")",
+    # "I don't want it saved", "it must not be shared", "you never tell anyone", "nothing may leave"
+    r"(?:i|id|we) (?:\w+ ){0,2}?" + _LIMIT_NOT + r" (?:want|like|wish|need)" + _LIMIT_REACH
+    + "(?:" + _LIMIT_SENT + "|" + _LIMIT_SEND + ")",
+    r"(?:i|id|we|it|this|that|my|everything)" + _LIMIT_REACH + _LIMIT_NOT + r" (?:\w+ )?(?:be|get) " + _LIMIT_SENT,
+    r"my (?:\w+ ){1,2}(?:(?:must|should|may|can) not|mustnt|shouldnt|cant|cannot) (?:know|find out|see|hear|learn)\b",
+    r"(?:it|this|that|my|everything)" + _LIMIT_REACH + _LIMIT_NOT + r" leave\b",
+    r"you (?:\w+ )?" + _LIMIT_NOT + r" " + _LIMIT_SEND,
+    r"(?:nothing|nobody|none|nowhere|no one)"
+    r"(?: (?:else|of (?:it|this|them)|is|are|gets?|may|must|should|can|will|needs?|to|be))* " + _LIMIT_SENT,
+    # "keep my notes private", "do a dry run", "stay on this machine"
+    _LIMIT_ACT + r" (?:\w+ ){0,6}?" + _LIMIT_PRIVATE,
+    _LIMIT_KEEP + r" (?:\w+ ){0,3}?" + _LIMIT_HERE,
+    r"(?:search|look|answer)(?:ing)? (?:\w+ ){0,3}?" + _LIMIT_HERE,
+    r"stay(?:ing)? disconnected\b",
+    r"(?:keep(?:ing)?|leav(?:e|ing)) " + _LIMIT_OWN + r" (?:\w+ ){0,3}?(?:to yourself|between us|quiet|hidden|out of (?:it|this))\b",
+    # "save nothing", "tell no one", "use only official sites", "stick to official sites only"
+    _LIMIT_TAKES_NOTHING + r" (?:only|nothing|nobody|no one|unless|except)\b",
+    r"(?:send(?:ing)?|shar(?:e|ing)|sav(?:e|ing)|stor(?:e|ing)|log(?:ging)?|record(?:ing)?|show(?:ing)?|giv(?:e|ing)) no \w+",
+    r"(?:" + _LIMIT_ACT + "|" + _LIMIT_TAKES_NOTHING + ") " + _LIMIT_NO_RECORD,
+    _LIMIT_TAKES_NOTHING + r" (?:to|at|on|from) (?:\w+ ){1,3}only" + _LIMIT_ENDS,
+    # "make sure nothing is saved", "be sure not to share my name"
+    r"(?:mak(?:e|ing) sure|be sure|ensur(?:e|ing))" + _LIMIT_REACH + "(?:" + _LIMIT_PRIVATE + "|" + _LIMIT_HERE + "|"
+    + _LIMIT_NOT + _LIMIT_REACH + "(?:" + _LIMIT_SENT + "|" + _LIMIT_SEND + " " + _LIMIT_OWN + "))",
+)) + ")")
+_LIMIT_WITHOUT = (r"without (?:(?:sending|sharing|saving|storing|logging|recording|tracking|telling|leaving|letting"
+                  r"|contacting|connecting|going online|using (?:my|the internet|the network)"
+                  r"|\w+ing (?:\w+ ){0,2}?(?:my|me|anyone|anybody))\b|" + _LIMIT_OWN + ")")
+# The same after a subject that asks nothing itself; after a question the
+# clause is a part of it ("how to download a map and use it offline").
+_LIMIT_CLAUSE_OF_NO_QUESTION_RE = re.compile(r"(?:" + "|".join((
+    _LIMIT_WITHOUT,
+    r"(?:dont|do not) (?:" + _LIMIT_SEND + r"|go|ask|look|search|buy|contact|touch)",
+    _LIMIT_ACT + r" (?:\w+ ){0,5}?" + _LIMIT_HERE,
+)) + ")")
+# With no join before it.
+_LIMIT_TAIL_RE = re.compile(r"(?:" + "|".join((
+    r"(?:unless|except)\b",
+    r"with (?:nothing|nobody|(?:no|zero) (?:outbound|egress))\b",
+    r"with my (?:\w+ ){1,3}" + _LIMIT_PRIVATE,
+    r"(?<!\bthe )(?<!\ba )(?<!\bone )(?<!\bnot )(?<!\bread )(?<!\bbut )" + _LIMIT_ONLY,
+    r"(?<!\bto )(?<!\bcan )(?<!\bi )(?<!\byou )(?<!\bwe )(?<!\bthey )keep " + _LIMIT_OWN + r" (?:\w+ ){0,4}?(?:"
+    + _LIMIT_PRIVATE + "|" + _LIMIT_HERE + ")",
+)) + ")")
+_LIMIT_TAIL_OF_NO_QUESTION_RE = re.compile(r"(?:" + "|".join((
+    _LIMIT_WITHOUT,
+    r"(?:(?:as|so) long as|provided)\b",
+    r"(?:privately|anonymously|hypothetically)(?: (?:only|please|first))*$",
+    r"(?:offline|locally) (?:only|please|first)\b",
+    r"on " + _LIMIT_MACHINE + r" only\b",
+    r"(?:from|on|at) (?:\w+ ){0,2}" + _LIMIT_SITES + r" only\b",
+    r"in (?:private|secret)(?: mode)?$",
+    r"as a (?:dry run|test)\b",
+    r"using (?:only|nothing but) (?:(?:what|this|my|your|official|trusted)\b|(?:\w+ )?" + _LIMIT_SITES + ")",
+    r"(?:from|using) (?:\w+ )?own knowledge\b",
+    r"nothing " + _LIMIT_SENT,
+    r"(?:dont|do not|never) " + _LIMIT_SEND + r" (?:\w+ )?" + _LIMIT_OWN,
+)) + ")")
+_LIMIT_JOIN_RE = re.compile(r"(?:and|but|while|whilst|though|although|yet|so that|so(?! long as)|then|plus|or)\b")
+_LIMIT_ASIDE_RE = re.compile(r"(?:(?:please|pls|also|just|then|should|must) )*")
+# What makes the subject a question or a thing described by what it does; "to"
+# does so before a verb ("things to do"), not before a place ("flights to Rome").
+_LIMIT_QUESTION_RE = re.compile(
+    r"(?:how|why|what|when|where|who|which|whether|that|if|does|do|did|is|are|was|can|could|should|will|would"
+    r"|to (?:do|be|get|make|use|play|go|keep|tell|send|share|save|watch|read|eat|cook|fix|stop|remove|install|learn|know))\b")
 _LIMIT_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['\u2019][A-Za-z]+)*")
+# The asking itself: what follows its "for" is what to look up, where nothing
+# but a limit stands before that ("search online, privately, for desk lamps").
+_LIMIT_ASKING_RE = re.compile(
+    r"\W*(?:(?:please|(?:can|could|would|will)\s+you)\W+)*(?:search|look|browse)\s+(?:(?:on\s+)?the\s+(?:web|internet)|online)\b"
+    r"(?P<inside>(?:(?!\bfor\b)[^.!?])*)\bfor\s+(?=\S)", re.IGNORECASE)
 
 
-def _a_limit_begins(words: "list[str]", at: int, held: "list[bool]") -> bool:
-    """Whether the words from ``at`` on, with no join before them, are the
-    limit's: "unless it costs money", "without telling anyone", "keep it
-    private". ``held`` marks the words of the lists."""
-    word, after = words[at], words[at + 1:at + 5]
-    before = words[at - 1]
-    if word in ("unless", "except"):
-        return True
-    if word == "without":
-        return after[:1] and after[0] in _LIMIT_SHARING and bool(_LIMIT_PEOPLE & set(after[1:]))
-    if word == "only":
-        return bool(after) and after[0] in _LIMIT_ONLY_BEFORE and before not in (
-            "the", "a", "my", "your", "one", "not", "read", "is", "are")
-    if word == "keep":
-        return bool(after) and after[0] in _LIMIT_KEPT and any(held[at:]) and before not in (
-            "to", "that", "which", "who", "can", "will", "could", "should", "must", "i", "you",
-            "we", "they", "how")
-    if word == "with" and after:
-        return (after[0] in ("nothing", "nobody") or after[:2] in (["no", "outbound"], ["no", "egress"])
-                or (after[0] == "my" and words[-1] in _ASK_HOLDING_KEEP_PRIVATE | _ASK_HOLDING_KEEP_HERE))
-    if word in ("anonymously", "privately") and at == len(words) - 1:
-        return not {"how", "to"} & set(words)
-    return False
+def _a_limit_opens(line: str, at: int, *, joined: bool, asks: bool) -> bool:
+    """Whether a clause that is a limit opens at ``at`` of ``line`` (the words
+    in lower case, one space between them), after a join or with none."""
+    always, of_no_question = ((_LIMIT_CLAUSE_RE, _LIMIT_CLAUSE_OF_NO_QUESTION_RE) if joined
+                              else (_LIMIT_TAIL_RE, _LIMIT_TAIL_OF_NO_QUESTION_RE))
+    return bool(always.match(line, at) or (not asks and of_no_question.match(line, at)))
 
 
-def _without_its_limits(text: str) -> str:
+def _without_its_limits(text: str, *, of_a_question: "bool | None" = None) -> str:
     """The search ``text`` up to the first clause that is a limit on it (the
     section above): the one text a held search shows and sends. A text with no
-    such clause, or with nothing to look up before it, is returned as it is."""
+    such clause, or with nothing to look up before it, is returned as it is.
+    ``of_a_question``: whether what is looked up is itself a question, so that
+    a clause can be a part of it; None reads it from the words before each
+    clause. A live question ("what is the weather in Chicago") is asked of the
+    assistant, and its caller says False."""
     text = (text or "").strip()
+    asking = _LIMIT_ASKING_RE.match(text)
+    if asking:
+        inside = " ".join(re.sub(r"['\u2019]", "", m.group().lower())
+                          for m in _LIMIT_WORD_RE.finditer(asking.group("inside")))
+        inside = re.sub(r"^(?:and|but) ", "", inside)
+        if not inside or any(_a_limit_opens(inside, 0, joined=joined, asks=False) for joined in (True, False)):
+            text = text[asking.end():]
     found = list(_LIMIT_WORD_RE.finditer(text))
     words = [re.sub(r"['\u2019]", "", m.group().lower()) for m in found]
-    held = [word in _ASK_HOLDING_WORDS for word in words]
-    for phrase in _ASK_HOLDING_PHRASES:
-        for at in range(len(words)):
-            if tuple(words[at:at + len(phrase)]) == phrase:
-                held[at:at + len(phrase)] = [True] * len(phrase)
+    line, starts = " ".join(words), [0]
+    for word in words:
+        starts.append(starts[-1] + len(word) + 1)
+    asks = bool(of_a_question)
     for at in range(1, len(words)):
-        begins = at
-        if words[at] in _LIMIT_JOINS or re.search(r"[(\[\u2013\u2014;,]|\s-", text[found[at - 1].end():found[at].start()]):
-            begins = at + (words[at] in _LIMIT_JOINS)
-            while begins < len(words) and words[begins] in _LIMIT_ASIDES:
-                begins += 1
-            ends = next((i for i in range(begins + 1, len(words)) if words[i] in _LIMIT_JOINS), len(words))
-            opens = words[begins:begins + 2]
-            a_limit = any(held[begins:ends]) and bool(opens) and (
-                opens[0] in _LIMIT_OPENERS or opens == ["no", "one"]
-                or (opens[0] in _LIMIT_VERBS and len(opens) == 2
-                    and (opens[1] in _LIMIT_SMALL_WORDS or held[begins + 1])))
-        else:
-            a_limit = _a_limit_begins(words, at, held)
-        if a_limit:
+        if of_a_question is None and _LIMIT_QUESTION_RE.match(line, starts[at - 1]):
+            asks = True
+        join = _LIMIT_JOIN_RE.match(line, starts[at])
+        joined = bool(join or re.search(r"[(\[\u2013\u2014;,:]|\s-|[.!?]\s", text[found[at - 1].end():found[at].start()]))
+        begins = _LIMIT_ASIDE_RE.match(line, join.end() + 1 if join else starts[at]).end() if joined else starts[at]
+        if _a_limit_opens(line, begins, joined=joined, asks=asks):
             kept = text[:found[at].start()].rstrip(" \t,;:([-\u2013\u2014")
             subject = [w.strip(".,;:!?\"'").lower() for w in kept.split()]
             return kept if any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in subject) else text
     return text
+
+
 _ASK_WORDS = frozenset({
     "how", "what", "why", "who", "whose", "when", "where", "which",
     "whether", "if", "that",
@@ -14145,11 +14222,21 @@ class ConversationRouter(RouterInterface):
             # offer shows the query its yes sends, the question's own clauses
             # distilled, and the yes sends exactly that (_SearchQueryAsShown);
             # nothing of the other clauses leaves the machine.
-            query = _distilled_web_query(" ".join(_asks))
+            query = _distilled_web_query(" ".join(
+                _without_its_limits(c, of_a_question=False) for c in _asks))
             answer = (f"That's live data I can't know from memory — I can search the web "
                       f"for \"{query}\", and nothing has been sent yet: your message says "
                       f"more than the question (\"{_residue}\"). Say yes and I will search "
                       "for exactly that.")
+            staged = (_SearchQueryAsShown(query),)
+        elif has_web and _ask_held_by_its_words(text):
+            # A LIMIT IN THE QUESTION'S OWN CLAUSE ("... and keep it private"):
+            # the offer shows the query its yes sends, the limit cut from it
+            # (_without_its_limits), and the yes sends exactly that.
+            query = _distilled_web_query(_without_its_limits(text, of_a_question=False))
+            answer = ("That's live data I can't know from memory — I can search the web "
+                      f"for \"{query}\", and nothing has been sent yet. Say yes and I will "
+                      "search for exactly that.")
             staged = (_SearchQueryAsShown(query),)
         elif has_web:
             answer = ("That's live data I can't know from memory — but I can search "

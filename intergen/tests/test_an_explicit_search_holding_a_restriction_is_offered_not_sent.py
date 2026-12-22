@@ -144,6 +144,43 @@ LIMIT_INSIDE_THE_SEARCH = (
     ("search the web for today news with no outbound traffic", "today news"),
     ("search the web for desk lamps and keep it private and do not save it", "desk lamps"),
     ("keep it private and search online for desk lamps", "desk lamps"),
+    # The same kind in other clauses: an order, a wish, a condition, a place to look.
+    ("search online for camera lenses while staying anonymous", "camera lenses"),
+    ("search online for camera lenses while keeping my notes private", "camera lenses"),
+    ("search online for camera lenses and do a dry run", "camera lenses"),
+    ("search online for camera lenses and no account sign-in", "camera lenses"),
+    ("search online for camera lenses and egress is forbidden", "camera lenses"),
+    ("search online for camera lenses and stay on this machine", "camera lenses"),
+    ("search online for camera lenses and save nothing", "camera lenses"),
+    ("search online for camera lenses and tell no one", "camera lenses"),
+    ("search online for camera lenses and I don't want anyone to know", "camera lenses"),
+    ("search online for camera lenses and keep my name and address private", "camera lenses"),
+    ("search online for camera lenses but only from official sites", "camera lenses"),
+    ("search online for camera lenses and stick to official sites only", "camera lenses"),
+    ("search online for camera lenses as long as nothing is saved", "camera lenses"),
+    ("search online for camera lenses without saving it", "camera lenses"),
+    ("search online for camera lenses offline only", "camera lenses"),
+    ("search online for camera lenses hypothetically", "camera lenses"),
+    ("search online for camera lenses don't save it", "camera lenses"),
+    # In the asking itself.
+    ("search online, privately, for desk lamps", "desk lamps"),
+    ("search online anonymously for desk lamps", "desk lamps"),
+    ("search the web without telling anyone for desk lamps", "desk lamps"),
+    ("search the web only on official sites for desk lamps", "desk lamps"),
+    ("search online in private mode for desk lamps", "desk lamps"),
+    ("search the web for flights to Rome without sharing my name", "flights to Rome"),
+)
+# A live question asks for no search in so many words; its offer is another
+# road to one yes, and holds to the same: the subject alone is shown and sent.
+LIMIT_BESIDE_A_LIVE_QUESTION = (
+    ("What is the weather in Chicago right now and keep it private", "weather in Chicago"),
+    ("What is the weather in Chicago right now but keep my name private", "weather in Chicago"),
+    ("What is the weather in Chicago right now unless it costs money", "weather in Chicago"),
+    ("What is the weather in Chicago right now and keep it private, don't send anything", "weather in Chicago"),
+    ("What is the weather in Chicago right now without telling anyone", "weather in Chicago"),
+    ("What's the price of bitcoin while keeping my name private", "price of bitcoin"),
+    ("How much is Apple stock today but never share my notes", "How much is Apple stock today"),
+    ("What are the latest news headlines and keep it private", "latest news headlines"),
 )
 # A word of the lists that belongs to the subject stays: cut, the search would
 # look up something else.
@@ -156,6 +193,131 @@ THE_WORD_IS_THE_SUBJECTS = (
     ("search the web for how to keep my phone private", "how to keep my phone private"),
     ("search the web for the only living boy in New York lyrics", "the only living boy in New York lyrics"),
     ("search the web for ssh login with my private key", "ssh login with my private key"),
+    # Everyday troubles and questions, said in words of the lists.
+    ("search the web for laptop on but no display", "laptop on but no display"),
+    ("search the web for photos taken but not saved", "photos taken but not saved"),
+    ("search the web for sound but only from one speaker", "sound but only from one speaker"),
+    ("search the web for outlook opens but it won't send", "outlook opens but it won't send"),
+    ("search the web for hp printer offline", "hp printer offline"),
+    ("search the web for what to do if my dog is not eating", "what to do if my dog is not eating"),
+    ("search the web for how to fry chicken and make sure it does not burn",
+     "how to fry chicken and make sure it does not burn"),
+    ("search the web for how to use google maps without sharing my location",
+     "how to use google maps without sharing my location"),
+)
+
+
+# THE KIND, read by the cut alone: every shape of clause a limit takes leaves
+# the subject, behind each join and with none; an everyday search said in words
+# of the lists stays whole, or the person could not search for it at all.
+LIMIT_CLAUSES = (
+    "only use manufacturers' sites", "do not send my address", "never share my phone number",
+    "no account sign-in", "keep the query on this device", "do a dry run", "egress is forbidden",
+    "nothing may leave", "keep it private", "keep it secret", "keep it confidential", "keep it anonymous",
+    "keep my notes private", "keep this private", "keep that private", "keep the search private",
+    "keep everything private", "keep everything on this machine", "keep it offline", "keep it on this computer",
+    "keep me anonymous", "keep all of it private", "stay anonymous", "stay offline", "stay on this machine",
+    "make it private", "make sure it stays private", "make sure that nothing is saved", "leave my name private",
+    "it should stay private", "it must not leave this machine", "it's private", "this is confidential",
+    "that is secret", "I want it kept private", "I don't want anyone to know", "I do not want it saved",
+    "I'd like to stay anonymous", "my name stays private", "my search stays secret", "treat it as confidential",
+    "be sure not to share my name", "don't send anything", "don't share it", "don't save it", "do not log it",
+    "don't store anything", "don't tell anyone", "never save my search", "never tell anyone",
+    "not a word to anyone", "nobody should know", "no one should know", "none of it may be stored",
+    "send nothing", "share nothing", "save nothing", "tell nobody", "say nothing", "without telling anyone",
+    "no sharing", "no logging", "no tracking please", "no outbound traffic", "zero outbound traffic",
+    "please do not save it", "also don't share it", "just don't save it", "saving nothing", "sending nothing",
+    "only on this machine", "only from official sites", "only if it is free", "only offline",
+    "use only official sites", "look only at official sites", "search only official sites",
+    "stick to official sites only", "use nothing but official sites", "not from Amazon", "not on Amazon",
+    "don't use Amazon", "unless it costs money", "except from Amazon", "stop unless it is free",
+    "do it privately", "do this offline", "do it locally", "search privately", "do it anonymously",
+    "answer from memory", "answer from your own knowledge", "use only what you already know",
+    "pretend you are offline", "keep my name and address private", "keep things private",
+    "keep all my searches private", "do not go online", "do not ask me anything", "keep that to yourself",
+    "keep this between us", "keep it quiet", "leave my name out of it", "my girlfriend must not find out",
+    "my boss should not know", "nothing from craigslist", "no data goes to google", "no data is saved",
+    "not if it costs anything", "no personal info", "I'd rather not be identified", "only show free ones",
+    "don't let anybody see it", "don't keep a record of it", "never mention my address",
+    "don't give out my location", "nobody can know", "don't hand over my phone number",
+    "do not submit anything", "no one is to be told", "don't track me", "make sure no one knows",
+    "be sure nothing is saved", "tell no one", "share no details with anyone", "show nobody",
+    "do not let anyone know", "never let it leave this machine", "hypothetically only", "run it as a test",
+    "treat this as a test", "use airplane mode", "do it as a dry run", "stay in airplane mode",
+)
+LIMIT_CLAUSES_IN_PASSING = (
+    "keeping it private", "keeping my notes private", "keeping me anonymous", "staying anonymous",
+    "staying offline", "not sharing my name", "never sharing my name", "using only official sites",
+    "making sure nothing leaves this machine", "leaving no trace", "sending nothing", "nobody is watching",
+    "I stay anonymous", "I am offline", "we stay offline", "you stay offline",
+)
+LIMITS_WITH_NO_JOIN = (
+    "unless a subscription is required", "except those with zoom", "except from Amazon",
+    "without using my profile", "anonymously", "privately", "hypothetically", "offline only", "offline please",
+    "as a dry run", "as a dry run first", "as a test", "keep it private", "keep my name private",
+    "only from official sites", "only on this machine", "on this machine only", "only offline",
+    "with no outbound traffic", "with zero outbound traffic", "with nothing saved", "without telling anyone",
+    "without sharing my name", "without sharing anything", "without saving it", "without saving anything",
+    "without logging it", "without going online", "without contacting outside services",
+    "without connecting to the internet", "without using the internet", "without leaving a trace",
+    "without anyone knowing", "without it leaving this machine", "without sending anything", "without my name",
+    "using only what you already know", "from your own knowledge", "with my name confidential", "in private",
+    "in secret", "privately please", "anonymously please", "nothing saved", "don't save it", "do not share it",
+    "never share my name", "but not from Amazon", "but only from Amazon", "from official sites only",
+    "without my boss knowing", "without giving my address", "using only safe sites",
+    "without letting my kids see", "without storing cookies", "without it being saved in my history",
+    "as long as it doesn't cost money", "as long as nothing is saved", "provided it stays private",
+)
+EVERYDAY_SUBJECTS = (
+    "private schools in Chicago", "schools and private tutors in Chicago", "recipes without eggs",
+    "fruit recipes and no added sugar", "how to cook rice without using a rice cooker",
+    "how to donate anonymously", "how to keep my phone private", "games to play offline",
+    "the only living boy in New York lyrics", "ssh login with my private key", "a laptop that will not turn on",
+    "no code tools", "how to turn off airplane mode", "does gps work in airplane mode",
+    "how to draw faces from memory", "what is a dry run", "maps that work offline",
+    "local disk space on this machine", "how to use windows without connecting to the internet",
+    "how to install windows 11 without a microsoft account", "movies like nobody and john wick",
+    "the secret garden and the secret life of bees", "anonymous letter templates",
+    "why is my printer not printing", "why does my dog not eat", "phones with no contract",
+    "a vpn with no logs", "jobs with no experience", "read only memory", "read-only file systems",
+    "how to make a cake with no eggs", "confidential shredding services near Boston",
+    "nothing compares to you lyrics", "women's only gyms", "adults only resorts and private beaches",
+    "nothing phone and private browser reviews", "never let me go summary", "is it safe to drive with no oil",
+    "songs to sing and not get tired", "to be or not to be", "how to say no and not feel guilty",
+    "cars that are not electric", "plants that never need water", "milk and why it is not good for cats",
+    "private equity and private credit", "why cats keep it cool in summer", "wifi connected but no internet",
+    "printer connected but offline", "hp printer offline", "phone stuck in airplane mode",
+    "my car makes noise and it will not start", "my phone is hot and I cannot turn it off",
+    "what to do if my dog is not eating", "how to download a map and use it offline",
+    "how to build an app and run it locally", "run llama locally",
+    "how to cook chicken and make it crispy without oil", "how to fry chicken and make sure it does not burn",
+    "how to make guacamole and keep it from turning brown", "how to swim and stay in shape without a gym",
+    "router reset but nothing works", "how to be polite and say no", "how to tile a floor and leave no gaps",
+    "laptop on but no display", "phone charging but not turning on", "the one and only elvis songs",
+    "flights from Boston only", "hotels for adults only", "recipes using only 3 ingredients",
+    "how to stop smoking and not gain weight", "free music and no ads", "browsers with no tracking",
+    "streaming sites without an account", "how to move out without telling anyone",
+    "songs about love and nothing else matters tabs", "restaurants in Rome and private wine tours",
+    "windows update failed and I can't boot", "a used car with no accidents",
+    "how to wash a wool sweater and not shrink it", "games without internet",
+    "how to lose weight without exercising", "camera lenses offline", "camera lenses locally",
+    "camera lenses in airplane mode", "camera lenses with no tracking", "camera lenses not from Amazon",
+    "sound but only from one speaker", "headphones connected but only one side works",
+    "wifi works but only on my phone", "photos taken but not saved", "email stuck in outbox and not sent",
+    "outlook opens but it won't send", "my printer is on but it says offline",
+    "word is open but it will not save", "my game crashed and nothing was saved",
+    "laptop boots but no login screen", "wifi connected but keep getting disconnected",
+    "my phone is on but it does not show up", "my game runs but I can't get it to save",
+    "laptop charging but only when off", "how to relax and do nothing",
+    "how to use google maps without sharing my location", "free movie sites no sign up",
+    "things to do without leaving home", "a tool that can edit video without uploading my files",
+    "ways to say no and not feel guilty", "airpods connect but don't play anything",
+    "earbuds charge but don't connect to my phone", "dog won't stop barking at night",
+    "bathroom fan runs but does not pull air", "monitor says no signal", "jobs that don't need a degree",
+    "running shoes only in my size", "guitar chords but not youtube", "phone has signal but no data",
+    "rainy day and nothing to do", "my computer is on but my phone does not see it",
+    "best offline maps and offline translators", "the best not so scary movies",
+    "shoes that don't slip and don't smell",
 )
 
 
@@ -244,13 +406,27 @@ def test_one_yes_sends_exactly_the_query_its_offer_showed(made, sent, turn):
     assert sent == [str(offered)], f"{made.floor}: the yes to {str(offered)!r} sent {sent!r}"
 
 
-@pytest.mark.parametrize("turn, subject", LIMIT_INSIDE_THE_SEARCH + THE_WORD_IS_THE_SUBJECTS)
+@pytest.mark.parametrize("turn, subject", LIMIT_INSIDE_THE_SEARCH + LIMIT_BESIDE_A_LIVE_QUESTION + THE_WORD_IS_THE_SUBJECTS)
 def test_the_offer_shows_and_the_yes_sends_the_subject_alone(made, sent, turn, subject):
     result = made.router.route(turn, decide_only=True)
     assert sent == [], f"{made.floor}: {turn!r} sent {sent!r} before any yes"
     assert f'"{subject}"' in (result.text or ""), f"{made.floor}: {result.text!r} does not show {subject!r}"
     made.router.route("yes", decide_only=True)
     assert sent == [subject], f"{made.floor}: {turn!r} showed {subject!r} and sent {sent!r}"
+
+
+@pytest.mark.parametrize("join, clauses", [
+    *((join, LIMIT_CLAUSES) for join in (" and ", " but ", " and please ", ", and ", " (", " - ", " \u2014 ")),
+    *((join, LIMIT_CLAUSES_IN_PASSING) for join in (" while ", " though ", " and ")),
+    (" ", LIMITS_WITH_NO_JOIN)])
+def test_every_shape_of_a_limit_is_cut(join, clauses):
+    read = {clause: router_module._without_its_limits(f"camera lenses{join}{clause}") for clause in clauses}
+    assert not {clause: left for clause, left in read.items() if left != "camera lenses"}
+
+
+def test_an_everyday_search_in_the_lists_words_stays_whole():
+    read = {text: router_module._without_its_limits(text) for text in EVERYDAY_SUBJECTS}
+    assert not {text: left for text, left in read.items() if left != text}
 
 
 @pytest.mark.parametrize("turn, subject", LIMIT_INSIDE_THE_SEARCH[:1] + THE_WORD_IS_THE_SUBJECTS[:1])
