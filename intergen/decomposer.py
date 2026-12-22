@@ -47,7 +47,8 @@ from intergen.intents import (
     _account_part_question, own_account_arm, own_account_compound_parts)
 from intergen.interfaces.types import HardwareTierLevel
 from intergen.request_frames import (
-    command_frame_matches, command_quote_spans, strip_command_frame)
+    asks_only_for_the_result, asks_to_run, command_frame_matches, command_quote_spans,
+    only_opens, strip_command_frame)
 
 logger = logging.getLogger(__name__)
 
@@ -902,7 +903,7 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
             is_compound=False, action_count=1, needs_decomposition=False,
         ), {"is_compound": False, "needs_decomposition": False}
 
-    sub_queries = split_compound(query)
+    sub_queries = _parts_that_ask(split_compound(query))
     # Real distinct-action count: verb counting can underestimate
     # ("what X and what Y" dedups "what" to 1), so floor it at the split size.
     action_count = max(count_actions(query), len(sub_queries))
@@ -981,6 +982,24 @@ def _without_connective(part: str) -> str:
     "also", "then", "first", "finally")."""
     return strip_command_frame(re.sub(r"^(?:and|also|then|first|finally)\s+", "", part,
                                       flags=re.IGNORECASE))
+
+
+def _parts_that_ask(parts: list[str]) -> list[str]:
+    """The parts of a request without what is no request of its own beside one to
+    run: the word that opens it ("Hey, run that command"), and a clause that only
+    asks to be shown what the command before it printed ("run free -h and show me the
+    output, then ..."), which belongs to the request to run."""
+    kept: list[str] = []
+    for part, after in zip(parts, [*parts[1:], ""]):
+        if not kept and only_opens(part) and asks_to_run(after):
+            continue
+        # The clause was a split point: what stands before it is split again.
+        before = split_compound(kept[-1]) if kept and asks_only_for_the_result(part) else []
+        if before and asks_to_run(before[-1]):
+            kept[-1:] = before
+        else:
+            kept.append(part)
+    return kept
 
 
 def split_compound(query: str) -> list[str]:

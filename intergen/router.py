@@ -129,7 +129,8 @@ from intergen.safety import (
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import (
     command_frame_matches, command_frame_sub, named_after_its_kind, path_named,
-    read_file_path, read_request_frame, strip_command_frame)
+    read_file_path, read_request_frame, strip_command_frame,
+    without_the_result_clause)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
@@ -11745,8 +11746,11 @@ class ConversationRouter(RouterInterface):
         reads the turn and the conversation and writes nothing."""
         _s = time.monotonic()
         runs_its_own = _runs_what_it_names(turn.user_input)
+        # The wish to see the result ("run that command and show me the output")
+        # names no other object than the one the turn refers to.
+        asked = without_the_result_clause(turn.user_input)
         carried = bool(self._conv.history and not runs_its_own
-                       and depends_on_an_earlier_turn(turn.user_input))
+                       and depends_on_an_earlier_turn(asked))
         refused = getattr(turn, "refused_offer", None)
         if refused is not None and (
                 _NEGATION_WORDS & set(_reply_words(turn.user_input))
@@ -11764,7 +11768,7 @@ class ConversationRouter(RouterInterface):
                 return Claim("follow_up_action", "firm", answerer="code",
                              declining=(("turn:carried_subject", carried),),
                              act=("follow_up_ask_once", _s, refused, carried))
-        said = _pointing_back_plainly(turn.user_input)
+        said = _pointing_back_plainly(asked)
         referent_act = bool(not carried and self._conv.history
                             and not runs_its_own and _acts_on_a_referent(said))
         if not (carried or referent_act):
@@ -11779,7 +11783,7 @@ class ConversationRouter(RouterInterface):
         # and re-enters the code-owned ladder with the resolved text; with
         # nothing to resolve it asks ONE question. Only a follow-up that asks
         # for no action still goes to the model with its subject carried.
-        verb, kind = _follow_up_action(turn.user_input)
+        verb, kind = _follow_up_action(said)
         resolved, origin = "", ""
         if verb is not None:
             # The object the turn names comes before the history: "open the
