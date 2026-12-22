@@ -91,6 +91,9 @@ class TurnStop(threading.Event):
         self._reason_lock = threading.Lock()
         self.reason = ""
         self.completed = False
+        #: The turn's stopped command, which the person's second press is handed to
+        #: (turn_work.WindDown), for the surface that knows the turn by its stop.
+        self.wind = None
 
     def cancel(self, reason: str) -> bool:
         with self._reason_lock:

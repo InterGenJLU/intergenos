@@ -45,6 +45,9 @@ def serve(operation, connection, sender: str, request_id: str):
                               elapsed_s=mark.elapsed_s(now),
                               part_elapsed_s=now - mark.started,
                               bound_s=mark.bound_s)
+            stopping = work.wind.shown()
+            if stopping is not None:
+                detail["stopping"] = stopping
             connection.emit_signal(
                 sender, OBJECT_PATH, BUS_NAME, SIGNAL,
                 GLib.Variant("(ss)", (request_id, json.dumps(detail))))
@@ -117,6 +120,10 @@ class WaitState:
     def expired(self, now: float) -> bool:
         detail = self.detail
         since = max(0.0, now - self.updated)
+        if detail.get("stopping"):
+            # The request stays open until its stopped command has ended, past the
+            # command's own limit if need be, and says so with every report.
+            return since > WORK_GRACE_S
         bounded = detail["bounded_s"]
         bound = detail.get("bound_s")
         if "tool" in detail and bound is not None:

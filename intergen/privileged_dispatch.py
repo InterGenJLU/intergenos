@@ -741,13 +741,15 @@ def main(argv: list[str] | None = None) -> int:
             result = http_deadline.run_as_action(
                 started, lambda: tool.execute(arguments))
     except http_deadline.ActionStopped:
+        # The tool's own words when the stop came before its command was started.
+        not_begun = " ".join(started.words)
         _record_state(payload.nonce, payload.exp, STATE_TERMINAL_STOPPED,
-                      detail="an outward request refused after the stop")
+                      detail=not_begun or "an outward request refused after the stop")
         _fail(
-            f"privileged_dispatch: the person stopped {tool_name!r} while it "
-            f"ran; nothing more was sent from it.",
-            request_id=request_id, executed=True, outcome="stopped",
-            refusal=STOPPED_WHILE_IT_RAN,
+            f"privileged_dispatch: {tool_name!r} was stopped: "
+            f"{not_begun or 'nothing more was sent from it.'}",
+            request_id=request_id, executed=not not_begun, outcome="stopped",
+            refusal=not_begun or STOPPED_WHILE_IT_RAN,
         )
     except Exception as exc:  # noqa: BLE001 — wrap into ToolResult
         _record_state(payload.nonce, payload.exp, STATE_TERMINAL_RAISED,

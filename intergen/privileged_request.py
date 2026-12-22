@@ -186,6 +186,21 @@ def request_dir() -> str:
     return os.path.join(runtime, RUNTIME_SUBDIR)
 
 
+def crossing_dirs() -> tuple[str, ...]:
+    """Every directory a request, and the marks beside it, cross in for the account this
+    process acts for: the one root derives (resolve_request), then request_dir's own.
+
+    No tool's process has a part in that crossing: one that read a request would hold
+    its approval, and one that left a mark would stop or cut the person's command for
+    them. So write_file refuses them, and a tool's service cannot open them
+    (tool_process.launch_argv).
+    """
+    owner = os.environ.get("PKEXEC_UID", "") if os.geteuid() == 0 else ""
+    uid = int(owner) if owner.isdecimal() else os.getuid()
+    derived = os.path.join(RUNTIME_ROOT, str(uid), RUNTIME_SUBDIR)
+    return tuple(dict.fromkeys((derived, request_dir())))
+
+
 def _ensure_request_dir() -> str:
     """Create the request directory at mode 0700, or REFUSE. Return its path.
 

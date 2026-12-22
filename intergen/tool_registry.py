@@ -247,6 +247,20 @@ def privileged_stop_verdict(answer, request_id: str, *, withdrawn: bool):
     return ("finished", "")
 
 
+def _what_a_stop_keeps(tool_name: str, arguments: dict[str, Any]) -> str | None:
+    """Why the process a privileged call runs is not cut when it is stopped, "" when
+    Force stop may cut it (safety.what_a_stop_keeps), None for a call that is one short
+    step and never offers it. The runner reads the same of the same call, and cuts
+    nothing on this side's word."""
+    if tool_name == "manage_packages":
+        return "package"
+    command = arguments.get("command") if tool_name == "run_command" else None
+    if not isinstance(command, str):
+        return None
+    from intergen.safety import what_a_stop_keeps
+    return what_a_stop_keeps(command)
+
+
 def _on_the_users_own_manager(arguments: dict[str, Any]) -> bool:
     """manage_services' own answer to whether a call acts on the person's own
     service manager — the same one its builder adds --user on."""
@@ -3471,7 +3485,7 @@ class ToolRegistry:
             # its dialog, still the person's own process) is stopped and nothing
             # runs; a request already read leaves the client to carry the
             # runner's own answer, which the reply waits for and reads.
-            stop_seen = {"handed": False, "withdrawn": False}
+            stop_seen = {"handed": False, "withdrawn": False, "forced": False}
 
             def hand_on_the_stop() -> bool:
                 privileged_request.write_stop(request_id)
@@ -3482,10 +3496,36 @@ class ToolRegistry:
                 tool_process.stop_unit(unit_name)
                 return True
 
+            # WHILE THE STOPPED COMMAND ENDS, this side says whether Force stop may be
+            # pressed (the system's manager says whether the command's service still
+            # runs, by the request's own name) and leaves the second press beside the
+            # request, once.
+            work = turn_work.current()
+            wind = work.wind if work is not None else None
+            kept = _what_a_stop_keeps(tool_name, arguments)
+            the_commands_unit = tool_process.new_unit_name(request_id)
+
+            def look_at_its_end() -> None:
+                if (wind is None or kept is None or not stop_seen["handed"]
+                        or stop_seen["withdrawn"]):
+                    return
+                wind.begin(kept)
+                wind.look(lambda: tool_process.service_running(
+                    the_commands_unit, system=True))
+                if wind.forced() and not stop_seen["forced"]:
+                    stop_seen["forced"] = True
+                    try:
+                        privileged_request.write_force(request_id)
+                    except (OSError, privileged_request.RequestError) as exc:
+                        wind.not_handed_on = True
+                        logger.error("the Force stop of %s could not be handed on: %s",
+                                     tool_name, exc)
+
             try:
                 completed = turn_wait.run_process(
                     argv, label=tool_name,
                     timeout=_DISPATCH_WAIT_MAX_SECONDS,
+                    look=look_at_its_end,
                     cleanup=lambda: privileged_request.discard_stop(request_id),
                     on_stop=hand_on_the_stop,
                     judge=lambda answer: privileged_stop_verdict(

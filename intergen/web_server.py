@@ -179,6 +179,10 @@ _WORK_PROGRESS_INTERVAL_S = 5.0
 # probe, 5 s, after a dispatch wait).
 _WORK_GRACE_S = 15.0
 
+# How often the page is told how a turn's stopped command stands
+# (turn_work.WindDown), from the moment it is told to end to the turn's reply.
+_WIND_DOWN_TELL_S = 0.25
+
 # What the person reads while a tool's work is under way: one declaration line
 # for the part running, beside the count of seconds and the moving dots the
 # page keeps (app.js handleWorkUnderWay); nothing is added to the conversation.
@@ -1471,6 +1475,7 @@ class WebServer:
         handler_map: dict[str, Callable] = {
             "message": self._handle_client_message,
             "stop": self._handle_stop,
+            "force_stop": self._handle_force_stop,
             "gate_decision": self._handle_gate_decision,
             "switch_model": self._handle_switch_model,
             "slash_command": self._handle_slash_command,
@@ -1590,6 +1595,35 @@ class WebServer:
         requested = self._request_turn_stop(ctx, "stopped-by-user")
         await ctx.ws.send_json({"type": "stop_requested", "requested": requested})
 
+    async def _handle_force_stop(self, ctx: ConnectionContext, data: dict) -> None:
+        """The second press. It is taken only for a stopped command it was offered
+        for (turn_work.WindDown), so an early or a repeated one does nothing."""
+        stop, work = ctx.turn_stop, ctx.turn_work
+        taken = bool(stop is not None and not stop.completed and work is not None
+                     and work.wind.force())
+        await ctx.ws.send_json({"type": "force_stop_requested", "requested": taken})
+
+    async def _tell_the_wind_down(self, ctx: ConnectionContext, stop: TurnStop,
+                                  wind: "turn_work.WindDown") -> None:
+        """Tell the page how the turn's stopped command stands, until the turn's reply:
+        whether Force stop may be pressed, and the words beside it. It is told at each
+        change, and again every _WORK_PROGRESS_INTERVAL_S: a command may take longer to
+        end than the browser waits on a silent socket."""
+        told, told_at = None, 0.0
+        try:
+            while not stop.completed:
+                shown = wind.shown()
+                if shown is not None and (shown != told or time.monotonic() - told_at
+                                          >= _WORK_PROGRESS_INTERVAL_S):
+                    told, told_at = shown, time.monotonic()
+                    await ctx.ws.send_json({"type": "winding_down", **shown})
+                await asyncio.sleep(_WIND_DOWN_TELL_S)
+        except _CLIENT_GONE:
+            logger.debug("Client %s left while its stopped command ended.", ctx.client_id)
+        except Exception:  # noqa: BLE001 — the turn's own reply says how it ended
+            logger.exception("How a stopped command stands could not be told to %s",
+                             ctx.client_id)
+
     async def _deliver_stopped_turn(self, ctx: ConnectionContext, data: dict,
                                     turn_id: str, stop: TurnStop,
                                     tool_results=()) -> None:
@@ -1648,6 +1682,8 @@ class WebServer:
         ctx.turn_work = turn_work.TurnWork()
         _turn_work_token = turn_work.bind(ctx.turn_work)
         ctx.turn_used_llm = False
+        telling = asyncio.create_task(
+            self._tell_the_wind_down(ctx, _turn_stop, ctx.turn_work.wind))
         loop = asyncio.get_running_loop()
         budget = getattr(self._llm, "_turn_budget_seconds", 300)
         if not isinstance(budget, (int, float)):
@@ -1758,6 +1794,7 @@ class WebServer:
             # The turn's model calls are stopped first, and its stop unbound,
             # so the hook's own work is never taken for the ended turn's.
             deadline.cancel()
+            telling.cancel()
             _turn_stop.finish()
             _turn_stop.set()
             unbind_turn_stop(_turn_stop_token)

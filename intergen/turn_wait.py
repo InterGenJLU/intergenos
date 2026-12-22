@@ -31,6 +31,9 @@ _POLL_S = 0.01
 #: did. An action stopped at an outward request ends as its socket is shut; an
 #: action doing other work may not end in this time, and the reply says so.
 ACTION_SETTLE_S = 2.0
+#: How often an owner that waits for its closed action's worker looks at the work
+#: that action left elsewhere (run's look).
+LOOK_S = 0.25
 _capacity = threading.BoundedSemaphore(MAX_WORKERS)
 _workers_lock = threading.Lock()
 _workers = set()
@@ -281,17 +284,37 @@ def wait_event(event: threading.Event, timeout: float, *, label: str) -> bool:
         event.wait(min(_POLL_S, remaining))
 
 
+def _ended_within(ready: threading.Event, seconds: float,
+                  look: Callable[[], None] | None) -> bool:
+    """Wait for a closed action's worker, calling `look` while it is waited for. A
+    look that fails is logged and ends nothing."""
+    if look is None:
+        return ready.wait(seconds)
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            look()
+        except Exception:  # noqa: BLE001 — the wait is the floor
+            logger.exception("the work a stopped action left could not be looked at")
+        if ready.wait(max(0.0, min(LOOK_S, end - time.monotonic()))):
+            return True
+        if time.monotonic() >= end:
+            return False
+
+
 def run(operation: Callable, *args, label: str, may_complete: bool = False,
         close: Callable[[], None] | None = None,
         judge: Callable[[object], tuple[str, str] | None] | None = None,
         settle_s: float | Callable[[], float] = ACTION_SETTLE_S,
+        look: Callable[[], None] | None = None,
         stopped_with_it: str | None = None, **kwargs):
     """Wait on a value-only operation; every consumer of its value stays here.
 
     `judge`, for an action that answers its own Stop, reads the worker's value
     once the turn has ended (None when the worker had not ended within
     `settle_s` or raised) and returns the action's (state, detail), or None
-    for the state this side can see."""
+    for the state this side can see. `look` is called every LOOK_S while the
+    worker is waited for then."""
     work = turn_work.current()
     if work is None or work.wait_remaining() is None:
         return operation(*args, **kwargs)
@@ -344,7 +367,8 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
                     contacted=tuple(action.contacted), state="stopped",
                     detail=stopped_with_it)
             elif may_complete:
-                worker_ended = slot.ready.wait(settle_s() if callable(settle_s) else settle_s)
+                worker_ended = _ended_within(
+                    slot.ready, settle_s() if callable(settle_s) else settle_s, look)
                 verdict = judge(slot.peek()) if judge is not None else None
                 if verdict is not None:
                     ended.action_report = ActionReport(
@@ -573,13 +597,14 @@ class _Process:
 
 def run_process(argv, *, input=None, timeout: float, label: str, cleanup=None,
                 on_stop=None, judge=None, settle_s: float | Callable[[], float] = ACTION_SETTLE_S,
+                look: Callable[[], None] | None = None,
                 stopped_with_it: str | None = None):
     """Hand over extracted argv/input after the owner's launch checks.
 
     `on_stop`, called once when the turn ends the wait, hands the Stop to the
     action itself and returns True when the client may then be killed, False
-    when the client must stay to carry the action's own answer; `judge` and
-    `settle_s` are run's. `stopped_with_it` is the owner's words for what a
+    when the client must stay to carry the action's own answer; `judge`,
+    `settle_s` and `look` are run's. `stopped_with_it` is the owner's words for what a
     stop does to the process's own work when the stop ends it too (the
     cleanup stops its unit)."""
     if not configured():
@@ -590,4 +615,4 @@ def run_process(argv, *, input=None, timeout: float, label: str, cleanup=None,
     process = _Process(cleanup, on_stop)
     return run(process.run, tuple(argv), input, timeout, label=label,
                may_complete=stopped_with_it is None, close=process.close,
-               judge=judge, settle_s=settle_s, stopped_with_it=stopped_with_it)
+               judge=judge, settle_s=settle_s, look=look, stopped_with_it=stopped_with_it)

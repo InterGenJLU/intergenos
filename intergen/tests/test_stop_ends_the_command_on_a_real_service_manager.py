@@ -39,20 +39,51 @@ def test_stop_ends_the_command_and_every_process_it_started(exchanges, case):
                              "stopped. It may have left partial output."), seen
 
 
-def test_a_command_that_does_not_end_is_force_stopped_and_only_when_it_was_offered(exchanges):
-    seen = exchanges["person, both presses"]
+def test_an_approved_command_stopped_before_it_starts_runs_nothing_and_says_so(exchanges):
+    seen = exchanges["administrator, before it starts"]
+    assert seen["failed"] == "the command never ran", seen
+    assert seen["words"].startswith(
+        f"privileged_dispatch: 'run_command' was stopped: The command `{seen['command']}` was "
+        "stopped before it started, so nothing ran."), seen
+
+
+@pytest.mark.parametrize("case", ["person, both presses", "administrator, both presses"])
+def test_a_command_that_does_not_end_is_force_stopped_and_only_when_it_was_offered(
+        exchanges, case):
+    seen = exchanges[case]
     assert seen["ran with"] == 3, seen
     assert seen["a double press is taken"] is False, seen
     assert seen["offered after"] >= 3.0, seen
     assert seen["ran when offered"] == 3, seen
     assert seen["the second press is taken"] is True, seen
+    assert seen["the other command still runs"] is True, seen
     assert seen["left at the reply"] == 0, seen
     assert seen["words"] == (f"Stopped at your request. The command `{seen['command']}` was "
                              "cut off by Force stop. It may have left something half-done."), seen
 
 
-def test_a_command_nobody_force_stops_is_ended_by_the_system_and_the_reply_says_so(exchanges):
-    seen = exchanges["person, the system's end"]
+def test_a_mark_that_is_not_a_plain_file_cuts_nothing_and_the_reply_says_so(exchanges):
+    seen = exchanges["administrator, a link for a mark"]
+    assert seen["ran on beside the link"] == 3, seen
+    assert seen["left at the reply"] == 0, seen
+    assert seen["words"] == (
+        f"Stopped at your request. The command `{seen['command']}` was stopped. It may have "
+        "left partial output. Force stop could not be read, so it ended nothing."), seen
+
+
+@pytest.mark.parametrize("case", ["person, a mark of its own",
+                                  "administrator, a mark of its own"])
+def test_a_tools_process_can_leave_no_mark_and_see_no_request(exchanges, case):
+    seen = exchanges[case]
+    assert seen["words"].split("\n")[:3] == [
+        "stop mark refused", "force mark refused", "not listed"], seen
+
+
+@pytest.mark.parametrize("case", ["person, the system's end",
+                                  "administrator, the system's end"])
+def test_a_command_nobody_force_stops_is_ended_by_the_system_and_the_reply_says_so(
+        exchanges, case):
+    seen = exchanges[case]
     assert seen["left at the reply"] == 0, seen
     assert 3.5 <= seen["seconds"] < 9, seen
     assert seen["words"] == (

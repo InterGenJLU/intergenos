@@ -512,6 +512,34 @@ def manager_socket_paths() -> tuple[Path, ...]:
     return tuple(paths)
 
 
+def closed_folders() -> tuple[Path, ...]:
+    """The folders a privileged request and the marks of its Stop cross in
+    (privileged_request.crossing_dirs), which no tool's service may open.
+
+    One that is not there yet is made here, owner-only, as the daemon makes it: a
+    program in the service could otherwise make it and leave a mark in it. Root makes
+    nothing in the person's runtime directory, and a request it runs crossed in the
+    folder that is there. Where the account can make none, a program in the service,
+    the same account with less, cannot either.
+    """
+    from intergen import privileged_request
+    folders = tuple(Path(folder) for folder in privileged_request.crossing_dirs())
+    for folder in folders if os.geteuid() != 0 else ():
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            if (exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM,
+                                  errno.EROFS) or os.path.lexists(folder)):
+                raise ToolProcessNotStarted(
+                    f"{folder} is not present and could not be made "
+                    f"({exc.strerror or exc}). A stopped request's marks cross in it and "
+                    f"are kept from a tool's service, so the tool's process was not "
+                    f"started.") from exc
+    return folders
+
+
 def read_only_paths() -> tuple[Path, ...]:
     """Every location a tool's service holds read-only.
 
@@ -1122,6 +1150,7 @@ def launch_argv(argv: list[str], *, unit: str,
             f"running intergen setup creates it.")
     read_back_link_counts(credentials)
     held_trees = held_state_trees()
+    closed = closed_folders()
     environment = tool_environment() if write_environment else None
     check_unit_dropins(unit)
     # Under the privileged runner the system manager is the one root reaches.
@@ -1138,9 +1167,9 @@ def launch_argv(argv: list[str], *, unit: str,
     run += [f"--property=InaccessiblePaths={_quoted(p)}" for p in credentials]
     run += [f"--property=ReadOnlyPaths={_quoted(p)}" for p in held_trees]
     run += [f"--property=ReadOnlyPaths={_quoted(p, if_present=True)}"
-            for p in held_read_only if p not in held_trees]
+            for p in held_read_only if p not in held_trees and p not in closed]
     run += [f"--property=InaccessiblePaths={_quoted(p, if_present=True)}"
-            for p in manager_socket_paths()]
+            for p in (*manager_socket_paths(), *closed)]
     if runtime_max_sec is not None:
         run.append(f"--property=RuntimeMaxSec={int(runtime_max_sec)}")
     run += (["--property=KillMode=mixed", "--property=SendSIGKILL=no",
@@ -1388,12 +1417,17 @@ STOP_SEEN_SECONDS = 2.0
 _STILL_RUNNING = frozenset({"active", "activating", "deactivating", "reloading", "refreshing"})
 
 
-def service_running(unit: str, *, deadline: float | None = None) -> bool | None:
+def service_running(unit: str, *, deadline: float | None = None,
+                    system: bool | None = None) -> bool | None:
     """Whether the manager that started the tool's service `unit` holds it
     running (its processes may still run): False once it is inactive, failed
     or no longer loaded (a service that ended cleanly is collected), True
-    while it is in any other state, None when the manager does not answer."""
-    manager = "--system" if under_the_privileged_runner() else "--user"
+    while it is in any other state, None when the manager does not answer.
+    `system` names the manager for a caller on the other side of the privileged
+    runner; without it, this side's own is asked."""
+    if system is None:
+        system = under_the_privileged_runner()
+    manager = "--system" if system else "--user"
     env = {"PATH": TOOL_PATH, "LANG": "C", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
     try:
         shown = subprocess.run(

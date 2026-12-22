@@ -74,6 +74,20 @@ class WorkUnderWay:
 #: How long after the Stop a command that still runs may be force-stopped.
 FORCE_STOP_AFTER_SECONDS = 3.0
 
+#: What a person reads while a stopped command is on its way to its end: why nothing
+#: cuts it when nothing may (WindDown.kept), and where their second press stands.
+KEPT_WORDS = {
+    "package": ("A package is being written. It is finished first, so the system is "
+                "not left half-changed."),
+    "unread": ("What this command writes could not be read from it, so it was told to "
+               "end and is not cut off."),
+}
+TOLD_TO_END_WORDS = "The command was told to end."
+FORCE_OFFERED_WORDS = "The command is still running. Force stop ends it at once."
+FORCED_WORDS = "Force stop was pressed. The command is being cut off."
+FORCE_NOT_HANDED_ON_WORDS = ("Force stop could not reach the command, so it still runs. The "
+                             "system ends it 90 seconds after Stop.")
+
 
 class WindDown:
     """A stopped command on its way to its end, for the surface that shows it.
@@ -82,7 +96,8 @@ class WindDown:
     command was told to end, and why nothing cuts it when nothing may (`kept`). A
     Force stop is offered once FORCE_STOP_AFTER_SECONDS have passed and the manager
     says the command still runs, never for a kept one; the person's second press is
-    taken only once it was offered, so a double press of Stop is one Stop."""
+    taken only once it was offered, so a double press of Stop is one Stop.
+    `not_handed_on` says that the press was taken and could not be handed on."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -90,6 +105,7 @@ class WindDown:
         self.since: float | None = None  # time.monotonic() when it was told to end
         self.kept = ""
         self.offered = False
+        self.not_handed_on = False
 
     def begin(self, kept: str = "") -> None:
         with self._lock:
@@ -116,6 +132,19 @@ class WindDown:
 
     def forced(self) -> bool:
         return self._forced.is_set()
+
+    def shown(self) -> dict | None:
+        """What a surface shows of it, None while no command is on its way to its end:
+        whether the second press would be taken now, and the words beside it."""
+        with self._lock:
+            if self.since is None:
+                return None
+            force_stop = self.offered and not self.forced()
+            words = (KEPT_WORDS.get(self.kept)
+                     or (FORCE_NOT_HANDED_ON_WORDS if self.not_handed_on else
+                         FORCED_WORDS if self.forced() else
+                         FORCE_OFFERED_WORDS if force_stop else TOLD_TO_END_WORDS))
+            return {"force_stop": force_stop, "text": words}
 
 
 class TurnWork:

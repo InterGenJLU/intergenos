@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""Force stop where a person presses it: on the page, over the real web server and its
+socket, and on the desktop bus.
+
+The command's end is the shipped one (run_command.end_stopped_command and
+tool_process.wind_down); its service and the manager that is asked about it are stood
+in by a thread and an event, so a command can obey its Stop, ignore it, or be a package
+being written. What the real manager does with the same words is held by
+test_stop_ends_the_command_on_a_real_service_manager.py. The three seconds before the
+offer are shortened to one.
+"""
+
+import asyncio
+import json
+import subprocess
+import threading
+import time
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+
+from intergen import bus_progress, http_deadline, tool_process, turn_wait, turn_work, web_server
+from intergen.dbus_daemon import InterGenDaemon
+from intergen.interfaces.types import RouteResult, ToolResult
+from intergen.llm import LLMRouter, TurnStop, bind_turn_stop, unbind_turn_stop
+from intergen.tests import ws_harness
+from intergen.tests.test_a_tool_under_way_is_charged_to_its_own_bound import (
+    TOKEN, _KeywordRoute, _serve, _Tool)
+from intergen.tool_registry import ToolRegistry
+from intergen.tools.run_command import end_stopped_command
+
+pytestmark = pytest.mark.reaches_a_server_it_starts_itself
+
+ASK, NEXT_ASK = "run the long command", "and then show me the time"
+OFFERED_AFTER = 1.0
+STOPPED = ("Stopped at your request. The command `long` was stopped. It may have left "
+           "partial output.")
+CUT_OFF = ("Stopped at your request. The command `long` was cut off by Force stop. It may "
+           "have left something half-done.")
+OFFER = "The command is still running. Force stop ends it at once."
+
+
+class _Command:
+    """One command, its service and the manager's answers about it."""
+
+    def __init__(self, *, obeys=False, kept=""):
+        self.obeys, self.kept = obeys, kept
+        self.began, self.ended = threading.Event(), threading.Event()
+        self.asked = []
+
+    def manager(self, verb, _unit):
+        self.asked.append(verb[0])
+        if verb[0] == "kill" or self.obeys:
+            self.ended.set()
+        return True
+
+    def execute(self):
+        service = tool_process.ToolService("intergen-tool-long.service", self.kept)
+        action = http_deadline.current_action()
+        http_deadline.hand_over(lambda: end_stopped_command(service, action.wind, "long"))
+        self.began.set()
+        self.ended.wait(30)
+        service.result = subprocess.CompletedProcess(["long"], 0, "", "")
+        service.returned.set()
+        return ToolResult(call_id="", name="long", content="the late result", success=True)
+
+    def stood_in(self):
+        return mock.patch.multiple(
+            tool_process, _asked_of_the_manager=self.manager,
+            service_running=lambda unit, **_how: not self.ended.is_set(),
+            service_end=lambda unit, **_how: None)
+
+
+@pytest.fixture(autouse=True)
+def offered_sooner(monkeypatch):
+    monkeypatch.setattr(turn_work, "FORCE_STOP_AFTER_SECONDS", OFFERED_AFTER)
+
+
+class _Page:
+    """The page's socket: every frame it is sent, with its time, and what it presses."""
+
+    def __init__(self, conversation):
+        self._ws, self.frames, self._seen = conversation._ws, [], 0
+
+    async def press(self, kind, **fields):
+        await self._ws.send_json({"type": kind, **fields})
+
+    async def until(self, kind, seconds=15):
+        """The first frame of this kind among those not yet waited for."""
+        end = time.monotonic() + seconds
+        while True:
+            while self._seen < len(self.frames):
+                self._seen += 1
+                if self.frames[self._seen - 1][1]["type"] == kind:
+                    return self.frames[self._seen - 1]
+            left = end - time.monotonic()
+            assert left > 0, (kind, [frame for _at, frame in self.frames])
+            received = await self._ws.receive(timeout=left)
+            self.frames.append((time.monotonic(), json.loads(received.data)))
+
+
+def _on_the_page(tmp_path, command, scenario):
+    """Drive `scenario` on a page whose request is running `command`."""
+    registry = ToolRegistry()
+    registry.register(_Tool("long", command.execute, 60.0))
+    registry.register(_Tool("clock", lambda: ToolResult(
+        call_id="", name="clock", content="12:00", success=True), 5.0))
+    llm = LLMRouter(config=None)
+    llm._endpoint = "http://127.0.0.1:9/v1/chat/completions"
+    route = _KeywordRoute(registry, None, {ASK: "long", NEXT_ASK: "clock"})
+    server, port, token_path = _serve(tmp_path, route, llm)
+
+    async def drive():
+        assert await server.start(), server.bind_error
+        try:
+            async with ws_harness.WSConversation(host="127.0.0.1", port=port,
+                                                 token=TOKEN) as conversation:
+                page = _Page(conversation)
+                await page.press("message", content=ASK)
+                assert await asyncio.to_thread(command.began.wait, 10)
+                await scenario(page)
+                return page
+        finally:
+            command.ended.set()
+            await server.stop()
+
+    with mock.patch.object(web_server, "TOKEN_PATH", token_path), command.stood_in():
+        return asyncio.run(drive())
+
+
+def test_force_stop_is_offered_after_its_time_and_an_early_press_does_nothing(tmp_path):
+    command = _Command()
+    seen = {}
+
+    async def scenario(page):
+        await page.press("force_stop")
+        seen["before Stop"] = (await page.until("force_stop_requested"))[1]["requested"]
+        pressed = time.monotonic()
+        # Stop, and at once both buttons again, as a double click makes it.
+        for kind in ("stop", "stop", "force_stop"):
+            await page.press(kind)
+        seen["Stop"] = (await page.until("stop_requested"))[1]["requested"]
+        seen["with Stop"] = (await page.until("force_stop_requested"))[1]["requested"]
+        told = [frame for _at, frame in page.frames if frame["type"] == "winding_down"]
+        told = told[0] if told else (await page.until("winding_down"))[1]
+        seen["first told"] = told["force_stop"], told["text"]
+        at, offer = await page.until("winding_down")
+        while not offer["force_stop"]:
+            at, offer = await page.until("winding_down")
+        seen["offered"] = offer["text"]
+        seen["offered after"] = at - pressed
+        seen["cut before the press"] = "kill" in command.asked
+        await page.press("force_stop")
+        seen["the press"] = (await page.until("force_stop_requested"))[1]["requested"]
+        seen["reply"] = (await page.until("stream_end"))[1]["full_response"]
+        await page.press("force_stop")
+        seen["after the reply"] = (await page.until("force_stop_requested"))[1]["requested"]
+        # What the command answers late is dropped, before the next message and after.
+        await page.press("message", content=NEXT_ASK)
+        seen["next reply"] = (await page.until("response"))[1]["content"]
+
+    page = _on_the_page(tmp_path, command, scenario)
+    assert seen.pop("offered after") >= OFFERED_AFTER, seen
+    assert seen == {
+        "before Stop": False, "Stop": True, "with Stop": False,
+        "first told": (False, "The command was told to end."), "offered": OFFER,
+        "cut before the press": False, "the press": True, "reply": CUT_OFF,
+        "after the reply": False, "next reply": "clock answered: 12:00"}
+    assert "the late result" not in json.dumps([frame for _at, frame in page.frames])
+
+
+def test_force_stop_is_never_offered_for_a_command_that_ends_when_it_is_told(tmp_path):
+    seen = {}
+
+    async def scenario(page):
+        await page.press("stop")
+        seen["reply"] = (await page.until("stream_end"))[1]["full_response"]
+        await asyncio.sleep(OFFERED_AFTER)
+
+    page = _on_the_page(tmp_path, _Command(obeys=True), scenario)
+    assert seen["reply"] == STOPPED
+    assert not [frame for _at, frame in page.frames if frame.get("force_stop")]
+
+
+@pytest.mark.parametrize("kept,why", [
+    ("package", "A package is being written. It is finished first, so the system is not "
+                "left half-changed."),
+    ("unread", "What this command writes could not be read from it, so it was told to end "
+               "and is not cut off."),
+])
+def test_a_command_that_is_never_cut_says_why_and_offers_nothing(
+        tmp_path, monkeypatch, kept, why):
+    # The page closes a socket it has heard nothing on for 30 seconds, so it is told
+    # again while the command takes its time.
+    monkeypatch.setattr(web_server, "_WORK_PROGRESS_INTERVAL_S", 0.4)
+    command = _Command(kept=kept)
+    seen = {}
+
+    async def scenario(page):
+        await page.press("stop")
+        seen["told"] = (await page.until("winding_down"))[1]["text"]
+        await asyncio.sleep(OFFERED_AFTER * 1.5)
+        await page.press("force_stop")
+        seen["the press"] = (await page.until("force_stop_requested"))[1]["requested"]
+        command.ended.set()
+        await page.until("stream_end")
+
+    page = _on_the_page(tmp_path, command, scenario)
+    assert seen == {"told": why, "the press": False}
+    assert len([frame for _at, frame in page.frames if frame.get("text") == why]) >= 3
+    assert not [frame for _at, frame in page.frames if frame.get("force_stop")]
+    assert "kill" not in command.asked
+
+
+def test_the_bus_tells_the_offer_and_takes_the_press_of_the_connection_that_asked():
+    command = _Command()
+
+    def route(*_args, **_how):
+        with turn_work.under_way("long", 60.0):
+            result = turn_wait.run(command.execute, label="long", may_complete=True)
+        return RouteResult(text=result.content, source="keyword", handled=True)
+
+    daemon = InterGenDaemon()
+    daemon._router = SimpleNamespace(_turn_lock=threading.Lock(), route=route)
+    daemon._review_callback_override = lambda *args, **kwargs: "deny"
+    told, replies = [], []
+    connection = SimpleNamespace(emit_signal=lambda *signal: told.append(
+        json.loads(signal[-1].unpack()[1]).get("stopping")))
+    stop = TurnStop()
+    daemon._ask_stops[":1.7"] = {stop}
+
+    def ask():
+        token = bind_turn_stop(stop)
+        try:
+            replies.append(json.loads(bus_progress.serve(
+                lambda: daemon.ask(ASK), connection, ":1.7", "a-request")))
+        finally:
+            unbind_turn_stop(token)
+
+    def pressed(by):
+        return json.loads(daemon.force_stop(by))["forced"]
+
+    with command.stood_in(), mock.patch.object(bus_progress, "PROGRESS_INTERVAL_S", 0.1):
+        asking = threading.Thread(target=ask, daemon=True)
+        asking.start()
+        try:
+            assert command.began.wait(10)
+            assert pressed(":1.7") == 0
+            assert json.loads(daemon.stop(":1.7")) == {"stopped": 1}
+            assert pressed(":1.7") == 0
+            end = time.monotonic() + 10
+            while not (told and told[-1] and told[-1]["force_stop"]):
+                assert time.monotonic() < end, told
+                time.sleep(0.05)
+            assert pressed(":1.8") == 0 and "kill" not in command.asked
+            assert pressed(":1.7") == 1
+            asking.join(10)
+        finally:
+            command.ended.set()
+    assert [reply["response"] for reply in replies] == [CUT_OFF]
+    texts = [state["text"] for state in told if state]
+    assert texts[0] == "The command was told to end." and OFFER in texts, texts
+
+
+def test_the_terminal_waits_for_a_stopped_command_past_its_own_limit_while_it_is_told():
+    state = bus_progress.WaitState(300)
+    now = state.started
+    under_way = {"bounded_s": 0.0, "tool": "run_command", "part": "run", "elapsed_s": 100.0,
+                 "part_elapsed_s": 100.0, "bound_s": 40.0}
+    state.update(under_way)
+    assert state.expired(now + 1)
+    state.update(dict(under_way, stopping={"force_stop": True, "text": OFFER}))
+    assert not state.expired(now + 1)
+    assert state.expired(now + 2 + bus_progress.WORK_GRACE_S)
+
+
+def test_a_press_that_cannot_be_handed_on_says_that_the_command_still_runs():
+    wind = turn_work.WindDown()
+    assert wind.shown() is None
+    wind.begin("")
+    wind.offered = True
+    assert wind.force() is True
+    assert wind.shown() == {"force_stop": False,
+                            "text": "Force stop was pressed. The command is being cut off."}
+    wind.not_handed_on = True
+    assert wind.shown()["text"] == (
+        "Force stop could not reach the command, so it still runs. The system ends it 90 "
+        "seconds after Stop.")

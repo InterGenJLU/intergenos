@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from intergen import dispatch_token, tool_process
+from intergen import dispatch_token, privileged_request, tool_process
 from intergen.held_open import HeldOpenRefused, held_directory
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
@@ -447,11 +447,12 @@ def runs_as_the_person(arguments: dict[str, Any]) -> bool:
 
 
 def _state_root_prefixes() -> list[str]:
-    """The per-user state trees as canonical prefixes, read when a path is
-    classified, so the home and XDG variables are the ones of the context the
-    check runs in."""
+    """The per-user state trees, and the directories a privileged request crosses
+    in, as canonical prefixes, read when a path is classified, so the home and XDG
+    variables are the ones of the context the check runs in."""
     return [_canon_prefix(f"{root}/")
-            for root in dispatch_token.install_owner_state_roots()]
+            for root in (*dispatch_token.install_owner_state_roots(),
+                         *privileged_request.crossing_dirs())]
 
 
 def never_written(path: Path) -> bool:

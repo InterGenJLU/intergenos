@@ -13,8 +13,9 @@ system manager it asks is the same private one. Nothing here is root and nothing
 reaches the machine's managers.
 
 The commands are stand-ins with a known body. `busy` and `chown` run for ten seconds
-with a child and a child in a session of its own; a "stubborn" one ignores what tells
-it to end. `pkm` installs a dependency and then a package with the tree's own
+(four, a "brief" one) with a child and a child in a session of its own; a "stubborn"
+one ignores what tells it to end; a "marker" tries to leave a Stop's and a Force stop's
+mark where the person's cross, and to list that folder. `pkm` installs a dependency and then a package with the tree's own
 pkm/stop.py, two seconds to a write.
 """
 
@@ -45,13 +46,30 @@ FOLDER = Path(os.environ["XDG_RUNTIME_DIR"], "intergen")
 
 BUSY = """\
     import os, signal, subprocess, sys, time
-    if any("stubborn" in word for word in sys.argv[1:]):
+    words = " ".join(sys.argv[1:])
+    if "stubborn" in words:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if "marker" in words:
+        folder = "/run/user/%d/intergen" % os.getuid()
+        for kind in ("stop", "force"):
+            try:
+                os.makedirs(folder, 0o700, exist_ok=True)
+                os.close(os.open(folder + "/privileged-" + kind + "-" + "0" * 32,
+                                 os.O_WRONLY | os.O_CREAT, 0o600))
+                print(kind, "mark written", flush=True)
+            except OSError:
+                print(kind, "mark refused", flush=True)
+        try:
+            print("listed", os.listdir(folder), flush=True)
+        except OSError:
+            print("not listed", flush=True)
+        time.sleep(1)
+        sys.exit(0)
     if "BUSY_CHILD" not in os.environ:
         for own_session in (False, True):
             subprocess.Popen([sys.executable] + sys.argv, start_new_session=own_session,
                              env=dict(os.environ, BUSY_CHILD="1"))
-    time.sleep(10)
+    time.sleep(4 if "brief" in words else 10)
     print("ran to its end", flush=True)
 """
 
@@ -90,6 +108,14 @@ PKEXEC = f"""\
     tool_process.SYSTEMD_RUN = str(own / "bin" / "systemd-run-of-the-system")
     tool_process.SYSTEMCTL = str(own / "bin" / "systemctl-of-the-system")
     tool_process.TOOL_PATH = str(own / "bin") + ":" + tool_process.TOOL_PATH
+    if (own / "stopped-once-spent").exists():
+        from intergen import privileged_request
+        record = pd._record_state
+        def then_stop(nonce, exp, state, **how):
+            record(nonce, exp, state, **how)
+            if state == pd.STATE_EXECUTING:
+                privileged_request.write_stop(sys.argv[3])
+        pd._record_state = then_stop
     grace = own / "grace"
     if grace.exists():
         tool_process.STOP_GRACE_SECONDS = int(grace.read_text())
@@ -176,8 +202,9 @@ def exchange(run, command, *, at_least=1, timeout=60, drive=None):
 
     serving = threading.Thread(target=owner, daemon=True)
     serving.start()
-    found = _until(lambda: [u for u in tool_units() - before if processes(u) >= at_least], 20)
-    if not found:
+    found = _until(lambda: [u for u in tool_units() - before if processes(u) >= at_least]
+                   or not serving.is_alive(), 20)
+    if found in (None, True):
         serving.join(20)
         return dict(seen, failed="the command never ran")
     unit.append(found[0])
@@ -188,6 +215,26 @@ def exchange(run, command, *, at_least=1, timeout=60, drive=None):
     serving.join(120)
     seen["seconds"] = round(seen.pop("reply at", time.monotonic()) - began, 1)
     return seen
+
+
+def _beside_another(run, command, **how):
+    """The exchange with a second command's service running beside it."""
+    subprocess.run(["/usr/bin/systemd-run", "--user", "--quiet", "--collect",
+                    "--unit=intergen-tool-beside", "/usr/bin/sleep", "60"], check=True)
+    seen = exchange(run, command, **how)
+    seen["the other command still runs"] = processes("intergen-tool-beside.service") == 1
+    return seen
+
+
+def _stopped_once_spent(command):
+    """The Stop's mark is left as soon as the approval is spent, before the start."""
+    (OWN / "stopped-once-spent").touch()
+    try:
+        return exchange(_as_administrator, command)
+    finally:
+        (OWN / "stopped-once-spent").unlink()
+        for left in FOLDER.glob("privileged-stop-*"):  # this case's own, no turn's
+            left.unlink()
 
 
 def _press_stop(work, stop, unit, seen):
@@ -211,12 +258,24 @@ def _both_presses(work, stop, unit, seen):
         seen["the second press is taken"] = wind.force()
 
 
+def _force_mark() -> Path:
+    request_id = _until(lambda: [p.name.removeprefix("privileged-stop-")
+                                 for p in FOLDER.glob("privileged-stop-*")], 5)[0]
+    return Path(FOLDER, "privileged-force-" + request_id)
+
+
+def _a_link_for_a_mark(work, stop, unit, seen):
+    """Stop, and a link where a Force stop's mark would be."""
+    stop.cancel("stopped-by-user")
+    _force_mark().symlink_to("/dev/null")
+    time.sleep(1.5)
+    seen["ran on beside the link"] = processes(unit)
+
+
 def _a_mark_by_hand(work, stop, unit, seen):
     """Stop, and a Force stop's mark that nothing offered."""
     stop.cancel("stopped-by-user")
-    request_id = _until(lambda: [p.name.removeprefix("privileged-stop-")
-                                 for p in FOLDER.glob("privileged-stop-*")], 5)[0]
-    Path(FOLDER, "privileged-force-" + request_id).touch(mode=0o600)
+    _force_mark().touch(mode=0o600)
     wind = getattr(work, "wind", None)
     seen["offered"] = bool(wind is not None and _until(lambda: wind.offered, 0.5))
 
@@ -230,18 +289,30 @@ def _shut_the_marks_away(work, stop, unit, seen):
 CASES = {
     "person, stop": lambda: exchange(
         _as_the_person, "busy plain", at_least=3, drive=_press_stop),
-    "person, both presses": lambda: exchange(
+    "person, both presses": lambda: _beside_another(
         _as_the_person, "busy stubborn", at_least=3, drive=_both_presses),
     "person, the system's end": lambda: exchange(
         _as_the_person, "busy stubborn", at_least=3, drive=_press_stop),
     "administrator, stop": lambda: exchange(
         _as_administrator, "chown root /srv/plain", at_least=3, drive=_press_stop),
+    "administrator, before it starts": lambda: _stopped_once_spent("chown root /srv/plain"),
+    "administrator, both presses": lambda: _beside_another(
+        _as_administrator, "chown root /srv/stubborn", at_least=3, drive=_both_presses),
+    "administrator, the system's end": lambda: exchange(
+        _as_administrator, "chown root /srv/stubborn", at_least=3, drive=_press_stop),
+    "administrator, a link for a mark": lambda: exchange(
+        _as_administrator, "chown root /srv/stubborn-brief", at_least=3,
+        drive=_a_link_for_a_mark),
     "administrator, a package": lambda: exchange(
         _as_administrator, "pkm install a-neutral-package", drive=_a_mark_by_hand),
     "administrator, a package at its limit": lambda: exchange(
         _as_administrator, "pkm install a-neutral-package", timeout=1),
     "administrator, stop not checked": lambda: exchange(
         _as_administrator, "chown root /srv/plain", at_least=3, drive=_shut_the_marks_away),
+    # Last: where a tool can leave a mark, the cases after it would find it.
+    "person, a mark of its own": lambda: exchange(_as_the_person, "busy marker"),
+    "administrator, a mark of its own": lambda: exchange(
+        _as_administrator, "chown root /srv/marker"),
 }
 
 
@@ -257,6 +328,9 @@ def main() -> None:
         _script(name + "-of-the-system", OF_THE_SYSTEM.format(name), bash=True)
     os.environ["PATH"] = f"{OWN / 'bin'}:{os.environ['PATH']}"
     tool_process.TOOL_PATH = f"{OWN / 'bin'}:{tool_process.TOOL_PATH}"
+    # The person's side asks the system manager whether the administrator's command
+    # still runs; its own is asked as before.
+    tool_process.SYSTEMCTL = str(OWN / "bin" / "systemctl-of-the-system")
     dt.load_dispatch_key = lambda *args, **kwargs: KEY
     whole_grace = getattr(tool_process, "STOP_GRACE_SECONDS", None)
     records = {}

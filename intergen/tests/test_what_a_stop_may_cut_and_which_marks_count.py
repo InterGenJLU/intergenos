@@ -104,3 +104,24 @@ def test_a_folder_that_cannot_be_trusted_stops_and_never_says_that_stop_was_pres
     folder.chmod(0o755)
     assert _states() == (pr.MARK_UNREADABLE, pr.MARK_UNREADABLE)
     assert pr.stop_requested(REQUEST, os.getuid()) is True
+
+
+def test_no_tool_writes_where_a_request_and_its_marks_cross(folder):
+    from intergen.interfaces.types import SafetyTier
+    from intergen.tools import write_file
+    mark = folder / f"privileged-force-{REQUEST}"
+    assert str(folder) in pr.crossing_dirs()
+    assert write_file.never_written(mark)
+    assert not write_file.never_written(folder.parent / "another-programs-file")
+    assert safety.classify_command(f"touch {mark}") is SafetyTier.BLOCKED
+    assert safety.classify_command(f"rm -r {folder}") is SafetyTier.BLOCKED
+
+
+def test_a_privileged_call_that_is_one_short_step_never_offers_force_stop():
+    from intergen.tool_registry import _what_a_stop_keeps
+    assert _what_a_stop_keeps("run_command", {"command": "chown root /srv/a-file"}) == ""
+    assert _what_a_stop_keeps("run_command", {"command": "pkm upgrade"}) == "package"
+    assert _what_a_stop_keeps("manage_packages", {"action": "install", "package": "htop"}) == (
+        "package")
+    assert _what_a_stop_keeps("manage_services", {"action": "restart", "service": "cups"}) is None
+    assert _what_a_stop_keeps("write_file", {"path": "/etc/motd", "content": ""}) is None

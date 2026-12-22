@@ -80,6 +80,10 @@ INTROSPECTION_XML = f"""
       <arg direction="in" name="ask_connection" type="s"/>
       <arg direction="out" name="response" type="s"/>
     </method>
+    <method name="ForceStop">
+      <arg direction="in" name="ask_connection" type="s"/>
+      <arg direction="out" name="response" type="s"/>
+    </method>
     <method name="Escalate">
       <arg direction="in" name="message" type="s"/>
       <arg direction="out" name="response" type="s"/>
@@ -434,6 +438,14 @@ class InterGenDaemon(InterGenDBusInterface):
         return json.dumps({"stopped": sum(
             stop.cancel("stopped-by-user") for stop in stops)})
 
+    def force_stop(self, ask_connection: str) -> str:
+        """The second press: cut off each stopped command of the connection's turns
+        that Force stop was offered for. Any other press does nothing."""
+        with self._ask_workers_lock:
+            stops = tuple(self._ask_stops.get(ask_connection, ()))
+        return json.dumps({"forced": sum(
+            stop.wind is not None and stop.wind.force() for stop in stops)})
+
     def _stopped_in_the_queue(self, stop) -> bool:
         """Wait until the turn that holds the router's lock lets it go; True when
         this one was stopped first, and so leaves the queue at once."""
@@ -466,6 +478,7 @@ class InterGenDaemon(InterGenDBusInterface):
             budget = 300
         clock = turn_work.TurnBudget(work, budget)
         work.configure_waits(stop, clock)
+        stop.wind = work.wind
         finished = threading.Event()
 
         def await_budget() -> None:
@@ -3349,6 +3362,9 @@ class InterGenDaemon(InterGenDBusInterface):
                         self._serve_ask_off_the_loop(message, invocation, sender)
                     elif method_name == "Stop":
                         response = self.stop(parameters.unpack()[0])
+                        invocation.return_value(GLib.Variant("(s)", (response,)))
+                    elif method_name == "ForceStop":
+                        response = self.force_stop(parameters.unpack()[0])
                         invocation.return_value(GLib.Variant("(s)", (response,)))
                     elif method_name == "Escalate":
                         message = parameters.unpack()[0]
