@@ -21,6 +21,7 @@ dependencies:
   runtime:
   - dbus
   - glib2
+  - glibc
 configure_flags:
 - --prefix=/usr
 - --sysconfdir=/etc
