@@ -481,11 +481,11 @@ do_install() {
 # NOTE: scripts/chroot-build-ch10.sh invokes this at PACKAGE BUILD time inside
 # the build chroot, and the INSTALLER re-runs it on the target at its hooks
 # phase (installer/backend/hooks.py run_post_install_hooks sources this recipe
-# in a chroot of the target). pkm does not replay it — pkm fires the separate
-# user-install-time hook shipped by do_install above to
-# /var/lib/pkm/hooks/linux-kernel/post-install. The depmod below is correct in
-# both contexts: KVER names the module tree the package staged, and rebuilding
-# its dependency table on the target is idempotent.
+# in a chroot of the target). pkm runs the copy of this body the archive
+# carries at every install and update, besides the separate hook shipped by
+# do_install above to /var/lib/pkm/hooks/linux-kernel/post-install. The depmod
+# below is correct in each: it names the module tree the package staged, and
+# rebuilding its dependency table on the target is idempotent.
 post_install() {
     set -e
     # Regenerate module dependency files for the package's KERNELRELEASE
@@ -502,17 +502,35 @@ post_install() {
     #
     # KVER is still honoured when it IS set, so the sourced contexts (the
     # chroot build driver, and the installer's hook phase) keep using the value
-    # the recipe already computed. When it is not set the release is read off
-    # the module tree the package staged, which is the same recoverable
-    # identity the preamble's own fallback uses.
+    # the recipe already computed. When it is not set the release is read from
+    # the package's own record, or, where there is none, off the one module
+    # tree on the machine.
     local root="${PKM_PACKAGE_ROOT:-/}"
     local kver="${KVER:-}"
     if [ -z "$kver" ]; then
-        # EXACTLY ONE match is accepted. A second staged tree means an orphaned
-        # prior release is present, and guessing between them would rebuild the
-        # dependency table for a kernel that is not the one just installed.
-        # Same rule, same reason, as the release resolution at the top of this
-        # recipe.
+        # The package's own record first. pkm writes it before it runs this
+        # step, and it lists every file the package put on the machine, so it
+        # names the module tree by its full <version>-igos-<release>. An
+        # updated machine keeps the previous kernel's tree beside the new one,
+        # and the version cannot tell the two apart when an update moves only
+        # the release (6.18.51-igos-10 to 6.18.51-igos-11): counting the trees
+        # called a kernel update that had worked a failed one.
+        local _record="${root%/}/var/lib/igos/packages/${PKM_PACKAGE_NAME:-}-${PKM_PACKAGE_VERSION:-}" _line
+        if [ -f "$_record" ]; then
+            while IFS= read -r _line; do
+                if [[ "$_line" == usr/lib/modules/*-igos-*/* ]]; then
+                    _line="${_line#usr/lib/modules/}"
+                    kver="${_line%%/*}"
+                    break
+                fi
+            done < "$_record"
+        fi
+    fi
+    if [ -z "$kver" ]; then
+        # No record names a tree. EXACTLY ONE match is accepted: guessing
+        # between two would rebuild the dependency table for a kernel that is
+        # not the one just installed. Same rule, same reason, as the release
+        # resolution at the top of this recipe.
         local _found="" _count=0 _d
         for _d in "${root%/}"/usr/lib/modules/*-igos-*; do
             [ -d "$_d" ] || continue

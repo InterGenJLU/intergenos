@@ -273,6 +273,21 @@ post_install() {
     local root="${PKM_PACKAGE_ROOT:-/}"
     local kver="${KVER:-}"
     if [ -z "$kver" ]; then
+        # The package's own record first, as the first-pass hook does: it names
+        # the module tree in full, and this package's own release is not the
+        # kernel's, so nothing else pkm hands this step does.
+        local _record="${root%/}/var/lib/igos/packages/${PKM_PACKAGE_NAME:-}-${PKM_PACKAGE_VERSION:-}" _line
+        if [ -f "$_record" ]; then
+            while IFS= read -r _line; do
+                if [[ "$_line" == usr/lib/modules/*-igos-*/* ]]; then
+                    _line="${_line#usr/lib/modules/}"
+                    kver="${_line%%/*}"
+                    break
+                fi
+            done < "$_record"
+        fi
+    fi
+    if [ -z "$kver" ]; then
         local _found="" _count=0 _d
         for _d in "${root%/}"/usr/lib/modules/*-igos-*; do
             [ -d "$_d" ] || continue
