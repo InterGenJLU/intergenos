@@ -105,7 +105,7 @@ class TheTuiReportsACompletedDryRunAsOne(unittest.TestCase):
         self.addCleanup(backend_disks.set_dry_run, False)
 
     def test_the_note_states_the_boundary_and_the_result_is_complete_with_status_0(self):
-        install_io = {"disk": "/dev/vdz", "username": "person", "user_password": "pw1234",
+        install_io = {"disk": "/dev/vdz", "username": "person", "user_password": "pw123456",
                       "root_password": "root1234", "mok_key_passphrase": "a-signing-passphrase"}
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

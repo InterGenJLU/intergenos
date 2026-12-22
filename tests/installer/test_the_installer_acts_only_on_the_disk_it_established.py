@@ -196,7 +196,7 @@ class _DiskCase(unittest.TestCase):
         os.rename(self.replacement, self.disk)
 
     def install_io(self, **extra):
-        return dict({"disk": self.disk, "username": "person", "user_password": "pw1234",
+        return dict({"disk": self.disk, "username": "person", "user_password": "pw123456",
                      "root_password": "root1234", "mok_key_passphrase": "a-signing-passphrase"},
                     **extra)
 

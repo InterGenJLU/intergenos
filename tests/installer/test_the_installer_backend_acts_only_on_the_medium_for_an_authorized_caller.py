@@ -66,7 +66,7 @@ YAML = ("version: 1\nlocale: en_US.UTF-8\ntimezone: UTC\nhostname: intergenos\n"
 def _install_io():
     return {"disk": GLib.Variant("s", "/dev/vdz"),
             "username": GLib.Variant("s", "person"),
-            "user_password": GLib.Variant("s", "pw1234"),
+            "user_password": GLib.Variant("s", "pw123456"),
             "root_password": GLib.Variant("s", "root1234"),
             "mok_key_passphrase": GLib.Variant("s", "a-signing-passphrase")}
 

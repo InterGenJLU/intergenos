@@ -11,6 +11,7 @@ downstream config-generation steps.
 """
 
 import re
+from pathlib import Path
 
 # RFC 1123 single-label hostname: 1-63 chars, alphanumeric + hyphens, must
 # start and end with alphanumeric. Excludes shell metacharacters and
@@ -33,6 +34,12 @@ _USERNAME_RE = re.compile(r'^[a-z_][a-z0-9_-]{0,31}$')
 # `gdm`, `geoclue`, `colord`, `cups`, `nm-openvpn`, etc.). The list
 # intentionally errs broad — a user wanting `cups` as their unprivileged
 # account name is fixing their workflow, not catching a typo.
+#
+# Groups count as much as accounts: the person's own group carries their user
+# name, so useradd refuses a name that is already a group. The second half of
+# the list was read on 2026-12-22 from an installed system and from the
+# accounts the recipes declare, servers included; a test reads the recipes, so
+# one that adds an account has to add its name here.
 _RESERVED_USERNAMES = frozenset({
     "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail",
     "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "gnats",
@@ -44,7 +51,25 @@ _RESERVED_USERNAMES = frozenset({
     "rtkit", "avahi", "rpc", "rpcuser", "nm-openvpn", "nm-openconnect",
     "tss", "saned", "sshd", "uuidd", "pulse", "_apt", "tcpdump",
     "intergen",
+    "adm", "audio", "cdrom", "clock", "dialout", "disk", "empower", "floppy",
+    "input", "kmem", "kvm", "nogroup", "render", "sgx", "tape", "tty",
+    "users", "utmp", "video", "wheel", "systemd-journal-gateway",
+    "atd", "chronicle", "exim", "fcron", "ldap", "libvirt", "lpadmin",
+    "netdev", "pcscd", "qemu", "scanner", "usbmux", "virtlogin",
+    "apache", "caddy", "etcd", "haproxy", "influxdb", "lighttpd",
+    "memcached", "nginx", "nvidia-persistenced", "postgres", "valkey",
 })
+
+# What a locale and a time zone are checked against: the files the later steps
+# compile and link. The install medium and the installed system carry the same
+# ones (glibc and tzdata are in the required package group).
+_I18N_DIR = Path("/usr/share/i18n")
+_ZONEINFO_DIR = Path("/usr/share/zoneinfo")
+
+_LOCALE_RE = re.compile(
+    r'([A-Za-z0-9_-]+)\.([A-Za-z0-9._:-]+)(@[A-Za-z0-9_-]+)?')
+_TIMEZONE_RE = re.compile(r'[A-Za-z0-9+_-]+(/[A-Za-z0-9+_-]+)*')
+_KEYMAP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 
 
 def validate_hostname(value):
@@ -76,6 +101,80 @@ def validate_hostname(value):
             "(no dots, spaces, or special characters)"
         )
     return None
+
+
+def validate_locale(value):
+    """Validate a glibc locale name: its shape, and that it can be compiled.
+
+    Returns None if valid, or a sentence for the person. The settings step
+    compiles the locale from two files (`localedef -i <language> -f
+    <character set>`) after the disk has been written, and stops the install
+    when either is missing, so both are looked for here. A name without a
+    character set (`nl_NL`) is refused as well: nothing compiles it, and the
+    installed system would run without that language.
+
+    Examples:
+        validate_locale("nl_NL.UTF-8") -> None
+        validate_locale("C")           -> None  # always present
+        validate_locale("nl_NL")       -> "locale 'nl_NL' ..."
+        validate_locale("nl_NL.utf8")  -> "locale 'nl_NL.utf8' ..."
+        validate_locale("en_ZZ.UTF-8") -> "locale 'en_ZZ.UTF-8' ..."
+    """
+    if value in ("C", "POSIX"):
+        return None
+    shape = _LOCALE_RE.fullmatch(value) if isinstance(value, str) else None
+    if shape:
+        language, charset, modifier = shape.groups()
+        if ((_I18N_DIR / "locales" / (language + (modifier or ""))).is_file()
+                and any((_I18N_DIR / "charmaps" / (charset + end)).is_file()
+                        for end in ("", ".gz"))):
+            return None
+    return (
+        f"locale {value!r} is not one this system knows. Type a language, a "
+        "country and .UTF-8, for example nl_NL.UTF-8."
+    )
+
+
+def validate_timezone(value):
+    """Validate an IANA time zone name against the time zone files.
+
+    Returns None if valid, or a sentence for the person. The name must lead to
+    a time zone file: `America` is a folder and `zone1970.tab` is a table, and
+    neither can be the system's clock.
+
+    Examples:
+        validate_timezone("Pacific/Auckland") -> None
+        validate_timezone("UTC")              -> None
+        validate_timezone("Mars/Phobos")      -> "time zone 'Mars/Phobos' ..."
+        validate_timezone("America")          -> "time zone 'America' ..."
+    """
+    if isinstance(value, str) and _TIMEZONE_RE.fullmatch(value):
+        try:
+            with open(_ZONEINFO_DIR / value, "rb") as zone:
+                if zone.read(4) == b"TZif":
+                    return None
+        except OSError:
+            pass
+    return (
+        f"time zone {value!r} does not exist. Type a region and a city, for "
+        "example Pacific/Auckland, or UTC."
+    )
+
+
+def validate_keymap(value):
+    """Validate a keyboard layout name: one word, as it is written into
+    /etc/vconsole.conf. Returns None if valid, or a sentence for the person.
+
+    Examples:
+        validate_keymap("us")     -> None
+        validate_keymap("us;id")  -> "keyboard layout 'us;id' ..."
+    """
+    if isinstance(value, str) and _KEYMAP_RE.fullmatch(value):
+        return None
+    return (
+        f"keyboard layout {value!r} is not a layout name. It is one short "
+        "word, for example us or de."
+    )
 
 
 def validate_username(value):

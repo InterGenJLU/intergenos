@@ -156,7 +156,7 @@ class _Base(unittest.TestCase):
         partitions = {"esp": "/dev/sda1", "root": "/dev/sda2", "efi": True,
                       "luks_enabled": self.luks}
         install_io = {"disk": "/dev/sda", "username": "user",
-                      "user_password": "pw1234", "root_password": "root1234",
+                      "user_password": "pw123456", "root_password": "root1234",
                       "mok_key_passphrase": PASSPHRASE}
         if self.luks:
             install_io.update({"luks_enabled": True,

@@ -147,7 +147,7 @@ class TheInstallStopsBeforeTheDiskIsTouched(_Media):
             "version": 1, "locale": "en_US.UTF-8", "timezone": "UTC",
             "hostname": "intergenos", "package_groups": ["core"]}))
         install_io = {"disk": "/dev/sdz", "username": "user",
-                      "user_password": "pw1234", "root_password": "root1234",
+                      "user_password": "pw123456", "root_password": "root1234",
                       "mok_key_passphrase": "install-time-passphrase-1"}
         tripwire = AssertionError("the install went past its validate phase")
         with patch("installer.backend.install.disks") as disks, \

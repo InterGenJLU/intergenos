@@ -37,7 +37,10 @@ import yaml
 
 from . import (bootloader, config, disks, hooks, integrity, mok, packages,
                restorepoint, trace, users)
-from ._validators import validate_mok_key_passphrase
+from ._validators import (validate_hostname, validate_keymap,
+                          validate_locale, validate_mok_key_passphrase,
+                          validate_mok_password, validate_password,
+                          validate_timezone, validate_username)
 from .config import AI_PANEL_EXTENSION_UUID
 
 
@@ -390,21 +393,27 @@ def preflight_check_efi_boot_chain(cfg, archive_dir, packages_dir, efi,
 def validate_install_inputs(cfg, install_io):
     """Validate yaml + install_io. Aggregates errors; raises ValueError once
     listing every problem so frontends can surface them together rather than
-    one-at-a-time loop with the user."""
+    one-at-a-time loop with the user.
+
+    Every value a later step can refuse is checked here, before the disk is
+    touched, with the checks the frontends call at the point of entry. A step
+    that finds one out for itself does so after the disk has been erased."""
     errors = []
 
     for field_name in REQUIRED_YAML_FIELDS:
         if field_name not in cfg:
             errors.append(f"yaml missing required field: {field_name}")
 
-    if "hostname" in cfg:
-        # Defensive validation even after frontend re-prompt: a hand-edited
-        # install.yaml that bypasses the TUI/GUI must still be rejected
-        # before /etc/hosts generation. Same validator the frontends call.
-        from ._validators import validate_hostname
-        err = validate_hostname(cfg["hostname"])
-        if err:
-            errors.append(f"yaml hostname invalid: {err}")
+    # Defensive validation even after frontend re-prompt: a hand-edited
+    # install.yaml that bypasses the TUI/GUI must still be rejected here.
+    for field_name, check in (("hostname", validate_hostname),
+                              ("locale", validate_locale),
+                              ("timezone", validate_timezone),
+                              ("keymap", validate_keymap)):
+        if field_name in cfg:
+            err = check(cfg[field_name])
+            if err:
+                errors.append(f"yaml {field_name} invalid: {err}")
 
     if "package_groups" in cfg:
         groups = cfg["package_groups"]
@@ -422,6 +431,17 @@ def validate_install_inputs(cfg, install_io):
     for field_name in REQUIRED_INSTALL_IO_FIELDS:
         if field_name not in install_io or not install_io[field_name]:
             errors.append(f"install_io missing required field: {field_name}")
+
+    # An enrolment password that is absent or empty means no enrolment.
+    for field_name, check in (
+            ("username", validate_username),
+            ("user_password", lambda v: validate_password(v, "user password")),
+            ("root_password", lambda v: validate_password(v, "root password")),
+            ("mok_password", validate_mok_password)):
+        if install_io.get(field_name):
+            err = check(install_io[field_name])
+            if err:
+                errors.append(f"install_io {field_name}: {err}")
 
     # D-001 LUKS opt-in: when luks_enabled is truthy, luks_passphrase
     # MUST be present + non-empty. Pre-flight cryptsetup-available check

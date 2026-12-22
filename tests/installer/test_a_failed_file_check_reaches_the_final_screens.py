@@ -40,7 +40,7 @@ PROGRESS_LINE = f"warning: {RECORDED}"
 CFG = {"version": 1, "locale": "en_US.UTF-8", "timezone": "UTC",
        "hostname": "intergenos", "package_groups": ["core", "base"]}
 INSTALL_IO = {"disk": "/dev/vdz", "username": "user",
-              "user_password": "pw1234", "root_password": "root1234"}
+              "user_password": "pw123456", "root_password": "root1234"}
 BACKENDS = ("disks", "packages", "config", "users", "mok", "bootloader",
             "hooks", "shutil")
 

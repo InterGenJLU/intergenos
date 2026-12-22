@@ -178,7 +178,7 @@ class ADryRunStartsNothingAndWritesNothing(unittest.TestCase):
             mock.patch.object(backend_disks, "fido2_tools_available", lambda: True),
             mock.patch.object(backend_disks, "EXPERIMENTAL_UNLOCK_OFFERED", offered),
         ]
-        install_io = dict({"disk": "/dev/vdz", "username": "person", "user_password": "pw1234",
+        install_io = dict({"disk": "/dev/vdz", "username": "person", "user_password": "pw123456",
                            "root_password": "root1234", "mok_key_passphrase": "a-signing-passphrase"},
                           **extra)
         for p in patches:

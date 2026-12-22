@@ -47,8 +47,8 @@ def _populate_full(state):
     state.target_disk = "/dev/sda"
     state.confirm_destructive = True
     state.username = "user"
-    state.user_password = "pw1234"
-    state.user_password_confirm = "pw1234"
+    state.user_password = "pw123456"
+    state.user_password_confirm = "pw123456"
     state.root_password = "root1234"
     state.root_password_confirm = "root1234"
     state.hostname = "intergenos"

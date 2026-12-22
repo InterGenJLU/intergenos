@@ -53,7 +53,7 @@ VALID_CFG = {
 VALID_INSTALL_IO = {
     "disk": "/dev/sda",
     "username": "user",
-    "user_password": "pw1234",
+    "user_password": "pw123456",
     "root_password": "root1234",
 }
 
