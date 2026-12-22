@@ -90,6 +90,8 @@ _COMPARISONS = {
         "the account's own; in the daemon, so its refusal names an unseen owner",
     ("privileged_request.py", "resolve_request", "info.st_uid", "NotEq", "expected_uid"):
         "the calling account's; under the privileged runner only",
+    ("privileged_request.py", "force_state", "info.st_uid", "Eq", "expected_uid"):
+        "the owner of a Force stop's mark, which counts only as the calling user's",
     ("privileged_request.py", "read_request", "info.st_uid", "NotEq", "expected_uid"):
         "the calling account's; under the privileged runner only",
     ("setup.py", "_chown_user", "st.st_uid", "NotEq", "uid"):
