@@ -2,34 +2,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# thunderbird 140.8.0esr — Mozilla Thunderbird email and news client
-# BLFS 13.0
+# thunderbird 153.9.0esr — Mozilla Thunderbird email and news client
+# Build options after BLFS 13.0, which carries 140.8.0esr.
+#
+# Version selection: the Extended Support Release line, 153, the same one as
+# firefox in this tier. The 140 line gets no more security fixes. 153 carries
+# the changes that 140 needed patches for (Python 3.14, glibc 2.43); one patch
+# is left, our own: the guard for the system AV1 library's symbols.
 #
 # WARNING: This is a HUGE build (~14 SBU on 8-core, 8.9 GB disk, needs 8 GB RAM)
 # Ensure /dev/shm is mounted if building in chroot.
 
 configure() {
     set -e -o pipefail
-    # pipefail: NEWSHA=$(sha256sum | awk) below — without pipefail, a
-    # missing file would silently produce an empty hash; pipefail makes
-    # the failure halt the build instead.
     # Patches applied by builder PATCH phase (package.yml) with SHA256 validation.
     # Post-patch fixups only below.
 
-    # Remove checksums from cargo crates for files that don't exist
-    for crate in {minimal-lexical,lmdb-rkv,cubeb-sys,wasi,glslopt,sfv}; do
+    # Remove checksums from cargo crates for files the release archive does
+    # not carry (.gitmodules)
+    for crate in {minimal-lexical,cubeb-sys,wasi,glslopt,sfv}; do
         sed -e 's|,"[^"]*.gitmodules[^,]*[^,]||' \
             -e '$a\' \
             -i comm/third_party/rust/$crate/.cargo-checksum.json
     done
-
-    # Update cargo checksum for glibc-2.43 patched file (glslopt threads_posix.h)
-    GLSL_PTHREAD="comm/third_party/rust/glslopt/glsl-optimizer/include/c11/threads_posix.h"
-    if [ -f "$GLSL_PTHREAD" ]; then
-        NEWSHA=$(sha256sum "$GLSL_PTHREAD" | awk '{ print $1 }')
-        sed -i "s|threads_posix.h\":\"[a-f0-9]*\"|threads_posix.h\":\"$NEWSHA\"|" \
-            comm/third_party/rust/glslopt/.cargo-checksum.json
-    fi
 
     # Create mozconfig
     cat > mozconfig << "MOZEOF"

@@ -2,56 +2,38 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# firefox 140.9.0esr — Mozilla Firefox web browser
-# BLFS 13.0
+# firefox 153.9.0esr — Mozilla Firefox web browser
+# Build options after BLFS 13.0, which carries 140.9.0esr.
 #
 # WARNING: This is a HUGE build (~15 SBU on 8-core, ~9 GB disk, needs 8 GB RAM)
 # Ensure /dev/shm is mounted if building in chroot.
 #
-# Version selection: 140.9.0esr (Extended Support Release)
-#   - BLFS canonical Firefox recipe pins this exact version
-#   - The 4 toolchain patches we apply (Python 3.14, glibc 2.43, ffmpeg 8,
-#     llvm 22) are published by BLFS only against 140.9.0esr
-#   - Pairs with thunderbird 140.8.0esr already in this tier (matched
-#     Mozilla ESR cycle)
-#   - Rapid-release Firefox (150.x) does not have these patches and is
-#     not reviewed by BLFS — would diverge from upstream distro practice
+# Version selection: the Extended Support Release line, 153.
+#   - The 140 line gets no more security fixes; 153 is the line Mozilla
+#     repairs now, and thunderbird in this tier is on the same one.
+#   - It asks for cbindgen 0.29.4 and nss 3.125.1, both in the core tier.
+#   - 153 carries the changes that 140 needed patches for (Python 3.14,
+#     glibc 2.43, FFmpeg 8, LLVM 22, ICU 78). One patch is left, our own:
+#     the guard for the system AV1 library's symbols.
 
 configure() {
     set -e -o pipefail
-    # pipefail: NEWSHA=$(sha256sum | awk) below — without pipefail, a
-    # missing file would silently produce an empty hash; pipefail makes
-    # the failure halt the build instead.
-    # ICU policy (2026-05-08, decided Option A): system ICU + patch.
-    # firefox-140.9.0esr-icu78.patch teaches firefox's
-    # intl/lwbrk/LineBreaker.cpp about the new ICU 78 line-break class
-    # UNAMBIGUOUS_HYPHEN (LB 48 → CLASS_BREAKABLE), restoring parity between
-    # firefox's static sUnicodeLineBreakToClass[] and our system ICU's
-    # U_LB_COUNT. Patch is upstream-Gentoo's, applies clean to 140.9.0esr.
-    # System ICU = one shared library on the system (a CVE rebuild benefits
-    # everything, not firefox alone) + ICU is independently user-patchable
-    # without a firefox rebuild.
+    # ICU: the system's (decided 2026-05-08). One shared library on the
+    # system: a security rebuild of ICU reaches every program that uses it,
+    # and ICU can be patched without rebuilding firefox.
 
     # Patches applied by builder PATCH phase (package.yml) with SHA256 validation.
     # Post-patch fixups only below.
 
-    # Remove checksums from cargo crates for files that don't exist after patching
-    # (matches the thunderbird treatment for the same toolchain patches).
-    for crate in {minimal-lexical,lmdb-rkv,cubeb-sys,wasi,glslopt,sfv}; do
+    # Remove checksums from cargo crates for files the release archive does
+    # not carry (.gitmodules), as the thunderbird recipe does.
+    for crate in {minimal-lexical,cubeb-sys,wasi,glslopt,sfv}; do
         if [ -f third_party/rust/$crate/.cargo-checksum.json ]; then
             sed -e 's|,"[^"]*.gitmodules[^,]*[^,]||' \
                 -e '$a\' \
                 -i third_party/rust/$crate/.cargo-checksum.json
         fi
     done
-
-    # Update cargo checksum for glibc-2.43 patched file (glslopt threads_posix.h)
-    GLSL_PTHREAD="third_party/rust/glslopt/glsl-optimizer/include/c11/threads_posix.h"
-    if [ -f "$GLSL_PTHREAD" ]; then
-        NEWSHA=$(sha256sum "$GLSL_PTHREAD" | awk '{ print $1 }')
-        sed -i "s|threads_posix.h\":\"[a-f0-9]*\"|threads_posix.h\":\"$NEWSHA\"|" \
-            third_party/rust/glslopt/.cargo-checksum.json
-    fi
 
     # Create mozconfig
     cat > mozconfig << "MOZEOF"
