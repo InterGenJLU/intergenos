@@ -724,7 +724,8 @@ California Privacy Protection Agency (CPPA).
 This notice was authored 2026-05-18 as the initial privacy notice
 for the first public release line, R001, and revised 2026-11-03 to
 name the mechanical exchanges and correct the local data paths, and
-2026-12-22 to name every address Firefox and Thunderbird ask.
+2026-12-22 to name the addresses Firefox and Thunderbird ask when
+they start.
 
 **License of this document.** This `PRIVACY.md` is licensed
 **CC0-1.0** (public domain dedication) so other projects may adapt
