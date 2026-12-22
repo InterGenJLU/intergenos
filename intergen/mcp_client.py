@@ -91,6 +91,8 @@ _MCP_IO_TIMEOUT = 30.0
 # be written before it stops the server's service anyway: a server that does
 # not read its input cannot hold the stop (_MCPServerConnection._cancel).
 _CANCEL_WRITE_SECONDS = 0.5
+#: How a person restarts the assistant, as a refusal's next step names it.
+_RESTART = "systemctl --user restart intergen"
 
 # A server's service is spawned by the user manager with the manager's own
 # environment block, which any process of the account can change, compiled at
@@ -302,13 +304,23 @@ class MCPClient(MCPClientInterface):
             tool = listed.get(tool_name)
             if tool is not None and tool.schema_hash == schema_hash:
                 continue
-            reason = ("the server no longer lists it" if tool is None else
-                      "its schema changed since the server was first started")
+            if tool is None:
+                reason = "the server no longer lists it"
+                next_step = (f"Restart InterGen with {_RESTART} to use the tools that "
+                             f"server has now.")
+            else:
+                reason = "its schema changed since the server was first started"
+                pins = " and ".join(str(pin) for pin in self._guard.pins_of(name, tool_name))
+                next_step = (
+                    f"If you updated that server yourself, "
+                    f"{'remove ' + pins + ' and ' if pins else ''}restart InterGen with "
+                    f"{_RESTART}: the tool is then taken as it is now. If you did not, "
+                    f"leave it refused and find out what changed in the server.")
             logger.warning("MCP tool %s/%s REJECTED at its server's restart "
                            "(schema-pin violation): %s", name, tool_name, reason)
             refused[tool_name] = (f"MCP tool '{tool_name}' of server '{name}' was "
                                   f"refused: {reason} (schema-pin violation), so "
-                                  f"it was not called.")
+                                  f"it was not called. {next_step}")
         self._servers[name] = conn
         logger.info("MCP server %s started again (%d tools listed)", name, len(listed))
         return conn
@@ -471,7 +483,9 @@ class _MCPServerConnection:
         tools/call names its id, which that stop's cancellation names. A
         send of a started action whose turn has stopped is refused as well,
         before that turn's end has reached the connection
-        (http_deadline.check_action)."""
+        (http_deadline.check_action). The check and the write are one step
+        under the lock that stop takes: a stop comes before both, or after
+        both."""
         with self._lock:
             http_deadline.check_action()
             if self._stopped:
@@ -481,7 +495,7 @@ class _MCPServerConnection:
             if call_id is not None:
                 self._pending = call_id
                 self._call_read.clear()
-        self._write(message)
+            self._write(message)
 
     def _write(self, message: dict) -> None:
         if not self._process or not self._process.stdin:
@@ -682,12 +696,18 @@ class _MCPServerConnection:
         within tool_process.STOP_SEEN_SECONDS; otherwise "stopped", with the
         sentence the person reads: the call was stopped, and the server with
         it, which starts again when it is next used (MCPClient call_tool)."""
-        with self._lock:
+        # A write its server does not read holds the lock (_send): the stop goes
+        # on without it, and the end of the service ends that write.
+        held = self._lock.acquire(timeout=_CANCEL_WRITE_SECONDS)
+        try:
             if self._answered:
                 return "finished"
             self._stopped = True
             started, pending = self._started, self._pending
             unit, process = self._unit, self._process
+        finally:
+            if held:
+                self._lock.release()
         if not started:
             return "stopped", (f"The call to the {self.name} server was stopped before "
                                f"its server was started. The server starts when it is "
@@ -774,6 +794,12 @@ class SentinelGuard(SentinelGuardInterface):
 
         return True, ""
 
+    def pins_of(self, server_name: str, tool_name: str) -> list[Path]:
+        """The files that hold this tool's pinned schema hash, the one read first."""
+        name = f"{server_name}_{tool_name}.pin"
+        return [pin for pin in (self._pin_dir / name, self._home_pin_dir / name)
+                if pin.exists()]
+
     def validate_schema(self, tool: MCPToolInfo) -> tuple[bool, str]:
         """Check schema against pinned hash."""
         current_hash = self._hash_schema(tool.schema)
@@ -782,12 +808,10 @@ class SentinelGuard(SentinelGuardInterface):
             return False, (f"Schema hash mismatch: expected {tool.schema_hash[:16]}..., "
                           f"got {current_hash[:16]}...")
 
-        pin_name = f"{tool.server_name}_{tool.tool_name}.pin"
-        pin_file = self._pin_dir / pin_name
-        pinned_file = next((f for f in (pin_file, self._home_pin_dir / pin_name)
-                            if f.exists()), None)
-        if pinned_file is not None:
-            pinned = pinned_file.read_text().strip()
+        pin_file = self._pin_dir / f"{tool.server_name}_{tool.tool_name}.pin"
+        pinned_files = self.pins_of(tool.server_name, tool.tool_name)
+        if pinned_files:
+            pinned = pinned_files[0].read_text().strip()
             if pinned != current_hash:
                 return False, f"Schema changed since pinning (rug pull detection)"
         else:

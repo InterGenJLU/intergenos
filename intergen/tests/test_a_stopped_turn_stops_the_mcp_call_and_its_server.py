@@ -56,7 +56,13 @@ TOOL = {"name": "hold", "description": "Holds for the seconds it is given.",
 STOPPED = ("The call to the files server was stopped, and that server was stopped "
            "with it. The server starts again when it is next used.")
 CHANGED = ("MCP tool 'hold' of server 'files' was refused: its schema changed since "
-           "the server was first started (schema-pin violation), so it was not called.")
+           "the server was first started (schema-pin violation), so it was not called. "
+           "If you updated that server yourself, remove %s and restart InterGen with "
+           "systemctl --user restart intergen: the tool is then taken as it is now. If "
+           "you did not, leave it refused and find out what changed in the server.")
+UNLISTED = ("MCP tool 'hold' of server 'files' was refused: the server no longer lists it "
+            "(schema-pin violation), so it was not called. Restart InterGen with systemctl "
+            "--user restart intergen to use the tools that server has now.")
 
 SYSTEMD_RUN = """\
     import os, subprocess, sys
@@ -115,7 +121,10 @@ SERVER = """\
                   "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
                              "serverInfo": {"name": "stand-in", "version": "1"}}})
         elif method == "tools/list":
-            send({"jsonrpc": "2.0", "id": message["id"], "result": {"tools": [tool]}})
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": {"tools": [] if tool.get("gone") else [tool]}})
+            if tool.get("deaf"):
+                time.sleep(60)  # it reads nothing more
         elif method == "tools/call":
             # The call holds in a thread of its own; a cancellation is read
             # and ignored, so only the service's stop ends the call's work.
@@ -363,7 +372,7 @@ def test_the_control_answers_the_call_when_no_stop_comes(chain):
 
 @pytest.mark.parametrize("ending,opening", [
     ("stopped-by-user", "Stopped at your request."),
-    ("timeout", "This turn reached its time limit."),
+    ("timeout", "This request reached its time limit."),
 ], ids=["stop-while-the-call-runs", "time-limit-while-the-call-runs"])
 def test_a_call_running_at_the_stop_is_stopped_with_its_server_before_the_reply(
         chain, ending, opening):
@@ -435,14 +444,76 @@ def test_a_server_started_again_with_a_changed_schema_has_that_tool_refused(chai
         "the first call was stopped with its server": STOPPED in (stopped["words"] or ""),
         "services started by the call after the stop": len(units),
         "the changed tool was called": any(line.startswith("tools/call ") for line in received),
-        "words say the changed tool was refused": CHANGED in (seen.get("words") or ""),
+        "words say the changed tool was refused and what to do":
+            CHANGED % Path(chain["pins"][0], "files_hold.pin") in (seen.get("words") or ""),
     }
     assert figures == {
         "the first call was stopped with its server": True,
         "services started by the call after the stop": 1,
         "the changed tool was called": False,
-        "words say the changed tool was refused": True,
+        "words say the changed tool was refused and what to do": True,
     }, (stopped, record)
+
+
+def test_a_tool_the_server_no_longer_lists_is_refused_with_the_next_step(chain):
+    registry = _started(chain)
+    _exchange(chain, registry, ending="stopped-by-user")
+    _write_tool(chain["marks"], dict(TOOL, gone=True))
+    seen, _ticks_seen, _units_started, record = _exchange(chain, registry, seconds=0.3)
+    assert UNLISTED in (seen.get("words") or ""), record
+
+
+def test_a_stop_as_the_call_is_sent_never_has_the_call_follow_its_cancellation(chain):
+    registry = _started(chain)
+    unit = _units(chain["marks"])[0]
+    real_write = mcp_client._MCPServerConnection._write
+
+    def between_the_check_and_the_write(patching, end_turn):
+        # Inside the action, past the send's own check and before its write: the
+        # write goes on once the stop's cancellation is written, or after a quarter
+        # second, when the stop waits for the write.
+        cancelled = threading.Event()
+
+        def write(self, message):
+            if message["method"] == "tools/call":
+                end_turn()
+                cancelled.wait(0.25)
+            real_write(self, message)
+            if message["method"] == "notifications/cancelled":
+                cancelled.set()
+
+        patching.setattr(mcp_client._MCPServerConnection, "_write", write)
+
+    seen, _ticks_seen, _units_started, record = _exchange(
+        chain, registry, ending="stopped-by-user", at="as the call is sent",
+        patch=between_the_check_and_the_write)
+    received = [line.split(" ")[0] for line in _received(chain["marks"], unit)]
+    assert received[-2:] == ["tools/call", "notifications/cancelled"], record
+    assert STOPPED in (seen.get("words") or ""), record
+
+
+def test_a_server_that_reads_nothing_more_does_not_hold_the_stop(chain):
+    _write_tool(chain["marks"], dict(TOOL, deaf=True))
+    registry = _started(chain)
+    real_call = mcp_client._MCPServerConnection.call
+    ended = []
+
+    def while_the_write_waits(patching, end_turn):
+        def call(self, tool_name, arguments):
+            def end():
+                ended.append(time.monotonic())
+                end_turn()
+            threading.Timer(0.3, end).start()
+            # More than the server's pipe holds, so the write waits on its reader.
+            return real_call(self, tool_name, dict(arguments, padding="x" * (1 << 20)))
+
+        patching.setattr(mcp_client._MCPServerConnection, "call", call)
+
+    seen, _ticks_seen, _units_started, record = _exchange(
+        chain, registry, ending="stopped-by-user", at="while the call's write waits",
+        patch=while_the_write_waits)
+    assert seen["reply_at"] - ended[0] < 4, record
+    assert STOPPED in (seen.get("words") or ""), record
 
 
 def test_a_stop_before_the_call_is_sent_sends_nothing(chain):
