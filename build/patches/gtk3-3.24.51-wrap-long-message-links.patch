@@ -1,9 +1,6 @@
 --- a/gtk/ui/gtkmessagedialog.ui
 +++ b/gtk/ui/gtkmessagedialog.ui
-@@ -43,12 +43,13 @@
-                   <object class="GtkLabel" id="secondary_label">
-                     <property name="no-show-all">1</property>
-                     <property name="margin-bottom">2</property>
+@@ -33,6 +33,7 @@
                      <property name="halign">center</property>
                      <property name="valign">start</property>
                      <property name="wrap">1</property>
@@ -11,6 +8,87 @@
                      <property name="max-width-chars">60</property>
                    </object>
                    <packing>
-                     <property name="expand">1</property>
-                     <property name="position">1</property>
-                   </packing>
+@@ -46,6 +47,7 @@
+                     <property name="halign">center</property>
+                     <property name="valign">start</property>
+                     <property name="wrap">1</property>
++                    <property name="wrap-mode">word-char</property>
+                     <property name="max-width-chars">60</property>
+                   </object>
+                   <packing>
+--- a/gtk/gtkmessagedialog.c
++++ b/gtk/gtkmessagedialog.c
+@@ -305,6 +305,17 @@
+   gtk_widget_class_set_css_name (widget_class, "messagedialog");
+ }
+
++/* Wrap long words without adding punctuation to links or file names. */
++static PangoAttrList *
++message_label_attributes (void)
++{
++  PangoAttrList *attributes = pango_attr_list_new ();
++
++  pango_attr_list_insert (attributes, pango_attr_insert_hyphens_new (FALSE));
++
++  return attributes;
++}
++
+ static void
+ gtk_message_dialog_init (GtkMessageDialog *dialog)
+ {
+@@ -312,6 +323,7 @@
+   GtkWidget *action_area;
+   GtkSettings *settings;
+   gboolean use_caret;
++  PangoAttrList *attributes;
+
+   dialog->priv = gtk_message_dialog_get_instance_private (dialog);
+   priv = dialog->priv;
+@@ -323,6 +335,12 @@
+   priv->message_type = GTK_MESSAGE_OTHER;
+
+   gtk_widget_init_template (GTK_WIDGET (dialog));
++
++  attributes = message_label_attributes ();
++  gtk_label_set_attributes (GTK_LABEL (priv->label), attributes);
++  gtk_label_set_attributes (GTK_LABEL (priv->secondary_label), attributes);
++  pango_attr_list_unref (attributes);
++
+   gtk_message_dialog_style_updated (GTK_WIDGET (dialog));
+ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+   action_area = gtk_dialog_get_action_area (GTK_DIALOG (dialog));
+@@ -340,12 +358,11 @@
+ {
+   GtkMessageDialogPrivate *priv = dialog->priv;
+
++  PangoAttrList *attributes = message_label_attributes ();
++
+   if (!priv->has_primary_markup)
+     {
+-      PangoAttrList *attributes;
+       PangoAttribute *attr;
+-
+-      attributes = pango_attr_list_new ();
+
+       attr = pango_attr_weight_new (PANGO_WEIGHT_BOLD);
+       pango_attr_list_insert (attributes, attr);
+@@ -355,15 +372,10 @@
+           attr = pango_attr_scale_new (PANGO_SCALE_LARGE);
+           pango_attr_list_insert (attributes, attr);
+         }
+-
+-      gtk_label_set_attributes (GTK_LABEL (priv->label), attributes);
+-      pango_attr_list_unref (attributes);
+-    }
+-  else
+-    {
+-      /* unset the font settings */
+-      gtk_label_set_attributes (GTK_LABEL (priv->label), NULL);
+-    }
++    }
++
++  gtk_label_set_attributes (GTK_LABEL (priv->label), attributes);
++  pango_attr_list_unref (attributes);
+ }
+
+ static void
