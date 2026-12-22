@@ -158,10 +158,10 @@ def test_a_local_task_or_unresolved_reference_gets_no_search_offer(locked, text)
 TWO_CLAUSE = {
     "I feel so disconnected, what's happening in the news today?": (
         'happening in the news today', 'I feel so disconnected'),
-    "I feel so out of the loop, what's trending right now?": ('trending', 'I feel so out of the loop'),
+    "I feel so out of the loop, what's trending right now?": ('trending right now', 'I feel so out of the loop'),
     "I need this fast, what's today's dollar to euro rate?": ("today's dollar to euro rate", 'I need this fast'),
     "I need to know now, what's the current price of gold?": ('current price of gold', 'I need to know now'),
-    "I'm dying to know, what's the score of the game right now?!": ('score of the game', "I'm dying to know"),
+    "I'm dying to know, what's the score of the game right now?!": ('score of the game right now', "I'm dying to know"),
     "ugh I really need to know if it's raining right now, is it?": (
         "ugh I really need to know if it's raining right now", 'is it'),
     'what is a chest freezer and how much does one usually cost?': (None, 'what is a chest freezer'),
