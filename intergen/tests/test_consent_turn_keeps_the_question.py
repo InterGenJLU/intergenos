@@ -53,8 +53,8 @@ from intergen.tool_registry import ToolRegistry
 # Her sentences, verbatim.
 WEATHER_ASK = "when is the weather supposed to cool off in Gardendale, AL?"
 WEATHER_YES = "yes, please look up the weather cooling for Gardendale, AL."
-# The query the offer shows and stages for WEATHER_ASK: its question's own clause.
-WEATHER_SHOWN = "when is the weather supposed to cool off in Gardendale"
+# The query the offer shows and stages for WEATHER_ASK: her question whole, its town with its state.
+WEATHER_SHOWN = "when is the weather supposed to cool off in Gardendale, AL"
 GENERATOR_ASK = "how much can a whole house generator cost?"
 GENERATOR_YES = "please do"
 SUNSET_ASK = "What time will the sun set in Mount Olive, AL, today?"
@@ -170,11 +170,10 @@ class TheAffirmativeRunsTheOfferedSearch(_RoutedExchange):
         self.assertIn("search", results[0].text.lower())
 
     def test_yes_naming_the_place_sends_nothing_and_names_the_query(self) -> None:
-        """Her question is two clauses by its comma ("AL?" is a clause of its
-        own that no code-owned carrier reads), so the offer stages the query of
-        the question's own clause, exactly as it shows it. Her yes says more
-        than yes to that query, so nothing is sent, and the reply names the
-        query a yes would send; a bare yes sends exactly it (the next case)."""
+        """The offer stages her question whole, its town with its state, exactly
+        as it shows it. Her yes says more than yes to that query, so nothing is
+        sent, and the reply names the query a yes would send; a bare yes sends
+        exactly it (the next case)."""
         results, recorder = self._exchange([WEATHER_ASK, WEATHER_YES])
         self.assertNotIn("web_search", recorder.names, (
             f"a yes that says more than yes sent a search: {results[1].text[:160]!r}"))
