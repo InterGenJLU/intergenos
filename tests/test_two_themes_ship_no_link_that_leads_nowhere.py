@@ -59,7 +59,7 @@ def nordic(tmp_path):
         write(source / name / "part")
     link(source / "gtk-2.0/assets", "../assets")
     for name in ("index.theme", "LICENSE", "Gulpfile.js", "package.json", ".gitignore",
-                 "Art/preview.jpg", "src/drawing.svg", "extras/wallpapers/wall.jpg"):
+                 "Art/preview.jpg", "src/drawing.svg", "extras/wallpapers/nordic-wall.jpg"):
         write(source / name)
     link(source / "kde/folders/Places/16/mail-sent.svg", "../actions/mail-send.svg")
     return source
@@ -82,7 +82,9 @@ def test_nordic_ships_the_theme_and_nothing_else_of_its_source(nordic, tmp_path)
     done = build("nordic-theme", nordic, tmp_path / "dest")
     assert done.returncode == 0, done.stderr
     shipped = tmp_path / "dest/usr/share/themes/Nordic"
-    assert {p.name for p in shipped.iterdir()} == NORDIC_THEME
+    assert {p.name for p in shipped.iterdir()} == NORDIC_THEME | {"extras"}
+    # A person can have set it as their background, by this path.
+    assert (shipped / "extras/wallpapers/nordic-wall.jpg").is_file()
     assert (shipped / "gtk-2.0/assets/part").is_file()
     assert dead_links(tmp_path / "dest") == []
 

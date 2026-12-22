@@ -46,6 +46,10 @@ do_install() {
         assets \
         index.theme \
         "${theme}/"
+    # The one drawing outside them that a person can have chosen by its path,
+    # as a desktop background: it stays where it was.
+    install -Dm644 extras/wallpapers/nordic-wall.jpg \
+        "${theme}/extras/wallpapers/nordic-wall.jpg"
     # `pkm verify` reports such a link as a problem on every machine.
     dead=$(find "${theme}" -xtype l)
     if [ -n "${dead}" ]; then
