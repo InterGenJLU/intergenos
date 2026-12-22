@@ -169,3 +169,29 @@ def test_the_description_names_only_files_the_package_installs(installed):
     named = re.findall(r"/usr/lib/firefox/[\w./-]*\w", recipe("firefox")["description"])
     missing = [p for p in named if not (stage / p.lstrip("/")).is_file()]
     assert len(named) == 2 and not missing, f"the description names {named}; not installed: {missing}"
+
+
+def windows_name(folder):
+    """The name the build gives the program's windows. A mozconfig is a shell
+    file; without this setting the build adds "-default" to the program's name."""
+    result = subprocess.run(
+        ["bash", "-c", 'ac_add_options() { :; }; . ./mozconfig; printf %s "${MOZ_APP_REMOTINGNAME-}"'],
+        cwd=folder, capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+    assert result.returncode == 0, result.stderr
+    return result.stdout or f"{folder.name}-default"
+
+
+@pytest.mark.parametrize("name", BROWSERS)
+def test_the_windows_carry_the_name_of_the_menu_entry(name, source, installed, tmp_path):
+    """The desktop gives a window the icon of the menu entry whose file name, or
+    whose StartupWMClass, is the window's own name. With no such entry the dock
+    shows a blank stand-in icon beside the program's own."""
+    (tmp_path / "configured").mkdir()
+    folder = source(name).rename(tmp_path / "configured" / name)
+    assert run(name, "configure", folder, folder).returncode == 0
+    window = windows_name(folder)
+    entries = installed(name) / "usr/share/applications"
+    found = {p.stem for p in entries.glob("*.desktop")}
+    for entry in entries.glob("*.desktop"):
+        found |= set(re.findall(r"^StartupWMClass=(.+)$", entry.read_text(), re.M))
+    assert window in found, f"{name}'s windows call themselves {window}; the menu entries answer to {sorted(found)}"

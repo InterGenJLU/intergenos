@@ -43,6 +43,11 @@ ac_add_options --with-system-webp
 ac_add_options --prefix=/usr
 ac_add_options --enable-application=comm/mail
 
+# The name this program's windows carry. The desktop finds a window's menu
+# entry, and with it the icon in the dock, by this name. Without the line the
+# build calls itself thunderbird-default, which no menu entry carries.
+export MOZ_APP_REMOTINGNAME=thunderbird
+
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
 ac_add_options --disable-debug
