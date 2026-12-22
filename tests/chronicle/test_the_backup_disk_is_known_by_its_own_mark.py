@@ -500,3 +500,21 @@ def test_a_file_lost_from_the_disk_is_still_damage(adopted):
     (tree / str(adopted.home / "letter.txt").lstrip("/")).unlink()
     assert not adopted.verify(paths.LAYER_USER_DATA, version)["ok"]
     assert not adopted.scrub()["clean"]
+
+
+# -- what an interrupted backup leaves --------------------------------------
+
+
+def test_what_an_interrupted_backup_left_is_removed_by_the_next(adopted, disk, monkeypatch, caplog):
+    kept = adopted.capture(paths.LAYER_USER_DATA)["version_id"]
+    store = disk / "userdata"
+    left = store / ".staging-2-abc_12de"
+    (left / "home").mkdir(parents=True)
+    (left / "home" / "half.bin").write_bytes(b"half")
+    (store / ".staging-notes").mkdir()
+    (store / ".staging-3-file").write_text("not a tree")
+
+    version = adopted.capture(paths.LAYER_USER_DATA)["version_id"]
+    assert sorted(p.name for p in store.iterdir()) == [
+        ".staging-3-file", ".staging-notes", kept, version]
+    assert "could not be removed" in caplog.text and ".staging-3-file" in caplog.text

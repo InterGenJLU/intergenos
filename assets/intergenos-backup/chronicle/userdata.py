@@ -27,15 +27,17 @@ capture is refused whole.
 
 Commit-last (spec §14): the tree is built under a staging name, then renamed to
 its version-id name, and only then is the manifest committed. A capture
-interrupted before the manifest commit leaves an orphan tree with no committed
-manifest — invisible to list(), reclaimed by GC — and never disturbs the prior
-version.
+interrupted before that, by a power cut or a disk pulled out, leaves its staging
+tree with no manifest: invisible to list(), removed when the next capture
+starts, and never disturbing the prior version.
 """
 
 from contextlib import contextmanager, ExitStack
 import errno
 import hashlib
+import logging
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -47,6 +49,8 @@ from . import manifest as _manifest
 from . import paths as _paths
 
 _CHUNK = 1024 * 1024
+_LOG = logging.getLogger("chronicle.capture")
+_STAGING_NAME = re.compile(r"\.staging-[0-9]+-[A-Za-z0-9_]+")
 
 
 class SourceChangedError(RuntimeError):
@@ -154,6 +158,26 @@ def estimate_directories(source_roots, store_roots, is_excluded):
                     os.close(dir_fd)
 
 
+def remove_interrupted(userdata_root):
+    """Remove the staging trees earlier captures never finished. The caller
+    holds the store's lock, under which every capture runs, so a tree found
+    here has no capture working in it. One that cannot be removed takes room
+    and nothing else: it is told, and the capture goes on."""
+    fd = os.open(userdata_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                 | os.O_CLOEXEC)
+    try:
+        for name in sorted(os.listdir(fd)):
+            if not _STAGING_NAME.fullmatch(name):
+                continue
+            try:
+                shutil.rmtree(name, dir_fd=fd)
+            except OSError as error:
+                _LOG.warning("What an interrupted backup left, %s, could not "
+                             "be removed: %s", name, error)
+    finally:
+        os.close(fd)
+
+
 def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
             reason, is_excluded=None, store_roots=(), confirm=None):
     """Capture a user-data version by hardlink rotation against prev_manifest.
@@ -183,6 +207,7 @@ def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
 
     userdata_root = target_root / "userdata"
     userdata_root.mkdir(mode=_paths.STORE_DIR_MODE, parents=True, exist_ok=True)
+    remove_interrupted(userdata_root)
     staging = Path(tempfile.mkdtemp(
         prefix=f".staging-{int(sequence)}-", dir=str(userdata_root)
     ))
