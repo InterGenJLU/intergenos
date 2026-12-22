@@ -31,6 +31,29 @@ SUBJECT = "the Hubble constant"
 # The four framings of the closed list that hold a negator, each with it.
 NEGATED_FRAMINGS = (("I have no idea what that is", "no"), ("I don't know what that means", "don't"),
                     ("I do not know what this is", "not"), ("I don't understand what it means", "don't"))
+# Every exact sentence those four stand for, whole: the only sentences whose
+# negator is not read when a turn is asked whether its words hold the search.
+# None of them says where the search may go, and none is ever part of what is
+# sent.
+EXEMPT_SENTENCES = (
+    "I have no idea what it is", "I have no idea what it means",
+    "I have no idea what that is", "I have no idea what that means",
+    "I have no idea what this is", "I have no idea what this means",
+    "I do not know what it is", "I do not know what it means",
+    "I do not know what that is", "I do not know what that means",
+    "I do not know what this is", "I do not know what this means",
+    "I don't know what it is", "I don't know what it means",
+    "I don't know what that is", "I don't know what that means",
+    "I don't know what this is", "I don't know what this means",
+    "I don't understand what it is", "I don't understand what it means",
+    "I don't understand what that is", "I don't understand what that means",
+    "I don't understand what this is", "I don't understand what this means",
+)
+# Sentences one word away from them: their negator is read, and holds.
+NEXT_TO_THEM = (
+    "I have no idea what those are", "I have no idea what that was", "I have no idea who that is",
+    "I do not know why that is", "I don't understand how it works", "I never know what that means",
+)
 REQUESTS = (f"Search the web for {SUBJECT}", f"Can you search the web for {SUBJECT}", f"Search the web for {SUBJECT}")
 # Before the framing: nothing, a framing sentence of its own, a lead word.
 OPENINGS = ("", "Hmm. ", "Ok, ")
@@ -87,6 +110,34 @@ def test_a_dropped_framing_that_holds_a_negator_does_not_stop_the_search(h, fram
     result, leaving = _route(h, text)
     assert result.source == "explicit_web_search", result
     assert leaving == THE_SEARCH, (leaving, result.text)
+
+
+def test_the_exempt_sentences_are_exactly_these():
+    parts = (("have no idea", "do not know", "don't know", "don't understand"), ("it", "that", "this"), ("is", "means"))
+    assert router._NOT_UNDERSTOOD_FRAMING == r"i (?:{}) what (?:{}) (?:{})".format(*map("|".join, parts))
+    assert set(EXEMPT_SENTENCES) == {f"I {a} what {b} {c}" for a in parts[0] for b in parts[1] for c in parts[2]}
+    assert len(EXEMPT_SENTENCES) == 24
+
+
+@pytest.mark.parametrize("sentence", EXEMPT_SENTENCES)
+def test_an_exempt_sentence_is_never_part_of_what_is_sent(h, sentence):
+    result, leaving = _route(h, f"{sentence}. Search the web for {SUBJECT}")
+    assert leaving == THE_SEARCH, (leaving, result.text)
+
+
+@pytest.mark.parametrize("sentence", NEXT_TO_THEM)
+def test_a_sentence_next_to_the_exempt_ones_holds_the_search(h, sentence, monkeypatch):
+    _state_the_default_route(monkeypatch)
+    result, leaving = _route(h, f"{sentence}. Search the web for {SUBJECT}")
+    assert leaving == [], (leaving, result.text)
+
+
+@pytest.mark.parametrize("sentence", EXEMPT_SENTENCES[:1])
+@pytest.mark.parametrize("limit", ("only from official sites", "unless it costs money", "but keep my name private"))
+def test_a_limit_after_an_exempt_sentence_is_still_read(h, sentence, limit, monkeypatch):
+    _state_the_default_route(monkeypatch)
+    result, leaving = _route(h, f"{sentence}. Search the web for {SUBJECT} {limit}")
+    assert leaving == [], (leaving, result.text)
 
 
 def test_a_negated_clause_of_the_request_sentence_holds_it_and_its_yes_sends_exactly_the_query(h, monkeypatch):
