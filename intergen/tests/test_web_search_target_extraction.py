@@ -47,6 +47,32 @@ class WebSearchTargetExtraction(unittest.TestCase):
         "google the melting point of tin": "the melting point of tin",
     }
 
+    # A courtesy or a filler inside a longer word is a part of what is looked
+    # up: each alternative of the two lists, behind or before the letters and
+    # the signs that join words.
+    A_WORD_IS_NEVER_CUT = (
+        "gas prices in Millbrook", "a used MacBook", "the best notebook", "who owns Facebook",
+        "how to download TikTok", "flights to Bangkok", "how long rice takes to cook",
+        "javascript fetch response.ok", "rust Result::ok", "the meaning of a-ok", "a bottle of tokay",
+        "a synonym of displease", "the page example.com/thanks", "how to say no-thank you",
+        "the song titled there-for me",
+        "to-do list apps", "for-profit colleges", "on-call schedule templates", "about.me alternatives",
+        "about-face meaning", "up-to-date exchange rates", "me.com mail settings", "it's a wonderful life cast",
+        "it\u2019s a wonderful life cast", "that's amore lyrics", "this-or-that questions", "and/or logic",
+        "please-and-thank-you books", "then-and-now photos of Chicago",
+    )
+    # A courtesy or a filler that is a word of its own still goes.
+    A_WORD_OF_ITS_OWN_GOES = {
+        "search the web for desk lamps ok?": "desk lamps",
+        "search the web for a used MacBook ok?": "a used MacBook",
+        "search the web for gas prices in Millbrook for me please": "gas prices in Millbrook",
+        "search the web for: desk lamps": "desk lamps",
+        "search the web for:desk lamps": "desk lamps",
+        "search the web for me and find desk lamps": "desk lamps",
+        "go online to check-in for my flight": "check-in for my flight",
+        "search the web for-profit colleges": "for-profit colleges",
+    }
+
     NAMES_NOTHING = [
         "search the web?",
         "search the internet?",
@@ -65,6 +91,17 @@ class WebSearchTargetExtraction(unittest.TestCase):
 
     def test_a_named_target_is_extracted(self):
         for sentence, target in self.NAMES_A_TARGET.items():
+            with self.subTest(sentence=sentence):
+                self.assertEqual(_web_search_target(sentence), target)
+
+    def test_a_word_of_what_is_looked_up_is_never_cut(self):
+        for target in self.A_WORD_IS_NEVER_CUT:
+            for mark in ("", "?", " please"):
+                with self.subTest(target=target, mark=mark):
+                    self.assertEqual(_web_search_target(f"search the web for {target}{mark}"), target)
+
+    def test_a_courtesy_and_a_filler_of_their_own_still_go(self):
+        for sentence, target in self.A_WORD_OF_ITS_OWN_GOES.items():
             with self.subTest(sentence=sentence):
                 self.assertEqual(_web_search_target(sentence), target)
 

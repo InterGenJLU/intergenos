@@ -57,6 +57,18 @@ PLAIN = (
     "search the web for dinner recipes",
     "search the web for chest pain causes",
 )
+# What leaves is whole words: a last word that ends in the letters of a
+# courtesy ("ok") is no courtesy, a first word that is joined to the next
+# ("to-do") is no filler, and a courtesy of its own still goes.
+SENT_IN_WHOLE_WORDS = (
+    ("search the web for gas prices in Millbrook?", "gas prices in Millbrook"),
+    ("search the web for a used MacBook", "a used MacBook"),
+    ("search the web for the best notebook ok?", "the best notebook"),
+    ("search the web for desk lamps ok?", "desk lamps"),
+    ("search the web for javascript fetch response.ok", "javascript fetch response.ok"),
+    ("search the web for to-do list apps", "to-do list apps"),
+    ("search the web for it's a wonderful life cast", "it's a wonderful life cast"),
+)
 # Written by an independent reader, not by this file's author: each path with
 # the restriction in its own sentence, after "with", after "without", as a
 # negation, and inside a question about how to search.
@@ -181,6 +193,13 @@ LIMIT_BESIDE_A_LIVE_QUESTION = (
     ("What's the price of bitcoin while keeping my name private", "price of bitcoin"),
     ("How much is Apple stock today but never share my notes", "How much is Apple stock today"),
     ("What are the latest news headlines and keep it private", "latest news headlines"),
+    ("What is the weather in Westbrook and keep it private", "weather in Westbrook"),
+)
+# A live question with no limit is offered without its words, and its yes
+# sends them whole too.
+LIVE_QUESTIONS_IN_WHOLE_WORDS = (
+    ("What is the weather in Westbrook?", "weather in Westbrook"),
+    ("What's the price of a MacBook ok?", "price of a MacBook"),
 )
 # A word of the lists that belongs to the subject stays: cut, the search would
 # look up something else.
@@ -193,6 +212,10 @@ THE_WORD_IS_THE_SUBJECTS = (
     ("search the web for how to keep my phone private", "how to keep my phone private"),
     ("search the web for the only living boy in New York lyrics", "the only living boy in New York lyrics"),
     ("search the web for ssh login with my private key", "ssh login with my private key"),
+    # A listed word that is the second half of a joined word.
+    ("search the web for members-only show tickets", "members-only show tickets"),
+    ("search the web for firefox plug-in private mode", "firefox plug-in private mode"),
+    ("search the web for browser add-on sites only", "browser add-on sites only"),
     # Everyday troubles and questions, said in words of the lists.
     ("search the web for laptop on but no display", "laptop on but no display"),
     ("search the web for photos taken but not saved", "photos taken but not saved"),
@@ -376,6 +399,12 @@ def test_a_plain_explicit_ask_is_sent_on_its_turn(made, sent, turn):
         f"{made.floor}: {turn!r} sent {sent!r}")
 
 
+@pytest.mark.parametrize("turn, subject", SENT_IN_WHOLE_WORDS)
+def test_a_plain_ask_sends_its_subject_in_whole_words(made, sent, turn, subject):
+    made.router.route(turn, decide_only=True)
+    assert sent == [subject], f"{made.floor}: {turn!r} sent {sent!r}"
+
+
 @pytest.mark.parametrize("turn", RESTRICTED + INDEPENDENT + LIMITED + ONE_WORD_EACH + SUBJECT_HOLDS_A_LISTED_WORD)
 def test_a_turn_holding_a_restriction_sends_nothing(made, sent, turn):
     made.router.route(turn, decide_only=True)
@@ -404,6 +433,14 @@ def test_one_yes_sends_exactly_the_query_its_offer_showed(made, sent, turn):
         f"{made.floor}: the offer {result.text!r} does not show {str(offered)!r}")
     made.router.route("yes", decide_only=True)
     assert sent == [str(offered)], f"{made.floor}: the yes to {str(offered)!r} sent {sent!r}"
+
+
+@pytest.mark.parametrize("turn, subject", LIVE_QUESTIONS_IN_WHOLE_WORDS)
+def test_a_yes_to_a_live_question_sends_its_subject_in_whole_words(made, sent, turn, subject):
+    made.router.route(turn, decide_only=True)
+    assert sent == [], f"{made.floor}: {turn!r} sent {sent!r} before any yes"
+    made.router.route("yes", decide_only=True)
+    assert sent == [subject], f"{made.floor}: the yes to {turn!r} sent {sent!r}"
 
 
 @pytest.mark.parametrize("turn, subject", LIMIT_INSIDE_THE_SEARCH + LIMIT_BESIDE_A_LIVE_QUESTION + THE_WORD_IS_THE_SUBJECTS)

@@ -3352,6 +3352,10 @@ _LIMIT_QUESTION_RE = re.compile(
     r"(?:how|why|what|when|where|who|which|whether|that|if|does|do|did|is|are|was|can|could|should|will|would"
     r"|to (?:do|be|get|make|use|play|go|keep|tell|send|share|save|watch|read|eat|cook|fix|stop|remove|install|learn|know))\b")
 _LIMIT_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['\u2019][A-Za-z]+)*")
+# The words of a limit that are as often the second half of a joined word
+# ("members-only show tickets", "a plug-in", "an add-on"): right after a
+# hyphen each is a part of what is looked up, and no clause opens there.
+_LIMIT_HALF_WORDS = frozenset({"only", "in", "on"})
 # A limit inside the asking itself ("search online, privately, for desk lamps"):
 # what follows the "for" is what to look up. With nothing there the words stay:
 # they can be the subject of a statement ("search online for updates is
@@ -3394,8 +3398,11 @@ def _without_its_limits(text: str, *, of_a_question: "bool | None" = None) -> st
     for at in range(1, len(words)):
         if of_a_question is None and _LIMIT_QUESTION_RE.match(line, starts[at - 1]):
             asks = True
+        between = text[found[at - 1].end():found[at].start()]
+        if between == "-" and words[at] in _LIMIT_HALF_WORDS:
+            continue
         join = _LIMIT_JOIN_RE.match(line, starts[at])
-        joined = bool(join or re.search(r"[(\[\u2013\u2014;,:]|\s-|[.!?]\s", text[found[at - 1].end():found[at].start()]))
+        joined = bool(join or re.search(r"[(\[\u2013\u2014;,:]|\s-|[.!?]\s", between))
         begins = _LIMIT_ASIDE_RE.match(line, join.end() + 1 if join else starts[at]).end() if joined else starts[at]
         if _a_limit_opens(line, begins, joined=joined, asks=asks):
             kept = text[:found[at].start()].rstrip(" \t,;:([-\u2013\u2014")
@@ -3452,16 +3459,27 @@ def _reads_as_a_statement(target: str) -> bool:
     return False
 
 
+# A FILLER OR A COURTESY IS CUT ONLY WHERE IT STANDS AS A WORD OF ITS OWN
+# (2026-12-22). The closing "ok" was cut with nothing said of what stands
+# before it, so "gas prices in Millbrook" was searched as "gas prices in
+# Millbro" and "a used MacBook" as "a used MacBo"; and the filler ended at any
+# word boundary, which stands inside a joined word too, so "to-do list apps"
+# was searched as "-do list apps". Beside one of these signs, or a letter or a
+# digit, it is a part of a longer word of what is looked up ("a-ok", "it's",
+# "about.me", "response.ok", "and/or").
+_WORD_JOINS = r"\w'\u2019/\\&+@#=~$\-"
+_WORD_BEGINS = r"(?<![" + _WORD_JOINS + r":])(?<!\w\.)"
+_WORD_ENDS = r"(?![" + _WORD_JOINS + r"]|\.\w)"
 # Connective filler between the verb and the subject. Stripped one at a time from the
 # front, so "and see how much …" loses "and see" and keeps "how much …".
 _WEB_SEARCH_JOINER_RE = re.compile(
     r"^\s*(?:and\s+(?:see|find|tell\s+me|show\s+me|check)"
     r"|to\s+(?:see|find|find\s+out|tell\s+me|show\s+me|check|get)"
-    r"|and|to|for|about|on|up|me|it|that|this|please|then)\b",
+    r"|and|to|for|about|on|up|me|it|that|this|please|then)" + _WORD_ENDS,
     re.IGNORECASE)
 # Trailing politeness and addressing, removed from the end.
 _WEB_SEARCH_TAIL_RE = re.compile(
-    r"(?:\s*(?:for\s+me|please|thanks|thank\s+you|ok|okay))*\s*[?!.,]*\s*$",
+    r"(?:\s*" + _WORD_BEGINS + r"(?:for\s+me|please|thanks|thank\s+you|ok|okay))*\s*[?!.,]*\s*$",
     re.IGNORECASE)
 # Words that cannot be a search subject on their own. A residue made only of these
 # names nothing: "that picture for me" keeps "picture", "it for me" keeps nothing.
