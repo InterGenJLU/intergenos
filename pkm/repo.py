@@ -1917,24 +1917,35 @@ def generate_index(package_dir, arch="x86_64", output=None,
         meta["source_filename"] = source_archive_name(name, meta["version"], meta["release"])
         meta["source_sha256"] = src_sha.hexdigest()
 
-    # Q7 (O-030): apply hand-curated security advisories. Match each
-    # advisory key <name>-<version> against packages[name]["version"];
-    # on hit, stamp security=true + cves=[...]. Hand-curation is the
-    # only mechanism InterGenOS currently commits to -- maintainers
-    # add entries to docs/governance/security-advisories.yml as they
-    # patch CVEs.
+    # Q7 (O-030): apply hand-curated security advisories; on a match, stamp
+    # security=true + cves=[...]. Hand-curation is the only mechanism
+    # InterGenOS currently commits to -- maintainers add entries to
+    # docs/governance/security-advisories.yml as they patch CVEs.
+    #
+    # An advisory key is <name>-<version>, and it matches the package whose name
+    # and version make up exactly that text. It is never split: a version may
+    # hold a hyphen itself (ImageMagick 7.1.2-36, ncurses 6.6-20261010), and
+    # splitting at the last one looked for a package named imagemagick-7.1.2,
+    # found none, and dropped the fix without a word, so
+    # `pkm upgrade --security-only` said there was nothing to install.
+    by_key = {}
+    for name, meta in packages.items():
+        by_key.setdefault(f"{name}-{meta.get('version', '')}", []).append(meta)
     for adv_key, adv_entry in advisories.items():
-        if not isinstance(adv_key, str) or "-" not in adv_key:
-            continue
-        adv_name, adv_version = adv_key.rsplit("-", 1)
-        pkg = packages.get(adv_name)
-        if pkg is None or str(pkg.get("version", "")) != adv_version:
-            continue
-        cves = list((adv_entry or {}).get("cves", []) or [])
+        cves = list(adv_entry["cves"])
         if not cves:
             continue
-        pkg["security"] = True
-        pkg["cves"] = cves
+        fixed = by_key.get(adv_key)
+        if fixed is None:
+            # Expected of an entry kept for a version this index no longer
+            # carries; a misspelt entry looks the same, so each one is named.
+            print(f"NOT IN THIS INDEX: security advisory {adv_key} "
+                  f"({len(cves)} CVE(s)) matches no package's name and version; "
+                  f"nothing is marked for it", file=sys.stderr)
+            continue
+        for meta in fixed:
+            meta["security"] = True
+            meta["cves"] = cves
 
     # L-019: emit Valid-Until alongside generated. The window (VALID_UNTIL_WINDOW)
     # bounds the trust horizon for any individual snapshot; widened to 60 days to
