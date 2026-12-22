@@ -2565,6 +2565,7 @@ class LLMRouter(LLMInterface):
             "endpoint": self._endpoint, "call_id": _call_id,
             "prompt_tok_count": self._last_prompt_tokens,
             "completion_tok_count": self._last_completion_tokens,
+            "finish_reason": self._last_finish_reason,
             "text": raw}, dur_ms=(time.monotonic() - _t0) * 1000)
         msgs = payload.get("messages") or []
         self._screen_semantic_health(

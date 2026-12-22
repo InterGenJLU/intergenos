@@ -199,6 +199,26 @@ def test_the_agentic_synthesis_attempt_is_recorded_with_its_output(state):
     assert done and done[0]["text"] == "synthesized"
 
 
+@pytest.mark.parametrize("ended_by", ["stop", "length", None])
+def test_the_agentic_synthesis_says_how_its_stream_ended(state, ended_by):
+    """A finished answer and one the model's limit cut off can read the same;
+    the row says which it was, and null when the stream gave no reason."""
+    chunks = [{"choices": [{"delta": {"content": "half an ans"},
+                            "finish_reason": None}]},
+              {"choices": [{"delta": {}, "finish_reason": ended_by}]}]
+    body = b"".join(b"data: " + json.dumps(c).encode() + b"\n\n"
+                    for c in chunks) + b"data: [DONE]\n\n"
+    cap = _Capture([(200, "text/event-stream", body)])
+    try:
+        _llm(cap)._synthesis_attempt(
+            {"messages": [{"role": "user", "content": "summarize"}], "stream": True})
+    finally:
+        cap.close()
+    [done] = _completes(state)
+    assert "finish_reason" in done
+    assert done["finish_reason"] == ended_by
+
+
 def test_the_vision_request_is_recorded_with_the_image_by_digest(state):
     reply = json.dumps({"choices": [{"message": {"content": "TEXT"}}]}).encode()
     cap = _Capture([(200, "application/json", reply)])
