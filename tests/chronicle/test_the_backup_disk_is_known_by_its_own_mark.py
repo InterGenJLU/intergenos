@@ -298,6 +298,53 @@ def test_with_that_disk_away_the_folder_beneath_is_no_disk(
     assert everything_in(folder) == before
 
 
+# -- a disk just chosen -----------------------------------------------------
+
+
+def test_a_disk_just_chosen_is_protection_only_when_it_holds_the_homes(machine, disk):
+    """The machine's copy of its own settings, made before, is no backup of
+    anybody's files."""
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    assert protection.classify(machine.status()) == protection.PROTECTED   # with no disk chosen, as decided
+    machine.target_adopt(str(disk))
+    assert protection.classify(machine.status()) == protection.NO_CAPTURES
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    assert protection.classify(machine.status()) == protection.NO_CAPTURES
+    machine.capture(paths.LAYER_USER_DATA)
+    assert protection.classify(machine.status()) == protection.PROTECTED
+
+
+def test_the_last_backup_is_the_one_on_the_disk_now_chosen(machine, disk, tmp_path, monkeypatch):
+    """Two disks in turn, one of them kept elsewhere."""
+    clock = [1_800_000_000]
+    monkeypatch.setattr(machine, "_now_fn", lambda: clock[0])
+    other = tmp_path / "the other disk"
+    other.mkdir()
+    machine.target_adopt(str(disk))
+    machine.capture(paths.LAYER_USER_DATA)
+
+    clock[0] += 7 * 86400
+    machine.target_adopt(str(other))
+    assert "Last user-data" not in said_by(machine, "status")
+    assert protection.classify(machine.status()) == protection.NO_CAPTURES
+    machine.capture(paths.LAYER_USER_DATA)
+
+    for chosen, day in ((disk, 0), (disk, 0), (other, 7)):
+        machine.target_adopt(str(chosen))
+        assert machine.status()["last_capture"] == {"user-data": 1_800_000_000 + day * 86400}
+        assert protection.classify(machine.status()) == protection.PROTECTED
+
+
+def test_a_disk_with_another_machines_backups_holds_none_of_this_one(machine, disk, tmp_path):
+    other = make_machine(tmp_path, "another machine")
+    other.target_adopt(str(disk))
+    other.capture(paths.LAYER_USER_DATA)
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    machine.target_adopt(str(disk))
+    assert machine.list_versions(paths.LAYER_USER_DATA)
+    assert protection.classify(machine.status()) == protection.NO_CAPTURES
+
+
 # -- the disk goes while the backup runs ------------------------------------
 
 

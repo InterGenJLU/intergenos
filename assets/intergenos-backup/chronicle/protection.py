@@ -6,8 +6,10 @@ The Overview window renders one of nine distinguishable protection states —
 the honest replacement for the binary socket-exists probe that left the
 status group a bare heading whenever the engine was unreachable:
 
-  PROTECTED     engine reachable, captures exist
-  NO_CAPTURES   engine reachable, nothing captured yet
+  PROTECTED     engine reachable, captures exist: of the homes, on the
+                backup disk, once one is chosen
+  NO_CAPTURES   engine reachable, nothing captured yet, or nothing of the homes
+                on the disk chosen
   TARGET_ABSENT engine reachable, a target is configured but not attached
   TARGET_FULL, TARGET_UNWRITABLE, BACKUP_FAILED
                 engine reachable, the newest backup did not succeed, and why
@@ -152,9 +154,10 @@ def classify(status):
     """Classify a successful `status` payload into PROTECTED / NO_CAPTURES /
     TARGET_ABSENT / a failed newest backup. A configured-but-absent target and
     a backup that did not succeed outrank the capture history — captures do
-    not currently reach the disk. "No external target" is a
-    supported configuration, not a defect: the always-on local history still
-    runs, so it classifies by capture history alone."""
+    not currently reach the disk. A chosen disk protects once it holds a backup
+    of the homes; the machine's own copy of its settings is none. "No external
+    target" is a supported configuration, not a defect: the always-on local
+    history still runs, so it classifies by capture history alone."""
     target = status.get("target")
     if target and not status.get("target_present"):
         return TARGET_ABSENT
@@ -162,9 +165,9 @@ def classify(status):
     if failed:
         return {"full": TARGET_FULL, "unwritable": TARGET_UNWRITABLE}.get(
             failed.get("reason"), BACKUP_FAILED)
-    if status.get("last_capture"):
-        return PROTECTED
-    return NO_CAPTURES
+    last = status.get("last_capture") or {}
+    captured = last.get("user-data") if target else last
+    return PROTECTED if captured else NO_CAPTURES
 
 
 def newest_failure(status):

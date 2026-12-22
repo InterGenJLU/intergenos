@@ -513,6 +513,7 @@ class Engine:
             raise EngineError(
                 f"{mountpoint} cannot hold a backup target: {refused}"
             ) from refused
+        self._take_the_last_backup_of(mark)
         self.state["target"] = {
             "class": target_class, "mountpoint": str(mountpoint),
             "device": device, "cap_bytes": cap_bytes, "store_id": mark,
@@ -520,6 +521,20 @@ class Engine:
         self.state["backup_failures"] = {}
         self._save_state()
         return {"adopted": True, "root": str(root), "class": target_class}
+
+    def _take_the_last_backup_of(self, mark):
+        """The time of the last backup of the homes belongs to the disk that
+        holds it: it is kept with that disk's mark, and the disk now chosen
+        brings its own, or none until this machine has backed up to it. What
+        another machine left on it is no backup of this one."""
+        last = self.state.setdefault("last_capture", {})
+        by_disk = self.state.setdefault("last_backup_by_disk", {})
+        made = last.pop(_paths.LAYER_USER_DATA, None)
+        before = (self.state.get("target") or {}).get("store_id")
+        if before and made:
+            by_disk[before] = made
+        if mark in by_disk:
+            last[_paths.LAYER_USER_DATA] = by_disk[mark]
 
     # -- capture --------------------------------------------------------
 
