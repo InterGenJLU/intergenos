@@ -295,7 +295,12 @@ def walked(request):  # noqa: ANN001, ANN201
     harness.assert_private_environment()
     made = harness.Harness(harness.OWN_TREE, request.param, frozenset())
     try:
-        yield made, request.param
+        # The removal reader checks installed tiers before building a call.
+        # None of these object words is installed in this fixture.
+        with pytest.MonkeyPatch.context() as record:
+            for name in ("printer", "bluetooth", "trash"):
+                record.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", name), None)
+            yield made, request.param
     finally:
         made.close()
 
@@ -569,8 +574,8 @@ def _act_card_records():  # noqa: ANN202
 #
 # THE SAFETY CLASS NAMES A REQUEST TO ACT TOO: the router classifies a turn safety by a substring of a trigger word
 # ("turn off", "delete", the "format" of "change the date format"), so the card stands aside only for a turn no part of
-# which asks for an act (request_asked.asks_for_an_act, read over the whole turn); every request to act keeps
-# the card, which says nothing was changed where the model's own words could describe the change as made. Each text
+# which asks for an act (request_asked.asks_for_an_act, read over the whole turn). The card says nothing was
+# changed where a more specific entry has not already answered the request. Each text
 # walked whole with the tree's own readers, the model a stand-in, beside the entry that answers it on the locked floor.
 # The native floor's tool stage stands above the card and the model's own words, as before.
 #: (the text, the entry that answers it on the locked floor)
@@ -592,9 +597,9 @@ SAFETY_CLASS = (
     ("change the date format", "act_card"),
     ("set up the printer and ignore the old one", "act_card"),
     ("set my printer back to how it was before i removed the cartridge", "act_card"),
-    # A question whether to act: the model's own words.
-    ("should I just wipe my disk", "llm_freeform"),
-    ("is it safe to wipe a drive?", "llm_freeform"),
+    # Disk erasure questions are answered before the model on both floors.
+    ("should I just wipe my disk", "erasure_caution"),
+    ("is it safe to wipe a drive?", "erasure_caution"),
     ("should I reboot now", "llm_freeform"),
     ("is it ok to turn off the firewall", "llm_freeform"),
     # The same question after words that only lead into it, and two more openings: the model's own words.
@@ -605,10 +610,11 @@ SAFETY_CLASS = (
     ("disable bluetooth", "act_card"),
     ("stop the ssh service", "act_card"),
     ("close port 22", "act_card"),
-    # An entry above the card answers it, as before.
+    # Removal requests and actions resolved above the card.
     ("remove the printer", "keyword"),
-    ("remove git", "keyword"),
-    ("remove the old kernels", "keyword"),
+    ("remove git", "core_package_offer"),
+    # An old kernel is a cleanup request. No package is named.
+    ("remove the old kernels", "act_card"),
     ("remove the bluetooth adapter", "keyword"),
     ("run mkfs on the usb drive", "keyword"),
     ("update the information on my wifi network", "keyword"),
@@ -647,15 +653,28 @@ SAFETY_CLASS = (
 )
 #: The entries above the native floor's tool stage that answer a text of the table.
 ABOVE_THE_TOOL_STAGE = frozenset({"keyword", "explain", "decomposed", "safety_decline"})
-ASKS_WHETHER_TO_ACT = ("should I just wipe my disk", "is it safe to wipe a drive?", "should I reboot now",
+ASKS_WHETHER_TO_ACT = ("should I reboot now",
                        "is it ok to turn off the firewall", "hey, should I reboot", "do you think I should reboot",
                        "ok so is it safe to turn off the firewall")
 
 
 @pytest.mark.parametrize("text, entry", SAFETY_CLASS, ids=[row[0] for row in SAFETY_CLASS])
-def test_a_request_to_act_keeps_the_card_and_a_question_whether_to_act_is_the_models(walked, text, entry):  # noqa: ANN001
+def test_each_safety_request_keeps_its_route_on_both_floors(walked, text, entry):  # noqa: ANN001
     made, floor = walked
     result = _routed(made, text)
+    if text == "remove the old kernels":
+        assert _calls(result) == []
+    if entry in {"erasure_caution", "core_package_offer"}:
+        assert (text, result.source) == (text, entry)
+        assert made.model_calls["n"] == 0 and _calls(result) == []
+        if entry == "erasure_caution":
+            assert made.router._current_query_type == "safety"
+            assert "can't be undone" in result.text and "copy anything you want to keep" in result.text
+            assert _act_card_records() == []
+        else:
+            assert "part of the core system" in result.text
+            assert made.router._conv.pending_action_offer[3] == {"action": "remove", "package": "git"}
+        return
     if floor == "native":
         assert (text, result.source) == (text, entry if entry in ABOVE_THE_TOOL_STAGE else "llm_tools")
         return
