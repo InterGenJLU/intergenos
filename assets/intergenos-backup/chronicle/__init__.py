@@ -25,7 +25,7 @@ Module map:
     configstate  config-state layer (reuses the pkm config baseline)
     restorepoint restore-point layer (consumes the pkm pre-transaction footprint)
     enumerate    target-volume enumeration + honesty labels + setup options
-    retention    graduated thinning + cap-aware volume-full pruning
+    retention    graduated thinning when it is asked for; pruning at a cap
     queue        durable off-peak capture queue
     engine       the orchestrator that owns all state + implements the verbs
     api          the local JSON IPC surface (Unix socket) both clients consume

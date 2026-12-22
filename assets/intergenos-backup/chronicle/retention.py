@@ -9,8 +9,12 @@ The schedules:
   * Config state: every version for 30 days → daily for a year → weekly.
   * Restore points: the last five, plus any pinned.
 
+Nothing runs these schedules by itself: no timer and no capture calls them, only
+the engine's retention_apply, when it is asked. A whole-volume target is never
+pruned because it is full; the capture that does not fit says so.
+
 Every schedule is pin-exempt: a pinned version is kept by every rule, including
-volume-full pruning (spec §7). Volume-full pruning is loud, announced before it
+pruning at a cap (spec §7). That pruning is loud, announced before it
 runs, oldest-first, and stops rather than touch a pin — if pins block progress
 it raises the honest "target full, pins are holding space" signal instead of
 silently violating a pin.

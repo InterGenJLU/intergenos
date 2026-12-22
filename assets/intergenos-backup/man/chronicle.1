@@ -135,7 +135,9 @@ class owns only \fIMOUNTPOINT\fR/ChronicleBackups up to \fB\-\-cap\fR bytes and
 never touches the rest of the volume.
 .TP
 .BR pin " \fIVERSION\fR"
-Protect a version from all pruning, including volume-full pruning.
+Protect a version from all pruning. Nothing removes old versions by itself from
+a whole volume: they stay until the disk is full, and then the next backup says
+so. A size-capped folder drops its oldest versions when it reaches its cap.
 .TP
 .BR unpin " \fIVERSION\fR"
 Release a pin.
