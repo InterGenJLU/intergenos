@@ -306,6 +306,11 @@ class TransactionPlan:
         return len(self.entries)
 
     @property
+    def builds(self):
+        """The build each package of this transaction is to have, by name."""
+        return {n: format_vr(e) for n, e in self.entries}
+
+    @property
     def beyond_requested(self):
         """True when the resolution pulled in anything the user did not name.
 

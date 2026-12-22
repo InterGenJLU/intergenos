@@ -2600,6 +2600,8 @@ def cmd_install(db, args):
         )
         sys.exit(1)
 
+    _only_the_install_approved(db, repo, args.packages)
+
     # Chronicle: pre-transaction restore point. Fires before the per-package
     # loop mutates the live filesystem, so a registered backup engine can
     # capture the current bytes of exactly this transaction's footprint first.
@@ -3852,6 +3854,53 @@ def _upgrade_all_reexec_argv(args, python=None):
     return argv
 
 
+# What a person approved before pkm was started for an install, as JSON: the
+# build of each package they were shown, or null for a package named to them
+# without one. Whoever asked them hands it over (the assistant, whose card
+# shows the list); a person at a terminal is asked by pkm itself.
+_APPROVED_INSTALL_ENV = "PKM_APPROVED_INSTALL"
+# The exit status of an install that was not begun for that reason alone, so
+# whoever handed the list over can tell it from an install that failed.
+EXIT_NOT_AS_APPROVED = 4
+
+
+def _only_the_install_approved(db, repo, packages):
+    """Stop an install, before anything is written, where it would bring other
+    packages or other builds than the ones that were approved."""
+    handed = os.environ.pop(_APPROVED_INSTALL_ENV, None)
+    if handed is None:
+        return
+    try:
+        approved = dict(json.loads(handed))
+    except (ValueError, TypeError) as e:
+        emit_error(f"the list you approved cannot be read ({type(e).__name__}: "
+                   f"{e}), so nothing was installed")
+        sys.exit(EXIT_NOT_AS_APPROVED)
+    now = {}
+    for name in packages:
+        found, names = repo.resolve_dependencies(name, db)
+        if found:
+            now.update(txn.TransactionPlan(
+                name, [(n, repo.get_package(n)) for n in names]).builds)
+    moved = _moved(approved, now)
+    if moved:
+        more = f"; and {len(moved) - 5} more" if len(moved) > 5 else ""
+        emit_error(
+            f"this install is not the one you approved "
+            f"({'; '.join(moved[:5])}{more}), so nothing was installed; ask "
+            f"for it again to see what it brings now")
+        sys.exit(EXIT_NOT_AS_APPROVED)
+
+
+def _moved(approved, now):
+    """Where what would be done NOW is not what was APPROVED, a sentence a
+    package. One approved without a build may come at any."""
+    return [f"{name}: you approved {approved.get(name) or 'nothing'}, it is now {now.get(name) or 'nothing'}"
+            for name in sorted({*approved, *now})
+            if approved.get(name) != now.get(name)
+            and not (name in approved and approved[name] is None)]
+
+
 def _builds(packages):
     """The build each of these packages is to have, by name."""
     return {p["name"]: _vr_str(p["version"], p.get("release", 1)) for p in packages}
@@ -3878,8 +3927,7 @@ def _still_as_approved(approved, now):
     """Stop, before anything is written, where what would be done after the
     restart is not what was approved before it: another process can have
     refreshed the index or changed a package in between."""
-    moved = [f"{name}: you approved {approved.get(name) or 'nothing'}, it is now {now.get(name) or 'nothing'}"
-             for name in sorted({*approved, *now}) if approved.get(name) != now.get(name)]
+    moved = _moved(approved, now)
     if moved:
         emit_error(
             f"the rest of this upgrade is no longer what you approved "

@@ -11,11 +11,17 @@ the queue out anew from the whole index: `pkm upgrade pkm curl --all` went on
 with every other package that had a newer build. A database or a staging
 directory named on the command line was left behind on the way.
 
+An install that someone else asked about, the assistant with its card, came
+with a --yes and no list: the card named one package, and pkm installed what
+it needed as well, however many that were. The list they were shown is handed
+over now, and pkm installs that list or nothing.
+
 The database, the resolver and the installer are the real ones here, on
 archives in a scratch root.
 """
 
 import io
+import json
 import os
 import sys
 import tarfile
@@ -47,7 +53,7 @@ class Machine:
         self.at_the_question = lambda: None
         self.repo = SimpleNamespace(
             has_synced_index=lambda: True, get_package=self.offered.get,
-            download_package=lambda name: (True, str(self.archive(name))))
+            download_package=lambda name, reporter=None: (True, str(self.archive(name))))
         self.repo.resolve_dependencies = (
             lambda name, db: RepoManager.resolve_dependencies(self.repo, name, db))
         monkeypatch.setattr(cli, "repo_manager", lambda: self.repo)
@@ -96,6 +102,21 @@ class Machine:
             code = stopped.code or 0
         after = self.said()
         return code, (asked[0] if asked else after), (after if asked else "")
+
+    def install(self, name, approved=None):
+        """`pkm install --yes NAME`, as the assistant starts it with the list
+        its card showed: the status and the words."""
+        self.patch.delenv("PKM_APPROVED_INSTALL", raising=False)
+        if approved is not None:
+            self.patch.setenv("PKM_APPROVED_INSTALL",
+                              approved if isinstance(approved, str) else json.dumps(approved))
+        self.patch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+        self.said()
+        try:
+            code = cli.cmd_install(self.db, cli.build_parser().parse_args(["install", "--yes", name])) or 0
+        except SystemExit as stopped:
+            code = stopped.code or 0
+        return code, self.said()
 
     def said(self):
         both = self.capsys.readouterr()
@@ -256,3 +277,67 @@ def test_a_flagged_build_that_is_current_is_not_said_to_be_missing_from_the_inde
     _, said, _ = machine.upgrade("upgrade", "--security-only", "--dry-run")
     assert "No newer security-flagged build was selected." in said
     assert "no entries" not in said
+
+
+SHOWN = {"leaf": "2.0-1", "middle": "2.0-1", "game": "2.0-1"}
+
+
+@pytest.fixture
+def game(machine, monkeypatch):
+    """`game` needs `middle`, and that needs `leaf`; none is installed. The
+    restore points an install takes are counted."""
+    from pkm import pretxn
+    machine.restore_points = []
+    monkeypatch.setattr(pretxn, "run_pre_transaction_hook",
+                        lambda *a, **k: machine.restore_points.append(a[2]))
+    machine.offer("leaf", installed=False)
+    machine.offer("middle", "leaf", installed=False)
+    machine.offer("game", "middle", installed=False)
+    return machine
+
+
+def test_an_install_brings_the_list_that_was_approved(game):
+    code, said = game.install("game", SHOWN)
+    assert code == 0, said
+    assert game.now() == {"leaf": "2.0", "middle": "2.0", "game": "2.0"}
+
+
+@pytest.mark.parametrize("change, named", [
+    (lambda m: m.offer("late", installed=False) or m.offer("middle", "leaf", "late", installed=False),
+     "late: you approved nothing, it is now 2.0-1"),
+    (lambda m: m.offer("leaf", installed=False, version="3.0"),
+     "leaf: you approved 2.0-1, it is now 3.0-1"),
+    (lambda m: m.db.add_installed("leaf", "2.0", release=1, tier="core"),
+     "leaf: you approved 2.0-1, it is now nothing"),
+    (lambda m: m.offered.pop("game"), "game: you approved 2.0-1, it is now nothing"),
+], ids=["one more", "another build", "one fewer", "gone from the index"])
+def test_an_install_that_is_no_longer_what_was_approved_installs_nothing(game, change, named):
+    change(game)
+    before = game.now()
+    code, said = game.install("game", SHOWN)
+    assert code == cli.EXIT_NOT_AS_APPROVED == 4 and named in said and "so nothing was installed" in said
+    assert game.now() == before and game.restore_points == []
+
+
+def test_an_approval_of_one_package_does_not_cover_what_it_needs(game):
+    code, said = game.install("game", {"game": None})
+    assert code == 4 and "leaf: you approved nothing" in said and "middle: you approved nothing" in said
+    assert "game: you approved" not in said and game.now() == {}
+    code, said = game.install("leaf", {"leaf": None})
+    assert code == 0 and game.now() == {"leaf": "2.0"}
+
+
+def test_a_list_that_cannot_be_read_installs_nothing(game):
+    for handed in ("{", "3", '["game"]'):
+        code, said = game.install("game", handed)
+        assert code == 4 and "cannot be read" in said and game.now() == {}, handed
+
+
+def test_a_person_at_a_terminal_hands_no_list_over(game):
+    code, said = game.install("game")
+    assert code == 0 and len(game.now()) == 3
+
+
+def test_the_list_does_not_reach_what_pkm_starts(game):
+    game.install("game", SHOWN)
+    assert "PKM_APPROVED_INSTALL" not in os.environ
