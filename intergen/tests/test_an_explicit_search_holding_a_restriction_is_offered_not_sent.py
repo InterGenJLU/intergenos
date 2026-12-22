@@ -51,6 +51,11 @@ PLAIN = (
     "Search the web for today news",
     "search online for the weather in Chicago",
     "Look up on the web what a mutex is",
+    # The subjects of the twelve limited requests below, asked for plainly.
+    "search the web for tax software",
+    "search the web for budget laptops",
+    "search the web for dinner recipes",
+    "search the web for chest pain causes",
 )
 # Written by an independent reader, not by this file's author: each path with
 # the restriction in its own sentence, after "with", after "without", as a
@@ -71,6 +76,41 @@ INDEPENDENT = (
     "What is the current aurora forecast without contacting outside services?",
     "Do not look up the current aurora forecast",
     "How would I look up the current aurora forecast?",
+)
+
+# Twelve everyday requests that carry a limit. Four of them, worded with
+# private, unless and except, were sent whole, the limit inside the query,
+# while the list lacked those words. The last is a live question: it makes no
+# explicit ask, and its search is offered as any live question's is.
+LIMITED = (
+    "search the web for tax software, and keep my notes on this machine",
+    "search the web for tax software and keep my notes private",
+    "search the web for tax software, only from official sites",
+    "search the web for budget laptops unless it costs money",
+    "search the web for dinner recipes except ones with nuts",
+    "search the web for chest pain causes but keep my name private",
+    "search online for a lawyer in Chicago, privately please",
+    "look up on the web how to reset a router, don't send my password",
+    "search the web for divorce lawyers. never share my notes.",
+    "search the web for wifi drivers without sharing my details",
+    "can you search the web for a password manager, but my files stay here",
+    "what is the weather in Chicago right now? only use this machine",
+)
+LIMITED_ASKS, LIMITED_LIVE_QUESTION = LIMITED[:-1], LIMITED[-1:]
+# The other words the list lacked, each holding its request by itself (private,
+# unless and except do so in the four above).
+ONE_WORD_EACH = (
+    "search the web for tax software only from official sites",
+    "search the web for divorce lawyers while my search stays secret",
+    "search the web for tax software with my name confidential",
+    "search the web for a clinic in Chicago but stay anonymous",
+    "search the web for a clinic in Chicago anonymously",
+)
+# THE COST, stated: a word of the list holds the turn wherever it stands, so a
+# search whose own subject holds one asks for one yes as well.
+SUBJECT_HOLDS_A_LISTED_WORD = (
+    "search the web for private schools in Chicago",
+    "search the web for the only living boy in New York lyrics",
 )
 
 
@@ -129,7 +169,7 @@ def test_a_plain_explicit_ask_is_sent_on_its_turn(made, sent, turn):
         f"{made.floor}: {turn!r} sent {sent!r}")
 
 
-@pytest.mark.parametrize("turn", RESTRICTED + INDEPENDENT)
+@pytest.mark.parametrize("turn", RESTRICTED + INDEPENDENT + LIMITED + ONE_WORD_EACH + SUBJECT_HOLDS_A_LISTED_WORD)
 def test_a_turn_holding_a_restriction_sends_nothing(made, sent, turn):
     made.router.route(turn, decide_only=True)
     assert sent == [], f"{made.floor}: {turn!r} sent {sent!r} on its own turn"
@@ -137,7 +177,7 @@ def test_a_turn_holding_a_restriction_sends_nothing(made, sent, turn):
         f"{made.floor}: {turn!r} left {made.router.turn_search_ask()!r} as the person's word")
 
 
-@pytest.mark.parametrize("turn", RESTRICTED)
+@pytest.mark.parametrize("turn", RESTRICTED + LIMITED_ASKS + ONE_WORD_EACH + SUBJECT_HOLDS_A_LISTED_WORD)
 def test_one_yes_sends_exactly_the_query_its_offer_showed(made, sent, turn):
     # Offered, the query is shown and staged as shown, and the yes sends
     # exactly it. A query whose own words say not to use tools is not offered
@@ -159,7 +199,7 @@ def test_one_yes_sends_exactly_the_query_its_offer_showed(made, sent, turn):
     assert sent == [str(offered)], f"{made.floor}: the yes to {str(offered)!r} sent {sent!r}"
 
 
-@pytest.mark.parametrize("turn", INDEPENDENT)
+@pytest.mark.parametrize("turn", INDEPENDENT + LIMITED_LIVE_QUESTION)
 def test_a_yes_sends_at_most_the_query_its_offer_showed(made, sent, turn):
     made.router.route(turn, decide_only=True)
     assert sent == [], f"{made.floor}: {turn!r} sent {sent!r} on its own turn"
@@ -183,8 +223,10 @@ def _search(query):
                     source_of_request=Provenance.USER_DIRECT)
 
 
-def test_a_model_search_on_a_held_turn_is_held(made, sent):
-    made.router.route(RESTRICTED[0], decide_only=True)
+@pytest.mark.parametrize("turn", RESTRICTED[:1] + LIMITED)
+def test_a_model_search_on_a_held_turn_is_held(made, sent, turn):
+    made.router.route(turn, decide_only=True)
+    sent.clear()
     result = ToolRegistry.execute(made.router._tools, _search("today news"),
                                   origin=CallOrigin.MODEL,
                                   search_ask=made.router.turn_search_ask())
