@@ -134,7 +134,7 @@ def estimate_directories(source_roots, store_roots, is_excluded):
 
 
 def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
-            reason, is_excluded=None, store_roots=()):
+            reason, is_excluded=None, store_roots=(), confirm=None):
     """Capture a user-data version by hardlink rotation against prev_manifest.
 
     Args:
@@ -149,6 +149,8 @@ def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
         reason: human reason recorded in the manifest.
         is_excluded: optional callable(path)->bool to skip cache/trash trees.
         store_roots: additional stores to exclude by held directory identity.
+        confirm: called when every file is written and nothing is recorded yet;
+            it raises when the disk they were written to does not hold them.
 
     Returns:
         the committed version_id.
@@ -226,6 +228,8 @@ def capture(source_roots, target_root, prev_manifest, sequence, wall_clock,
             raise _manifest.ManifestCollision(
                 f"version {manifest['version_id']} already has a user-data tree"
             )
+        if confirm is not None:
+            confirm()
         os.rename(staging, final_tree)
         moved = True
         _manifest.commit_manifest(target_root, manifest)

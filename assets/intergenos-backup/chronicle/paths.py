@@ -27,6 +27,7 @@ The engine never hard-codes these strings; it derives every path through this
 module so the layout has exactly one source of truth.
 """
 
+import ctypes
 import fcntl
 import os
 import re
@@ -184,9 +185,20 @@ _STORE_ID_RE = re.compile(r"[0-9a-f]{32}")
 def read_store_id(root):
     """The mark of the store at `root`, or None when it carries none."""
     try:
-        fd, _info = _held.open_held(
-            os.path.join(os.path.abspath(os.fspath(root)), STORE_ID_NAME),
-            os.O_RDONLY)
+        dir_fd = _held.held_directory(os.path.abspath(os.fspath(root)))
+    except (FileNotFoundError, _held.HeldOpenRefused):
+        return None
+    try:
+        return read_store_id_at(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def read_store_id_at(dir_fd):
+    """The mark of the store held at `dir_fd`, or None when it carries none."""
+    try:
+        fd, _info = _held.open_held_at(dir_fd, STORE_ID_NAME, os.O_RDONLY,
+                                       STORE_ID_NAME)
     except (FileNotFoundError, _held.HeldOpenRefused):
         return None
     try:
@@ -218,6 +230,17 @@ def ensure_store_id(root):
             pass
         raise
     return mark
+
+
+def sync_filesystem(fd):
+    """Have the filesystem `fd` is on write out everything it still holds in
+    memory. Raises OSError when it could not, and for a write it failed at
+    since `fd` was opened: a disk that is pulled out takes writes into memory
+    without a word, and this is where they are missed."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.syncfs(fd) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
 
 
 def target_store_root(volume_mountpoint, directory_class=False):

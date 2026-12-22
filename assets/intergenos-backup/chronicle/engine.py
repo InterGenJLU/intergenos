@@ -275,7 +275,12 @@ class Engine:
                           f"machine recognises; if it is your backup disk, "
                           f"choose it again with: "
                           f"chronicle target adopt {mount}")
-        if _paths.read_store_id(root) != kept:
+        try:
+            mark = _paths.read_store_id(root)
+        except OSError as error:
+            return None, (f"the disk mounted at {mount} cannot be read: "
+                          f"{error.strerror}")
+        if mark != kept:
             return None, (f"the disk mounted at {mount} is not your backup "
                           f"disk; to back up to it instead, choose it with: "
                           f"chronicle target adopt {mount}")
@@ -290,6 +295,59 @@ class Engine:
                 f"the backup target's store {root} is refused: {refused}"
             ) from refused
         return root, None
+
+    @contextlib.contextmanager
+    def _held_target(self, root):
+        """The backup disk at `root`, held for one backup: yields (the root to
+        write through, confirm).
+
+        That root is the held directory itself, so every write lands on the
+        disk that was checked or fails. The folder's name is not enough: when
+        the disk goes, the name leads to the folder beneath, on the system
+        disk. confirm() stands before anything is recorded: the disk has taken
+        every byte, and it is still the one mounted there."""
+        try:
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                         | os.O_CLOEXEC)
+        except OSError as error:
+            raise TargetAbsent(self._absent_words()) from error
+        held = Path(f"/proc/self/fd/{fd}")
+
+        def confirm():
+            _paths.sync_filesystem(fd)
+            if not self._still_attached(fd):
+                raise TargetAbsent(self._went_away_words())
+
+        try:
+            if not self._still_attached(fd):
+                raise TargetAbsent(self._absent_words())
+            yield held, confirm
+        except TargetAbsent:
+            raise
+        except Exception as error:
+            if not self._still_attached(fd):
+                # What failed, the clean-up after it included, failed because
+                # the disk is gone.
+                raise TargetAbsent(self._went_away_words()) from error
+            raise
+        finally:
+            os.close(fd)
+
+    def _still_attached(self, fd):
+        """The directory held at `fd` is the adopted disk's store, and is the
+        one its folder's name leads to."""
+        try:
+            root = self._attached_target()[0]
+            return (root is not None
+                    and os.path.samestat(os.stat(root), os.fstat(fd)))
+        except OSError:
+            return False
+
+    def _went_away_words(self):
+        why = self.target_absence()
+        return ("the backup disk went away while the backup ran"
+                + (f": {why}" if why else "")
+                + ". Nothing was recorded")
 
     def _mark_known_by_its_versions(self, target, root):
         """The mark of a disk adopted before disks were marked, which this
@@ -450,12 +508,13 @@ class Engine:
             if not target_root:
                 raise TargetAbsent(self._absent_words())
             self._cap_inventory_preflight(target_root)
-            prev = self._latest(_paths.LAYER_USER_DATA, root=target_root)
-            vid = _userdata.capture(
-                self.config.user_data_paths, target_root, prev, seq, wall,
-                reason, is_excluded=self.config.is_excluded,
-                store_roots=self._capture_store_roots(),
-            )
+            with self._held_target(target_root) as (held, confirm):
+                prev = self._latest(_paths.LAYER_USER_DATA, root=held)
+                vid = _userdata.capture(
+                    self.config.user_data_paths, held, prev, seq, wall,
+                    reason, is_excluded=self.config.is_excluded,
+                    store_roots=self._capture_store_roots(), confirm=confirm,
+                )
             self._finalize_target_candidate(target_root, layer, vid)
         else:  # pragma: no cover - guarded above
             raise EngineError(f"unhandled layer: {layer}")
@@ -570,6 +629,19 @@ class Engine:
         if not m:
             return
         self._cap_inventory_preflight(target_root)
+        try:
+            with self._held_target(target_root) as (held, confirm):
+                created = self._copy_to_target(m, held, confirm)
+        except TargetAbsent as gone:
+            # As with a disk that was away from the start: the local version
+            # is what the disk's copy is a copy of, and it is kept.
+            return str(gone)
+        self._finalize_target_candidate(
+            target_root, layer, version_id, created=created
+        )
+
+    def _copy_to_target(self, m, target_root, confirm):
+        """Write one local version to the backup disk; returns the blobs made."""
         tstore = _cas.ContentStore(target_root)
         created = []
         try:
@@ -593,6 +665,7 @@ class Engine:
                                 f"target stored source blob as {stored}: expected "
                                 f"{expected}"
                             )
+            confirm()
             _manifest.commit_manifest(target_root, m)
         except Exception as mirror_error:
             try:
@@ -604,9 +677,7 @@ class Engine:
                     f"({type(cleanup_error).__name__}: {cleanup_error})"
                 ) from mirror_error
             raise
-        self._finalize_target_candidate(
-            target_root, layer, version_id, created=created
-        )
+        return created
 
     def _absent_words(self):
         why = self.target_absence()

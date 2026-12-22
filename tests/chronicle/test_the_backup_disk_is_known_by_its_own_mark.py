@@ -14,7 +14,7 @@ import stat
 
 import pytest
 
-from chronicle import cli, engine, paths, sentinel
+from chronicle import cas, cli, engine, paths, sentinel, userdata
 from chronicle.config import Config
 
 FILES = {"letter.txt": b"first draft\n", "photo.bin": b"\x00\x01" * 400}
@@ -198,3 +198,101 @@ def test_a_disk_chosen_before_the_update_that_shares_nothing_is_asked_for_again(
     with pytest.raises(engine.EngineError, match="choose it again"):
         machine.capture(paths.LAYER_USER_DATA)
     assert everything_in(disk) == before
+
+
+# -- the disk goes while the backup runs ------------------------------------
+
+
+def goes_during(monkeypatch, module, name, disk, pulled, other=None):
+    """The disk goes at the first call of module.name. What is mounted there
+    then is `other`, or nothing: the folder beneath, on the system disk. The
+    disk itself, which a process may still hold open, is returned."""
+    away = disk.with_name("the disk, pulled out")
+    real = getattr(module, name)
+
+    def pull_then_act(*args, **kwargs):
+        if not away.exists():
+            disk.rename(away)
+            if other is None:
+                disk.mkdir()
+                pulled.add(str(disk))
+            else:
+                other.rename(disk)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, pull_then_act)
+    return away
+
+
+def put_back(disk, away, pulled):
+    pulled.clear()
+    disk.rename(disk.with_name("what was there meanwhile"))
+    away.rename(disk)
+
+
+@pytest.mark.parametrize("at", ["_capture_file_or_link", "_copy_from_descriptor"])
+def test_a_disk_pulled_out_during_a_backup_leaves_nothing_recorded_and_nothing_beneath(
+        machine, disk, pulled, monkeypatch, at):
+    machine.target_adopt(str(disk))
+    away = goes_during(monkeypatch, userdata, at, disk, pulled)
+
+    with pytest.raises(engine.EngineError, match="went away while the backup ran: nothing is mounted at"):
+        machine.capture(paths.LAYER_USER_DATA)
+    assert everything_in(disk) == []
+
+    monkeypatch.undo()
+    monkeypatch.setattr(paths, "not_a_mounted_disk", lambda folder: None)
+    put_back(disk, away, pulled)
+    assert machine.list_versions(paths.LAYER_USER_DATA) == []
+    assert "user-data" not in machine.status()["last_capture"]
+    version = machine.capture(paths.LAYER_USER_DATA)["version_id"]
+    assert machine.verify(paths.LAYER_USER_DATA, version)["ok"]
+
+
+def test_a_disk_changed_for_another_during_a_backup_leaves_the_other_untouched(
+        machine, disk, tmp_path, pulled, monkeypatch):
+    machine.target_adopt(str(disk))
+    other = tmp_path / "another disk"
+    other.mkdir()
+    (other / "holiday.jpg").write_bytes(b"somebody's photo")
+    goes_during(monkeypatch, userdata, "_copy_from_descriptor", disk, pulled, other)
+
+    with pytest.raises(engine.EngineError, match="went away while the backup ran: .* is not your backup disk"):
+        machine.capture(paths.LAYER_USER_DATA)
+    assert everything_in(disk) == ["holiday.jpg"]
+
+
+def test_the_copy_on_the_machine_is_kept_when_the_disk_goes_during_its_own_copy(
+        machine, disk, pulled, monkeypatch):
+    machine.target_adopt(str(disk))
+    real = cas.ContentStore.put_bytes
+    away = disk.with_name("the disk, pulled out")
+
+    def pull_then_put(store, data):
+        if not away.exists():
+            disk.rename(away)
+            disk.mkdir()
+            pulled.add(str(disk))
+        return real(store, data)
+
+    monkeypatch.setattr(cas.ContentStore, "put_bytes", pull_then_put)
+    result = machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    assert "went away while the backup ran" in result["target_refused"]
+    assert machine.verify(paths.LAYER_CONFIG_STATE, result["version_id"])["ok"]
+    assert everything_in(disk) == []
+
+
+def test_a_write_the_disk_never_took_is_no_backup(machine, disk, monkeypatch):
+    machine.target_adopt(str(disk))
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        paths.sync_filesystem(-1)
+
+    def lost(_fd):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(paths, "sync_filesystem", lost)
+    with pytest.raises(Exception, match="Input/output error"):
+        machine.capture(paths.LAYER_USER_DATA)
+    assert machine.list_versions(paths.LAYER_USER_DATA) == []
+    kept = sorted(p.name for p in (disk / "userdata").iterdir())
+    assert kept == []

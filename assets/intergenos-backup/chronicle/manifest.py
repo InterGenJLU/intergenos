@@ -253,6 +253,13 @@ def commit_manifest(store_root, manifest):
             # A leftover .tmp file is ignored by every inventory. The final
             # hardlink is already complete and committed.
             pass
+        # The name is on the disk too before anyone is told so: a backup disk
+        # may be pulled out the moment "captured" is read.
+        directory = os.open(vdir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     except BaseException:
         try:
             os.unlink(tmp)
