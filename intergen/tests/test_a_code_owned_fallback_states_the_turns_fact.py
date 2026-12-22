@@ -117,8 +117,11 @@ FORMS = (
         "router._stopped_execution_reply/return-6b598243e1ee7e3f",
         "an unread named subject", "how much swap is in use?"),
     _stopped_execution_form(
-        "router._stopped_execution_reply/return-f07bc2705bb481db",
+        "router._stopped_execution_reply/return-fbf0b69a738e99da",
         "an unread update request", "what needs upgrading?"),
+    _stopped_execution_form(
+        "router._stopped_execution_reply/return-9dbc323af58d4fae",
+        "an example that was not given", "explain this example"),
     ("capability_registry.capability_facts_for_the_person",
      "a turn about the machine's own authority",
      lambda: capability_registry.capability_facts_for_the_person()),
