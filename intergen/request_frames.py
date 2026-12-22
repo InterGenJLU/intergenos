@@ -100,7 +100,7 @@ _RESULT_REQUEST = (
     r"|what\s+(?:does|did|do)\s+(?:" + _THE_COMMAND + r"|you)\s+(?:say|print|show|return|give|output|report|get|see)"
     r"(?:\s+(?:me|us|you))?(?:\s+back)?|what(?:['’]s|\s+is|\s+was)\s+(?:the|its)\s+(?:output|results?|response|"
     r"outcome|answer)|did\s+" + _THE_COMMAND + r"\s+(?:work|succeed|fail))"
-    r"(?:[\s,]+(?:here|below|please|for\s+(?:me|us)|to\s+(?:me|us)|thanks|thank\s+you|too|as\s+well|also|now|"
+    r"(?:[\s,]+(?:here|below|please|for\s+(?:me|us)|(?:to|with)\s+(?:me|us)|thanks|thank\s+you|too|as\s+well|also|now|"
     r"after(?:wards?|\s+that)|in\s+full|in\s+(?:the|this|our)\s+(?:chat|conversation)"
     r"|when\s+(?:it['’]s|it\s+is|you['’]re|you\s+are)\s+(?:done|finished)))*\s*[.!?]*\s*$")
 _RESULT_ALONE = re.compile(r"(?:(?:and|then|also)\s+)*" + _RESULT_REQUEST, re.IGNORECASE)
@@ -138,7 +138,7 @@ _NAMES_NOTHING = frozenset("""
     """.split())
 # One pair of quotes, or a block of one line, from the first character of a name on.
 _QUOTED_NAME = re.compile(
-    r"^(?:```\s*(?:(?:(?:ba|z)?sh|shell|console|terminal|text)\s+)?(?P<block>[^`\n]+?)\s*```"
+    r"^(?:```\s*(?:(?:(?:ba|z)?sh|shell|console|terminal|text)\s+(?![-./~]|\S+\.sh\b))?(?P<block>[^`\n]+?)\s*```"
     r"|(?P<mark>[`\"'])(?P<name>(?:(?!(?P=mark))[^\n])+)(?P=mark)"
     r"|“(?P<double>[^“”\n]+)”|‘(?P<single>[^‘\n]+?)’)"
     r"(?P<rest>\s*[.!?]*\s*|[\s,]+(?:(?:for (?:me|us)|please|thanks|thank you|right now|now|again)\b"

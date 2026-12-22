@@ -55,6 +55,9 @@ RUNS = (  # (the words typed, what was said before them, the commands that run)
     ("Can you run that command and let me know if it worked?", NAMED, UNAME),
     ("Hey, run that command and show me the output.", NAMED, UNAME), ("Great, run that command.", NAMED, UNAME),
     ("Would you run the command you gave me and tell me the result?", NAMED, UNAME),
+    ("I'd like you to run df -h / and share the output with me.", "", DISK),
+    ("Run uname -r, then share the result with me please.", "", UNAME),
+    ("Can you run that command and share the output with me?", NAMED, UNAME),
     ("Run uname -r and tell me the result, then run free -h.", "", UNAME + FREE),
     ("Run uname -r and show me the output, then run free -h and tell me the result.", "", UNAME + FREE),
 )
@@ -72,12 +75,16 @@ FRAMES = (  # (the words typed, the request read, whether it is a concrete act)
     ("Could you run this for me: ls -la", "run ls -la", True), ("Install this package for me: htop", "Install htop", False),
     ("Could you restart this service for me: cups", "restart cups", True), ("Open this app for me please: calculator", "Open calculator", False),
     ("Install the package “htop”.", "Install htop", False), ("Restart “cups”.", "Restart cups", False), ("Open “calculator”, please.", "Open calculator", False),
+    # a shell's name before an option, a path or a script is the command's own; before anything else it names the block's language
+    ("Run ```bash install.sh```", "Run bash install.sh", False), ("Run ``` sh ./setup.sh --all ```", "Run sh ./setup.sh --all", False),
+    ("Run ```bash -c 'uname -r'```", "Run bash -c 'uname -r'", False), ("Run ```bash uname -r```", "Run uname -r", False),
 )
 AS_TYPED = (  # a quote that is the command's own, and words that are no label
     'Run echo "hello world"', 'Run grep "root" "/etc/passwd"', 'Run "uname" -r', 'Run "/opt/my tools/report.sh"',
     'Run echo "a and show me the output"', 'Run echo "a and show me the output', 'run "echo \\"hi there\\""',
     "Update: server is down", 'Install "htop"', "Run a web search for budget laptops and show me the results.",
     "Run the tests and show me the results.", "Run these commands for me: uname -r and free -h",
+    "Run uname -r and share the output with my brother",
 )
 PARTS = (  # a second request is still a second one, and a wish to see the result is none
     ("Run uname -r and show me the weather in Paris.", ["Run uname -r", "show me the weather in Paris"]),
