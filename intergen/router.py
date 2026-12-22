@@ -4044,6 +4044,13 @@ class _SearchQueryAsShown(str):
     distilled again from a question."""
 
 
+class _EarlierSearchToShow(str):
+    """The search an earlier message asks for, where that message says more
+    than its question (_search_of_an_earlier_message): shown before it is
+    sent, and no search the person has given their word for. Empty where no
+    clause of the message asks, and the person is asked what to look up."""
+
+
 class _ExternalIPv4Offer(str):
     """The address question whose external IPv4 lookup was held, staged in the
     IPv6 offer's slot: its yes runs exactly that lookup
@@ -4482,6 +4489,159 @@ def _asks_for_external_data(text: str) -> bool:
                for m in _IMPLICIT_LIVE_RE.finditer(question)):
             return True
     return False
+
+
+def _names_a_live_subject(text: str) -> bool:
+    """Whether ``text`` names a live-data subject."""
+    return any(subject.search(text) for subject in (
+        _EXTERNAL_LIVE_SUBJECT_RE, _CURRENCY_CONVERT_RE, _IMPLICIT_LIVE_RE))
+
+
+def _a_live_question(clause: str) -> bool:
+    """Whether ``clause`` is a question (_asks_for_external_data) that names a
+    live-data subject."""
+    return _asks_for_external_data(clause) and _names_a_live_subject(clause)
+
+
+# A REFERENCE SEARCHES THE QUESTION, NEVER THE MESSAGE (2026-12-22). "Google
+# it" and "look it up" take what to look up from an earlier message, and that
+# message was sent whole: a name, a health word or a password said beside the
+# question left with it. The rest of a message was said to the assistant and
+# is no part of the search, so only its last asking clause is one
+# (_search_of_an_earlier_message). It is shown first (_EarlierSearchToShow)
+# unless the message is one question and nothing else, or one search asked for
+# in the person's own word.
+#
+# ONE QUESTION AND NOTHING ELSE is read from the words that would be sent
+# (_a_plain_question). The lists say what a plain question is made of, never
+# what a private remark looks like: a question they do not know costs one yes,
+# and a remark they do not know is not sent unshown. Each word is read as its
+# class; a word of no class is part of a name, at most two words long, or four
+# where each is written with a capital ("Salt Lake City"). The classes stand in
+# the order of a question (_PLAIN_QUESTION_RE): after its subject and its verb
+# come only a time or a preposition with what it names, so a remark typed on
+# with no mark before it ("weather in Tulsa grandma fell") is no part of one.
+_PLAIN_CLASSES = {word: letter for letter, words in (
+    ("q", "what who when where how which much many"),
+    ("h", "hot cold warm high low long late early"),    # as "how hot", or "is it hot"
+    ("c", "time"),                          # as "what time", or a subject
+    ("x", "is are was were did does do will has have"),
+    ("i", "it there"),
+    ("p", "in at for of on about near around from by per vs versus between"),
+    ("o", "to"),                            # a preposition, or "going to rain"
+    ("d", "the a an any new current best cheapest nearest average local today's tonight's tomorrow's"),
+    ("l", "next last this these"),          # as "last night", or "the last game"
+    ("t", "now right today tonight tomorrow yesterday recently week weekend month year days morning afternoon"
+          " evening night here outside online"),
+    ("m", "me"),
+    ("g", "weather temperature forecast price prices cost rate rates stock shares market score game games match"
+          " news latest headlines election traffic count sun sunrise sunset president pope concert movie movies"
+          " showtimes hours store stores station restaurant restaurants pharmacy 500"),
+    ("w", "rain snow"),                     # as "will it rain", or a subject
+    ("v", "won win play plays playing open close closes closed worth doing trading going gonna supposed be like"
+          " get set rise come coming up out cool off left still nice bad raining snowing happening delayed sell"
+          " selling start starts touring"),
+) for word in words.split()} | {
+    word: "qx" for word in "what's whats who's whos when's whens where's wheres how's hows".split()}
+_PLAIN_SUBJECT = r"[dl]*(?:[gwc]|[nN]{1,2}|N{3,4})[gwc]*"                 # n: a word of a name; N: with a capital
+_PLAIN_REST = r"(?:[po](?:" + _PLAIN_SUBJECT + r"|[dlt]*t|m)|[tl])*"
+_PLAIN_QUESTION_RE = re.compile(
+    r"(?:" + _PLAIN_SUBJECT + r"[vwoh]*"                                  # the weather going to be like
+    r"|q?v[vpo]*(?:" + _PLAIN_SUBJECT + r")?"                             # who won the game, going on in Reno
+    r"|(?:[qch]+(?:" + _PLAIN_SUBJECT + r")?)?xi?(?:" + _PLAIN_SUBJECT + r")?"    # what time does the sun
+    + _PLAIN_REST + r"[vwoh]*)" + _PLAIN_REST + r"[po]?")                 # set in Denver tomorrow
+# The words that open something else beside a question: the person or someone
+# they speak of, and a join. None is part of a plain question or of a name.
+_SPEAKS_OF_SOMEONE = frozenset(
+    "i im i'm ive i've id i'd ill i'll my mine myself we we're we've we'll our ours us he he's his him"
+    " she she's her they they're their them".split())
+_JOINS_SOMETHING_ELSE = frozenset(
+    "and or but because cuz cause since as so while whilst though although yet plus if unless except that then"
+    " after before until".split())
+_PLAIN_NAME_WORD_RE = re.compile(r"[\w$][\w&$%+.'-]*")
+_STATE_AFTER_A_PLACE_RE = re.compile(
+    r",(?=\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]"
+    r"|UT|V[AT]|W[AIVY])\b)")
+_QUESTION_WORD_RE = re.compile(r"\b(?:what|who|when|where|how|which)(?:['\u2019]?s)?\b", re.IGNORECASE)
+_AT_THE_NEXT_WORD_RE = re.compile(r"(?P<mark>\s*[(\[{])|\s*(?P<colon>:)\s+|\s+(?=(?P<word>\S+))")
+
+
+def _a_plain_question(query: str) -> bool:
+    """Whether ``query`` is a plain question and nothing else (the lists
+    above): what a reference may send with nothing shown first. A plain
+    question is short; a longer text is none and is not read."""
+    if len(query or "") > 300:
+        return False
+    words = _STATE_AFTER_A_PLACE_RE.sub("", (query or "").replace("\u2019", "'").rstrip("?!. ")).split()
+    letters = ""
+    for at, word in enumerate(words):
+        low = word.lower()
+        if low in _PLAIN_CLASSES:
+            letters += _PLAIN_CLASSES[low]
+        elif any(_EXTERNAL_LIVE_SUBJECT_RE.fullmatch(" ".join(words[start:end]))
+                 for start, end in ((at, at + 1), (at, at + 2), (max(at - 1, 0), at + 1))):
+            letters += "g"
+        elif ((low in _SPEAKS_OF_SOMEONE and word != "US") or low in _JOINS_SOMETHING_ELSE
+              or not _PLAIN_NAME_WORD_RE.fullmatch(word)):
+            return False
+        else:
+            letters += "N" if word[0].isupper() else "n"
+    return _PLAIN_QUESTION_RE.fullmatch(letters) is not None
+
+
+def _the_question_alone(query: str) -> str:
+    """``query`` up to the first word that says something else ("... because my
+    knee hurts", "... and Tom has gout", "... (my sister lives there)", never
+    "gold and silver prices"), where what stands before it is a plain question
+    whole and keeps the live subject ``query`` names; else as it is, for the
+    person to read."""
+    for found in _AT_THE_NEXT_WORD_RE.finditer(query):
+        kept, word = query[:found.start()], (found.group("word") or "").lower().replace("\u2019", "'")
+        if ((found.group("mark") or word in _SPEAKS_OF_SOMEONE or word in ("because", "cuz", "but")
+             or (found.group("colon") and not _a_plain_question(query[found.end():]))
+             or (word in _JOINS_SOMETHING_ELSE and not _a_plain_question(query[found.end("word"):])))
+                and _a_plain_question(kept)
+                and (_names_a_live_subject(kept) or not _names_a_live_subject(query))):
+            return kept
+    return query
+
+
+def _the_asking_part(clause: str) -> str:
+    """The part of ``clause`` that asks: the clause, where it asks for a web
+    search or is a live question; the question typed on after something else
+    with no mark between ("Tom has gout what is the weather in Reno"), looked
+    for at its last eight question words; a question that names a live subject;
+    "" where nothing in it asks."""
+    if (_web_search_target(SemanticMatcher._normalize_input(clause))
+            or (_is_asked(clause) and _a_live_question(clause))):
+        return clause
+    for word in reversed(list(_QUESTION_WORD_RE.finditer(clause))[-8:]):
+        if _a_live_question(clause[word.start():]):
+            return clause[word.start():]
+    return clause if _a_live_question(clause) or (
+        _is_asked(clause) and _names_a_live_subject(clause)) else ""
+
+
+def _search_of_an_earlier_message(text: str) -> str:
+    """The search an earlier message ``text`` asks for, where a later turn only
+    points back to it (the section above): a query to send at once where the
+    message is one plain question, or one search in the person's own word, and
+    holds no word that holds an ask (_ask_held_by_its_words); else its last
+    asking clause, a limit and anything else said in it cut, to be shown first
+    (_EarlierSearchToShow, empty where no clause asks). A line's end ends a
+    clause, and a state is kept with its place ("Gardendale, AL")."""
+    clauses = [clause.replace("\ue000", ",") for line in (text or "").splitlines()
+               for clause in turn_clauses(_STATE_AFTER_A_PLACE_RE.sub("\ue000", line))]
+    asking = [part for part in map(_the_asking_part, clauses) if part]
+    if not asking:
+        return _EarlierSearchToShow("")
+    if len(clauses) == 1 and not _ask_held_by_its_words(text):
+        query, normalized = _distilled_web_query(text), SemanticMatcher._normalize_input(text)
+        if (_web_search_target(normalized) and _is_the_persons_word(normalized)) or _a_plain_question(query):
+            return query
+    explicit = _web_search_target(SemanticMatcher._normalize_input(asking[-1])) is not None
+    return _EarlierSearchToShow(_the_question_alone(_distilled_web_query(
+        _without_its_limits(asking[-1], of_a_question=None if explicit else False))))
 
 
 _DATED_RE = re.compile(
@@ -11698,8 +11858,9 @@ class ConversationRouter(RouterInterface):
             result = self._declined_dispatch(
                 turn.original_input, "dispatch_failed", call, tool_result,
                 source="explicit_web_search")
-        elif (_ask_held_by_its_words(turn.original_input)
-              and clause_residue(turn.original_input) is None):
+        elif (isinstance(target, _EarlierSearchToShow)
+              or (_ask_held_by_its_words(turn.original_input)
+                  and clause_residue(turn.original_input) is None)):
             # HELD BY ITS OWN WORDS: the turn's one clause says, somewhere,
             # that nothing should leave or that the search is only supposed,
             # so the turn holds no word for it (_ladder_search_word); a turn
@@ -11707,7 +11868,9 @@ class ConversationRouter(RouterInterface):
             # the staged dispatch, as before. Nothing is sent here: the
             # query is shown in the person's words, the limit cut from it
             # (_without_its_limits), and staged as shown, so the yes sends
-            # exactly it. A query whose own words say not to use tools is not
+            # exactly it. So is the search of an earlier message that says
+            # more than its question (_EarlierSearchToShow); an empty one asks
+            # what to look up. A query whose own words say not to use tools is not
             # offered, because its yes would send nothing
             # (_act_search_offer_run); the person is told so.
             if turn_forbids_tools(target):
@@ -13974,7 +14137,9 @@ class ConversationRouter(RouterInterface):
         return None
 
     def _previous_web_query(self, subject: str = "") -> str:
-        """Resolve a lookup reference from the most recent user topic."""
+        """Resolve a lookup reference from the most recent user topic: the
+        search that message asks for (_search_of_an_earlier_message), never
+        the message, and to be shown first where the message says more."""
         history = getattr(getattr(self, "_conv", None), "history", ()) or ()
         for message in reversed(history):
             if getattr(message.role, "value", message.role) != "user":
@@ -13983,9 +14148,9 @@ class ConversationRouter(RouterInterface):
             if (MemoryManager.is_bare_affirmative(text)
                     or MemoryManager.is_bare_negative(text)):
                 continue
-            query = _distilled_web_query(text)
             if (_web_search_target(text) or _EXTERNAL_LIVE_SUBJECT_RE.search(text)
                     or _IMPLICIT_LIVE_RE.search(text)):
+                query = _search_of_an_earlier_message(text)
                 if subject and not (_content_words(subject) & _content_words(query)):
                     return ""
                 return query
@@ -14004,8 +14169,12 @@ class ConversationRouter(RouterInterface):
         own) for one that is, which the entry leaves to the entries below it.
         `notes` holds the decision record of the target's analysis; `own` is the
         sentence's own target (_web_dispatch_by_keywords), which the claim carries
-        to its act for the hand-over's cut (_typed_search)."""
+        to its act for the hand-over's cut (_typed_search). An earlier search to
+        be shown first (_EarlierSearchToShow) is always ("runs", ...), empty or
+        not: the act shows it, or asks what to look up, and sends nothing."""
         target, settled, own = self._web_dispatch_by_keywords(user_input)
+        if isinstance(target, _EarlierSearchToShow):
+            return ("runs", target, (), own)
         if not settled:
             if embedding_says is None:
                 return ("unsettled", target)
@@ -14050,9 +14219,13 @@ class ConversationRouter(RouterInterface):
         (_is_the_persons_word). A search the sentence names in another form
         ("google the weather in Chicago") is built by the explicit-search
         entry all the same, and held and offered for one yes.
+
+        A reference to an earlier message that says more than its question
+        ("google it" after a name and a question) is no word for a search the
+        person has not seen: that search is shown first (_EarlierSearchToShow).
         """
         target, settled, _own = self._web_dispatch_by_keywords(user_input)
-        if not target or not _is_the_persons_word(
+        if not target or isinstance(target, _EarlierSearchToShow) or not _is_the_persons_word(
                 self._semantic._normalize_input(user_input or "")):
             return None
         if settled or self._embedding_says_web_search(target):
@@ -14068,7 +14241,9 @@ class ConversationRouter(RouterInterface):
         recogniser failed. (target, False): the keyword table finds no intent for the
         target, so only the embedding can say (_embedding_says_web_search). `own` is
         the sentence's own target, None where it names none: where the sentence refers
-        to a prior question, `target` is that question's and `own` is not. It is
+        to a prior question, `target` is that question's and `own` is not. A prior
+        message that says more than its question gives an _EarlierSearchToShow,
+        empty where it asks nothing, with no intent asked for it. `own` is
         returned and stored nowhere, since a claim reads this; the explicit-search
         entry's reading carries it to the hand-over's cut (_typed_search)."""
         reg = getattr(self, "_tools", None)
@@ -14100,8 +14275,14 @@ class ConversationRouter(RouterInterface):
             if reference or (target and re.search(
                     r"\b(?:it|that|this|them|those|these)\b", request, re.IGNORECASE)):
                 previous = self._previous_web_query(target or "")
-                if previous:
-                    target = previous
+                # A search that names something of its own keeps its own words
+                # ("search the web for tax software that runs on linux"): the
+                # earlier one stands in for a bare reference, or for a search
+                # that names less than it ("search the web for that weather").
+                if reference or _content_words(target) < _content_words(previous):
+                    if isinstance(previous, _EarlierSearchToShow):
+                        return previous, True, own
+                    target = previous or target
             if not target:
                 return None, True, None
             # The request parser has identified an explicit lookup. Match that
@@ -14186,8 +14367,8 @@ class ConversationRouter(RouterInterface):
             if embedding_says is None:
                 return ("unsettled", _target)
             _target = _target if embedding_says else None
-        if _target:
-            return ("declined_for_dispatch", "web_search", _target)
+        if _target is not None:
+            return ("declined_for_dispatch", "web_search", str(_target))
         # A SENTENCE THAT ONLY BEGINS WITH A SEARCH WORD AND GOES ON is no
         # question about the web ("can you search the web folder for my css
         # file"): it names no search, so nothing is dispatched, and the stages
@@ -14338,10 +14519,7 @@ class ConversationRouter(RouterInterface):
         # Fail OUT as well: the machine answers these itself, so an offer would be a
         # deflection (the shapes are listed above _UNIT_WORD).
         _clauses = turn_clauses(text)
-        _asks = [c for c in _clauses if _asks_for_external_data(c) and _first_named(c, (
-            ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
-            ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
-            ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))]
+        _asks = [c for c in _clauses if _a_live_question(c)]
         _machine_outs = (
             ("_UNIT_CONVERSION_RE", _UNIT_CONVERSION_RE),
             ("_EXPLAIN_PRIOR_RE", _EXPLAIN_PRIOR_RE),
@@ -14386,6 +14564,7 @@ class ConversationRouter(RouterInterface):
             if not embedding_says:
                 _target = None
         if _target:
+            _target = str(_target)
             return ("declines", _fields(
                 failed_out="_recognised_web_dispatch", target=_target,
                 fail_outs_tested=_tested,
@@ -24012,7 +24191,7 @@ class ConversationRouter(RouterInterface):
                            and self._turn_search_ask is None
                            and _no_clause_asks_for_a_search(
                                turn_clauses(self._turn_typed_text or ""))
-                           and self._web_dispatch_by_keywords(user_input)[0] is None)
+                           and not self._web_dispatch_by_keywords(user_input)[0])
         if (call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments)
                 and not inferred_search):
             carried = tuple(part for part in (user_input, self._text_as_typed(user_input),
