@@ -4823,8 +4823,9 @@ def _search_of_an_earlier_message(text: str) -> str:
     query to send with nothing shown, the small words in front cut, where the
     message is one plain question, or one search in the person's own word, and
     holds no word that shows it first (_shown_before_it_is_sent); else every
-    clause of it that asks, a limit and anything else said in it cut, to be
-    shown first (_EarlierSearchToShow, empty where no clause asks)."""
+    clause of it that asks, or where none does every bare phrase with a live
+    subject ("lakers score"), a limit and anything else said in it cut, to be
+    shown first (_EarlierSearchToShow, empty where there is neither)."""
     def asks_for_a_search(clause: str) -> bool:
         return _web_search_target(SemanticMatcher._normalize_input(clause)) is not None
 
@@ -4842,6 +4843,8 @@ def _search_of_an_earlier_message(text: str) -> str:
         query, normalized = query_of(text), SemanticMatcher._normalize_input(text)
         if (_web_search_target(normalized) and _is_the_persons_word(normalized)) or _a_plain_question(query):
             return query
+    if not asking:      # a phrase as typed into a search box: no word of it asks, speaks of someone or joins something else
+        asking = [part for part in clauses if _names_a_live_subject(part) and not _OPENS_SOMETHING_ELSE_RE.search(" " + part)]
     return _EarlierSearchToShow(" and ".join(dict.fromkeys(
         _the_question_alone(query_of(_without_its_limits(part, of_a_question=None if asks_for_a_search(part) else False)))
         for part in asking)))
