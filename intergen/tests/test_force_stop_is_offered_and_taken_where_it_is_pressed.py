@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 """Force stop where a person presses it: on the page, over the real web server and its
-socket, and on the desktop bus.
+socket; on the desktop bus; in the page's own script, run whole; and in the terminal.
 
 The command's end is the shipped one (run_command.end_stopped_command and
 tool_process.wind_down); its service and the manager that is asked about it are stood
@@ -11,6 +11,7 @@ test_stop_ends_the_command_on_a_real_service_manager.py. The three seconds befor
 offer are shortened to one.
 """
 
+import _thread
 import asyncio
 import json
 import re
@@ -23,13 +24,16 @@ from unittest import mock
 
 import pytest
 
-from intergen import bus_progress, http_deadline, tool_process, turn_wait, turn_work, web_server
+from intergen import (bus_progress, cli, http_deadline, tool_process, turn_wait, turn_work,
+                      web_server)
 from intergen.dbus_daemon import InterGenDaemon
 from intergen.interfaces.types import RouteResult, ToolResult
 from intergen.llm import LLMRouter, TurnStop, bind_turn_stop, unbind_turn_stop
 from intergen.tests import ws_harness
 from intergen.tests.test_a_tool_under_way_is_charged_to_its_own_bound import (
     TOKEN, _KeywordRoute, _serve, _Tool)
+from intergen.tests.web_page_harness import (
+    NEEDS_NODE, NODE, connected, pane_texts, run_page)
 from intergen.tool_registry import ToolRegistry
 from intergen.tools.run_command import end_stopped_command
 
@@ -278,16 +282,104 @@ def test_the_terminal_waits_for_a_stopped_command_past_its_own_limit_while_it_is
     assert state.expired(now + 2 + bus_progress.WORK_GRACE_S)
 
 
+RUNNING = {"type": "work_under_way", "text": "Running the command", "elapsed_s": 3.0,
+           "bound_s": 30.0, "waiting": False}
+
+
+def _told(force_stop, text):
+    return {"server": {"type": "winding_down", "force_stop": force_stop, "text": text}}
+
+
+@pytest.mark.skipif(not NODE, reason=NEEDS_NODE)
+def test_the_page_shows_force_stop_as_a_button_of_its_own_only_while_it_is_offered():
+    def look(name):
+        return [{"inspect": name}]
+
+    states = look("#btn-stop") + look("#btn-force-stop") + look(
+        "#thinking-indicator .thinking-text")
+    record = run_page([{"classes": {"#btn-force-stop": "hidden"}}] + connected() + [
+        {"type": ASK}, {"server": {"type": "turn_ack", "turn_id": "t"}}, {"server": RUNNING},
+        *states,                                                   # it runs
+        {"click": "#btn-stop"},
+        _told(False, "The command was told to end."), {"server": RUNNING},
+        *states,                                                   # it was told to end
+        _told(True, OFFER), {"server": RUNNING},
+        *states,                                                   # Force stop is offered
+        {"click": "#btn-force-stop"},
+        *states,                                                   # it was pressed
+        _told(False, "Force stop was pressed. The command is being cut off."),
+        {"server": {"type": "stream_end", "turn_id": "t", "source": "stopped-by-user",
+                    "full_response": CUT_OFF}},
+        *states,                                                   # the reply is there
+        {"type": NEXT_ASK}, *states,                               # and the next request
+    ])
+    shown = [("" if "hidden" in item["classes"].split() else item["text"])
+             for item in record["inspected"]]
+    seen = [tuple(shown[at:at + 2]) for at in range(0, len(shown), 3)]
+    assert seen == [("Stop", ""), ("Stopping\u2026", ""), ("Stopping\u2026", "Force stop"),
+                    ("Stopping\u2026", "Ending\u2026"), ("", ""), ("Stop", "")], seen
+    lines = [item["text"] for item in record["inspected"][2::3]]
+    assert lines[0].startswith("Running the command"), lines
+    assert lines[1:3] == ["The command was told to end.", OFFER], lines
+    assert not lines[5].startswith(OFFER), lines
+    # A screen reader speaks how the stopped command stands, never the count of seconds.
+    assert [item["attributes"].get("aria-live") == "polite"
+            for item in record["inspected"][2::3]] == [False, True, True, True, False, False]
+    assert [frame["type"] for frame in record["sent"] if "stop" in frame["type"]] == [
+        "stop", "force_stop"]
+    # The page draws the command's name as code.
+    reply = CUT_OFF.replace("`long`", "<code>long</code>")
+    assert pane_texts(record["pane"]) == [ASK, reply, NEXT_ASK]
+
+
 def test_what_the_page_hides_by_its_class_its_style_takes_off_the_screen():
-    """The driven page (web_page_harness) has no style: it only shows that the class is there."""
+    """The driven page above has no style, so it only shows that the class is there."""
     web = Path(web_server.__file__).with_name("web")
     hidden = re.findall(r'id="([\w-]+)" class="(?:[^"]* )?hidden"',
                         (web / "index.html").read_text(encoding="utf-8"))
-    assert {"btn-stop", "thinking-indicator"} <= set(hidden), hidden
+    assert {"btn-stop", "btn-force-stop", "thinking-indicator"} <= set(hidden), hidden
     style = (web / "style.css").read_text(encoding="utf-8")
     seen = [name for name in hidden
             if not re.search(rf"#{name}\.hidden\b[^{{}}]*{{\s*display: none", style)]
     assert not seen, f"these stay on the screen when the page hides them: {seen}"
+
+
+def test_the_terminals_second_ctrl_c_is_force_stop_once_it_is_offered_and_not_before(monkeypatch):
+    sent, answered, stopping = [], threading.Event(), {}
+    monkeypatch.setattr(cli, "_stop_bus_ask",
+                        lambda _bus, method="Stop": sent.append(method))
+
+    def press_and_wait(count):
+        _thread.interrupt_main()
+        end = time.monotonic() + 5
+        while len(sent) < count and time.monotonic() < end:
+            time.sleep(0.02)
+
+    def keys():
+        time.sleep(0.2)
+        press_and_wait(1)
+        press_and_wait(2)
+        stopping.update(force_stop=True, text=OFFER)
+        press_and_wait(3)
+        answered.set()
+
+    threading.Thread(target=keys, daemon=True).start()
+    assert cli._ask_with_stop(None, lambda: answered.wait(20) and "the reply", stopping) == (
+        "the reply")
+    assert sent == ["Stop", "Stop", "ForceStop"]
+
+
+def test_the_terminal_is_told_each_state_once_on_a_line_of_its_own(capsys):
+    stopping = {}
+    display = bus_progress.MovingLine()
+    display.enabled = False
+    for told in (None, {"force_stop": False, "text": "The command was told to end."},
+                 {"force_stop": False, "text": "The command was told to end."},
+                 {"force_stop": True, "text": OFFER}, {"force_stop": True, "text": OFFER}):
+        bus_progress.show_the_wind_down(display, stopping, told)
+    assert capsys.readouterr().err == (
+        "The command was told to end.\n" + OFFER + " Press Ctrl+C again for Force stop.\n")
+    assert stopping == {"force_stop": True, "text": OFFER}
 
 
 def test_a_press_that_cannot_be_handed_on_says_that_the_command_still_runs():

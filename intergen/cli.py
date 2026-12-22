@@ -132,8 +132,9 @@ def daemon_has_owner() -> bool:
         return False
 
 
-def _stop_bus_ask(ask_bus):
-    """Send STOP on a separate connection while Ask is waiting for its reply."""
+def _stop_bus_ask(ask_bus, method="Stop"):
+    """Send Stop, or ForceStop, on a separate connection while Ask is waiting for its
+    reply."""
     from gi.repository import Gio, GLib
 
     address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
@@ -142,7 +143,7 @@ def _stop_bus_ask(ask_bus):
         Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
     try:
         result = stop_bus.call_sync(
-            INTERGEN_BUS_NAME, INTERGEN_OBJ_PATH, INTERGEN_BUS_NAME, "Stop",
+            INTERGEN_BUS_NAME, INTERGEN_OBJ_PATH, INTERGEN_BUS_NAME, method,
             GLib.Variant("(s)", (ask_bus.get_unique_name(),)),
             GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 5000, None)
         return json.loads(result.unpack()[0])
@@ -150,8 +151,12 @@ def _stop_bus_ask(ask_bus):
         stop_bus.close_sync(None)
 
 
-def _ask_with_stop(bus, call):
-    """Keep the main thread available for Control-C during the bus call."""
+def _ask_with_stop(bus, call, stopping=None):
+    """Keep the main thread available for Control-C during the bus call. The first is
+    Stop. A later one is Force stop once the assistant offers it for the command that
+    still runs (`stopping`, bus_progress.show_the_wind_down); before that it is Stop
+    again, which changes nothing."""
+    stopping = {} if stopping is None else stopping
     done = threading.Event()
     values, failures = [], []
 
@@ -171,7 +176,7 @@ def _ask_with_stop(bus, call):
                 break
         except KeyboardInterrupt:
             try:
-                _stop_bus_ask(bus)
+                _stop_bus_ask(bus, "ForceStop" if stopping.get("force_stop") else "Stop")
             except Exception as exc:
                 print(f"Stop could not reach InterGen: {exc}. Waiting for the Ask reply.",
                       file=sys.stderr)
@@ -201,8 +206,10 @@ def try_dbus(method: str, *args: str, timeout_ms: int = 5000,
         bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         if method == "Ask":
             from intergen.bus_progress import call as progress_call
+            stopping = {}
             return _ask_with_stop(
-                bus, lambda: progress_call(bus, method, args, timeout_ms))
+                bus, lambda: progress_call(bus, method, args, timeout_ms, stopping),
+                stopping)
         if method == "Escalate":
             from intergen.bus_progress import call
             return call(bus, method, args, timeout_ms)

@@ -114,6 +114,11 @@ class WaitState:
                     not isinstance(bound, (int, float))
                     or not math.isfinite(bound) or bound < 0):
                 raise ValueError("Invalid work limit")
+        stopping = detail.get("stopping")
+        if stopping is not None and not (
+                isinstance(stopping, dict) and isinstance(stopping.get("text"), str)
+                and isinstance(stopping.get("force_stop"), bool)):
+            raise ValueError("Invalid description of a stopped command")
         self.detail = detail
         self.updated = now
 
@@ -147,7 +152,9 @@ class MovingLine:
         detail = state.detail
         elapsed = now - state.started
         words = "Waiting for InterGen"
-        if "tool" in detail:
+        if detail.get("stopping"):
+            words = "Stopping"
+        elif "tool" in detail:
             tool = "".join(c for c in detail["tool"].replace("_", " ")
                            if not unicodedata.category(c).startswith("C"))[:80]
             words = {turn_work.PICTURE: "Checking the picture",
@@ -161,14 +168,31 @@ class MovingLine:
         sys.stderr.flush()
         self.width = len(line)
 
+    def say(self, words: str):
+        """One line of its own, which stays; the moving line goes on below it."""
+        sys.stderr.write(("\r" + words.ljust(self.width) if self.enabled else words) + "\n")
+        sys.stderr.flush()
+
     def finish(self):
         if self.enabled and self.width:
             sys.stderr.write("\n")
             sys.stderr.flush()
 
 
-def call(bus, method: str, args: tuple, timeout_ms: int) -> str:
-    """Await a question with a working-time deadline and a moving line.
+def show_the_wind_down(display: MovingLine, stopping: dict, told: dict | None) -> None:
+    """Say how the request's stopped command stands, once at each change, and keep it in
+    `stopping`, where the terminal's second Ctrl+C looks whether Force stop is offered."""
+    if not told or told == stopping:
+        return
+    stopping.clear()
+    stopping.update(told)
+    display.say(told["text"] + (" Press Ctrl+C again for Force stop."
+                                if told["force_stop"] else ""))
+
+
+def call(bus, method: str, args: tuple, timeout_ms: int, stopping: dict | None = None) -> str:
+    """Await a question with a working-time deadline and a moving line. `stopping` is
+    filled with how its stopped command stands (show_the_wind_down).
 
     Only UnknownMethod falls back to the original method: a failure after
     dispatch must never send the person's request a second time. Progress is
@@ -183,6 +207,7 @@ def call(bus, method: str, args: tuple, timeout_ms: int) -> str:
     request_id = uuid.uuid4().hex
     state = WaitState(timeout_ms / 1000)
     display = MovingLine()
+    stopping = {} if stopping is None else stopping
     loop = GLib.MainLoop()
     cancellable = Gio.Cancellable()
     answer = []
@@ -221,6 +246,7 @@ def call(bus, method: str, args: tuple, timeout_ms: int) -> str:
             if len(text) > 8192:
                 raise ValueError("Progress update exceeds its limit")
             state.update(json.loads(text))
+            show_the_wind_down(display, stopping, state.detail.get("stopping"))
             tick()
         except (ValueError, TypeError, KeyError) as exc:
             fail(ValueError("The request's progress could not be read: " + str(exc)))

@@ -87,6 +87,7 @@
     userInput: $('#user-input'),
     btnSend: $('#btn-send'),
     btnStop: $('#btn-stop'),
+    btnForceStop: $('#btn-force-stop'),
     // The header thinking-mark was retired — the brand now lives in the window
     // titlebar and the in-chat thinking pill is the activity indicator. Stub it
     // so the existing mark-glow calls are harmless no-ops (no element to glow).
@@ -326,6 +327,7 @@
       case 'tool_ack':      handleToolFiller(msg); break;
       case 'tool_progress': handleToolFiller(msg); break;
       case 'work_under_way': handleWorkUnderWay(msg); break;
+      case 'winding_down': handleWindingDown(msg); break;
       case 'stream_token':  handleStreamToken(msg); break;
       case 'stream_end':    handleStreamEnd(msg); break;
       case 'gate_prompt':   handleGatePrompt(msg); break;
@@ -1050,6 +1052,9 @@
     dom.streamingContent.textContent = '';
     dom.btnStop.disabled = true;
     dom.btnStop.classList.add('hidden');
+    offerForceStop(false);
+    state.windingDown = false;
+    if (dom.thinkingText) dom.thinkingText.setAttribute('aria-live', 'off');
     clearResponseTimeout();
     clearWorkCount();
     if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
@@ -1092,6 +1097,8 @@
     armResponseTimeout(
       RESPONSE_TIMEOUT_MS,
       'InterGen stopped responding partway through that — reconnecting…');
+    // A command that was told to end says how it stands itself (handleWindingDown).
+    if (state.windingDown) return;
     if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
     state.work = {
       text: msg.text || THINKING_DEFAULT,
@@ -1103,6 +1110,35 @@
     renderWorkCount();
     if (!state.workTimer) state.workTimer = setInterval(renderWorkCount, 1000);
     scrollToBottom();
+  }
+
+  // The request's command was told to end and has not ended yet: the server says how
+  // it stands, at each change and every few seconds. Force stop is a button of its
+  // own, there only while the server offers it; it takes no press it did not offer.
+  function handleWindingDown(msg) {
+    if (!state.turnInFlight || !dom.thinkingText) return;
+    armResponseTimeout(
+      RESPONSE_TIMEOUT_MS,
+      'InterGen stopped responding partway through that — reconnecting…');
+    state.windingDown = true;
+    if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
+    clearWorkCount();
+    dom.btnStop.disabled = true;
+    dom.btnStop.textContent = 'Stopping…';
+    offerForceStop(Boolean(msg.force_stop));
+    // These words are spoken at each change; a running command's line counts seconds
+    // and is not.
+    dom.thinkingText.setAttribute('aria-live', 'polite');
+    if (dom.thinkingText.textContent !== msg.text) dom.thinkingText.textContent = msg.text;
+    dom.thinking.classList.remove('hidden');
+    scrollToBottom();
+  }
+
+  function offerForceStop(offered) {
+    dom.btnForceStop.textContent = 'Force stop';
+    dom.btnForceStop.disabled = !offered;
+    if (offered) dom.btnForceStop.classList.remove('hidden');
+    else dom.btnForceStop.classList.add('hidden');
   }
 
   function renderWorkCount() {
@@ -1415,6 +1451,13 @@
       send({ type: 'stop' });
       dom.btnStop.disabled = true;
       dom.btnStop.textContent = 'Stopping…';
+    }
+  });
+  dom.btnForceStop.addEventListener('click', () => {
+    if (state.turnInFlight && state.ws && state.ws.readyState === WebSocket.OPEN) {
+      send({ type: 'force_stop' });
+      dom.btnForceStop.disabled = true;
+      dom.btnForceStop.textContent = 'Ending…';
     }
   });
   dom.sidebarToggle.addEventListener('click', () => {

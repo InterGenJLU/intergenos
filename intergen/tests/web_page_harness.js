@@ -26,8 +26,8 @@
 //        {"click_gate": "allow" | "deny"} · {"key": "Escape"} ·
 //        {"click": "#element-id"} · {"set": {"#element-id": "value"}} ·
 //        {"classes": {"#element-id": "names"}} (as the page's markup starts it) ·
-//        {"inspect": "#element-id"} (its classes, text and markup, and those of
-//        its children and of what the page looked up inside it, into
+//        {"inspect": "#element-id"} (its classes, text, markup and attributes, and the
+//        first three of its children and of what the page looked up inside it, into
 //        "inspected") · {"wait": ms} · {"mark": "label"}
 // plan.json may also name "fetch": {"/url": body, ...}: the page's fetch() is
 // then answered with each body as its JSON and refused for any other url.
@@ -307,6 +307,7 @@ async function run() {
       report.inspected.push({ selector: step.inspect, classes: el.className,
                               text: el.textContent, sent: report.sent.length,
                               html: el.innerHTML, children: el.children.map(seen),
+                              attributes: { ...el.attributes },
                               inner: Object.fromEntries(Object.entries(el.inner)
                                 .map(([k, v]) => [k, seen(v)])) });
     } else if ('wait' in step) {

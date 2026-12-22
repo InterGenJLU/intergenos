@@ -122,6 +122,22 @@ body {
 .primary-btn:hover { background: var(--accent-bright); }
 .primary-btn:disabled { background: var(--text-ghost); cursor: not-allowed; box-shadow: none; }
 
+/* Force stop: beside Stop, never in its place, so a second press of Stop cannot land on it. */
+.force-btn {
+  background: none;
+  color: var(--destructive);
+  border: 1px solid var(--destructive);
+  border-radius: var(--radius);
+  padding: 7px 15px;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.force-btn:hover { background: rgba(239,68,68,0.15); }
+.force-btn:disabled { color: var(--text-dim); border-color: var(--text-ghost); background: none; cursor: not-allowed; }
+
 /* ── Layout ──────────────────────────────────────────────────────────── */
 #main-container { display: flex; flex: 1; overflow: hidden; }
 
@@ -537,7 +553,7 @@ body {
 #buffer-indicator.hidden { display: none; }
 #image-indicator.hidden { display: none; }   /* was missing — kept the empty 🖼 ✕ chip permanently visible */
 
-#btn-stop.hidden { display: none; }
+#btn-stop.hidden, #btn-force-stop.hidden { display: none; }
 #input-row { display: flex; gap: 8px; align-items: flex-end; }
 
 #user-input {
@@ -727,6 +743,10 @@ body {
   #header-mark { display: none; }
   #header-hud .hud-stat { display: none; }
   #header-right { gap: 4px; }
+  /* While Force stop is offered the typing field takes a line of its own; Stop and Send
+     stay where they are. */
+  #input-row:has(#btn-force-stop:not(.hidden)) { flex-wrap: wrap; justify-content: flex-end; }
+  #input-row:has(#btn-force-stop:not(.hidden)) #user-input { flex-basis: 100%; }
 }
 /* Phone-a-friend OFFER affordance (decision #4) — rendered under a local answer
    when the router recognizes the frontier model may help. The button only OPENS the

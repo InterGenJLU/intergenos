@@ -171,6 +171,14 @@ Every action InterGen takes is classified before it runs:
   `sudo`, or changing the firewall with `nft` or `iptables`. InterGen
   refuses and tells you why.
 
+**Stop** ends the request and the command it started, yours or the
+administrator's. If that command is still running three seconds later, a second
+button, **Force stop**, ends it at once. If you do not press it, the system ends
+the command 90 seconds after Stop. The reply says how it ended. A package that is
+being written is always finished first, so your system is never left half-changed;
+InterGen says so while you wait. In a terminal, Ctrl+C is Stop, and it is Force
+stop once InterGen says that it is available.
+
 The classifier is conservative by design. If a command looks dangerous,
 you will be asked. For a system assistant, the annoying-but-safe end of
 the spectrum is the right end.
@@ -190,7 +198,8 @@ InterGen exposes a small D-Bus interface on your session bus
 (`com.intergenos.InterGen`). `Ask` takes a question and returns the
 answer, through the same router and safety chain as the panel; `Escalate`
 makes a Phone-A-Friend request, with the same review before anything is
-sent; `Status`, `GetTier`, `ResetConversation`, `PauseForGame` and
+sent; `Stop` and `ForceStop` end a question you asked; `Status`, `GetTier`,
+`ResetConversation`, `PauseForGame` and
 `ResumeAfterGame` report on or steer the service. The Welcomer and the
 game-launch monitor use it today. Developers who want to give InterGen a
 new tool can read the

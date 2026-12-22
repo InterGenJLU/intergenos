@@ -46,6 +46,9 @@ reports the service state and exits non-zero. With
 .BR \-\-direct ,
 it may instead start a session in this process for the duration of the
 call. A running daemon is used even when this option is supplied.
+Ctrl+C stops the request and the command it started. Once InterGen says that
+Force stop is available, a second Ctrl+C ends a command that is still running
+at once.
 .TP
 .B status
 Show daemon status: whether it is running, version, hardware tier,

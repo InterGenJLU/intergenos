@@ -187,9 +187,9 @@ def _bus_stop_scenario(client_key=False, phase='headers'):
             finally:
                 finished[index].set()
 
-        def stop(connection):
+        def stop(connection, method='Stop'):
             reply = control.call_sync(
-                SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME, 'Stop',
+                SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME, method,
                 GLib.Variant('(s)', (connection.get_unique_name(),)),
                 GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NONE, 1000, None)
             return json.loads(reply.unpack()[0])
@@ -239,6 +239,10 @@ def _bus_stop_scenario(client_key=False, phase='headers'):
             assert stop(second)['stopped'] == 1
             assert finished[1].wait(1), 'the queued turn did not stop'
             assert not finished[0].is_set(), 'STOP cancelled another connection'
+            # A model's answer has no command to cut: the second press is taken by
+            # the bus and does nothing.
+            assert stop(first, 'ForceStop') == {'forced': 0}
+            assert not finished[0].is_set()
             assert stop(first)['stopped'] == 1
             assert finished[0].wait(1), 'the active turn did not stop'
             if phase == 'stream':
