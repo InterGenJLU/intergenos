@@ -238,14 +238,30 @@ class TheRegistryHoldsASearchTheModelBuiltTests(unittest.TestCase):
 
     def test_the_persons_word_runs_the_model_search(self):
         CallOrigin, SearchAsk = _fix("CallOrigin"), _fix("SearchAsk")
-        for how in ("explicit_ask", "accepted_offer"):
+        for how, query in (("explicit_ask", "weather Paris"), ("accepted_offer", "Paris weather")):
             with self.subTest(how=how):
                 result = self.reg.execute(
-                    _model_search(query=f"q {how}"), origin=CallOrigin.MODEL,
-                    search_ask=SearchAsk(how=how, target="the weather"))
+                    _model_search(query=query), origin=CallOrigin.MODEL,
+                    search_ask=SearchAsk(how=how, target="the Weather in Paris"))
                 self.assertTrue(result.executed, result.content)
         self.assertEqual([r["query"] for r in self.search.ran],
-                         ["q explicit_ask", "q accepted_offer"])
+                         ["weather Paris", "Paris weather"])
+
+    def test_the_persons_word_is_for_the_search_it_names(self):
+        """A query the code did not build, with a word this turn never named,
+        is held on a turn that holds the person's word: a name from an earlier
+        message is one. The code's own query is the turn's, as typed."""
+        CallOrigin, SearchAsk = _fix("CallOrigin"), _fix("SearchAsk")
+        named = {"search_ask": SearchAsk(how="explicit_ask", target="the weather in Paris")}
+        beyond = "the weather in Paris for Tom Smith"
+        for origin in (CallOrigin.MODEL, None, "code"):
+            with self.subTest(origin=origin):
+                result = self.reg.execute(_model_search(query=beyond), origin=origin, **named)
+                self.assertTrue(_fix("is_search_hold")(result), result)
+        self.assertTrue(_fix("is_search_hold")(self.reg.execute(_model_search(query=beyond), **named)))
+        self.assertEqual(self.search.ran, [], "the query was sent")
+        self.assertTrue(self.reg.execute(_model_search(query="the wether in Paris"),
+                                         origin=CallOrigin.CODE, **named).executed)
 
     def test_a_search_the_code_built_runs_only_on_the_persons_word(self):
         """The code builds searches from the turn's own text, so its origin
@@ -341,13 +357,16 @@ class TheConsoleOffersWhatItHeldTests(unittest.TestCase):
                 router.route(sentence)
                 self.assertEqual(len(search.ran), 1, (sentence, search.ran))
 
-    def _model_answers(self, sentence):
+    def _model_answers(self, sentence, query=MODEL_QUERY, earlier=()):
         """route() an ask with the code's own dispatch declined, so the model's
         call is the one that reaches the registry. The code dispatches an
         explicit ask two ways: its intent's tool, and the explicit-search
         route that runs ahead of the model (_explicit_search_reading); both
-        are declined."""
-        router, search, model = _router(False, emits=_model_search)
+        are declined. ``query``: what the model asks for; ``earlier``: the
+        person's messages before."""
+        router, search, model = _router(False, emits=lambda: _model_search(query))
+        for text in earlier:
+            router._append_history(text, "Noted.")
         with mock.patch.object(type(router), "_execute_tool_for_intent",
                                lambda self, *a, **k: (None, None)), \
                 mock.patch.object(type(router), "_explicit_search_reading",
@@ -356,11 +375,26 @@ class TheConsoleOffersWhatItHeldTests(unittest.TestCase):
         return router, search, model
 
     def test_an_explicit_ask_the_model_answers_still_searches(self):
-        for sentence, _target in EXPLICIT_ASKS:
+        for sentence, target in EXPLICIT_ASKS:
             with self.subTest(sentence=sentence):
-                _router_, search, model = self._model_answers(sentence)
+                _router_, search, model = self._model_answers(sentence, target)
                 self.assertTrue(model["offered"], sentence)
-                self.assertEqual(len(search.ran), 1, (sentence, search.ran))
+                self.assertEqual(search.ran, [{"query": target}], sentence)
+
+    def test_a_query_with_a_word_the_turn_never_said_is_held_and_shown(self):
+        """The model puts a name and a health word from an earlier message
+        into the search the person asked for: nothing is sent, the query is
+        shown, and the yes sends exactly what was shown."""
+        for sentence, target in EXPLICIT_ASKS:
+            with self.subTest(sentence=sentence):
+                query = f"{target} for Tom Smith with a bad knee"
+                router, search, model = self._model_answers(
+                    sentence, query, earlier=("My name is Tom Smith and I have a bad knee.",))
+                self.assertTrue(model["offered"], sentence)
+                self.assertEqual(search.ran, [], "the query was sent unseen")
+                self.assertIn(f'I can search the web for "{query}"', router._conv.history[-1].content)
+                router.route("yes")
+                self.assertEqual(search.ran, [{"query": query}])
 
     def test_the_recogniser_writes_the_word_for_an_explicit_ask(self):
         for sentence, target in EXPLICIT_ASKS:
@@ -465,10 +499,10 @@ class TheBrowserStreamOffersWhatItHeldTests(unittest.TestCase):
     def setUp(self):
         self.rec = _Recorded(self)
 
-    def _turn(self, **kwargs):
+    def _turn(self, query=MODEL_QUERY, **kwargs):
         from intergen.router import ConversationRouter
         from intergen.web_server import ConnectionContext, WebServer
-        model = _StreamingModel([_model_search()])
+        model = _StreamingModel([_model_search(query)])
         router = ConversationRouter.__new__(ConversationRouter)
         router._max_history = 20
         router._record = lambda *a, **k: None
@@ -499,8 +533,17 @@ class TheBrowserStreamOffersWhatItHeldTests(unittest.TestCase):
     def test_the_persons_word_runs_it_on_the_stream(self):
         SearchAsk = _fix("SearchAsk")
         _ctx, search = self._turn(search_ask=SearchAsk(how="explicit_ask",
-                                                       target="x"))
+                                                       target=MODEL_QUERY))
         self.assertEqual(len(search.ran), 1, search.ran)
+
+    def test_a_query_the_turn_never_named_is_offered_on_the_stream(self):
+        SearchAsk = _fix("SearchAsk")
+        query = "the weather in Paris for Tom Smith"
+        ctx, search = self._turn(query, search_ask=SearchAsk(how="explicit_ask", target="the weather in Paris"))
+        self.assertEqual(search.ran, [], "the query was sent unseen")
+        self.assertIn(f'I can search the web for "{query}"', "".join(
+            m.get("token", "") for m in ctx.ws.sent if m.get("type") == "stream_token"))
+        self.assertEqual(ctx.conversation.pending_search_offer, query)
 
 
 def _execute_sites(source: str, filename: str = "<source>"):
