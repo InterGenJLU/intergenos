@@ -1,6 +1,6 @@
 name: whitesur-icon-theme
 version: "2025-12-27"
-release: 1
+release: 2  # r2: the 36 links to weather-clear-night.svg in the 22-pixel status folder reach the drawing, which upstream ships there as weather-clear-night-symbolic.svg; a link that leads nowhere stops the build.
 description: WhiteSur icon theme — macOS-inspired icon set with default + light + dark variants
 license: GPL-3.0-or-later
 homepage: https://github.com/vinceliuice/WhiteSur-icon-theme

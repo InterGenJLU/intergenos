@@ -1,6 +1,6 @@
 name: libtiff-pass2
 version: "4.7.2"
-release: 1
+release: 2  # r2: Rebuild libtiff 4.7.2 with WebP support.
 description: "libtiff (pass 2 — rebuild with libwebp support)"
 license: libtiff
 homepage: http://www.libtiff.org/

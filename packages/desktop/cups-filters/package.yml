@@ -1,6 +1,6 @@
 name: cups-filters
 version: "2.0.1"
-release: 1
+release: 2  # r2: Built without the foomatic-rip filter, which hands a printer description's command line to the shell (CVE-2024-47177). The change joined the recipe after r1 was published.
 description: CUPS print filters
 license: Apache-2.0
 homepage: ''

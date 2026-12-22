@@ -1,6 +1,6 @@
 name: gvfs-pass2
 version: "1.58.2"
-release: 1
+release: 2  # r2: The icon of a connected device's app is cached only under a name inside the icon cache. The change joined the recipe after r1 was published.
 description: "GNOME virtual filesystem (pass 2 — with GOA and OneDrive)"
 license: LGPL-2.0-or-later
 homepage: https://wiki.gnome.org/Projects/gvfs

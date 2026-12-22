@@ -1,6 +1,6 @@
 name: gtk3
 version: "3.24.51"
-release: 1
+release: 2  # r2: wraps a long link in both labels of a message dialog, and puts no extra hyphen into an address or a file name.
 description: GTK 3 widget toolkit
 license: LGPL-2.0-or-later
 homepage: https://www.gtk.org/

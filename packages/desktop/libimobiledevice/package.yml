@@ -1,6 +1,6 @@
 name: libimobiledevice
 version: "1.4.0"
-release: 1
+release: 2  # r2: What a connected Apple device sends stays inside its buffers and inside the folder that was chosen. The change joined the recipe after r1 was published.
 description: Apple mobile device access library
 license: LGPL-2.1-or-later
 homepage: https://github.com/libimobiledevice/libimobiledevice

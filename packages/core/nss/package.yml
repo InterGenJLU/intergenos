@@ -1,6 +1,6 @@
 name: nss
 version: "3.126"
-release: 1
+release: 2  # r2: update to NSS 3.126, which Firefox and Thunderbird 153 ask for; upstream no longer builds libcrmf.a, so the package no longer carries it.
 description: Network Security Services
 license: MPL-2.0
 homepage: https://developer.mozilla.org/en-US/docs/Mozilla/Projects/NSS

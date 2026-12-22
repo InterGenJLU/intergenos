@@ -1,6 +1,6 @@
 name: libplist
 version: "2.7.0"
-release: 1
+release: 2  # r2: A device's data nested more than 512 levels deep is refused, and a binary list's node count and copied bytes are bounded. The change joined the recipe after r1 was published.
 description: Apple property list library
 license: LGPL-2.1-or-later
 homepage: https://github.com/libimobiledevice/libplist

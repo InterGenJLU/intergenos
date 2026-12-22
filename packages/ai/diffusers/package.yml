@@ -1,7 +1,7 @@
 name: diffusers
 # Upstream latest stable (unsloth-wave dep; no upper pin).
 version: "0.39.0"
-release: 1
+release: 2  # r2: Carries an open upstream correction to the depth helpers, which take the image mode from the data. The change joined the recipe after r1 was published.
 description: State-of-the-art diffusion models for image and audio generation
 license: Apache-2.0
 homepage: https://github.com/huggingface/diffusers

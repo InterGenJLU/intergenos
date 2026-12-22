@@ -1,6 +1,6 @@
 name: gst-plugins-base-pass2
 version: "1.28.10"
-release: 1
+release: 2  # r2: Rebuild the 1.28.10 base plugins with Mesa support.
 description: "GStreamer base plugins (pass 2 — with Mesa GL support)"
 license: LGPL-2.0-or-later
 homepage: https://gstreamer.freedesktop.org/

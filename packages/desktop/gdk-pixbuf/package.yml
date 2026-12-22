@@ -1,6 +1,6 @@
 name: gdk-pixbuf
 version: "2.44.6"
-release: 1
+release: 2  # r2: Update the image loaders to 2.44.6.
 description: Image loading library for GTK
 license: LGPL-2.1-or-later
 homepage: https://wiki.gnome.org/Projects/GdkPixbuf

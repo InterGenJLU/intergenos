@@ -1,6 +1,6 @@
 name: libtiff
 version: "4.7.2"
-release: 1
+release: 2  # r2: Update TIFF image handling to 4.7.2.
 description: TIFF image library
 license: libtiff
 homepage: http://www.libtiff.org/

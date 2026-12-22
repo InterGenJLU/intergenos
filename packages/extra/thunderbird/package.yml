@@ -1,6 +1,6 @@
 name: thunderbird
 version: "153.9.0esr"
-release: 2  # gkcodecs system-av1 symbol guard (lld hard-errors on the unguarded aom block); same-version content change, mirror carries r1
+release: 3  # r3: update to the 153 Extended Support line, because the 140 line gets no more security fixes; a policy file turns data reporting off; the windows carry the name of the menu entry, so the dock shows Thunderbird's own icon.  # gkcodecs system-av1 symbol guard (lld hard-errors on the unguarded aom block); same-version content change, mirror carries r1
 description: Mozilla Thunderbird email and news client
 license: MPL-2.0
 homepage: https://www.thunderbird.net/

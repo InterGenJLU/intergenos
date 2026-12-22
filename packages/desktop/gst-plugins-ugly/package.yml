@@ -1,6 +1,6 @@
 name: gst-plugins-ugly
 version: "1.28.10"
-release: 1
+release: 2  # r2: Update the Ugly plugin set to 1.28.10 for media playback.
 description: GStreamer ugly plugins (MP3 + patent-encumbered codecs)
 license: LGPL-2.0-or-later
 homepage: https://gstreamer.freedesktop.org/

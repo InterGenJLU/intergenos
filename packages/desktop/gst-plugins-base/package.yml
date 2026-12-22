@@ -1,6 +1,6 @@
 name: gst-plugins-base
 version: "1.28.10"
-release: 1
+release: 2  # r2: Build the base plugins against GStreamer 1.28.10.
 description: GStreamer base plugins
 license: LGPL-2.0-or-later
 homepage: https://gstreamer.freedesktop.org/

@@ -1,6 +1,6 @@
 name: libppd
 version: "2.1.1"
-release: 1
+release: 2  # r2: Carries upstream's bounds checks for reading a printer's description, and ours for its lines, values and attributes. The change joined the recipe after r1 was published.
 description: PPD file handling library
 license: Apache-2.0
 homepage: ''

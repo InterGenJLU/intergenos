@@ -1,6 +1,6 @@
 name: libmtp
 version: "1.1.23"
-release: 1
+release: 2  # r2: What a connected device sends stays inside the buffers it is read into, and the MTPZ extension is off. The change joined the recipe after r1 was published.
 description: MTP media device access library
 license: LGPL-2.1-or-later
 homepage: https://github.com/libmtp/libmtp

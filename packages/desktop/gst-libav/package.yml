@@ -1,6 +1,6 @@
 name: gst-libav
 version: "1.28.10"
-release: 1
+release: 2  # r2: Keep the FFmpeg plugin in sync with GStreamer 1.28.10.
 description: GStreamer FFmpeg-backed broad codec coverage
 license: LGPL-2.0-or-later
 homepage: https://gstreamer.freedesktop.org/

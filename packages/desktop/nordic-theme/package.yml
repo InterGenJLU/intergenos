@@ -1,6 +1,6 @@
 name: nordic-theme
 version: "2.2.0"
-release: 1
+release: 2  # r2: the recipe names the nine parts of the theme and its wallpaper, which stays at its path, and hides no copy error; upstream's kde folder, twelve of whose links lead nowhere, its sources and its build files no longer ship; a link that leads nowhere stops the build.
 description: Nordic theme — cool Nord-palette GTK and gnome-shell theme by EliverLara
 license: GPL-3.0-or-later
 homepage: https://github.com/EliverLara/Nordic

@@ -1,6 +1,6 @@
 name: gvfs
 version: "1.58.2"
-release: 2  # r2: Declare wsdd as a runtime dependency so the Windows-network backend can start its discovery helper.
+release: 3  # r3: The icon of a connected device's app is cached only under a name inside the icon cache. The change joined the recipe after r2 was published.  # r2: Declare wsdd as a runtime dependency so the Windows-network backend can start its discovery helper.
 description: GNOME virtual filesystem
 license: LGPL-2.0-or-later
 homepage: ''

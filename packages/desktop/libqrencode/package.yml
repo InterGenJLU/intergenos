@@ -1,6 +1,6 @@
 name: libqrencode
 version: 4.1.1
-release: 1
+release: 2  # r2: Ships the shared library beside the static archive. The change joined the recipe after r1 was published.
 description: QR code encoding library
 license: LGPL-2.1-or-later
 homepage: https://github.com/fukuchi/libqrencode
