@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -170,16 +171,30 @@ def _ask_with_stop(bus, call, stopping=None):
 
     worker = threading.Thread(target=serve, name="console-ask", daemon=True)
     worker.start()
-    while True:
-        try:
-            if done.wait(0.1):
-                break
-        except KeyboardInterrupt:
+    # A press is noted, never raised: one that comes while the last is still handed on
+    # would end this client, and the request's reply would have no reader.
+    presses, out_of_reach = [], False
+    noted = (threading.current_thread() is threading.main_thread()
+             and signal.getsignal(signal.SIGINT) is signal.default_int_handler)
+    if noted:
+        signal.signal(signal.SIGINT, lambda *_: presses.append(True))
+    try:
+        while not done.wait(0.1):
+            if not presses:
+                continue
+            presses.clear()
+            if out_of_reach:
+                print(file=sys.stderr)
+                raise SystemExit(130)
             try:
                 _stop_bus_ask(bus, "ForceStop" if stopping.get("force_stop") else "Stop")
             except Exception as exc:
-                print(f"Stop could not reach InterGen: {exc}. Waiting for the Ask reply.",
-                      file=sys.stderr)
+                out_of_reach = True
+                print(f"Stop could not reach InterGen: {exc}. Waiting for the reply; Ctrl+C "
+                      "again leaves without it.", file=sys.stderr)
+    finally:
+        if noted:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
     worker.join()
     if failures:
         raise failures[0]

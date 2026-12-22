@@ -15,6 +15,7 @@ import _thread
 import asyncio
 import json
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -358,6 +359,7 @@ def test_the_terminals_second_ctrl_c_is_force_stop_once_it_is_offered_and_not_be
     def keys():
         time.sleep(0.2)
         press_and_wait(1)
+        stopping.update(force_stop=False, text="The command was told to end.")
         press_and_wait(2)
         stopping.update(force_stop=True, text=OFFER)
         press_and_wait(3)
@@ -367,6 +369,46 @@ def test_the_terminals_second_ctrl_c_is_force_stop_once_it_is_offered_and_not_be
     assert cli._ask_with_stop(None, lambda: answered.wait(20) and "the reply", stopping) == (
         "the reply")
     assert sent == ["Stop", "Stop", "ForceStop"]
+
+
+def test_a_quick_second_ctrl_c_leaves_the_reply_its_reader(monkeypatch):
+    """The second press comes while the first is still being handed to the assistant."""
+    sent, answered = [], threading.Event()
+
+    def hand_on(_bus, method="Stop"):
+        sent.append(method)
+        if len(sent) == 1:
+            _thread.interrupt_main()
+        else:
+            answered.set()
+
+    monkeypatch.setattr(cli, "_stop_bus_ask", hand_on)
+    before = signal.getsignal(signal.SIGINT)
+    threading.Timer(0.3, _thread.interrupt_main).start()
+    assert cli._ask_with_stop(None, lambda: answered.wait(20) and "the reply", {}) == (
+        "the reply")
+    assert sent == ["Stop", "Stop"]
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_an_assistant_that_cannot_be_reached_can_be_left_with_the_next_ctrl_c(
+        monkeypatch, capsys):
+    def hand_on(_bus, method="Stop"):
+        threading.Timer(0.3, _thread.interrupt_main).start()
+        raise RuntimeError("no answer came")
+
+    monkeypatch.setattr(cli, "_stop_bus_ask", hand_on)
+    held = threading.Event()
+    threading.Timer(0.3, _thread.interrupt_main).start()
+    try:
+        with pytest.raises(SystemExit) as left:
+            cli._ask_with_stop(None, lambda: held.wait(5), {})
+    finally:
+        held.set()
+    assert left.value.code == 130
+    assert capsys.readouterr().err == (
+        "Stop could not reach InterGen: no answer came. Waiting for the reply; Ctrl+C "
+        "again leaves without it.\n\n")
 
 
 def test_the_terminal_is_told_each_state_once_on_a_line_of_its_own(capsys):
