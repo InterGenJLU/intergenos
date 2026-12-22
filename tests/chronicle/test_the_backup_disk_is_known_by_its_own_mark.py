@@ -345,6 +345,38 @@ def test_a_disk_with_another_machines_backups_holds_none_of_this_one(machine, di
     assert protection.classify(machine.status()) == protection.NO_CAPTURES
 
 
+# -- a machine installed again ----------------------------------------------
+
+
+def test_a_machine_installed_again_goes_on_after_the_disks_newest_version(machine, disk, tmp_path):
+    machine.target_adopt(str(disk))
+    before = [machine.capture(paths.LAYER_USER_DATA)["version_id"] for _ in range(5)]
+    again = make_machine(tmp_path, "installed again")
+    again.target_adopt(str(disk))
+    made = [again.capture(paths.LAYER_USER_DATA)["version_id"] for _ in range(3)]
+
+    listed = [v["version_id"] for v in again.list_versions(paths.LAYER_USER_DATA)]
+    assert listed == before + made, "the newest in the list is not the one made last"
+    copies = {next((disk / "userdata" / v).rglob("photo.bin")).stat().st_ino for v in made}
+    assert len(copies) == 1, "a file that never changed is stored again by every backup"
+    settings = again.capture(paths.LAYER_CONFIG_STATE, scope=again.scope)["version_id"]
+    assert settings > made[-1], "the count is one for all three layers"
+
+
+def test_a_size_capped_folder_drops_the_versions_from_before_the_install_first(machine, disk, tmp_path):
+    def backup(eng):
+        (eng.home / "film.bin").write_bytes(os.urandom(300_000))   # a new film each time: every version has its own bytes
+        return eng.capture(paths.LAYER_USER_DATA)["version_id"]
+
+    machine.target_adopt(str(disk), target_class="directory", cap_bytes=2_600_000)
+    before = [backup(machine) for _ in range(5)]
+    again = make_machine(tmp_path, "installed again")
+    again.target_adopt(str(disk), target_class="directory", cap_bytes=2_600_000)
+    made = [backup(again) for _ in range(5)]
+    left = [v["version_id"] for v in again.list_versions(paths.LAYER_USER_DATA)]
+    assert left[-5:] == made and before[0] not in left
+
+
 # -- the disk goes while the backup runs ------------------------------------
 
 

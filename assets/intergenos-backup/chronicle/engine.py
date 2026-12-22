@@ -613,6 +613,11 @@ class Engine:
             self._cap_inventory_preflight(target_root)
             with self._held_target(target_root) as (held, confirm):
                 prev = self._latest(_paths.LAYER_USER_DATA, root=held)
+                if prev and prev["sequence"] >= seq:
+                    # A machine installed again counts from 1, and its old
+                    # disk holds higher numbers: they are the older versions,
+                    # so the count goes on after them. Saved with the version.
+                    seq = self.state["sequence"] = prev["sequence"] + 1
                 vid = _userdata.capture(
                     self.config.user_data_paths, held, prev, seq, wall,
                     reason, is_excluded=self.config.is_excluded,
