@@ -338,7 +338,8 @@ _TRANSPARENCY_PATTERNS = [
 # Two of the patterns are named because ``is_forget_request`` reads more of the
 # request around them than their own match: the request "don't remember X" is a
 # forget only as an imperative, and the reset decides from the whole request.
-_DONT_REMEMBER_RE = re.compile(r"\bdon't remember (.+)", re.IGNORECASE)
+_DONT_REMEMBER_RE = re.compile(
+    r"\b(?:don't remember|do not remember|stop remembering) (.+)", re.IGNORECASE)
 
 # EVERY ORDINARY WAY OF ASKING FOR ALL OF IT TO GO IS THE RESET.
 #
@@ -349,8 +350,8 @@ _DONT_REMEMBER_RE = re.compile(r"\bdon't remember (.+)", re.IGNORECASE)
 # named memories, and "wipe your memory" was sent to the Settings application.
 #
 # The phrase is a verb that removes and a name for ALL of what is kept: my or
-# your memories or facts, your memory, everything you know (remember, stored)
-# about me, everything about me. "Everything" alone names it only behind
+# your memories or facts, your memory, everything you know (remember, stored,
+# have) about me, everything about me. "Everything" alone names it only behind
 # "forget": behind another verb ("delete everything") it can mean the person's
 # files. "Everything you know" with no "about me" is the phrase too, so that a
 # subject behind it ("about my car") is read as a reset's subject is.
@@ -362,13 +363,16 @@ _DONT_REMEMBER_RE = re.compile(r"\bdon't remember (.+)", re.IGNORECASE)
 _REMOVING = r"(?:clear|delete|erase|wipe|remove|forget|reset|purge|get\s+rid\s+of)"
 _YOU_KEEP = (r"you(?:['\u2019]ve|\s+have)?\s+(?:know|remember|remembered|stored|"
              r"saved|kept|learned|learnt)")
+_YOU_HAVE = r"you(?:['\u2019]ve|\s+have)(?:\s+got)?"
+_KEPT_FACTS = r"(?:all\s+)?(?:of\s+)?(?:the\s+)?(?:facts|memories|information|info|data)"
 _RESET_RE = re.compile(
     r"\b(?:clear\s+(?:all\s+)?(?:my\s+)?(?:memories|facts)"
     rf"|{_REMOVING}\s+(?:"
     r"(?:all\s+)?(?:of\s+)?(?:my|your)\s+(?:memories|facts)(?:\s+(?:of|about)\s+me)?"
     r"|all\s+(?:the\s+)?memories"
     r"|your\s+memory(?:\s+(?:of|about)\s+me)?"
-    rf"|(?:everything|all|what|whatever)\s+(?:that\s+)?{_YOU_KEEP}\s+about\s+me"
+    rf"|(?:everything|all|what|whatever|{_KEPT_FACTS})\s+(?:that\s+)?"
+    rf"(?:{_YOU_KEEP}|{_YOU_HAVE})\s+(?:about|on)\s+me"
     r"|(?:everything|all)\s+about\s+me"
     rf"|(?:everything|all)\s+(?:that\s+)?{_YOU_KEEP})"
     r"|forget\s+everything)\b",
@@ -385,6 +389,42 @@ _MY_MEMORY_RE = re.compile(
 # cannot be undone, so the question is answered with how to ask for the clear;
 # with a "please" it is a request.
 _WILL_YOU_FORGET_RE = re.compile(r"\b(?:will|would)\s+you\s+forget\b", re.IGNORECASE)
+
+# A REMOVAL FROM WHAT IS KEPT IS A FORGET, whatever verb removes.
+#
+# WHY THIS EXISTS. "remove my car from your memory" and "remove what you know
+# about my car" name the thing behind a verb no pattern below knows, so each was
+# read as removing a package, named car or named what, and the fact stayed. They
+# are read as "forget my car" and "forget what you know about my car", with every
+# rule of a forget: everything from your memory is the reset, and a second
+# request or a negation is read as it is behind "forget". Only "your memory" at
+# the end of its clause says so: "your memory card" is another thing, and
+# "memory" alone can be the computer's.
+_FROM_YOUR_MEMORY_RE = re.compile(
+    r"\sfrom\s+your\s+(?:memory|memories)(?=\s*(?:$|[.,;:!?&]|"
+    r"(?:and|or|then|please|thanks|thank\s+you|now|about|except|but)\b))",
+    re.IGNORECASE)
+_REMOVING_RE = re.compile(rf"\b{_REMOVING}(?=\s)", re.IGNORECASE)
+_REMOVING_WHAT_YOU_KEEP_RE = re.compile(
+    rf"\b{_REMOVING}(?=\s+(?:what|whatever|anything|all|everything)\s+(?:that\s+)?"
+    rf"(?:i(?:['\u2019]ve|\s+have)?\s+(?:told|said\s+to)\s+you|{_YOU_KEEP})"
+    r"\s+about\s)", re.IGNORECASE)
+
+
+def _said_as_a_forget(message: str) -> str:
+    """``message`` with a removal from what is kept said as the forget it asks
+    for; ``message`` itself when it holds none."""
+    kept = _FROM_YOUR_MEMORY_RE.search(message)
+    verb = _REMOVING_RE.search(message, 0, kept.start()) if kept else None
+    if verb:
+        return (f"{message[:verb.start()]}forget{message[verb.end():kept.start()]}"
+                f"{message[kept.end():]}")
+    return _REMOVING_WHAT_YOU_KEEP_RE.sub("forget", message, count=1)
+
+
+# "Delete everything you saved" can also mean the files the assistant wrote for
+# the person. Without "about me" it is said and not done.
+_SAVED_WORDS = ("stored", "saved", "kept")
 
 # The reset is read first: "forget everything" is the reset, never a forget of a
 # thing named everything.
@@ -1641,7 +1681,8 @@ class MemoryManager:
         more words behind it, where the request is more than the forget. A
         request that carries the reset phrase and is more than the reset, or
         whose subject names nothing, is answered with ``_FORGET_DECLINED``:
-        nothing is forgotten, and the reply says so.
+        nothing is forgotten, and the reply says so. A removal from what is kept
+        is read as the forget it asks for (_said_as_a_forget).
         """
         if MemoryManager.is_remember_request(message):
             return None
@@ -1649,6 +1690,7 @@ class MemoryManager:
         if (mine and _only_a_request_frame(message[:mine.start()])
                 and not _closing_removed(message[mine.end():])):
             return _ForgetDeclined(two_meanings=True)
+        message = _said_as_a_forget(message)
         for pattern in _FORGET_PATTERNS:
             match = pattern.search(message)
             if match:
@@ -1712,7 +1754,8 @@ class MemoryManager:
                     if in_front is None and behind is None:
                         if _closing_removed(after):
                             return _FORGET_DECLINED
-                        if MemoryManager.asks_whether_it_is_lost(message):
+                        if (MemoryManager.asks_whether_it_is_lost(message)
+                                or match.group(0).lower().endswith(_SAVED_WORDS)):
                             return _FORGET_DECLINED
                         return "__ALL__"
                     if in_front is not None and (behind is not None

@@ -64,7 +64,8 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, without_another_place)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, _RESET_RE,
-                             _ForgetDeclined, fact_cache_text, fact_key)
+                             _ForgetDeclined, _said_as_a_forget,
+                             fact_cache_text, fact_key)
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache
@@ -788,7 +789,8 @@ def _forget_asks_for_more(text: str, verdict: "str | None") -> bool:
     reset phrase then; the reset alone reads as the reset). A forget that
     names nothing, asked on its own, is not more: the memory entry answers it."""
     return isinstance(verdict, _ForgetDeclined) or (
-        verdict == _FORGET_DECLINED and _RESET_RE.search(text) is not None)
+        verdict == _FORGET_DECLINED
+        and _RESET_RE.search(_said_as_a_forget(text)) is not None)
 
 
 def _typed_package_command(text: str) -> "str | None":

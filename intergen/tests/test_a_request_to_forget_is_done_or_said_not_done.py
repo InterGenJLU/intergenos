@@ -5,7 +5,8 @@
 "forget everything" was answered "I don't have any memories about 'everything'." while the store held two facts and
 kept both: the parser knew one way to ask for a full clear, "clear all my memories", and read every other way as the
 name of one thing. "delete my memories" was read as removing a package named memories, "forget everything you know
-about me" listed the facts instead, and "wipe your memory" was sent to the Settings application.
+about me" listed the facts instead, and "wipe your memory" was sent to the Settings application. "remove my car from
+your memory" was read as removing a package named car.
 
 WHAT IS JUDGED IS THE STORE, NEVER THE REPLY. Each case below is one ordinary way to ask, by its key, routed whole on
 both floors with a store of the case's own holding two facts (a car and a bike). What was removed is read from the
@@ -153,7 +154,8 @@ def test_a_question_about_the_computers_memory_keeps_its_own_answer(h, monkeypat
 VERBS = ("clear", "delete", "erase", "wipe", "remove", "forget", "reset", "purge", "get rid of")
 NAMES = ("my memories", "all my memories", "all of my memories", "all my facts", "your memories", "your memory of me",
          "everything you know about me", "everything you remember about me", "everything you have stored about me",
-         "all you know about me", "what you know about me", "everything about me")
+         "all you know about me", "what you know about me", "everything about me", "everything from your memory",
+         "everything you have about me", "all the information you have on me", "the facts you have about me")
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -178,6 +180,52 @@ def test_a_request_that_limits_everything_removes_nothing_and_says_so(h, monkeyp
     removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
     assert removed == NOTHING, (text, sorted(removed), result.text)
     _is_true_to_the_store(text, removed, result)
+
+
+# A thing removed from the assistant's memory, or from what it was told or knows, is that thing's forget behind any verb.
+OF_THE_CAR = ("my car from your memory", "what you know about my car", "what I told you about my car")
+
+
+@pytest.mark.parametrize("thing", OF_THE_CAR)
+@pytest.mark.parametrize("verb", VERBS)
+def test_every_verb_that_removes_a_thing_from_the_memory_forgets_that_thing_alone(h, monkeypatch, tmp_path, verb,
+                                                                                 thing):
+    text = f"{verb} {thing}"
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == CAR, (text, sorted(removed), result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("text", ("please remove my car from your memory", "can you delete my car from your memory?",
+                                  "remove my car from your memories, thanks", "delete everything from your memory about my car",
+                                  "stop remembering my car", "please stop remembering my car", "do not remember my car"))
+def test_a_request_to_stop_keeping_one_thing_forgets_that_thing_alone(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == CAR, (text, sorted(removed), result.source, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+# More than one thing, a thing not held, no thing named, or words that can also mean the files the assistant wrote.
+FROM_THE_MEMORY_NOT_DONE = ("remove my car and my bike from your memory", "remove my boat from your memory",
+                            "remove that from your memory", "remove my car from your memory and tell me the time",
+                            "what's my ip and remove my car from your memory",
+                            "what's my ip and delete everything from your memory",
+                            "delete everything from your memory except my car", "delete everything you saved",
+                            "erase all you have stored")
+
+
+@pytest.mark.parametrize("text", FROM_THE_MEMORY_NOT_DONE)
+def test_a_removal_from_the_memory_that_is_not_done_is_said_not_done(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == NOTHING, (text, sorted(removed), result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("text", ("don't remove my car from your memory", "I do not remember my car",
+                                  "remove the photos from your memory card", "clear firefox from memory",
+                                  "delete what I wrote about my car"))
+def test_words_near_a_removal_from_the_memory_are_no_forget(text):
+    assert MemoryManager.is_forget_request(text) is None
 
 
 @pytest.mark.parametrize("text", ("can you forget everything?", "I want you to forget everything",
