@@ -1,0 +1,126 @@
+--- a/app/core/meson.build
++++ b/app/core/meson.build
+@@ -274,7 +274,10 @@
+ libappcore = static_library('appcore',
+   libappcore_sources,
+   include_directories: [ rootInclude, rootAppInclude, ],
+-  c_args: '-DG_LOG_DOMAIN="Gimp-Core"',
++  c_args: [
++    '-DG_LOG_DOMAIN="Gimp-Core"',
++    '-Wno-deprecated-declarations',
++  ],
+   dependencies: [
+     cairo,
+     gegl,
+--- a/app/dialogs/meson.build
++++ b/app/dialogs/meson.build
+@@ -74,7 +74,10 @@
+ libappdialogs = static_library('appdialogs',
+   libappdialogs_sources,
+   include_directories: [ rootInclude, rootAppInclude, ],
+-  c_args: '-DG_LOG_DOMAIN="Gimp-Dialogs"',
++  c_args: [
++    '-DG_LOG_DOMAIN="Gimp-Dialogs"',
++    '-Wno-deprecated-declarations',
++  ],
+   dependencies: [
+     appstream,
+     gegl,
+--- a/libgimp/meson.build
++++ b/libgimp/meson.build
+@@ -399,7 +399,7 @@
+     { 'gir': 'cairo-1.0',         'vapi': 'cairo-1.0',       },
+     { 'gir': 'GdkPixbuf-2.0',     'vapi': 'gdk-pixbuf-2.0',  },
+     { 'gir': 'Gegl-0.4',          'vapi': 'gegl-0.4',        },
+-    { 'gir': 'GExiv2-0.10',       'vapi': 'gexiv2',          },
++    { 'gir': 'GExiv2-0.16',       'vapi': 'gexiv2-0.16',     },
+     { 'gir': 'Gio-2.0',           'vapi': 'gio-2.0',         },
+     { 'gir': gio_specific_gir,    'vapi': gio_specific_vapi, },
+     { 'gir': 'GLib-2.0',          'vapi': 'glib-2.0',        },
+@@ -432,7 +432,7 @@
+   sources: [
+     pdbgen
+   ],
+-  c_args: [ '-DG_LOG_DOMAIN="LibGimp"', '-DGIMP_COMPILATION', ],
++  c_args: [ '-DG_LOG_DOMAIN="LibGimp"', '-DGIMP_COMPILATION', '-Wno-deprecated-declarations', ],
+   link_with: [
+     libgimpbase,
+     libgimpcolor,
+--- a/libgimpbase/meson.build
++++ b/libgimpbase/meson.build
+@@ -132,6 +132,7 @@
+   c_args: [
+     '-DG_LOG_DOMAIN="LibGimpBase"',
+     '-DGIMP_BASE_COMPILATION',
++    '-Wno-deprecated-declarations',
+   ],
+   vs_module_defs: libgimpbase_def,
+   install: true,
+--- a/meson.build
++++ b/meson.build
+@@ -468,9 +468,8 @@
+ gegl              = dependency('gegl-0.4',           version: '>='+gegl_minver)
+ exiv2_minver      = '0.27.4'
+ exiv2             = dependency('exiv2',              version: '>='+exiv2_minver)
+-gexiv2_minver     = '0.14.0'
+-gexiv2_maxver     = '0.15.0'
+-gexiv2            = dependency('gexiv2',             version: ['>='+gexiv2_minver, '<'+gexiv2_maxver])
++gexiv2_minver     = '0.16.0'
++gexiv2            = dependency('gexiv2-0.16',        version: '>='+gexiv2_minver)
+
+ gio               = dependency('gio-2.0')
+ gio_specific_name = platform_windows ? 'gio-windows-2.0' : 'gio-unix-2.0'
+@@ -1819,7 +1818,6 @@
+ install_conf.set('GEGL_REQUIRED_VERSION',         gegl_minver)
+ install_conf.set('EXIV2_REQUIRED_VERSION',        exiv2_minver)
+ install_conf.set('GEXIV2_REQUIRED_VERSION',       gexiv2_minver)
+-install_conf.set('GEXIV2_MAX_VERSION',            gexiv2_maxver)
+ install_conf.set('GLIB_REQUIRED_VERSION',         glib_minver)
+ install_conf.set('GTK_REQUIRED_VERSION',          gtk3_minver)
+ install_conf.set('HARFBUZZ_REQUIRED_VERSION',     harfbuzz_minver)
+--- a/plug-ins/common/meson.build
++++ b/plug-ins/common/meson.build
+@@ -95,6 +95,7 @@
+ if have_heif
+   common_plugins_list += { 'name': 'file-heif',
+     'deps': [ libheif, lcms, ],
++    'cflags': [ '-Wno-deprecated-declarations', ],
+   }
+ endif
+
+@@ -108,6 +109,7 @@
+   common_plugins_list += {
+     'name': 'file-jpegxl',
+     'deps': [ libjxl, libjxl_threads, ],
++    'cflags': [ '-Wno-deprecated-declarations', ],
+   }
+ endif
+
+--- a/plug-ins/file-tiff/meson.build
++++ b/plug-ins/file-tiff/meson.build
+@@ -28,6 +28,7 @@
+                           gexiv2,
+                           libtiff,
+                         ],
++                        c_args: [ '-Wno-deprecated-declarations', ],
+                         win_subsystem: 'windows',
+                         install: true,
+                         install_dir: gimpplugindir / 'plug-ins' / plugin_name)
+--- a/plug-ins/metadata/meson.build
++++ b/plug-ins/metadata/meson.build
+@@ -34,6 +34,7 @@
+                           libgimpui_dep,
+                           gexiv2,
+                         ],
++                        c_args: [ '-Wno-deprecated-declarations', ],
+                         win_subsystem: 'windows',
+                         install: true,
+                         install_dir: gimpplugindir / 'plug-ins' / plugin_name)
+@@ -82,6 +83,7 @@
+                         dependencies: [
+                           gtk3, gegl, gexiv2,
+                         ],
++                        c_args: [ '-Wno-deprecated-declarations', ],
+                         link_with: [
+                           libgimp,
+                           libgimpbase,

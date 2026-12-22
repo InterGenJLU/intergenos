@@ -2,18 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# gimp 3.2.4 — GNU Image Manipulation Program
+# gimp 3.2.8 — GNU Image Manipulation Program
 # BLFS 13.x
 
 configure() {
     set -e
-    # The gexiv2-0.16 migration is applied in the builder PATCH phase
-    # (package.yml, sha-pinned) via GIMP's OWN bundled fix — see the package.yml
-    # patch comment. The 3.0.6 L20 seds are RETIRED: 3.2.4 changed the probe
-    # shape (a new `<0.15` maxver clamp, plus API-versioned GIR/vapi names), so
-    # the two-line sed is insufficient; the bundled patch is the complete,
-    # upstream-authored, version-matched migration and runs before this phase.
-
+    # The package patch applies the bundled gexiv2-0.16 changes before setup.
     mkdir -p gimp-build
     cd    gimp-build
 

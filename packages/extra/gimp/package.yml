@@ -1,5 +1,5 @@
 name: gimp
-version: "3.2.4"
+version: "3.2.8"
 # release 1: refreshed 3.0.6 -> 3.2.4 (work-plan 4.4, first post-GE package
 # refresh; retires the L20 seds). New version supersedes the 3.0.6 archive on
 # (version, release) ordering, so release resets to 1. Two recipe consequences,
@@ -22,16 +22,12 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://download.gimp.org/gimp/v3.2/gimp-${version}.tar.xz
-  sha256: 7312bc53e9c6d2d0056ca7b93f1c6b98707946dd934f714c21b8746ecb601588
+  sha256: 16a2696cadc9e03a2ef97ccb895e062f654cb2b8211fb57074db85f26646c847
 patches:
-  # GIMP's own bundled gexiv2-0.16 accommodation, extracted VERBATIM from the
-  # 3.2.4 tarball (build/macos/patches/0001-build-macos-Do-not-require-gexiv2-
-  # 0.14-on-homebrew.patch; upstream commit fd8af534). Migrates the meson probe
-  # off the retired 0.14-era `gexiv2` module + <0.15 clamp to `gexiv2-0.16`,
-  # renames the GIR/vapi GExiv2-0.10 -> 0.16, and silences the 0.16 API
-  # deprecations. Version-matched to 3.2.4, so it applies clean by construction.
-  - file: gimp-3.2.4-gexiv2-0.16.patch
-    sha256: 9e5113ffb422ac5c9b67a27a794adeebdfc61336f8c71c58bd5e593b573de0f4
+  # GIMP 3.2.8 bundles this change in build/macos/patches.
+  # The context matches the release tarball.
+  - file: gimp-3.2.8-gexiv2-0.16.patch
+    sha256: d78dff7e5ca3820086e25fac4cbd40e4413c12c609cd0816fb6bfe94ee9964ac
 dependencies:
   build:
   - appstream-glib
