@@ -1070,8 +1070,8 @@ run_package "cargo-c" "cargo-c" "0.10.20" \
     "cargo-c-0.10.20.tar.gz" \
     "Cargo C-ABI helpers for building and installing C-compatible libraries"
 
-run_package "cbindgen" "cbindgen" "0.29.2" \
-    "cbindgen-0.29.2.tar.gz" \
+run_package "cbindgen" "cbindgen" "0.29.4" \
+    "cbindgen-0.29.4.tar.gz" \
     "C bindings generator for Rust"
 
 run_package "ruby" "ruby" "4.0.9" \

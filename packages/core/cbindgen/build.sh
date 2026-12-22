@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# cbindgen 0.29.2 — C bindings generator for Rust
-# BLFS 13.0
+# cbindgen 0.29.4 — C bindings generator for Rust
+# BLFS 13.0 (which carries 0.29.2; Firefox and Thunderbird 153 ask for 0.29.4)
 
 configure() {
     set -e
