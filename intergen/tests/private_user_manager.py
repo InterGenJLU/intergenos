@@ -44,7 +44,7 @@ exec unshare --user --map-user=1000 --map-group=1000 env -i PATH=/usr/sbin:/usr/
   HOME=/run/user/1000/home XDG_RUNTIME_DIR=/run/user/1000 SYSTEMD_UNIT_PATH=/run/user/units \
   /bin/bash -c '
 /usr/lib/systemd/systemd --user --log-target=null &
-for i in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && break; sleep 0.05; done
+for i in $(seq 1 600); do [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && break; sleep 0.05; done
 timeout 20 systemctl --user is-system-running --wait > /dev/null || exit 94
 "$@"; code=$?
 timeout 10 systemctl --user exit > /dev/null 2>&1
