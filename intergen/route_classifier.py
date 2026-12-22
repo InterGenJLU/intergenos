@@ -92,7 +92,7 @@ AHEAD OF THE COUNT. A turn that one of a few entries claims is decided before
 anything is counted (AHEAD_OF_THE_COUNT below): the destructive decline's turn
 is class 9 whatever its text names, and the turn of a pending offer, of the
 bare affirmative guard, of a follow-up's question back or of the memory slot
-(a forget in a request the decomposer would split, and the memory entry) is
+(a forget in a request that asks for more than it, and the memory entry) is
 that entry's own, so no class of its text is asked and the function abstains
 with that reason.
 No feature of the text, however many, outvotes such a claim.

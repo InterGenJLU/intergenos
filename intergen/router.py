@@ -10667,8 +10667,9 @@ class ConversationRouter(RouterInterface):
         return result
 
     def _claim_forget_in_compound(self, turn: "_LadderTurn") -> "Claim":
-        """The ladder's forget_in_compound entry: a request the decomposer would
-        split that carries a forget is answered whole, by the declined reply,
+        """The ladder's forget_in_compound entry: a request that carries a forget
+        and asks for more than it, by the forget parser's own verdict or because
+        the decomposer would split it, is answered whole, by the declined reply,
         where there is a memory store. The reading itself (does the request
         carry a forget) is shared with the entries below."""
         # A REQUEST THAT CARRIES A FORGET IS NEVER SPLIT, AND NO PART OF IT IS
