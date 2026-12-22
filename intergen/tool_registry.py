@@ -3172,7 +3172,12 @@ class ToolRegistry:
                 launch, input=json.dumps(request), label=tool_name,
                 cleanup=partial(tool_process.stop_unit, unit),
                 timeout=(self._PERSON_WRITE_SECONDS
-                         + tool_process.CLIENT_GRACE_SECONDS))
+                         + tool_process.CLIENT_GRACE_SECONDS),
+                stopped_with_it=(
+                    f"The write was stopped with this request, so "
+                    f"{str(arguments.get('path', ''))!r} is as it was before "
+                    f"the write, unless the new content had already replaced "
+                    f"it whole; it is never left half-written."))
         except subprocess.TimeoutExpired:
             # The service outlives a client that gave up, so it is stopped
             # rather than left to finish a write no one will be told about.

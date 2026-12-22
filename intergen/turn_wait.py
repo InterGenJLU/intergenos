@@ -47,7 +47,8 @@ operation. Like task cancellation, this crosses their Exception handlers.
 
     def __init__(self, label: str, *, may_complete: bool = False,
                  capacity: bool = False, timed_out: bool = False,
-                 bound_s: float | None = None):
+                 bound_s: float | None = None,
+                 stopped_with_it: str | None = None):
         self.label = label
         self.capacity = capacity
         self.timed_out = timed_out
@@ -62,7 +63,11 @@ operation. Like task cancellation, this crosses their Exception handlers.
                      if timed_out and bound_s is not None else
                      f"{label} did not finish within this request's time limit, so this request stopped waiting."
                      if timed_out else f"{label} did not finish before this request was stopped.")
-        if may_complete and not capacity:
+        # Work the stop itself ends says what became of it, in its owner's
+        # words (stopped_with_it).
+        if stopped_with_it and not capacity:
+            self.text += f" {stopped_with_it}"
+        elif may_complete and not capacity:
             self.text += " It may still complete; it has not been attempted again."
         self.text += " Any late result will be discarded."
         super().__init__(self.text)
@@ -218,14 +223,15 @@ def configured() -> bool:
 
 
 def _check(work: turn_work.TurnWork, label: str, may_complete: bool,
-           settle: Callable[["WaitEnded"], None] | None = None) -> None:
+           settle: Callable[["WaitEnded"], None] | None = None,
+           stopped_with_it: str | None = None) -> None:
     remaining = work.wait_remaining()
     if work._wait_stop.is_set() or remaining is not None and remaining <= 0:
         mark = work.current()
         bound_s = (mark.bound_s if mark is not None
                    and mark.past_its_bound(work._wait_grace_s) else None)
         ended = WaitEnded(label, may_complete=may_complete,
-                          bound_s=bound_s,
+                          bound_s=bound_s, stopped_with_it=stopped_with_it,
                           timed_out=(remaining is not None and remaining <= 0
                                      or getattr(work._wait_stop, "reason", "") == "timeout"))
         # The wait's own text goes to the log; the turn keeps the person's.
@@ -265,7 +271,8 @@ def wait_event(event: threading.Event, timeout: float, *, label: str) -> bool:
 def run(operation: Callable, *args, label: str, may_complete: bool = False,
         close: Callable[[], None] | None = None,
         judge: Callable[[object], tuple[str, str] | None] | None = None,
-        settle_s: float | Callable[[], float] = ACTION_SETTLE_S, **kwargs):
+        settle_s: float | Callable[[], float] = ACTION_SETTLE_S,
+        stopped_with_it: str | None = None, **kwargs):
     """Wait on a value-only operation; every consumer of its value stays here.
 
     `judge`, for an action that answers its own Stop, reads the worker's value
@@ -316,7 +323,13 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
             finally:
                 if close is not None:
                     close()
-            if may_complete:
+            if stopped_with_it:
+                # The close above ended the work itself: its owner's words are
+                # what the person reads (action_words).
+                ended.action_report = ActionReport(
+                    contacted=tuple(action.contacted), state="stopped",
+                    detail=stopped_with_it)
+            elif may_complete:
                 worker_ended = slot.ready.wait(settle_s() if callable(settle_s) else settle_s)
                 verdict = judge(slot.peek()) if judge is not None else None
                 if verdict is not None:
@@ -346,9 +359,9 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
             raise
         # A WaitEnded raised here was settled first (settle, above).
         while True:
-            _check(work, label, may_complete, settle)
+            _check(work, label, may_complete, settle, stopped_with_it)
             if slot.ready.wait(_POLL_S):
-                _check(work, label, may_complete, settle)
+                _check(work, label, may_complete, settle, stopped_with_it)
                 return slot.claim()
     finally:
         work.wait_finished()
@@ -537,13 +550,16 @@ class _Process:
 
 
 def run_process(argv, *, input=None, timeout: float, label: str, cleanup=None,
-                on_stop=None, judge=None, settle_s: float | Callable[[], float] = ACTION_SETTLE_S):
+                on_stop=None, judge=None, settle_s: float | Callable[[], float] = ACTION_SETTLE_S,
+                stopped_with_it: str | None = None):
     """Hand over extracted argv/input after the owner's launch checks.
 
     `on_stop`, called once when the turn ends the wait, hands the Stop to the
     action itself and returns True when the client may then be killed, False
     when the client must stay to carry the action's own answer; `judge` and
-    `settle_s` are run's."""
+    `settle_s` are run's. `stopped_with_it` is the owner's words for what a
+    stop does to the process's own work when the stop ends it too (the
+    cleanup stops its unit)."""
     if not configured():
         options = {"capture_output": True, "text": True, "check": False, "timeout": timeout}
         if input is not None:
@@ -551,5 +567,5 @@ def run_process(argv, *, input=None, timeout: float, label: str, cleanup=None,
         return subprocess.run(argv, **options)
     process = _Process(cleanup, on_stop)
     return run(process.run, tuple(argv), input, timeout, label=label,
-               may_complete=True, close=process.close, judge=judge,
-               settle_s=settle_s)
+               may_complete=stopped_with_it is None, close=process.close,
+               judge=judge, settle_s=settle_s, stopped_with_it=stopped_with_it)
