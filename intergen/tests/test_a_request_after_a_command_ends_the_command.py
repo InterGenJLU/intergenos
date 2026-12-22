@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from intergen.decomposer import analyze_query, command_before_purpose, split_compound
 from intergen.interfaces.types import HardwareTierLevel
+from intergen.request_frames import read_request_frame
 from intergen.tests.test_a_typed_command_reaches_the_run_grammar import TypedCommandCase
 
 # Every split point of the splitter's, after a command whose operands hold a
@@ -35,6 +36,7 @@ REQUESTS = dict(zip(SPLIT_POINTS, (
     "tell me the time", "list the files", "tell me the time", "tell me what it says",
     "open firefox", "what time is it", "open firefox", "list the files", "list the files",
     "list the files", "list the files", "list the files")))
+ITS_RESULT = " and tell me what it says"
 COMMANDS = ("echo do not stop", "echo never stop", "echo hello")
 ENDED = tuple((f"run {command}{tail}", command) for command in COMMANDS for tail in SPLIT_POINTS)
 WHOLE = (
@@ -59,6 +61,12 @@ class ARequestAfterACommandEndsIt(TypedCommandCase):
         for ask, command in ENDED:
             with self.subTest(ask=ask):
                 split = analyze_query(ask, HardwareTierLevel.TIER_2)
+                if ask.endswith(ITS_RESULT):
+                    # The wish to see what the command prints is no request of
+                    # its own: one request, and its command ends at that point.
+                    self.assertFalse(split.needs_decomposition, ask)
+                    self.assertEqual(read_request_frame(ask).text, f"run {command}")
+                    continue
                 self.assertTrue(split.needs_decomposition, ask)
                 self.assertEqual(split.sub_queries[0], f"run {command}")
 
