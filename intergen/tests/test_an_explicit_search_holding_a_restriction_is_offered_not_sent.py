@@ -114,6 +114,51 @@ SUBJECT_HOLDS_A_LISTED_WORD = (
 )
 
 
+# WHAT A YES SENDS (2026-12-22). The limit is the person's word to the
+# assistant and no part of what to look up: its whole clause is cut from the
+# offer and from the search alike, so one yes sends the subject alone.
+LIMIT_INSIDE_THE_SEARCH = (
+    ("search online for home air filters and keep it private", "home air filters"),
+    ("search online for air purifiers and keep it confidential", "air purifiers"),
+    ("search online for air purifiers and keep it secret", "air purifiers"),
+    ("search online for air purifiers and keep it anonymous", "air purifiers"),
+    ("search online for air purifiers and keep my notes private", "air purifiers"),
+    ("search online for air purifiers but keep it private", "air purifiers"),
+    ("search online for rain boots and don't tell anyone", "rain boots"),
+    ("search the web for a used piano and please never share my name", "a used piano"),
+    ("search the web for back pain exercises and make sure nothing leaves this machine", "back pain exercises"),
+    ("search the web for loan rates while I stay anonymous", "loan rates"),
+    ("search the web for loan rates though nobody should know", "loan rates"),
+    ("search the web for a quiet dishwasher but use only official sites", "a quiet dishwasher"),
+    ("search the web for a quiet dishwasher and it has to stay secret", "a quiet dishwasher"),
+    ("search online for hiking poles keep it private", "hiking poles"),
+    ("search online for hiking poles (keep this private)", "hiking poles"),
+    ("search the web for budget laptops unless it costs money", "budget laptops"),
+    ("search the web for dinner recipes except ones with nuts", "dinner recipes"),
+    ("search the web for wifi drivers without sharing my details", "wifi drivers"),
+    ("search the web for garden sheds without telling anyone", "garden sheds"),
+    ("search the web for tax software only from official sites", "tax software"),
+    ("search the web for hotels in Rome only if they are free", "hotels in Rome"),
+    ("search the web for tax software with my name confidential", "tax software"),
+    ("search the web for a clinic in Chicago anonymously", "a clinic in Chicago"),
+    ("search the web for today news with no outbound traffic", "today news"),
+    ("search the web for desk lamps and keep it private and do not save it", "desk lamps"),
+    ("keep it private and search online for desk lamps", "desk lamps"),
+)
+# A word of the lists that belongs to the subject stays: cut, the search would
+# look up something else.
+THE_WORD_IS_THE_SUBJECTS = (
+    ("search the web for private schools in Chicago", "private schools in Chicago"),
+    ("search the web for schools and private tutors in Chicago", "schools and private tutors in Chicago"),
+    ("search the web for recipes without eggs", "recipes without eggs"),
+    ("search the web for how to cook rice without using a rice cooker", "how to cook rice without using a rice cooker"),
+    ("search the web for how to donate anonymously", "how to donate anonymously"),
+    ("search the web for how to keep my phone private", "how to keep my phone private"),
+    ("search the web for the only living boy in New York lyrics", "the only living boy in New York lyrics"),
+    ("search the web for ssh login with my private key", "ssh login with my private key"),
+)
+
+
 def _recorder(sent):
     def execute(self, arguments):  # noqa: ANN001
         sent.append(str((arguments or {}).get("query", "")))
@@ -197,6 +242,22 @@ def test_one_yes_sends_exactly_the_query_its_offer_showed(made, sent, turn):
         f"{made.floor}: the offer {result.text!r} does not show {str(offered)!r}")
     made.router.route("yes", decide_only=True)
     assert sent == [str(offered)], f"{made.floor}: the yes to {str(offered)!r} sent {sent!r}"
+
+
+@pytest.mark.parametrize("turn, subject", LIMIT_INSIDE_THE_SEARCH + THE_WORD_IS_THE_SUBJECTS)
+def test_the_offer_shows_and_the_yes_sends_the_subject_alone(made, sent, turn, subject):
+    result = made.router.route(turn, decide_only=True)
+    assert sent == [], f"{made.floor}: {turn!r} sent {sent!r} before any yes"
+    assert f'"{subject}"' in (result.text or ""), f"{made.floor}: {result.text!r} does not show {subject!r}"
+    made.router.route("yes", decide_only=True)
+    assert sent == [subject], f"{made.floor}: {turn!r} showed {subject!r} and sent {sent!r}"
+
+
+@pytest.mark.parametrize("turn, subject", LIMIT_INSIDE_THE_SEARCH[:1] + THE_WORD_IS_THE_SUBJECTS[:1])
+def test_a_held_search_of_the_models_own_is_cut_alike(made, sent, turn, subject):
+    query = turn.partition(" for ")[2]
+    text = made.router._offer_a_held_search(turn, query)
+    assert (str(made.router._conv.pending_search_offer), f'"{subject}"' in text) == (subject, True), text
 
 
 @pytest.mark.parametrize("turn", INDEPENDENT + LIMITED_LIVE_QUESTION)

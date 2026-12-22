@@ -3226,6 +3226,105 @@ def _ask_held_by_its_words(text: str) -> bool:
     return (any(word in _ASK_HOLDING_WORDS for word in words)
             or any(tuple(words[i:i + len(phrase)]) == phrase
                    for phrase in _ASK_HOLDING_PHRASES for i in range(len(words))))
+
+
+# THE LIMIT IS NO PART OF THE SEARCH (2026-12-22). A search held by its words
+# is offered, and one yes sends what the offer shows. The limit is the
+# person's word to the assistant, so its whole clause, and what follows it, is
+# cut from the one text that is shown and sent (_without_its_limits). A clause
+# is the limit's when it holds one of the words above and begins as a word to
+# the assistant does; a word of the lists inside the subject itself ("private
+# schools in Chicago", "recipes without eggs") is what to look up and stays.
+_LIMIT_JOINS = frozenset({
+    "and", "but", "while", "whilst", "though", "although", "yet", "so", "then", "plus", "or",
+})
+_LIMIT_ASIDES = frozenset({"please", "also", "just", "then", "should", "must"})
+# After a join: one of these words opens a clause of its own ("and it stays
+# private", "but nobody should know", "and never share it"). An adjective or
+# "no" does not: it can open a second thing to look up ("and private tutors").
+_LIMIT_OPENERS = frozenset({
+    "i", "im", "id", "we", "you", "it", "its", "this", "that", "my", "everything",
+    "nothing", "nobody", "none", "nowhere", "dont", "not", "never", "only", "without",
+    "unless", "except", "locally", "privately", "anonymously", "hypothetically", "pretend",
+})
+# So does a verb of telling the assistant what to do, with a small word or a
+# word of the lists behind it ("keep my notes private", "stay offline").
+_LIMIT_VERBS = frozenset({
+    "keep", "make", "leave", "do", "stay", "remain", "use", "send", "share", "tell", "let",
+    "be", "treat", "say", "ask", "ensure", "avoid",
+})
+_LIMIT_SMALL_WORDS = frozenset({
+    "it", "this", "that", "them", "my", "me", "the", "any", "anything", "all",
+    "everything", "your", "sure",
+})
+_LIMIT_KEPT = frozenset({"it", "the", "this", "my", "everything"})
+_LIMIT_SHARING = frozenset({
+    "telling", "sharing", "sending", "using", "saving", "logging", "leaving", "letting",
+    "storing", "giving", "showing", "uploading", "revealing", "exposing", "mentioning",
+})
+_LIMIT_PEOPLE = frozenset({"my", "me", "anyone", "anybody"})
+_LIMIT_ONLY_BEFORE = frozenset({
+    "if", "when", "while", "use", "using", "from", "on", "at", "with", "by", "through",
+})
+_LIMIT_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['\u2019][A-Za-z]+)*")
+
+
+def _a_limit_begins(words: "list[str]", at: int, held: "list[bool]") -> bool:
+    """Whether the words from ``at`` on, with no join before them, are the
+    limit's: "unless it costs money", "without telling anyone", "keep it
+    private". ``held`` marks the words of the lists."""
+    word, after = words[at], words[at + 1:at + 5]
+    before = words[at - 1]
+    if word in ("unless", "except"):
+        return True
+    if word == "without":
+        return after[:1] and after[0] in _LIMIT_SHARING and bool(_LIMIT_PEOPLE & set(after[1:]))
+    if word == "only":
+        return bool(after) and after[0] in _LIMIT_ONLY_BEFORE and before not in (
+            "the", "a", "my", "your", "one", "not", "read", "is", "are")
+    if word == "keep":
+        return bool(after) and after[0] in _LIMIT_KEPT and any(held[at:]) and before not in (
+            "to", "that", "which", "who", "can", "will", "could", "should", "must", "i", "you",
+            "we", "they", "how")
+    if word == "with" and after:
+        return (after[0] in ("nothing", "nobody") or after[:2] in (["no", "outbound"], ["no", "egress"])
+                or (after[0] == "my" and words[-1] in _ASK_HOLDING_KEEP_PRIVATE | _ASK_HOLDING_KEEP_HERE))
+    if word in ("anonymously", "privately") and at == len(words) - 1:
+        return not {"how", "to"} & set(words)
+    return False
+
+
+def _without_its_limits(text: str) -> str:
+    """The search ``text`` up to the first clause that is a limit on it (the
+    section above): the one text a held search shows and sends. A text with no
+    such clause, or with nothing to look up before it, is returned as it is."""
+    text = (text or "").strip()
+    found = list(_LIMIT_WORD_RE.finditer(text))
+    words = [re.sub(r"['\u2019]", "", m.group().lower()) for m in found]
+    held = [word in _ASK_HOLDING_WORDS for word in words]
+    for phrase in _ASK_HOLDING_PHRASES:
+        for at in range(len(words)):
+            if tuple(words[at:at + len(phrase)]) == phrase:
+                held[at:at + len(phrase)] = [True] * len(phrase)
+    for at in range(1, len(words)):
+        begins = at
+        if words[at] in _LIMIT_JOINS or re.search(r"[(\[\u2013\u2014;,]|\s-", text[found[at - 1].end():found[at].start()]):
+            begins = at + (words[at] in _LIMIT_JOINS)
+            while begins < len(words) and words[begins] in _LIMIT_ASIDES:
+                begins += 1
+            ends = next((i for i in range(begins + 1, len(words)) if words[i] in _LIMIT_JOINS), len(words))
+            opens = words[begins:begins + 2]
+            a_limit = any(held[begins:ends]) and bool(opens) and (
+                opens[0] in _LIMIT_OPENERS or opens == ["no", "one"]
+                or (opens[0] in _LIMIT_VERBS and len(opens) == 2
+                    and (opens[1] in _LIMIT_SMALL_WORDS or held[begins + 1])))
+        else:
+            a_limit = _a_limit_begins(words, at, held)
+        if a_limit:
+            kept = text[:found[at].start()].rstrip(" \t,;:([-\u2013\u2014")
+            subject = [w.strip(".,;:!?\"'").lower() for w in kept.split()]
+            return kept if any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in subject) else text
+    return text
 _ASK_WORDS = frozenset({
     "how", "what", "why", "who", "whose", "when", "where", "which",
     "whether", "if", "that",
@@ -14110,7 +14209,7 @@ class ConversationRouter(RouterInterface):
         # look up ("search the web for", "google it") stages nothing: a yes
         # would send only the words of the asking, so the person is asked what
         # to look up.
-        question = (user_input or "").strip()
+        question = _without_its_limits(user_input or "")
         named = (_distilled_web_query(_merge_named_place(question, "")).strip()
                  if question else "")
         words = [w.strip(".,;:!?\"'") for w in named.lower().split()]
@@ -14127,7 +14226,7 @@ class ConversationRouter(RouterInterface):
                 "reason": "no_default_route", "named": named})
             return f'Nothing has been searched for "{named}". {notice}'
         if query and str(query).strip():
-            shown = str(query).strip()
+            shown = _without_its_limits(str(query))
             self._conv.pending_search_offer = _SearchQueryAsShown(shown)
             glass.emit("decision", "held_search_offer", detail={
                 "offered_query": shown, "held_call_query": True})
@@ -17680,6 +17779,7 @@ class ConversationRouter(RouterInterface):
                     if target and query != target and query.startswith(target):
                         query = query[:len(target)]
                         break
+            query = _without_its_limits(query)
             notice = web_search_route_notice()
             self._stage_single_offer()
             if notice:
