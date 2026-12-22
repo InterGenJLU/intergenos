@@ -434,6 +434,15 @@ class InterGenDaemon(InterGenDBusInterface):
         return json.dumps({"stopped": sum(
             stop.cancel("stopped-by-user") for stop in stops)})
 
+    def _stopped_in_the_queue(self, stop) -> bool:
+        """Wait until the turn that holds the router's lock lets it go; True when
+        this one was stopped first, and so leaves the queue at once."""
+        lock = getattr(self._router, "_turn_lock", None)
+        while isinstance(lock, type(threading.Lock())) and lock.locked():
+            if stop.wait(0.05):
+                return True
+        return False
+
     def _serving_turn(self):
         """The router's turn lock for a turn's tail, or nothing when the
         router has none (a double in a test)."""
@@ -572,6 +581,10 @@ class InterGenDaemon(InterGenDBusInterface):
             # as the routing does (the route inside re-enters it); only the
             # model's call runs outside it (F-D).
             from intergen.local_budget import response_window
+            if self._stopped_in_the_queue(stop):
+                from intergen.turn_wait import queue_stop_words
+                return json.dumps({"response": queue_stop_words(stop),
+                                   "source": stop.reason, "handled": True})
             with self._serving_turn(), glass.turn(_gturn, "dbus"), response_window():
                 glass.emit("route", "turn_start", detail={"user_msg": message})
                 from intergen.turn_wait import WaitEnded, reply_words

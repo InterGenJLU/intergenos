@@ -59,6 +59,7 @@ class _DaemonStandIn:
     from intergen.dbus_daemon import InterGenDaemon as _Real
     reset_conversation = _Real.reset_conversation
     _serving_turn = _Real._serving_turn
+    _stopped_in_the_queue = _Real._stopped_in_the_queue
 
     def __init__(self) -> None:
         self._router = _detached_router()

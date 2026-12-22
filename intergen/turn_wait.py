@@ -81,6 +81,16 @@ TIME_LIMIT_WORDS = ("That one is taking me longer to work out than it should. "
                     "please try asking again.")
 
 
+#: What a person reads when they stop a message that was still waiting its turn.
+STOPPED_IN_THE_QUEUE = ("Stopped at your request. It was waiting behind another request, "
+                        "so nothing had begun.")
+
+
+def queue_stop_words(stop) -> str:
+    """The words of a turn that ended in the queue: the person's stop, or its time."""
+    return STOPPED_IN_THE_QUEUE if stop.reason == "stopped-by-user" else stop.text
+
+
 def reply_words(ended: WaitEnded, stop_text: str) -> str:
     """The words a person reads for a wait that ended their turn.
 

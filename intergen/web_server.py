@@ -55,7 +55,7 @@ import aiohttp
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
-from intergen.turn_wait import TIME_LIMIT_WORDS, WaitEnded, reply_words
+from intergen.turn_wait import TIME_LIMIT_WORDS, WaitEnded, queue_stop_words, reply_words
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
@@ -1880,7 +1880,9 @@ class WebServer:
         work passes its own limit. Any other wait is charged to the queued
         turn's own deadline, so the wait always has a bound. Returns the
         seconds charged, for the route's deadline to continue from, or None
-        when the wait ended the turn (its terminal frame sent)."""
+        when the wait ended the turn (its terminal frame sent). A turn the
+        person stops while it waits leaves the queue at once (TurnStopped),
+        whatever the turn it waited behind is doing."""
         acquiring = asyncio.ensure_future(self._route_lock.acquire())
         acquired = False
         charged = 0.0
@@ -1891,6 +1893,10 @@ class WebServer:
             while True:
                 done, _pending = await asyncio.wait(
                     {acquiring}, timeout=_ROUTE_DEADLINE_TICK_S)
+                if ctx.turn_stop is not None and ctx.turn_stop.is_set():
+                    if ctx.turn_work is not None and not ctx.turn_work.wait_text:
+                        ctx.turn_work.wait_text = queue_stop_words(ctx.turn_stop)
+                    raise TurnStopped()
                 # Keep the observed owner across progress sends too: cleanup
                 # can release the lock while a send yields to the event loop.
                 owned_expiry = (holder[1].expired_wait_mark()
