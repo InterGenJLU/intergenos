@@ -5,6 +5,7 @@
 import argparse
 import contextlib
 import functools
+import json
 import os
 import re
 import shlex
@@ -3809,21 +3810,37 @@ def cmd_update(db, args):
 # re-execution (R001.3 walk row S1-5). Its value names the release move.
 _SELF_UPGRADE_CONTINUATION_ENV = "PKM_CONTINUED_AFTER_SELF_UPGRADE"
 
+# Beside it, what the person approved and is still to be done, as JSON: the
+# build each package goes to ("upgrade"), the builds of the packages they
+# bring in ("new"), and what was left out of the plan with its reason
+# ("refused"). A release older than this one hands none over.
+_APPROVED_REST_ENV = "PKM_APPROVED_REST"
+
 
 def _upgrade_all_reexec_argv(args, python=None):
     """The argument vector that continues a `pkm upgrade --all` under the
     NEW package manager: the interpreter with -P (the current directory is
     never on the module path — the launcher class of R001.3 row 30), the
-    package by module name, the subcommand, --all, --yes (the confirmation
-    was given to the previous process), and every option of the original
-    invocation that shapes the queue. --dry-run cannot reach here (nothing
-    installs under it). Kept as a pure function so a test can read it."""
+    package by module name, the subcommand, the packages that were named,
+    --all, --yes (the confirmation was given to the previous process), and
+    every option of the original invocation that says where pkm works or
+    shapes the queue. --dry-run cannot reach here (nothing installs under
+    it). Kept as a pure function so a test can read it."""
     argv = [python or sys.executable, "-P", "-m", "pkm"]
+    for option, value in (("--db", getattr(args, "db", None)),
+                          ("--staging-dir", getattr(args, "staging_dir", None))):
+        if value:
+            argv += [option, str(value)]
+    if getattr(args, "wait", None) is not None:
+        argv.append("--wait" if args.wait else "--no-wait")
+    if getattr(args, "wait_timeout", None) not in (None, PKM_LOCK_WAIT_TIMEOUT_DEFAULT):
+        argv += ["--wait-timeout", str(args.wait_timeout)]
     if getattr(args, "verbose", False):
         argv.append("-v")
     if getattr(args, "quiet", False):
         argv.append("-q")
-    argv += ["upgrade", "--all", "--yes"]
+    argv += ["upgrade", *(n for n in getattr(args, "packages", None) or [] if n != "pkm"),
+             "--all", "--yes"]
     if getattr(args, "upgrade_allow_kernel_replace", False):
         argv.append("--allow-kernel-replace")
     if getattr(args, "upgrade_security_only", False):
@@ -3835,8 +3852,44 @@ def _upgrade_all_reexec_argv(args, python=None):
     return argv
 
 
+def _builds(packages):
+    """The build each of these packages is to have, by name."""
+    return {p["name"]: _vr_str(p["version"], p.get("release", 1)) for p in packages}
+
+
+def _approved_rest():
+    """What was approved before pkm replaced itself and is still to be done,
+    or None where the replaced release handed nothing over."""
+    handed = os.environ.pop(_APPROVED_REST_ENV, None)
+    if handed is None:
+        return None
+    try:
+        rest = json.loads(handed)
+        return {part: dict(rest[part]) for part in ("upgrade", "new", "refused")}
+    except (ValueError, KeyError, TypeError) as e:
+        emit_error(
+            f"the list you approved cannot be read after the restart "
+            f"({type(e).__name__}: {e}). pkm itself is upgraded; nothing else "
+            f"was changed. Run the upgrade again to see its list.")
+        sys.exit(1)
+
+
+def _still_as_approved(approved, now):
+    """Stop, before anything is written, where what would be done after the
+    restart is not what was approved before it: another process can have
+    refreshed the index or changed a package in between."""
+    moved = [f"{name}: you approved {approved.get(name) or 'nothing'}, it is now {now.get(name) or 'nothing'}"
+             for name in sorted({*approved, *now}) if approved.get(name) != now.get(name)]
+    if moved:
+        emit_error(
+            f"the rest of this upgrade is no longer what you approved "
+            f"({'; '.join(moved)}). pkm itself is upgraded; nothing else was "
+            f"changed. Run the upgrade again to see the new list.")
+        sys.exit(1)
+
+
 def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
-                                      remaining):
+                                      remaining, approved=None):
     """pkm has just replaced itself inside a `pkm upgrade --all`; hand the
     rest of the queue to the NEW release by replacing this process.
 
@@ -3844,8 +3897,9 @@ def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
     history row was written by the installer, the database is committed
     (the connection is closed here so the new process opens it clean), and
     the person is told what happens next. What the new process does: it
-    re-derives the queue from the signed index (pkm is current now, so it
-    is absent), takes its own restore point for the remaining packages,
+    works the queue out again from the signed index, goes on with exactly
+    APPROVED, which it is handed, and stops before its first write where the
+    two differ; it takes its own restore point for the remaining packages,
     and prints one consolidated next-steps block for them. What is NOT
     carried: pkm's own next-steps classification (pkm ships no service
     unit, so there is nothing to restart) and the advisory refresh, which
@@ -3860,6 +3914,8 @@ def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
     )
     env = dict(os.environ)
     env[_SELF_UPGRADE_CONTINUATION_ENV] = move
+    if approved is not None:
+        env[_APPROVED_REST_ENV] = json.dumps(approved)
     # A TERM held during pkm's own upgrade is carried into the new pkm, which
     # stops at its first point between packages (pkm/stop.py).
     stop.hand_on(env)
@@ -3971,14 +4027,24 @@ def cmd_upgrade(db, args):
     # A queue that contained pkm itself was split: pkm upgraded first in the
     # previous process, which then re-executed this command under the new
     # release for the rest (R001.3 walk row S1-5). Say so once; the queue
-    # below is re-derived from the signed index, so pkm is no longer in it.
+    # below is worked out again from the signed index, and only what was
+    # approved goes on.
     _continued = os.environ.get(_SELF_UPGRADE_CONTINUATION_ENV)
+    approved = _approved_rest() if _continued else None
     if _continued:
         emit_info(
             f"Continuing the upgrade under the new package manager "
             f"({_continued}): pkm replaced itself first; the remaining "
             f"packages are upgraded by the new release."
         )
+        # With no terminal, the replaced release can only have gone on by a
+        # --yes that was typed.
+        if approved is None and getattr(args, "upgrade_yes", False) and sys.stdin.isatty():
+            emit_info("The pkm that was replaced did not hand over what you "
+                      "approved, so the whole list is shown and asked about "
+                      "once more.")
+            args = argparse.Namespace(**vars(args))
+            args.upgrade_yes = False
 
     repo = repo_manager()
     installer = package_installer(db)
@@ -4010,6 +4076,11 @@ def cmd_upgrade(db, args):
     else:
         upgradable, held_excluded_names = _repository_upgrade_candidates(
             db, repo, args)
+    if approved is not None:
+        if any(p["name"] == "pkm" for p, _ in upgradable):
+            _refuse_to_loop(_continued)
+        upgradable = [(p, r) for p, r in upgradable if p["name"] in approved["upgrade"]]
+        _still_as_approved(approved["upgrade"], _builds(r for _, r in upgradable))
     if not upgradable:
         return 0
 
@@ -4055,9 +4126,13 @@ def cmd_upgrade(db, args):
                 (p, r) for p, r in upgradable if p["name"] not in gated_names
             ]
             if not upgradable:
+                _say_what_is_held(held_excluded_names)
                 emit_info(
-                    "Nothing to upgrade — the only candidate was the kernel, "
-                    "which is excluded without --allow-kernel-replace."
+                    "Nothing to upgrade — "
+                    + ("what is not held is" if held_excluded_names
+                       else "the only candidate was")
+                    + " the kernel, which is excluded without "
+                    "--allow-kernel-replace."
                 )
                 return
 
@@ -4080,6 +4155,21 @@ def cmd_upgrade(db, args):
             f"alphabetical order within the cycle (a correct index has none)."
         )
 
+    # What the upgrades bring in beside themselves is worked out here, once,
+    # before the question: what is asked about and what is installed are both
+    # read from it. An upgrade that cannot be planned is told now, left out,
+    # and counted at the end like one that failed.
+    needed, refused = _new_packages_of(db, repo, upgradable)
+    for name, reason in refused.items():
+        emit_error(f"{name} is left out of this upgrade: {reason}")
+    upgradable = [(p, r) for p, r in upgradable if r["name"] not in refused]
+    if approved is not None:
+        _still_as_approved(approved["new"], _builds(_each_once(needed)))
+        refused.update(approved["refused"])
+    asked = len(upgradable) + len(refused)
+    if not upgradable:
+        return _did_not_upgrade(refused, asked)
+
     # S1-5 (R001.3 walk): when `--all` carries pkm AND other packages, pkm
     # goes FIRST and, once it has landed, this process re-executes `pkm
     # upgrade --all` under the NEW release for the rest. Before this, the
@@ -4093,12 +4183,7 @@ def cmd_upgrade(db, args):
     )
     if self_first:
         if _continued:
-            emit_error(
-                "pkm is still upgradable after replacing itself "
-                f"({_continued}); refusing to loop. Run `pkm upgrade pkm` "
-                "alone and read its output."
-            )
-            sys.exit(1)
+            _refuse_to_loop(_continued)
         upgradable = (
             [pr for pr in upgradable if pr[0]["name"] == "pkm"]
             + [pr for pr in upgradable if pr[0]["name"] != "pkm"]
@@ -4117,7 +4202,9 @@ def cmd_upgrade(db, args):
     # that's going to fail mid-extraction.
     from . import preflight
     REPO_PKG_CACHE = repo_pkg_cache()
-    archive_sizes = [int(r.get("size") or 0) for _, r in upgradable]
+    new_packages = _each_once(needed)
+    archive_sizes = [int(r.get("size") or 0)
+                     for r in [r for _, r in upgradable] + new_packages]
     if any(s > 0 for s in archive_sizes):
         required = preflight.estimate_required_space(archive_sizes)
         check = preflight.check_free_space(required, REPO_PKG_CACHE)
@@ -4126,7 +4213,7 @@ def cmd_upgrade(db, args):
             sys.exit(1)
 
     # Q3: plan summary + Q5 service-restart classification integration.
-    _print_upgrade_plan_summary(upgradable, held_excluded_names, db)
+    _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_packages)
 
     # Q3: confirmation gate.
     if not _confirm_upgrade(args):
@@ -4201,7 +4288,7 @@ def cmd_upgrade(db, args):
     # said the package was marked DEGRADED). Any automation gating on the
     # exit code was told the upgrade worked. Collected here and turned into
     # a non-zero exit at the end, after every other package has had its turn.
-    failed_this_txn = []
+    failed_this_txn = list(refused.items())
     # Packages whose new release LANDED but did not finish (a critical
     # post-install hook failed, a refused signing among them): not "did not
     # upgrade", and named apart from those in the closing line.
@@ -4227,55 +4314,25 @@ def cmd_upgrade(db, args):
     sidecars_this_txn = []
     for installed_pkg, remote_pkg in stop.packages(
             upgradable, verb="upgraded", name=lambda pair: pair[0]["name"]):
-        # O-005: install any new dependencies the upgrade introduces
-        # BEFORE touching the upgrade target. resolve_dependencies
-        # short-circuits on already-installed, so call it once per
-        # direct dep + union the topo-sorted install orders. Failure
-        # to resolve / download / install a new dep skips this upgrade
-        # (treated as one transactional unit per the audit-row remediation).
-        new_deps_to_install = []
-        seen_new = set()
-        dep_resolution_failed = False
-        for direct_dep in (remote_pkg.get("depends", []) or []):
-            if db.get_installed(direct_dep):
-                continue
-            dep_ok, chain = repo.resolve_dependencies(direct_dep, db)
-            if not dep_ok:
-                emit_warn(
-                    f"cannot resolve new dep '{direct_dep}' for "
-                    f"{remote_pkg['name']}: {chain}"
-                )
-                dep_resolution_failed = True
-                break
-            for d in chain:
-                if d not in seen_new:
-                    seen_new.add(d)
-                    new_deps_to_install.append(d)
-        if dep_resolution_failed:
-            reason = "a dependency its new release introduces could not be resolved"
-            emit_warn(
-                f"Skipping upgrade of {remote_pkg['name']}: new "
-                f"dependency resolution failed (see warning above)."
-            )
-            # An abandoned upgrade is recorded like a failed one. It printed its
-            # reason and left the package at its old version; a caller reading
-            # only the exit code was told the upgrade happened.
-            failed_this_txn.append((remote_pkg["name"], reason))
-            continue
-
+        # O-005: install what the plan says this upgrade brings in, BEFORE
+        # touching the upgrade target, at the build that was planned. A
+        # failure to download or install one skips this upgrade (treated as
+        # one transactional unit per the audit-row remediation).
         dep_install_failed = False
-        for new_dep in new_deps_to_install:
+        for planned in needed[remote_pkg["name"]]:
+            new_dep = planned["name"]
+            # An upgrade before this one brought it, unless its install stopped.
+            if db.get_installed(new_dep) and not _stopped_install_record(db, new_dep):
+                continue
             dl_ok, dl_result = repo.download_package(new_dep)
             if not dl_ok:
                 emit_error(f"downloading new dep {new_dep}: {dl_result}")
                 dep_install_failed = True
                 break
-            new_dep_pkg = repo.get_package(new_dep)
-            new_dep_sha = new_dep_pkg.get("sha256") if new_dep_pkg else None
             with stop.writing(new_dep):
                 dep_ok, dep_msg = installer.install(
                     new_dep, archive_path=dl_result,
-                    expected_sha256=new_dep_sha,
+                    expected_sha256=planned.get("sha256"),
                     install_reason="dependency",
                 )
                 if dep_ok:
@@ -4589,6 +4646,13 @@ def cmd_upgrade(db, args):
                 _reexec_upgrade_all_under_new_pkm(
                     args, installed_pkg, remote_pkg, db,
                     remaining=len(upgradable) - 1,
+                    approved={
+                        "upgrade": _builds(r for _, r in upgradable[1:]),
+                        "new": _builds(
+                            d for d in _each_once({r["name"]: needed[r["name"]]
+                                                   for _, r in upgradable[1:]})
+                            if not db.get_installed(d["name"])),
+                        "refused": refused},
                 )
         elif unfinished:
             _installed_row = db.get_installed(remote_pkg["name"]) or remote_pkg
@@ -4659,13 +4723,7 @@ def cmd_upgrade(db, args):
             f"See the lines above for the command that finishes each."
         )
     if failed_this_txn:
-        names = ", ".join(n for n, _ in failed_this_txn)
-        emit_error(
-            f"{len(failed_this_txn)} of {len(upgradable)} package(s) did not "
-            f"upgrade: {names}. See the errors above. Exiting non-zero so a "
-            f"caller that checks the exit code is not told this succeeded."
-        )
-        return 1
+        return _did_not_upgrade([n for n, _ in failed_this_txn], asked)
     if unfinished_this_txn:
         return 1
     return 0
@@ -6423,6 +6481,62 @@ def _vr_str(version, release=1):
     return f"{version}-{rel}"
 
 
+def _new_packages_of(db, repo, upgradable):
+    """What these upgrades bring in beside themselves.
+
+    Returns ``(needed, refused)``: for each upgrade the packages its new
+    release needs and this machine lacks, in install order, as the index
+    lists them now; and the upgrades that cannot be planned, with the reason.
+    """
+    needed, refused = {}, {}
+    for _, remote in upgradable:
+        found = {}
+        for dep in remote.get("depends") or []:
+            if db.get_installed(dep):
+                continue
+            ok, chain = repo.resolve_dependencies(dep, db)
+            if not ok:
+                refused[remote["name"]] = (
+                    f"its new release needs '{dep}', and that cannot be "
+                    f"resolved: {chain}")
+                break
+            found.update((n, dict(repo.get_package(n) or {}, name=n)) for n in chain)
+        else:
+            needed[remote["name"]] = list(found.values())
+    return needed, refused
+
+
+def _each_once(needed):
+    """The new packages of a plan, each once, in install order."""
+    return list({d["name"]: d for chain in needed.values() for d in chain}.values())
+
+
+def _refuse_to_loop(move):
+    emit_error(
+        "pkm is still upgradable after replacing itself "
+        f"({move}); refusing to loop. Run `pkm upgrade pkm` "
+        "alone and read its output."
+    )
+    sys.exit(1)
+
+
+def _did_not_upgrade(names, asked):
+    """The closing line of an upgrade that did not do all it was asked, and
+    its exit status."""
+    emit_error(
+        f"{len(names)} of {asked} package(s) did not "
+        f"upgrade: {', '.join(names)}. See the errors above. Exiting non-zero so a "
+        f"caller that checks the exit code is not told this succeeded."
+    )
+    return 1
+
+
+def _say_what_is_held(names):
+    if names:
+        emit_info(f"Excluded (held): {', '.join(names)} "
+                  f"(use --ignore-holds to override)")
+
+
 def _topological_upgrade_order(upgradable, kernel_last_name=None):
     """Order the upgrade queue so each package's in-queue deps upgrade first.
 
@@ -6552,9 +6666,7 @@ def _repository_upgrade_candidates(db, repo, args):
         upgradable = [(i, r) for i, r in upgradable if r.get("security")]
         if not upgradable:
             emit_info(
-                "No security-flagged upgrades available. The repository "
-                "index has no entries with security=true matching installed "
-                "packages."
+                "No newer security-flagged build was selected."
             )
             return [], []
 
@@ -6921,13 +7033,14 @@ def _load_own_modules_before_replacement():
     return count
 
 
-def _print_upgrade_plan_summary(upgradable, held_excluded_names, db):
+def _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_packages=()):
     """Q3: structured plan summary printed before the confirmation gate.
 
     Args:
         upgradable: list of (installed_pkg, remote_pkg) tuples.
         held_excluded_names: list of held package names that were filtered.
         db: PackageDB for per-package file_list lookups (Q5 classification).
+        new_packages: everything the upgrades bring in beside themselves.
     """
     from .services import classify_restart_requirement, format_next_steps
 
@@ -6945,7 +7058,8 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db):
     # Download size summary — sum repo-declared sizes for packages where
     # the repo index provides one. Missing size is treated as 0 (no warn).
     # A local archive is not downloaded: it is named with its own size.
-    total_size = sum(int(r.get("size") or 0) for _, r in upgradable
+    total_size = sum(int(r.get("size") or 0)
+                     for r in [*(r for _, r in upgradable), *new_packages]
                      if not r.get("local_archive"))
     if total_size > 0:
         mb = total_size / (1024 * 1024)
@@ -6956,27 +7070,13 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db):
             shown = r.get("local_archive_named") or r["local_archive"]
             print(f"  Local archive: {shown} (~{mb:.1f} MiB)")
 
-    if held_excluded_names:
-        emit_info(
-            f"Excluded (held): {', '.join(held_excluded_names)} "
-            f"(use --ignore-holds to override)"
-        )
+    _say_what_is_held(held_excluded_names)
 
-    # O-005: surface new dependencies the upgrades will pull in so the
-    # user knows what they're consenting to before the [y/N] prompt.
-    # Walk each remote_pkg.depends list; entries not in the installed
-    # set are new deps. Transitive deps may add more at install time;
-    # those surface in per-package install output.
-    installed_name_set = {p["name"] for p in db.list_installed()}
-    new_dep_set = set()
-    for _, remote_pkg in upgradable:
-        for d in (remote_pkg.get("depends", []) or []):
-            if d not in installed_name_set:
-                new_dep_set.add(d)
-    if new_dep_set:
-        emit_info(
-            f"New dependencies to install: {', '.join(sorted(new_dep_set))}"
-        )
+    # O-005: every new package the upgrades bring in, so the user knows what
+    # they're consenting to before the [y/N] prompt.
+    if new_packages:
+        emit_info("New dependencies to install: "
+                  + ", ".join(p["name"] for p in new_packages))
 
     # Q5 / CUT-028: full-ladder pre-transaction ESTIMATE. Classify every upgrade
     # target and render it through the SAME classifier + renderer the

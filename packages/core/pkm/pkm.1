@@ -77,7 +77,9 @@ refuses to act: name the packages, or pass
 to consider every installed package, or
 .B \-\-security\-only
 to take only what the repository marks as a security fix (a plan summary
-and a confirmation prompt follow). With
+and a confirmation prompt follow). The summary names everything that will be
+installed, the packages a new release brings in and what those need in turn
+among it, and nothing else is installed. With
 .BR \-\-archive ,
 exactly one named, installed package is moved forward from a local archive
 instead of the repository: the archive's own metadata must name that
@@ -98,7 +100,9 @@ finds the package manager itself among the upgradable packages, pkm upgrades
 FIRST and the command then re-executes itself under the new release for the
 rest of the queue (it says so before the confirmation prompt, which covers
 both halves), so the remaining packages are always installed by the code the
-new pkm ships, never by the code being replaced.
+new pkm ships, never by the code being replaced. Exactly the rest that was
+confirmed goes on; if it is no longer the same, because the index was
+refreshed in between, pkm says what changed and stops.
 .TP
 .BR restart\-services " [\fB\-\-list\fR | \fB\-\-all\fR | \fIUNIT...\fR]"
 Restart services that are still running old code after an upgrade. With

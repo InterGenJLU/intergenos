@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""`pkm upgrade` installs the list it showed before its question, nothing else.
+
+WHAT A PERSON MET. The plan named the dependencies a new release asks for
+itself. What those need in turn was worked out after the answer, and installed
+as well: a person who said yes to three packages got five.
+
+When pkm was in the queue it replaced itself first, and the new release worked
+the queue out anew from the whole index: `pkm upgrade pkm curl --all` went on
+with every other package that had a newer build. A database or a staging
+directory named on the command line was left behind on the way.
+
+The database, the resolver and the installer are the real ones here, on
+archives in a scratch root.
+"""
+
+import io
+import os
+import sys
+import tarfile
+from types import SimpleNamespace
+
+import pytest
+
+from pkm import cli
+from pkm.database import PackageDB
+from pkm.repo import RepoManager
+
+ASKED = [["--security-only"], ["--all", "--security-only"], ["--all"],
+         ["welcome"], ["welcome", "--security-only"]]
+
+
+class Machine:
+    """Packages at 1.0 on a scratch root, and an index that offers 2.0."""
+
+    def __init__(self, tmp_path, monkeypatch, capsys):
+        self.folder, self.patch, self.capsys = tmp_path, monkeypatch, capsys
+        root = tmp_path / "root"
+        root.mkdir()
+        before = cli.install_root()
+        monkeypatch.setattr(cli, "refresh_available_updates_after_transaction", lambda db: None)
+        self.restore = lambda: cli.set_install_root(before)
+        cli.set_install_root(root)
+        self.open()
+        self.offered = {}
+        self.at_the_question = lambda: None
+        self.repo = SimpleNamespace(
+            has_synced_index=lambda: True, get_package=self.offered.get,
+            download_package=lambda name: (True, str(self.archive(name))))
+        self.repo.resolve_dependencies = (
+            lambda name, db: RepoManager.resolve_dependencies(self.repo, name, db))
+        monkeypatch.setattr(cli, "repo_manager", lambda: self.repo)
+
+    def open(self):
+        self.db = PackageDB(self.folder / "pkm.db", root=str(self.folder / "root"))
+
+    def archive(self, name):
+        path = self.folder / f"{name}-2.0-1.igos.tar.gz"
+        body = f"pkgname = {name}\npkgver = 2.0\npkgrel = 1\n".encode()
+        with tarfile.open(path, "w:gz") as tar:
+            info = tarfile.TarInfo(".PKGINFO")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        return path
+
+    def offer(self, name, *needs, installed=True, version="2.0", **more):
+        self.offered[name] = {"name": name, "version": version, "release": 1,
+                              "security": True, "depends": list(needs), "size": 1 << 20, **more}
+        if installed:
+            self.db.add_installed(name, "1.0", release=1, tier="core")
+
+    def now(self):
+        return {p["name"]: p["version"] for p in self.db.list_installed()}
+
+    def upgrade(self, *words, env=None, typed="y", terminal=True):
+        """Type `pkm WORDS` and answer the question: the status, the words
+        before the question, and those after it."""
+        asked = []
+
+        def answer(prompt=""):
+            asked.append(self.said())
+            self.at_the_question()
+            return typed
+
+        for name in ("PKM_CONTINUED_AFTER_SELF_UPGRADE", "PKM_APPROVED_REST"):
+            self.patch.delenv(name, raising=False)
+        for name, value in (env or {}).items():
+            self.patch.setenv(name, value)
+        self.patch.setattr("builtins.input", answer)
+        self.patch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
+        self.said()
+        try:
+            code = cli.cmd_upgrade(self.db, cli.build_parser().parse_args(list(words))) or 0
+        except SystemExit as stopped:
+            code = stopped.code or 0
+        after = self.said()
+        return code, (asked[0] if asked else after), (after if asked else "")
+
+    def said(self):
+        both = self.capsys.readouterr()
+        return " ".join((both.out + both.err).split())
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch, capsys):
+    made = Machine(tmp_path, monkeypatch, capsys)
+    yield made
+    made.db.close()
+    made.restore()
+
+
+def chain(machine, top="welcome"):
+    """TOP's new release needs `middle`, and that needs `leaf`: both new here."""
+    machine.offer("leaf", installed=False)
+    machine.offer("middle", "leaf", installed=False)
+    machine.offer(top, "middle")
+
+
+def unnamed(changed, shown):
+    return sorted(name for name in changed if f" {name}" not in shown.replace(",", " "))
+
+
+@pytest.mark.parametrize("words", ASKED, ids=" ".join)
+def test_the_question_names_every_package_the_answer_installs(machine, words):
+    chain(machine)
+    code, preview, _ = machine.upgrade("upgrade", *words, "--dry-run")
+    assert code == 0 and unnamed(["welcome", "middle", "leaf"], preview) == []
+    assert machine.now() == {"welcome": "1.0"}
+    code, shown, after = machine.upgrade("upgrade", *words)
+    assert code == 0, after
+    assert machine.now() == {"welcome": "2.0", "middle": "2.0", "leaf": "2.0"}
+    assert unnamed(machine.now(), shown) == []
+    assert "Download size: ~3.0 MiB" in shown
+
+
+def test_the_list_is_not_worked_out_again_after_the_answer(machine):
+    chain(machine)
+    machine.offer("late", installed=False)
+    machine.at_the_question = lambda: machine.offered["leaf"]["depends"].append("late")
+    code, _, after = machine.upgrade("upgrade", "--all")
+    assert code == 0, after
+    assert "late" not in machine.now()
+
+
+def test_a_package_two_upgrades_need_is_named_and_installed_once(machine):
+    chain(machine)
+    machine.offer("curl", "leaf")
+    code, shown, after = machine.upgrade("upgrade", "--all")
+    assert code == 0, after
+    assert set(machine.now().values()) == {"2.0"} and len(machine.now()) == 4
+    assert shown.count("leaf") == 1 and after.count("Installed new dep for") == 2
+
+
+def test_an_upgrade_that_cannot_be_planned_is_told_before_the_question(machine):
+    machine.offer("welcome", "gone")
+    machine.offer("curl")
+    code, shown, after = machine.upgrade("upgrade", "--all")
+    assert "Upgrade plan: 1 package(s)" in shown and "gone" in shown
+    assert machine.now() == {"welcome": "1.0", "curl": "2.0"}
+    assert code == 1 and "did not upgrade: welcome" in after
+
+
+def restart(machine, *words, before=(), **typed):
+    """Stage one, up to the moment pkm would run its new release; what it
+    showed, and the command and the environment it hands over."""
+    handed = {}
+
+    def execve(path, argv, env):
+        handed.update(argv=argv[argv.index("pkm") + 1:], env=env)
+        raise SystemExit(0)  # a real one never returns
+
+    machine.patch.setattr(os, "execve", execve)
+    _, shown, after = machine.upgrade(*before, "upgrade", *words, **typed)
+    assert handed, shown + after
+    machine.open()  # the replaced pkm closed it, and the new one opens it again
+    assert machine.now()["pkm"] == "2.0"
+    return shown, handed["argv"], {k: v for k, v in handed["env"].items() if k.startswith("PKM_")}
+
+
+@pytest.mark.parametrize("words, left", [
+    (["pkm", "curl", "--all"], ["zlib"]), (["--all"], []), (["--security-only"], ["zlib"])],
+    ids=["named", "all", "security"])
+def test_after_the_restart_only_the_approved_rest_goes_on(machine, words, left):
+    machine.offer("pkm")
+    chain(machine, "curl")
+    machine.offer("zlib", security=False)
+    shown, argv, env = restart(machine, *words)
+    machine.offer("newcomer", security=True)  # offered since the question
+    code, said, _ = machine.upgrade(*argv, env=env)
+    assert code == 0, said
+    assert sorted(n for n, v in machine.now().items() if v == "1.0") == sorted(["newcomer", *left])
+    assert unnamed([n for n, v in machine.now().items() if v == "2.0"], shown) == []
+
+
+def test_the_restart_keeps_where_pkm_works_and_how_it_waits(machine):
+    machine.offer("pkm")
+    machine.offer("curl")
+    _, argv, _ = restart(machine, "--all", before=[
+        "--db", "/x/pkm.db", "--staging-dir", "/x/room", "--no-wait", "--wait-timeout", "30"])
+    typed = cli.build_parser().parse_args(argv)
+    assert (typed.db, typed.staging_dir) == ("/x/pkm.db", "/x/room")
+    assert (typed.wait, typed.wait_timeout) == (False, 30)
+
+
+@pytest.mark.parametrize("moved", [
+    lambda m: m.offer("curl", installed=False, version="2.1"),
+    lambda m: m.offer("curl", "leaf", installed=False),
+    lambda m: m.offered.pop("curl")], ids=["another build", "a new need", "no longer offered"])
+def test_a_rest_that_is_no_longer_what_was_approved_stops_before_a_write(machine, moved):
+    machine.offer("pkm")
+    machine.offer("curl")
+    machine.offer("zlib")
+    machine.offer("leaf", installed=False)
+    _, argv, env = restart(machine, "--all")
+    moved(machine)
+    code, said, _ = machine.upgrade(*argv, env=env)
+    assert code == 1 and "no longer what you approved" in said
+    assert machine.now() == {"pkm": "2.0", "curl": "1.0", "zlib": "1.0"}
+
+
+def test_an_upgrade_left_out_before_the_restart_still_counts_at_the_end(machine):
+    machine.offer("pkm")
+    machine.offer("curl")
+    machine.offer("welcome", "gone")
+    _, argv, env = restart(machine, "--all")
+    code, said, _ = machine.upgrade(*argv, env=env)
+    assert code == 1 and "did not upgrade: welcome" in said
+    assert machine.now() == {"pkm": "2.0", "curl": "2.0", "welcome": "1.0"}
+
+
+def test_after_an_older_pkm_a_person_is_asked_again_with_the_whole_list(machine):
+    chain(machine, "curl")
+    older = {"PKM_CONTINUED_AFTER_SELF_UPGRADE": "0.2.0-121 -> 0.2.0-122"}
+    code, shown, after = machine.upgrade("upgrade", "--all", "--yes", env=older, typed="n")
+    assert code == 0 and unnamed(["curl", "middle", "leaf"], shown) == []
+    assert "Aborted" in after and machine.now() == {"curl": "1.0"}
+    code, said, asked = machine.upgrade("upgrade", "--all", "--yes", env=older, terminal=False)
+    assert code == 0 and asked == ""
+    assert machine.now() == {"curl": "2.0", "middle": "2.0", "leaf": "2.0"}
+
+
+def test_what_is_held_is_named_when_the_kernel_is_all_that_is_left(machine):
+    machine.offer("linux-kernel")
+    machine.offer("curl")
+    machine.db.set_held("curl")
+    code, said, _ = machine.upgrade("upgrade", "--security-only", "--dry-run")
+    assert code == 0 and "Excluded (held): curl" in said
+    assert "only candidate" not in said
+
+
+def test_a_flagged_build_that_is_current_is_not_said_to_be_missing_from_the_index(machine):
+    machine.offer("curl")
+    machine.db.remove_installed("curl")
+    machine.db.add_installed("curl", "2.0", release=1, tier="core")
+    _, said, _ = machine.upgrade("upgrade", "--security-only", "--dry-run")
+    assert "No newer security-flagged build was selected." in said
+    assert "no entries" not in said
