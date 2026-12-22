@@ -5,6 +5,7 @@ import json
 import unittest
 from unittest import mock
 from intergen.interfaces.types import Message, MessageRole
+from intergen.safety import stopped_subjects
 from intergen.tests.whole_exchange_on_this_machine import (
     router_without_a_model, the_model_drafts, this_machine)
 
@@ -402,3 +403,27 @@ class CommandReferenceBoundaries(unittest.TestCase):
                 rows = routed_conversation([("Run df -h /", "There are 27 GB available.")],
                     locked=locked, history=[Message(role=MessageRole.USER, content="What does pkm search do?")])
                 self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h /"])
+
+
+class WhatWaitsToBeUpgraded(unittest.TestCase):
+    """The package manager answers these, so an unread reply names pending updates and never asks which action was meant."""
+
+    ASKED = (
+        "what needs upgrading?", "does anything need updating?", "which packages need to be upgraded?",
+        "what can be upgraded?", "is there anything to upgrade?", "is anything waiting to be updated?",
+        "what should I upgrade?", "which packages are outdated?", "what's out of date?",
+        "is my system up to date?", "are there any upgrades?", "are there any pending updates?")
+    ANOTHER_SUBJECT = (
+        "how do I upgrade a package?", "should I upgrade to a bigger disk?", "what needs fixing?",
+        "what do I need to upgrade my memory?", "what is today's date?", "what happened on that date?")
+
+    def test_the_person_named_the_subject(self):
+        for asked in self.ASKED:
+            with self.subTest(asked=asked):
+                rows, unanswered, own = stopped_subjects(asked)
+                self.assertEqual(([row[0] for row in rows], unanswered, own), (["updates"], [], True))
+
+    def test_another_question_is_not_about_pending_updates(self):
+        for asked in self.ANOTHER_SUBJECT:
+            with self.subTest(asked=asked):
+                self.assertNotIn("updates", [row[0] for row in stopped_subjects(asked)[0]])

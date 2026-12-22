@@ -118,7 +118,7 @@ FORMS = (
         "an unread named subject", "how much swap is in use?"),
     _stopped_execution_form(
         "router._stopped_execution_reply/return-fbf0b69a738e99da",
-        "an unread update request", "what needs upgrading?"),
+        "a request that names no subject", "what needs fixing?"),
     _stopped_execution_form(
         "router._stopped_execution_reply/return-9dbc323af58d4fae",
         "an example that was not given", "explain this example"),

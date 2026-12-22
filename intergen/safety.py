@@ -8620,7 +8620,15 @@ _STOPPED_SUBJECTS = (
     ("release", re.compile(r"\b(?:release|ver(?:s?i)?on|os-release)\b", re.I),
      "which InterGenOS release this is", "it", "cat /etc/os-release",
      "cat /etc/os-release", ("cat",), ""),
-    ("updates", re.compile(r"\bupdates?\b", re.I),
+    # The noun, and the questions that ask by the verb: "what needs upgrading?",
+    # "is there anything to upgrade?", "which packages are out of date?".
+    ("updates", re.compile(
+        r"\bupdates?\b|\b(?:any|pending|available)\s+upgrades?\b|\bupgrades\s+(?:available|pending|waiting)\b"
+        r"|\bneeds?\s+(?:to\s+be\s+)?(?:updat|upgrad)(?:ing|ed)\b"
+        r"|\b(?:can|could|should|waiting\s+to|ready\s+to)\s+be\s+(?:updated|upgraded)\b"
+        r"|\b(?:anything|something|nothing|packages?)\s+(?:(?:left|waiting|ready)\s+)?to\s+(?:update|upgrade)\b"
+        r"|\b(?:what|which)\s+(?:\w+\s+)?should\s+i\s+(?:update|upgrade)\b"
+        r"|\boutdated\b|\bout[\s-]+of[\s-]+date\b|\bup[\s-]+to[\s-]+date\b", re.I),
      "pending updates", "them", "posture:pending-updates",
      "pkm upgrade --all --dry-run", ("pkm",), ""),
     # What is open on this machine or around it (the claim reader's presence
