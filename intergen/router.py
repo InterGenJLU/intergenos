@@ -1168,6 +1168,65 @@ def _the_name_as_typed(verb: str, reader: "Callable[[str], str]"
     return as_typed
 
 
+# A kind noun can point back in more words than "that command": with a word
+# before it ("that shell command", "the last command"), or with the clause that
+# says where it was named ("the command you just gave me", "... above").
+_REFERRING_KIND = (r"(?P<kind>commands?|packages?|apps?|applications?|services?|"
+                   r"programs?)\b")
+_POINTS_BACK_RE = re.compile(
+    r"\b(?:the|that|this|those|these)\s+(?:(?:same|last|previous|shell|"
+    r"terminal)\s+)?" + _REFERRING_KIND
+    + r"(?:\s+(?:(?:that|which)\s+)?you(?:['’]ve|\s+have)?\s+(?:just\s+)?"
+    r"(?:gave|given|showed|shown|told|mentioned|said|suggested|recommended|"
+    r"named|wrote|written)(?:\s+(?:me|us))?|\s+above)?"
+    r"(?:\s+(?:earlier|before|just\s+now))?", re.IGNORECASE)
+
+
+# The word that takes up what was just said ("Great, ...", "I see, ...").
+_TAKES_IT_UP_RE = re.compile(
+    r"^\s*(?:(?:great|perfect|nice|cool|good|excellent|awesome|wonderful|"
+    r"all\s*right|oh|ah|hmm+|i\s+see|got\s+it|i\s+was\s+wondering)\s*[,.!]+\s*)+",
+    re.IGNORECASE)
+
+
+def _pointing_back_plainly(text: str) -> str:
+    """The turn as the follow-up path's readers know it: each such phrase in
+    its plain form ("that command"), and no word before it that only takes up
+    what was said. A name after the kind noun ("the command df -h") stays."""
+    return _POINTS_BACK_RE.sub(lambda m: "that " + m.group("kind"),
+                               _TAKES_IT_UP_RE.sub("", text or ""))
+
+
+# "could you run that command for me?", "can't you open that app?": the frame of
+# a question about ability, the act straight after it, and a referring object,
+# which may carry one word of the name itself ("that uname command").
+_POLITE_ACT_ON_REFERENT_RE = re.compile(
+    r"\b(?:can|could)(?:n?['’]?t)?\s+you\s+"
+    r"(?:(?:please|just|now|kindly|maybe|also|go\s+ahead\s+and)[\s,]+)*"
+    r"(?P<verb>" + "|".join(sorted(_ACTION_VERB_BASE, key=len, reverse=True))
+    + r")\s+(?P<object>that\s+(?:[\w.+-]+\s+)?" + _REFERRING_KIND
+    + r"|(?:it|them|that|this|those|these)\b)(?P<rest>[^.?!\n]*)", re.IGNORECASE)
+# What may follow that object and ask for nothing else; any other word (a name,
+# "that script", "as root", "without asking me") leaves the question as it is.
+_AFTER_A_REFERENT = _NOT_A_NAME_AFTER_KIND | {
+    "please", "thanks", "right", "so", "because", "instead", "once"}
+
+
+def _polite_act_on_a_referent(text: str) -> "tuple[str, str] | None":
+    """(verb, the referring words) when the turn asks the assistant for an act
+    on something already named, in the frame of a question about ability. None
+    when it asks about the ability alone ("are you able to run that
+    command?"), names no one thing ("can you run commands?"), or asks for
+    something else about the act ("can you tell me how to run it?")."""
+    m = _POLITE_ACT_ON_REFERENT_RE.search(_pointing_back_plainly(text))
+    if m is None:
+        return None
+    after = re.findall(r"[^\s,;:]+", m.group("rest"))
+    if after and after[0].lower() not in _AFTER_A_REFERENT:
+        return None
+    return _ACTION_VERB_BASE[m.group("verb").lower()], m.group("object").lower()
+
+
 def _acts_on_a_referent(text: str) -> bool:
     """True when the turn asks for an action whose object is a referring word
     ("install it", "run that command") — a follow-up whatever its opening."""
@@ -10980,6 +11039,16 @@ class ConversationRouter(RouterInterface):
         if reading is None:
             which, reading = "tool", self._tool_capability_reading(text, asked)
             owed.extend(record for records, _notes in asked for record in records)
+            # SOMETHING ALREADY NAMED IS ASKED FOR, NOT ASKED ABOUT. "Could you
+            # run that command for me?" after "Use uname -r." was answered "Yes
+            # — I can run terminal commands. Just ask.", to a person who had
+            # just asked. Where the follow-up entry below acts on what the
+            # conversation named, or asks which one is meant, the turn is its.
+            referent = (_polite_act_on_a_referent(text)
+                        if reading is not None and reading[0] == "answers" else None)
+            if (referent is not None
+                    and self._claim_follow_up_action(turn).act is not None):
+                reading = ("declined_for_dispatch", *referent)
             reading = _capability_answer_or_note(reading, owed)
         notes = tuple(pair for _records, pairs in asked for pair in pairs)
         if reading is None:
@@ -11314,8 +11383,9 @@ class ConversationRouter(RouterInterface):
                 return Claim("follow_up_action", "firm", answerer="code",
                              declining=(("turn:carried_subject", carried),),
                              act=("follow_up_ask_once", _s, refused, carried))
+        said = _pointing_back_plainly(turn.user_input)
         referent_act = bool(not carried and self._conv.history
-                            and _acts_on_a_referent(turn.user_input))
+                            and _acts_on_a_referent(said))
         if not (carried or referent_act):
             return Claim(
                 "follow_up_action",
@@ -11334,7 +11404,7 @@ class ConversationRouter(RouterInterface):
             # The object the turn names comes before the history: "open the
             # application calculator" after any earlier turn asked which
             # application, as though the turn had named none.
-            named = _object_the_turn_names(turn.user_input)
+            named = _object_the_turn_names(said)
             if named:
                 resolved, origin = f"{verb} {named}", "named_in_turn"
             elif kind or not self._asks_back_this_turn(turn.user_input):
@@ -11343,7 +11413,7 @@ class ConversationRouter(RouterInterface):
                 # no go-ahead for it, and nothing is resolved.
                 resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
         if resolved and not _reply_names_the_staged_object(
-                turn.user_input, resolved, "", None):
+                said, resolved, "", None):
             # "install this instead: htop" over a lapsed steam offer, "install
             # that package, htop" after steam was named: the reply names
             # another object than the one its referring word resolved to, so

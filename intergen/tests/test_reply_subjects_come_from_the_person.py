@@ -197,7 +197,82 @@ class InstructionalConversation(unittest.TestCase):
                 self.assertRegex(rows[0]["reply"], r"(?:25|27)")
 
 
+KERNEL = ("The kernel release is 6.12.20.", "6.12.20")
+PRINTER = ("The printer office is idle.", "office")
+SPACE = ("There are 27 GB available.", "27")
+# Each asks for the one command the conversation named, in the frame of a
+# question about ability or beside it: (shown, asked, command, (draft, answer)).
+POLITE_REQUESTS = (
+    ("Use uname -r.", "Could you run that command for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Can you run this command for me please?", "uname -r", KERNEL),
+    ("You can check with lpstat -p -d.", "Could you execute that command?", "lpstat -p -d", PRINTER),
+    ("You can check with lpstat -p -d.", "Can you run the command now?", "lpstat -p -d", PRINTER),
+    ("Use df -h /.", "Can you run that command again?", "df -h /", SPACE),
+    ("Use df -h /.", "Can you run that command here and explain its result?", "df -h /", SPACE),
+    ("`uname -r` shows it.", "ok, could you please run that command", "uname -r", KERNEL),
+    ("Use uname -r.", "Can't you run that command for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Could you run it in a terminal for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Great, can you run that command for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "I was wondering, could you run that command?", "uname -r", KERNEL),
+    ("Use uname -r.", "Could you run that shell command for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Could you run that uname command for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Could you run the last command for me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Could you run the command you just gave me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Can you run that command you showed me?", "uname -r", KERNEL),
+    ("Use uname -r.", "Can you run the command above?", "uname -r", KERNEL),
+    ("Use uname -r.", "Run the command you just gave me.", "uname -r", KERNEL),
+)
+# Each asks about the ability itself, in general, or with a qualifier that the
+# tool's reach decides, or names something the last command is not.
+ABILITY_QUESTIONS = (
+    "Can you run commands?", "Could you run a command for me?", "Are you able to run that command?",
+    "Do you have permission to run that command?", "Is it possible for you to run that command?",
+    "Can you run the command line?", "Can you run that command as root?",
+    "Can you run that command without asking me?", "Could you run that script for me?",
+    "Could you run that lpstat command for me?",
+)
+
+
 class PlainCommandReferences(unittest.TestCase):
+    def test_a_polite_request_for_the_command_just_named_runs_it_once(self):
+        """The frame of a question about ability does not turn a request for the
+        one command just named into a question about running commands."""
+        for locked in (True, False):
+            for shown, question, command, (draft, fragment) in POLITE_REQUESTS:
+                with self.subTest(locked=locked, question=question):
+                    row = routed_conversation(
+                        [(question, draft)], locked=locked,
+                        history=[Message(role=MessageRole.ASSISTANT, content=shown)])[0]
+                    self.assertEqual([x["command"] for x in row["effects"]], [command], row)
+                    self.assertIn(fragment, row["reply"])
+
+    def test_a_question_about_ability_is_still_answered_beside_a_named_command(self):
+        for locked in (True, False):
+            for question in ABILITY_QUESTIONS:
+                with self.subTest(locked=locked, question=question):
+                    row = routed_conversation(
+                        [(question, "The kernel release is 6.12.20.")], locked=locked,
+                        history=[Message(role=MessageRole.ASSISTANT, content="Use uname -r.")])[0]
+                    self.assertEqual(row["effects"], [])
+                    self.assertEqual(row["source"], "capability_question", row)
+
+    def test_the_polite_form_gets_what_the_order_gets_for_every_kind(self):
+        """A package, a service and an application are read the same way: what
+        is not known by name is asked for, never described as an ability."""
+        for locked in (True, False):
+            for shown, words, kind in (
+                    ("The package htop is not installed.", "install that package", "package"),
+                    ("The cups service has stopped.", "restart that service", "service"),
+                    ("The application firefox is installed.", "open that app", "application")):
+                with self.subTest(locked=locked, words=words):
+                    history = [Message(role=MessageRole.ASSISTANT, content=shown)]
+                    order, polite = (
+                        routed_conversation([(asked, "It is done.")], locked=locked, history=history)[0]
+                        for asked in (f"{words.capitalize()}.", f"Could you {words} for me?"))
+                    self.assertEqual(polite["reply"], order["reply"])
+                    self.assertIn(f"which {kind}", polite["reply"].casefold())
+                    self.assertEqual(polite["effects"], [])
+
     def test_the_persons_named_reading_is_used_without_an_invented_subject(self):
         for locked in (True, False):
             for history, question in [
@@ -285,9 +360,27 @@ class CommandReferenceBoundaries(unittest.TestCase):
                 self.assertEqual(rows[0]["effects"], [])
                 self.assertIn("which", rows[0]["reply"].casefold())
 
+    def test_a_polite_request_with_no_one_command_named_asks_which(self):
+        for locked in (True, False):
+            for shown in ("Use `df -h` for storage or `free -h` for memory.", "Hello! How can I help?"):
+                for question in ("Could you run that command for me?", "Could you run those commands for me?"):
+                    with self.subTest(locked=locked, shown=shown, question=question):
+                        row = routed_conversation([(question, "Sure, it is done.")], locked=locked,
+                            history=[Message(role=MessageRole.ASSISTANT, content=shown)])[0]
+                        self.assertEqual(row["effects"], [])
+                        self.assertIn("which command", row["reply"].casefold())
+
     def test_non_action_words_do_not_run_the_prior_command(self):
         for locked in (True, False):
             for question in (
+                "You do not need to run that command.",
+                "You don't have to run that command for me.",
+                "Could you not run that command, please?",
+                "Can you tell me what happens if I run that command?",
+                "Could you tell me how to run that command?",
+                "Can you make sure you never run that command?",
+                "Could you hold off and not run that command?",
+                "Can I run that command myself?",
                 "Do not run that command.",
                 "No, don't run it.",
                 "What would happen if I ran that command?",
