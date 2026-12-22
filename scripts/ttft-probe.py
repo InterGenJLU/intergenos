@@ -57,6 +57,7 @@ import urllib.request
 from dataclasses import dataclass, asdict
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions"
+HEADERS = {"Content-Type": "application/json"}   # and the key of --key-file
 
 # Surfaced in the output and the JSON so a reader of only the numbers sees the bounds.
 CAVEATS = [
@@ -136,7 +137,7 @@ def _one_request(endpoint: str, system: str, user: str, tools: list[dict],
     req = urllib.request.Request(
         endpoint,
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=HEADERS,
     )
     t0 = time.monotonic()
     first_delta: float | None = None
@@ -260,6 +261,8 @@ def summarize(samples: list[Sample]) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="InterGen warm-vs-cold TTFT/prefill probe.")
     ap.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
+    ap.add_argument("--key-file", help="the file given to the engine's own --api-key-file; "
+                    "the assistant's engine answers only the assistant, so start one by hand")
     ap.add_argument("--trials", type=int, default=3, help="trials per phase per scenario (n>=3)")
     ap.add_argument("--max-tokens", type=int, default=16)
     ap.add_argument("--timeout", type=float, default=300.0)
@@ -267,6 +270,9 @@ def main() -> int:
     ap.add_argument("--scenarios", default="conversational,tool",
                     help="comma list: conversational,tool")
     args = ap.parse_args()
+    if args.key_file:
+        with open(args.key_file, encoding="ascii") as fh:
+            HEADERS["Authorization"] = "Bearer " + fh.read().strip()
 
     # Health gate — fail loud if the engine is down rather than time out per request.
     health = args.endpoint.rsplit("/v1/", 1)[0] + "/health"

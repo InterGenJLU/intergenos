@@ -26,14 +26,15 @@ EXPECTED TO FAIL ON R001.1 AS SHIPPED.
 
 from __future__ import annotations
 
-import json
+import sys
 import math
-import urllib.error
-import urllib.request
+
+from pathlib import Path
 
 import pytest
 
-EMBED_URL = "http://127.0.0.1:8081/v1/embeddings"
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # this folder's own helper
+import _installed_embedder  # noqa: E402
 
 
 def _unit(cos: float) -> list[float]:
@@ -114,13 +115,8 @@ def test_the_score_returned_belongs_to_the_intent_returned(installed_intergen_di
 
 
 def _real_embedder(texts):
-    body = json.dumps({"input": list(texts), "model": "embedding"}).encode()
-    req = urllib.request.Request(EMBED_URL, data=body,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=180.0) as resp:
-        data = json.loads(resp.read())
-    rows = data["data"]
-    return [r["embedding"] for r in sorted(rows, key=lambda r: r.get("index", 0))]
+    """The installed engine, started as the daemon starts it. No mock, no stub."""
+    return _installed_embedder.embed(texts)
 
 
 def test_the_shipped_corpus_can_reach_a_threshold_on_real_user_language(record_property):
@@ -138,12 +134,12 @@ def test_the_shipped_corpus_can_reach_a_threshold_on_real_user_language(record_p
 
     try:
         probe = _real_embedder(["probe"])
-    except (urllib.error.URLError, OSError, KeyError) as exc:
+    except (OSError, KeyError) as exc:
         pytest.fail(
-            f"The embedding server is not answering at {EMBED_URL} ({exc}). Refusing to "
+            f"The embedding server is not answering at {_installed_embedder.WHERE} ({exc}). Refusing to "
             "report a corpus measurement taken with the embedding layer absent.")
     if not probe or not probe[0]:
-        pytest.fail(f"The embedding server at {EMBED_URL} returned an empty vector.")
+        pytest.fail(f"The embedding server at {_installed_embedder.WHERE} returned an empty vector.")
 
     fixtures = Path(__file__).resolve().parent / "fixtures" / "field_sentences.json"
     sentences = [s["sentence"] for s in

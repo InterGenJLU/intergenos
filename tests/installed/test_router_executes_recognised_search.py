@@ -31,15 +31,15 @@ test and attempt real package operations.
 
 from __future__ import annotations
 
+import sys
 import json
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 FIXTURES = (Path(__file__).resolve().parent / "fixtures" / "field_sentences.json")
-EMBED_URL = "http://127.0.0.1:8081/v1/embeddings"
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # this folder's own helper
+import _installed_embedder  # noqa: E402
 
 # The five sentences that reached a gate instead of a search, verbatim from the fixture.
 FIELD_DISPATCH_INDICES = (7, 9, 11, 12, 14)
@@ -54,26 +54,9 @@ EMBEDDING_ONLY_CAPABILITY_QUESTIONS = [
 ]
 
 
-def _real_embedder(texts: list[str]):
-    """The same request shape the shipped llama manager uses. No mock, no stub."""
-    if not texts:
-        return []
-    body = json.dumps({"input": list(texts), "model": "embedding"}).encode()
-    req = urllib.request.Request(
-        EMBED_URL, data=body, headers={"Content-Type": "application/json"})
-    # 300s, not the 120s the classification gate beside this one uses. MEASURED
-    # 2026-08-25: this gate embeds a query per ROUTED TURN rather than once per
-    # sentence, and a run against the real server on this machine timed out mid-test at
-    # 120s and reported a routing failure that was really a measurement failure. A gate
-    # whose instrument gives up is not reporting on the product.
-    with urllib.request.urlopen(req, timeout=300.0) as resp:
-        data = json.loads(resp.read())
-    rows = data.get("data")
-    if not isinstance(rows, list) or len(rows) != len(texts):
-        raise RuntimeError(
-            f"embedding server returned {len(rows) if isinstance(rows, list) else -1} "
-            f"rows for {len(texts)} inputs")
-    return [r["embedding"] for r in sorted(rows, key=lambda r: r.get("index", 0))]
+def _real_embedder(texts):
+    """The installed engine, started as the daemon starts it. No mock, no stub."""
+    return _installed_embedder.embed(texts)
 
 
 @pytest.fixture(scope="module")
@@ -95,14 +78,14 @@ def router_parts(installed_intergen_dir):
 
     try:
         probe = _real_embedder(["probe"])
-    except (urllib.error.URLError, OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError) as exc:
         pytest.fail(
             "The embedding server this gate needs is not answering at "
-            f"{EMBED_URL} ({exc}). REFUSING to report a routing verdict measured with "
+            f"{_installed_embedder.WHERE} ({exc}). REFUSING to report a routing verdict measured with "
             "the embedding layer absent — that verdict would describe the keyword "
             "layer alone while appearing to describe the router.")
     if not probe or not probe[0]:
-        pytest.fail(f"The embedding server at {EMBED_URL} returned an empty vector.")
+        pytest.fail(f"The embedding server at {_installed_embedder.WHERE} returned an empty vector.")
 
     class NonRaisingLLM(LLMRouter):
         """The shipped client with only its network entry points replaced.

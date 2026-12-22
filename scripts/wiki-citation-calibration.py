@@ -25,7 +25,7 @@ not a capability the assistant may run.
 Usage:  python3 /path/to/repo/scripts/wiki-citation-calibration.py [--embed]
         (run with the repository root on sys.path, e.g. cwd at the repo root)
 
-``--embed`` runs retrieval through the live embedding server on :8081 (the same
+``--embed`` runs retrieval through the installed embedding engine (the same
 one the daemon uses) instead of the deterministic keyword fallback, so the
 retrieval half matches what a serving box actually does. The gate itself is
 embedder-independent either way.
@@ -65,7 +65,8 @@ POEM_ANSWER = "A lighthouse stands tall,\nGuiding ships through the dark."
 CITED_PAGE = "assistant/frontier-provider-setup.html"
 
 
-EMBED_URL = "http://127.0.0.1:8081/v1/embeddings"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "installed"))
+import _installed_embedder  # noqa: E402
 
 
 def _live_embedder(texts: "list[str]") -> "list[list[float]] | None":
@@ -74,18 +75,11 @@ def _live_embedder(texts: "list[str]") -> "list[list[float]] | None":
     keyword fallback exactly as it does in the daemon."""
     out: "list[list[float]]" = []
     for i in range(0, len(texts), 32):
-        payload = json.dumps({"input": texts[i:i + 32],
-                              "model": "embedding"}).encode()
-        req = urllib.request.Request(
-            EMBED_URL, data=payload,
-            headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                body = json.load(resp)
-        except Exception as exc:  # noqa: BLE001
-            print(f"  embedder failed at batch {i}: {type(exc).__name__}: {exc}")
+            out.extend(_installed_embedder.embed(texts[i:i + 32]))
+        except OSError as exc:
+            print(f"  embedder failed at batch {i}: {exc}")
             return None
-        out.extend(item["embedding"] for item in body["data"])
     return out
 
 
@@ -98,7 +92,7 @@ def main() -> int:
         print("no verified wiki installed — calibration needs the real corpus")
         return 2
     if use_embedder:
-        print(f"embedding retrieval through the live server at {EMBED_URL}")
+        print(f"embedding retrieval through the live server at {_installed_embedder.WHERE}")
     retrieval = WikiRetrieval(citations,
                               embedder=_live_embedder if use_embedder else None)
     print("retrieval path: "

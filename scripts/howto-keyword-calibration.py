@@ -159,7 +159,8 @@ STRONG_BAND_UNSEPARABLE = {
 }
 
 
-EMBED_URL = "http://127.0.0.1:8081/v1/embeddings"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "installed"))
+import _installed_embedder  # noqa: E402
 
 
 def _make_live_embedder():
@@ -170,27 +171,19 @@ def _make_live_embedder():
     trigger texts would be re-embedded on every rebuild. Each distinct text is
     sent to the real server exactly once; the corpus code that consumes the
     vectors is untouched."""
-    import urllib.request
-
     cache: dict[str, list[float]] = {}
 
     def embed(texts: "list[str]") -> "list[list[float]] | None":
         missing = [t for t in dict.fromkeys(texts) if t not in cache]
         for i in range(0, len(missing), 32):
             batch = missing[i:i + 32]
-            payload = json.dumps({"input": batch, "model": "embedding"}).encode()
-            req = urllib.request.Request(
-                EMBED_URL, data=payload,
-                headers={"Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=300) as resp:
-                    body = json.load(resp)
-            except Exception as exc:  # noqa: BLE001
-                print(f"  embedder failed on batch {i}: {type(exc).__name__}: {exc}")
+                rows = _installed_embedder.embed(batch)
+            except OSError as exc:
+                print(f"  embedder failed on batch {i}: {exc}")
                 return None
-            rows = sorted(body["data"], key=lambda r: r.get("index", 0))
             for text, row in zip(batch, rows):
-                cache[text] = row["embedding"]
+                cache[text] = row
         return [cache[t] for t in texts]
 
     return embed
@@ -229,7 +222,7 @@ def main() -> int:
                     help="also write the measured rows to this file")
     ap.add_argument("--embed", action="store_true",
                     help="also measure the healthy embedding path through the "
-                         f"live server at {EMBED_URL}, and report where the "
+                         f"live server at {_installed_embedder.WHERE}, and report where the "
                          "keyword floors agree with it")
     args = ap.parse_args()
 
@@ -398,10 +391,10 @@ def main() -> int:
         embedder = _make_live_embedder()
         probe = embedder(["calibration reachability probe"])
         if not probe:
-            print(f"  the embedding server at {EMBED_URL} did not answer — the "
+            print(f"  the embedding server at {_installed_embedder.WHERE} did not answer — the "
                   f"embedding reference cannot be measured on this machine")
         else:
-            print(f"  embedding through {EMBED_URL}; vectors are {len(probe[0])}-dim")
+            print(f"  embedding through {_installed_embedder.WHERE}; vectors are {len(probe[0])}-dim")
             with tempfile.TemporaryDirectory() as td:
                 tmp = Path(td)
                 for entry in multi:
