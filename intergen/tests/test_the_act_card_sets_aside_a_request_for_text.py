@@ -56,6 +56,11 @@ REQUESTS_FOR_TEXT = (
     "can you please create a php function that renames files in a folder",
     "Write a one-liner that counts words in a file",
     "can you please write a c program that prints hello world",
+    # A clause that says where the text will go describes the text: it asks for no change now.
+    "write a one-liner that goes into my crontab",
+    "write a poem that goes in the message of the day file",
+    "create a function that loads in my bashrc",
+    "write a program which runs from my crontab",
 )
 
 # Requests to change the machine beside a word of the list, each given the card: a path outside the person's own
@@ -95,11 +100,6 @@ CHANGES_BESIDE_A_WORD_OF_THE_LIST = (
     "create a function in my bashrc",
     "write a one-liner into my crontab",
     "write a c program to /usr/local/bin/hello",
-    # A place named in the clause that tells what the text does.
-    "write a one-liner that goes into my crontab",
-    "write a poem that goes in the message of the day file",
-    "create a function that loads in my bashrc",
-    "write a program which runs from my crontab",
 )
 
 
