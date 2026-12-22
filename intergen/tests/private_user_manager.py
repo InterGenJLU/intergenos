@@ -12,15 +12,21 @@ directories of the run's own, and there is no network. When the program ends, ev
 process in there ends with it.
 
 It needs a control group this process may divide (a service or scope started with
-Delegate=yes); where there is none, or no namespace may be made, unavailable() says
-so and a test that needs a manager is skipped with those words.
+Delegate=yes), and one of the inotify instances the account may have
+(fs.inotify.max_user_instances, 128 as the kernel sets it, shared with everything the
+account runs: an editor and a few sessions take them all). A start that finds none is
+made again for a minute. Where there is none after that, or no namespace may be made,
+unavailable() says so and a test that needs a manager is skipped with those words.
 """
 
 from __future__ import annotations
 
+import ctypes
 import functools
+import os
 import subprocess
 import sys
+import time
 
 _AS_ROOT_THERE = r"""
 set -u
@@ -44,7 +50,9 @@ exec unshare --user --map-user=1000 --map-group=1000 env -i PATH=/usr/sbin:/usr/
   HOME=/run/user/1000/home XDG_RUNTIME_DIR=/run/user/1000 SYSTEMD_UNIT_PATH=/run/user/units \
   /bin/bash -c '
 /usr/lib/systemd/systemd --user --log-target=null &
-for i in $(seq 1 600); do [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && break; sleep 0.05; done
+for i in $(seq 1 600); do
+  [ ! -S "$XDG_RUNTIME_DIR/systemd/private" ] && kill -0 $! 2> /dev/null || break; sleep 0.05
+done
 timeout 20 systemctl --user is-system-running --wait > /dev/null || exit 94
 "$@"; code=$?
 timeout 10 systemctl --user exit > /dev/null 2>&1
@@ -52,13 +60,34 @@ exit $code' own-manager "$@"
 """
 
 
+#: The exit status of a manager that did not start, and how long one is tried for.
+_NOT_STARTED = 94
+_TRIED_FOR_SECONDS = 60
+
+
 def run(argv: list[str], *, timeout: float) -> subprocess.CompletedProcess:
-    """Run `argv` beside a manager of its own; its exit status and its output."""
-    return subprocess.run(
-        ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork",
-         "--mount-proc", "--net", "--cgroup", "--kill-child=SIGKILL",
-         "/bin/bash", "-c", _AS_ROOT_THERE, "own-manager", *argv],
-        capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    """Run `argv` beside a manager of its own; its exit status and its output. A
+    manager that did not start has run nothing of `argv`, and is started again."""
+    end = time.monotonic() + _TRIED_FOR_SECONDS
+    while True:
+        done = subprocess.run(
+            ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork",
+             "--mount-proc", "--net", "--cgroup", "--kill-child=SIGKILL",
+             "/bin/bash", "-c", _AS_ROOT_THERE, "own-manager", *argv],
+            capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        if done.returncode != _NOT_STARTED or time.monotonic() >= end:
+            return done
+        time.sleep(1)
+
+
+def _no_instance_left() -> str:
+    """That the account can make no inotify instance now, or ""."""
+    made = ctypes.CDLL(None, use_errno=True).inotify_init1(os.O_CLOEXEC)
+    if made < 0:
+        return (f"; this account can make no inotify instance: "
+                f"{os.strerror(ctypes.get_errno())} (fs.inotify.max_user_instances)")
+    os.close(made)
+    return ""
 
 
 @functools.lru_cache(maxsize=1)
@@ -73,7 +102,7 @@ def unavailable() -> str | None:
     if done.returncode == 0 and done.stdout == "served\n":
         return None
     return (f"no user manager of the test's own (exit {done.returncode}: "
-            f"{(done.stderr or done.stdout).strip()[-300:]})")
+            f"{(done.stderr or done.stdout).strip()[-300:]}{_no_instance_left()})")
 
 
 def python(program: str, *arguments: str, timeout: float) -> subprocess.CompletedProcess:
