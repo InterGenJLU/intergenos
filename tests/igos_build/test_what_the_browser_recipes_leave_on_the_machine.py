@@ -106,9 +106,9 @@ def test_both_browsers_are_on_one_release_line():
 # Under "Preferences" a policy file may lock only settings whose names begin the
 # way Firefox's own list allows (allowedPrefixes in
 # browser/components/enterprisepolicies/Policies.sys.mjs). Firefox drops every
-# other name and says so only in its error console. These two of the list are the
+# other name and says so only in its error console. These three of the list are the
 # ones our file uses.
-ACCEPTED_BY_FIREFOX = ("browser.", "datareporting.policy.")
+ACCEPTED_BY_FIREFOX = ("browser.", "datareporting.policy.", "media.")
 
 
 def refused_by_firefox(settings):
@@ -139,6 +139,15 @@ def test_firefox_reports_nothing_and_takes_no_changes_between_updates(installed)
     wanted = ("DisableTelemetry", "DisableFirefoxStudies", "DisableRemoteImprovements")
     missing = [k for k in wanted if keys.get(k) is not True]
     assert not missing, f"Firefox's policy file does not set {missing}"
+
+
+def test_firefox_asks_no_plug_in_server_before_protected_video_is_turned_on(installed):
+    """153 asks Google for the protected-video plug-in at its first start, before
+    it looks whether protected video is on. On Linux it is off until the person
+    turns it on, and the plug-in then comes by Mozilla's own list."""
+    settings = policies(installed("firefox"), "firefox")["Preferences"]
+    assert settings.get("media.gmp-widevinecdm.allow-chromium-update") == {"Value": False, "Status": "locked"}, (
+        "Firefox asks update.googleapis.com at its first start, with nothing done")
 
 
 def test_firefox_locks_its_studies_client_off(installed):

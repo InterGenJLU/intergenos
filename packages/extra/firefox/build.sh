@@ -118,6 +118,10 @@ do_install() {
     # any other name without a word a person would see, so a name such as
     # toolkit.telemetry.enabled does nothing here. The one setting we need
     # that the list refuses is locked in firefox.cfg, below.
+    # The last of them: 153 asks Google for the plug-in that plays protected
+    # video at the first start and every day, before it looks whether protected
+    # video is turned on, and on Linux it is off. Without the question the
+    # plug-in still comes, by Mozilla's own list, when a person turns it on.
     install -dm755 "${DESTDIR}/usr/lib/firefox/distribution"
     cat > "${DESTDIR}/usr/lib/firefox/distribution/policies.json" << 'POLICIES_EOF'
 {
@@ -149,7 +153,8 @@ do_install() {
             "browser.discovery.enabled": { "Value": false, "Status": "locked" },
             "browser.crashReports.unsubmittedCheck.autoSubmit2": { "Value": false, "Status": "locked" },
             "browser.newtabpage.activity-stream.showSponsored": { "Value": false, "Status": "locked" },
-            "browser.newtabpage.activity-stream.showSponsoredTopSites": { "Value": false, "Status": "locked" }
+            "browser.newtabpage.activity-stream.showSponsoredTopSites": { "Value": false, "Status": "locked" },
+            "media.gmp-widevinecdm.allow-chromium-update": { "Value": false, "Status": "locked" }
         }
     }
 }
