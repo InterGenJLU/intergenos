@@ -16,7 +16,9 @@ showed its words is that yes.
 
 A question is looked up whole: a town with its state ("Portland, Maine"), a
 name with a full stop in it ("St. Louis"), every place it names and every
-question of the message. What stands beside it is still cut.
+question of the message. What stands beside it is still cut. A search asked for
+in so many words ("search the web for hotels in Portland, Maine") is read to the
+same marks: it was held for its "Maine", and its yes looked up the other Portland.
 
 Every row runs through the shipped ToolRegistry.execute with the web_search
 tool's own execute replaced by a recorder, on both floors; the earlier message
@@ -98,7 +100,8 @@ WHOLE = tuple((f"what's the weather in {place}?", f"weather in {place}") for pla
     "London, Ontario", "Rochester, New York", "Charleston, West Virginia", "Coeur d'Alene, Idaho", "Washington, D.C.",
     "Washington, DC", "St. Louis", "St. Paul, MN", "Mt. Vernon", "Ft. Worth", "Fort Worth, Texas", "portland, maine",
     "Atlanta, Georgia this weekend", "Reno, NV, tomorrow", "Reno, tomorrow", "Reno and in Tahoe", "Reno today and tomorrow",
-    "Reno, Tahoe and Carson City", "Reno, Nevada and Boise, Idaho")) + (
+    "Reno, Tahoe and Carson City", "Reno, Nevada and Boise, Idaho", "Austin, Texas during the marathon")) + (
+    ("what's the weather in Portland, Maine please", "weather in Portland, Maine"),
     ("What is the current weather in Chicago, Illinois?", "current weather in Chicago, Illinois"),
     ("Is a mall in Chicago, Illinois open right now?", "Is a mall in Chicago, Illinois open right now"),
     ("What time does the Chicago Cubs game against the St. Louis Cardinals start tonight?",
@@ -126,6 +129,35 @@ STILL_CUT = tuple((f"what's the weather in {said}", f"weather in {place}") for s
     ("Gardendale, AL gout", "Gardendale"),
     ("Reno and in Tahoe because my knee hurts", "Reno and in Tahoe"),
     ("Paris right now, keep it local", "Paris right now"),
+))
+# A search in the person's own word goes whole and at once with its town and state, or a time, at its end.
+ASKED_FOR = tuple(f"hotels in {place}" for place in (
+    "Gardendale, AL", "Reno, NV", "Portland, Maine", "Portland, Oregon", "Paris, France", "Paris, Texas", "Athens, Greece",
+    "London, Ontario", "Rochester, New York", "Charleston, West Virginia", "Coeur d'Alene, Idaho", "Washington, D.C",
+    "Washington, DC", "St. Louis", "St. Paul, MN", "Mt. Vernon", "Ft. Worth", "Fort Worth, Texas")) + (
+    "the weather in Reno, tomorrow", "hotels in Portland, Maine tonight", "hotels in St. Louis this weekend")
+# What stands beside such a search still holds it; and where words go on behind its mark, it is shown whole before it is sent.
+STILL_HELD = tuple((search, search) for search in (
+    "how much 10,000 yen is in dollars", "flights from St. Louis to Washington, D.C. tonight", "hotels in St. Louis my knee hurts",
+    "hotels in Fort Worth, Texas with a pool")) + tuple((f"hotels in {said}", f"hotels in {place}") for said, place in (
+    ("Reno, my knee hurts", "Reno"),
+    ("Reno, Ann has cancer", "Reno"),
+    ("Reno, Virginia has cancer", "Reno"),
+    ("Reno, Georgia left me", "Reno"),
+    ("Reno, Tom Smith", "Reno"),
+    ("Reno, Tom and Ann", "Reno"),
+    ("Reno, tomorrow my knee is cut open", "Reno"),
+    ("Gardendale, AL gout", "Gardendale"),
+    ("Portland, Maine, and Ann has cancer", "Portland, Maine"),
+    ("Portland, Maine and Ann has cancer", "Portland, Maine"),
+    ("Portland, Maine my knee hurts", "Portland, Maine"),
+    ("Portland, Maine. My knee hurts", "Portland, Maine"),
+    ("Portland, Maine and keep it private", "Portland, Maine"),
+    ("Portland, Maine, nothing should leave this machine", "Portland, Maine"),
+    ("St. Louis. Tom has gout", "St. Louis"),
+    ("Washington, D.C. my knee hurts", "Washington, D.C"),
+    ("Reno, Virginia in the hospital", "Reno, Virginia in the hospital"),
+    ("Austin, Texas near the airport", "Austin, Texas near the airport"),
 ))
 OWN_SUBJECT = (
     ("search the web for tax software and keep it private", "search the web for tax software that runs on linux",
@@ -229,6 +261,20 @@ def test_a_long_list_does_not_hold_the_turn():
     began = time.monotonic()
     _search_of_an_earlier_message(line)
     assert time.monotonic() - began < 2
+
+
+@pytest.mark.parametrize("asked", ASKED_FOR)
+def test_a_search_asked_for_goes_whole_and_at_once(made, sent, asked):
+    made.router.route(f"search the web for {asked}", decide_only=True)
+    assert sent == [asked]
+
+
+@pytest.mark.parametrize("said, asked", STILL_HELD)
+def test_a_search_asked_for_with_something_beside_it_is_still_held(made, sent, said, asked):
+    shown = made.router.route(f"search the web for {said}", decide_only=True).text or ""
+    assert sent == [] and f'"{asked}"' in shown, f"{made.floor}: sent {sent!r}, showed {shown!r}"
+    made.router.route("yes", decide_only=True)
+    assert sent == [asked]
 
 
 @pytest.mark.parametrize("message, asked, reference", [
