@@ -60,6 +60,7 @@ CENSUS = {
     "_act_on_resolved": (("reentry", "reentry_read"), ("reentry", "reentry_read")),
     "_reentry_clauses_read": (("reentry_read",), ()),
     "_try_keyword_match": ((), ("act_plain_form", "plain_form")),
+    "_offer_the_held_call": (("act_plain_form",), ()),
     "_withhold_network_call": (("withheld",), ("withheld",)),
     "_network_withheld": (("withheld",), ()),
 }
