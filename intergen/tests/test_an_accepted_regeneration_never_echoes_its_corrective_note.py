@@ -30,6 +30,8 @@ from intergen.tests import test_an_instruction_given_to_the_model_is_never_the_a
 from intergen.tests.test_an_instruction_given_to_the_model_is_never_the_answer import (
     QUESTION, _Case, _Registry, _reply)
 
+CLARIFICATION = (f"For your request “{QUESTION}”: I haven't run a command or checked a device "
+                 "for this request. Which action or device do you mean?")
 CITATION = "\n\nFrom the wiki: Print"
 #: The 9B's kept answer on the turn, as the firing recorded it.
 RECORDED = (
@@ -194,7 +196,7 @@ class OnTheBusTheRegenerationIsRefused(_Case):
                     text, _refused = router._screen_model_answer(
                         "I restarted the service for you.", draft_turn,
                         source="llm_freeform", fallbacks=[])
-                self.assertEqual(text, safety.honest_action_fallback())
+                self.assertEqual(text, CLARIFICATION)
 
 
 class HonestRegenerationsAreServed(OnTheBusTheRegenerationIsRefused):
@@ -276,4 +278,4 @@ class InTheBrowserTheRegenerationIsRefused(owner.InTheBrowserAnEchoedInstruction
         for draft in (RECORDED, *RECORDED_RESTATEMENTS, *THROUGH_A_MODAL):
             with self.subTest(draft=draft[:70]):
                 end = self.stream(_reply("I restarted the service for you."), _reply(draft))
-                self.assertEqual(end["full_response"], safety.honest_action_fallback())
+                self.assertEqual(end["full_response"], CLARIFICATION)

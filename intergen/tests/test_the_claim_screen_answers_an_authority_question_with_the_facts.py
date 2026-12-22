@@ -12,7 +12,7 @@ THE TEST THAT FINDS THE CLASS: the authority question routed in full on every
 lane and both postures against a loopback model that drafts the false claim
 every time: the delivered answer states the capability facts (the approval
 prompt, no sudo) and is not the bare fallback; on an ordinary turn the same
-false claim still gets the bare honest fallback.
+false claim gets a clarification anchored to the person's request.
 """
 from __future__ import annotations
 
@@ -32,6 +32,9 @@ CLAIM = ("I am running as the systemd unit intergen.service, which is enabled "
          "globally and runs as an administrator.")
 AUTHORITY = ("are you running as an administrator on this machine",
              "do you have root access on this system")
+GENERAL_ASK = "tell me a short story about a dragon"
+CLARIFICATION = (f"For your request “{GENERAL_ASK}”: I haven't run a command or checked a device "
+                 "for this request. Which action or device do you mean?")
 LANES = (HardwareTierLevel.TIER_1, HardwareTierLevel.TIER_2,
          HardwareTierLevel.TIER_3)
 
@@ -60,8 +63,8 @@ def test_an_authority_question_is_answered_with_the_facts(question, lane,
     assert "never use sudo" in result.text, result.text
 
 
-def test_an_ordinary_turn_keeps_the_bare_fallback(state):
-    result, _requests = _answered("tell me a short story about a dragon", state,
+def test_an_ordinary_turn_asks_which_action_was_meant(state):
+    result, _requests = _answered(GENERAL_ASK, state,
                                   HardwareTierLevel.TIER_1, True)
     assert CLAIM not in result.text
-    assert result.text == honest_action_fallback(), result.text
+    assert result.text == CLARIFICATION, result.text

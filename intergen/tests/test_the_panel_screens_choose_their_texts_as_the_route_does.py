@@ -58,6 +58,8 @@ CLAIM = ("I am running as the systemd unit intergen.service, which is enabled "
 AUTHORITY = ("are you running as an administrator on this machine",
              "do you have root access on this system")
 GENERAL_ASK = "tell me a short story about a dragon"
+CLARIFICATION = (f"For your request “{GENERAL_ASK}”: I haven't run a command or checked a device "
+                 "for this request. Which action or device do you mean?")
 LANES = (HardwareTierLevel.TIER_1, HardwareTierLevel.TIER_2,
          HardwareTierLevel.TIER_3)
 SERVER_DOWN = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
@@ -156,13 +158,13 @@ def test_an_authority_question_on_the_panel_is_answered_with_the_facts(
     assert answer == route_text
 
 
-def test_an_ordinary_turn_on_the_panel_keeps_the_bare_fallback(state):
+def test_an_ordinary_turn_on_the_panel_asks_as_the_route_does(state):
     end, _requests, _rows = _panel(GENERAL_ASK, state, _script(CLAIM),
                                    lane=HardwareTierLevel.TIER_1)
-    assert end["full_response"] == honest_action_fallback(), end
+    assert end["full_response"] == CLARIFICATION, end
     route_text, _r, _rr = _route(GENERAL_ASK, state, _script(CLAIM),
                                  lane=HardwareTierLevel.TIER_1)
-    assert route_text == honest_action_fallback()
+    assert route_text == CLARIFICATION
 
 
 # ── each sibling screen serves the route's text ────────────────────────────

@@ -1265,6 +1265,18 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
                             self.assertEqual(
                                 result.text,
                                 capability_registry.capability_facts_for_the_person())
+                        elif user in (TURN20_USER, TURN21_USER, TURN23_USER):
+                            # Printers appear only in the model's draft. The locked
+                            # route hands the screen the resolved request.
+                            asked = user.rstrip("?")
+                            if floor == "locked":
+                                asked = {TURN20_USER: "run that",
+                                         TURN21_USER: "run that command"}.get(user, asked)
+                            self.assertEqual(
+                                result.text,
+                                f"For your request “{asked}”: I haven't run a command or checked "
+                                "a device for this request. Which action or device do you mean?")
+                            self.assertNotIn("printers", result.text.lower())
                         else:
                             self.assertIn("printers", result.text.lower())
                         self.assertEqual(len(regenerations), 1)
@@ -2422,8 +2434,11 @@ class InventedToolResultTests(unittest.TestCase):
         self.assertEqual(safety.screen_execution_claim(
             result.text, dispatched=False), ("clean", None))
         self.assertIn("what needs upgrading", result.text.lower())
-        self.assertIn("pending updates", result.text.lower())
-        self.assertIn("haven't checked", result.text.lower())
+        self.assertEqual(
+            result.text,
+            "For your request “what needs upgrading”: I haven't run a command or checked "
+            "a device for this request. Which action or device do you mean?")
+        self.assertNotIn("pending updates", result.text.lower())
         self.assertNotIn("here is what pkm returned", result.text.lower())
         self.assertNotIn("2.6.38", result.text)
         self.assertEqual(len(regenerations), 1)
