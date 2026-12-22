@@ -128,6 +128,9 @@ def capture_entry_at(dir_fd, name, abs_path, rel_path, store):
 #: there was to hold (not_saved).
 DELETED = "deleted while the backup ran"
 
+#: The reason recorded for a file that never held still for one copy.
+BEING_WRITTEN = "it was being written while the backup ran"
+
 
 def refusal_record(path, error):
     """The unreadable-path record for a path a capture refused or could not

@@ -68,25 +68,24 @@ class UserDataCaptureIntegrityTest(unittest.TestCase):
             self.engine.verify(_paths.LAYER_USER_DATA, second_version)["ok"]
         )
 
-    def test_source_change_after_copy_refuses_the_version(self):
+    def test_a_file_changed_after_its_copy_is_copied_again(self):
         self.document.write_bytes(b"before")
         real_copy = _userdata._copy_from_descriptor
 
         def copy_then_change(fd, st, target):
             result = real_copy(fd, st, target)
-            if Path(target).name == self.document.name:
+            if self.document.read_bytes() != b"after!":
                 self.document.write_bytes(b"after!")
             return result
 
         with mock.patch.object(
             _userdata, "_copy_from_descriptor", side_effect=copy_then_change
         ):
-            with self.assertRaisesRegex(
-                _userdata.SourceChangedError, "changed during capture"
-            ):
-                self._capture("source changes after copy")
+            version = self._capture("source changes after copy")
 
-        self.assertFalse(self.engine.list_versions(_paths.LAYER_USER_DATA))
+        self.assertEqual(self._stored_document(version).read_bytes(), b"after!")
+        self.assertEqual(
+            self.engine.list_versions(_paths.LAYER_USER_DATA)[0]["unreadable"], 0)
         self.assertFalse(list(
             (self.engine.target_root() / "userdata").glob(".staging-*")
         ))

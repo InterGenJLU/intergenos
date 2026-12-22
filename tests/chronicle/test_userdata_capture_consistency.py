@@ -1,4 +1,4 @@
-"""Reuse only verified bytes and refuse a source that changes during capture."""
+"""Reuse only verified bytes; never record a file that changed while it was copied."""
 
 import os
 from pathlib import Path
@@ -70,7 +70,7 @@ def test_verified_unchanged_file_still_reuses_its_inode(capture_store):
     ).stat().st_ino
 
 
-def test_source_change_refuses_capture_and_removes_staging(
+def test_a_file_changing_at_every_copy_is_named_and_leaves_no_copy(
     capture_store, monkeypatch
 ):
     eng, document = capture_store
@@ -83,27 +83,24 @@ def test_source_change_refuses_capture_and_removes_staging(
         return result
 
     monkeypatch.setattr(userdata, "_copy_from_descriptor", copy_then_change)
-    with pytest.raises(RuntimeError, match="changed during capture"):
-        capture(eng)
+    result = eng.capture(paths.LAYER_USER_DATA)
 
-    assert not eng.list_versions(paths.LAYER_USER_DATA)
+    assert result["unreadable"] == [{
+        "path": str(document), "error": "it was being written while the backup ran"}]
+    assert not [p for p in (eng.target_root() / "userdata").rglob("*") if p.is_file()]
     assert not list((eng.target_root() / "userdata").glob(".staging-*"))
 
 
 def test_cleanup_failure_is_visible_to_capture_clients(capture_store, monkeypatch):
-    eng, document = capture_store
-    real_copy = userdata._copy_from_descriptor
+    eng, _document = capture_store
 
-    def copy_then_change(fd, st, target):
-        result = real_copy(fd, st, target)
-        if Path(target).name == document.name:
-            document.write_bytes(b"BBBB")
-        return result
+    def a_folder_was_exchanged(*_args):
+        raise userdata.SourceChangedError("source changed during capture: a folder")
 
     def fail_cleanup(_path):
         raise OSError("cleanup could not remove staging")
 
-    monkeypatch.setattr(userdata, "_copy_from_descriptor", copy_then_change)
+    monkeypatch.setattr(userdata, "_capture_dir", a_folder_was_exchanged)
     monkeypatch.setattr(userdata.shutil, "rmtree", fail_cleanup)
 
     response = api.dispatch(

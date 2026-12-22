@@ -11,6 +11,7 @@ import io
 import json
 import os
 import stat
+import threading
 
 import pytest
 
@@ -390,3 +391,51 @@ def test_a_file_that_cannot_be_read_is_named_and_the_rest_is_saved(adopted, monk
     stored = [p.name for p in (adopted.target_root() / "userdata").rglob("*") if p.is_file()]
     assert stored == ["letter.txt"], "half a file is left in the version's own tree"
     assert "1 path(s) could not be saved" in said_by(adopted, "status")
+
+
+def test_a_file_written_without_pause_costs_only_itself(adopted):
+    """A real writer in a thread of its own, as a download is."""
+    film = adopted.home / "film.part"
+    film.write_bytes(b"\x00" * 4_000_000)
+    first = adopted.capture(paths.LAYER_USER_DATA)
+    assert first["unreadable"] == []
+
+    stop = threading.Event()
+
+    def download():
+        with open(film, "ab", buffering=0) as f:
+            while not stop.is_set():
+                f.write(b"x")
+
+    writer = threading.Thread(target=download, daemon=True)
+    writer.start()
+    try:
+        said = said_by(adopted, "capture", "user-data")
+    finally:
+        stop.set()
+        writer.join()
+    assert f"{film} — it was being written while the backup ran" in said
+    assert "1 path(s) could not be saved" in said_by(adopted, "status")
+    newest = adopted.list_versions(paths.LAYER_USER_DATA)[-1]
+    assert (newest["files"], newest["unreadable"]) == (2, 1)
+    assert adopted.verify(paths.LAYER_USER_DATA, newest["version_id"])["ok"]
+    older = adopted.restore_plan(paths.LAYER_USER_DATA, first["version_id"], [str(film)])
+    assert [a["path"] for a in older["actions"]] == [str(film)]
+
+
+def test_a_large_file_being_written_is_given_up_before_it_is_copied_whole(adopted, monkeypatch):
+    image = adopted.home / "machine.img"
+    image.write_bytes(b"\x00" * (8 * 1024 * 1024))
+    read, chunks = userdata._read_source, []
+
+    def read_while_it_is_written(fd):
+        chunk = read(fd)
+        if os.fstat(fd).st_size == image.stat().st_size:
+            chunks.append(len(chunk))
+            os.utime(image, ns=(len(chunks), len(chunks)))
+        return chunk
+
+    monkeypatch.setattr(userdata, "_read_source", read_while_it_is_written)
+    result = adopted.capture(paths.LAYER_USER_DATA)
+    assert [u["path"] for u in result["unreadable"]] == [str(image)]
+    assert len(chunks) == 3, "three tries, each given up after its first piece"

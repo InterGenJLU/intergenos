@@ -13,7 +13,8 @@ distribution's idiom.
 The version manifest still records each file's sha256 (spec §3) so a version
 self-verifies and a restore re-hashes before writing. Hardlink reuse requires
 matching nanosecond metadata and verified source and previous-version hashes.
-A source that changes during capture is refused without committing a version.
+A file that changes while it is copied is copied again, and one that never
+holds still is recorded as not saved; the version holds everything else.
 
 Root reads every home here, and each home's owner controls the names and the
 directories in it, so nothing in a home is acted on by path: each directory
@@ -22,7 +23,7 @@ os.walk lists is walked to from / by descriptor without following a link
 type and metadata come from that hold, and a regular file's bytes are read from
 the descriptor opened through the hold, never from its path. A directory
 swapped for a link while the capture runs makes the walk refuse, and the
-capture is refused like any other changed source.
+capture is refused whole.
 
 Commit-last (spec §14): the tree is built under a staging name, then renamed to
 its version-id name, and only then is the manifest committed. A capture
@@ -50,6 +51,10 @@ _CHUNK = 1024 * 1024
 
 class SourceChangedError(RuntimeError):
     """A source changed while its capture was being prepared."""
+
+
+class FileChangedError(SourceChangedError):
+    """One file changed while it was copied: that copy is not the file."""
 
 
 class SourceUnreadable(Exception):
@@ -315,12 +320,12 @@ def _require_unchanged_source(path, dir_fd, name, fd, before):
         if fd is not None:
             now.append(os.fstat(fd))
     except OSError as error:
-        raise SourceChangedError(
+        raise FileChangedError(
             f"source changed during capture: {path}: {error}"
         ) from error
     if any(_source_signature(after) != _source_signature(before)
            for after in now):
-        raise SourceChangedError(f"source changed during capture: {path}")
+        raise FileChangedError(f"source changed during capture: {path}")
 
 
 def _sha256_fd(fd):
@@ -367,6 +372,10 @@ def _copy_from_descriptor(fd, st, tp):
             view = memoryview(chunk)
             while view:
                 view = view[os.write(out, view):]
+            # A file of many gigabytes that is being written is given up here,
+            # not after all of it was copied.
+            if _source_signature(os.fstat(fd)) != _source_signature(st):
+                raise FileChangedError(f"source changed during capture: {tp}")
         _copy_xattrs(fd, out)
         os.fchmod(out, stat.S_IMODE(st.st_mode))
         os.utime(out, ns=(st.st_atime_ns, st.st_mtime_ns))
@@ -376,24 +385,36 @@ def _copy_from_descriptor(fd, st, tp):
         os.close(out)
 
 
+#: How often one file is copied before the backup goes on without it. A program
+#: that writes now and then is caught between two writes; a download or a
+#: virtual machine's disk is not, and must not cost the person everything else.
+_COPIES_AT_MOST = 3
+
+
 def _capture_file_or_link(ap, dir_fd, name, listed_as_directory, staging,
                           prev_index, prev_tree, entries, unreadable):
     """Capture one name of a held directory, or record in `unreadable` why it
-    is not in the version. One file that cannot be read costs that file."""
-    try:
-        held, st = _held.hold_at(dir_fd, name)
-    except OSError as error:
-        if not listed_as_directory:  # os.walk goes there next, and records it
-            unreadable.append(_manifest.refusal_record(ap, error))
-        return
-    try:
-        _capture_held(ap, dir_fd, name, held, st, listed_as_directory,
-                      staging, prev_index, prev_tree, entries)
-    except SourceUnreadable as unread:
-        _tree_path(staging, ap).unlink(missing_ok=True)
-        unreadable.append(_manifest.refusal_record(ap, unread.__cause__))
-    finally:
-        os.close(held)
+    is not in the version. One file that cannot be saved costs that file."""
+    for _copy in range(_COPIES_AT_MOST):
+        try:
+            held, st = _held.hold_at(dir_fd, name)
+        except OSError as error:
+            if not listed_as_directory:  # os.walk goes there next and records it
+                unreadable.append(_manifest.refusal_record(ap, error))
+            return
+        try:
+            _capture_held(ap, dir_fd, name, held, st, listed_as_directory,
+                          staging, prev_index, prev_tree, entries)
+            return
+        except SourceUnreadable as unread:
+            _tree_path(staging, ap).unlink(missing_ok=True)
+            unreadable.append(_manifest.refusal_record(ap, unread.__cause__))
+            return
+        except FileChangedError:
+            _tree_path(staging, ap).unlink(missing_ok=True)
+        finally:
+            os.close(held)
+    unreadable.append({"path": ap, "error": _manifest.BEING_WRITTEN})
 
 
 def _capture_held(ap, dir_fd, name, held, st, listed_as_directory, staging,
