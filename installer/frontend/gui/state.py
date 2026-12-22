@@ -88,14 +88,12 @@ class InstallerState:
     # --- Dual-boot detection (Option C 2026-05-24) ---
     # When True, GRUB_DISABLE_OS_PROBER=false is written to the installed
     # system's /etc/default/grub. os-prober runs at install time and on
-    # every subsequent kernel update, scanning adjacent partitions for
-    # Windows / other Linux distros and adding boot menu entries.
+    # every subsequent kernel update, and in this release finds nothing it
+    # can add to the menu (bootloader.OTHER_SYSTEMS_NOT_ADDED says why).
     # When False, GRUB_DISABLE_OS_PROBER=true (security-hardened default —
     # os-prober mounts adjacent partitions during grub-mkconfig, which is
     # an attack surface on systems where those partitions are untrusted).
-    # Default True: most users installing on machines with another OS want
-    # dual-boot to keep working; single-boot users see no behavior change
-    # (os-prober finds nothing, adds nothing).
+    # Default True, as it was.
     detect_other_oses: bool = True
 
     # --- Default boot target (D1 / work-plan 1.25, decided 2026-07-08) ---

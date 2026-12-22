@@ -1096,27 +1096,21 @@ def prompt_install_io():
     # Option C 2026-05-24 — dual-boot detection prompt.
     # YES => GRUB_DISABLE_OS_PROBER=false written permanently to
     #        /etc/default/grub. grub-mkconfig (at install time AND every
-    #        kernel update) scans adjacent partitions for other OSes
-    #        and adds boot menu entries for Windows / other Linux distros.
+    #        kernel update) runs os-prober, which in this release finds
+    #        nothing it can add (bootloader.OTHER_SYSTEMS_NOT_ADDED).
     # NO  => GRUB_DISABLE_OS_PROBER=true permanently. os-prober never
     #        runs on this install. Smaller attack surface (os-prober
     #        mounts adjacent partitions during grub-mkconfig, which can
     #        execute filesystem-parsing code on attacker-controlled data).
-    # Default YES — most users installing on a machine with another OS
-    # want dual-boot to keep working; single-boot users see no behavior
-    # difference (os-prober finds nothing, adds nothing).
+    # Default YES, as it was. What the person is told comes first: the box
+    # shows about six lines before it scrolls.
     detect_other_oses = _ask_yesno(
         "Dual-boot detection",
-        "Detect other operating systems (Windows / other Linux distros) on\n"
-        "adjacent partitions and add boot menu entries for them?\n\n"
-        "YES (recommended for dual-boot installs): GRUB will scan adjacent\n"
-        "  partitions on every kernel update and keep dual-boot entries\n"
-        "  fresh. Single-boot users: no effect (nothing to detect).\n\n"
-        "NO (recommended for single-boot security-hardened installs): GRUB\n"
-        "  will never run os-prober. Slightly smaller attack surface (no\n"
-        "  filesystem-parsing of adjacent partitions during grub-mkconfig).\n"
-        "  If you later add a second OS, you'll need to re-enable os-prober\n"
-        "  in /etc/default/grub manually.",
+        f"{bootloader.OTHER_SYSTEMS_NOT_ADDED}\n\n"
+        "Let GRUB search other partitions at every kernel update anyway?\n\n"
+        "YES: a later update may be able to add what the search finds.\n"
+        "NO: other partitions are never read (a slightly smaller attack\n"
+        "  surface). GRUB_DISABLE_OS_PROBER in /etc/default/grub changes it.",
     )
 
     # D1 / work-plan 1.25: default-boot-target ask. Only fires on an EFI install
@@ -1132,9 +1126,10 @@ def prompt_install_io():
             "Another operating system is installed on this machine.\n\n"
             "Make InterGenOS the DEFAULT boot target?\n\n"
             "YES: InterGenOS boots by default; your other OS stays reachable\n"
-            "  from the firmware / GRUB boot menu.\n"
+            "  from the firmware boot menu.\n"
             "NO (recommended): your current default OS keeps booting by\n"
-            "  default; pick InterGenOS from the boot menu when you want it.",
+            "  default; pick InterGenOS from the firmware boot menu when you\n"
+            "  want it.",
             default_no=True,
         ),
     )

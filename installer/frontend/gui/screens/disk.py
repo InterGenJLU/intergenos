@@ -42,6 +42,7 @@ from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk
 
+from installer.backend.bootloader import OTHER_SYSTEMS_NOT_ADDED
 from installer.backend.disks import detect_disks
 
 from ._base import _ForgePage, _toast
@@ -276,7 +277,7 @@ class DiskPage(_ForgePage):
         # ─── BOOT OPTIONS GROUP ──────────────────────────────────────
         # Option C 2026-05-24 — GRUB_DISABLE_OS_PROBER is written
         # PERMANENTLY to the installed system's /etc/default/grub based
-        # on this choice. Default ON (recommended for dual-boot).
+        # on this choice. Default ON.
         boot_group = Adw.PreferencesGroup()
         boot_group.set_title("Boot options")
         boot_group.set_description(
@@ -285,13 +286,13 @@ class DiskPage(_ForgePage):
         )
         self._dualboot_switch = Adw.SwitchRow()
         self._dualboot_switch.set_title(
-            "Detect other operating systems on adjacent partitions"
+            "Search other partitions for operating systems"
         )
         self._dualboot_switch.set_subtitle(
-            "Recommended for dual-boot installs. GRUB scans adjacent "
-            "partitions on every kernel update and keeps Windows / "
-            "other-Linux boot entries fresh. Disable for single-boot "
-            "for a smaller GRUB attack surface."
+            f"{GLib.markup_escape_text(OTHER_SYSTEMS_NOT_ADDED)} With this "
+            "on, GRUB searches for them at every kernel update anyway, and a later update may be "
+            "able to add what it finds. Turn it off and other partitions are "
+            "never read, for a smaller GRUB attack surface."
         )
         self._dualboot_switch.set_active(True)  # default ON
         boot_group.add(self._dualboot_switch)

@@ -30,7 +30,8 @@ contract."""
 from gi.repository import Adw, GLib, Gtk
 
 from installer.backend import sshkeys
-from installer.backend.bootloader import has_other_os_boot_entries
+from installer.backend.bootloader import (OTHER_SYSTEMS_NOT_ADDED,
+                                          has_other_os_boot_entries)
 from installer.backend.mok_guidance import mok_first_boot_line
 from installer.backend.packages import GROUPS
 from installer.backend.secureboot import is_secure_boot_enabled, is_efi_firmware
@@ -371,7 +372,8 @@ class ConfirmPage(_ForgePage):
 
         if state.detect_other_oses:
             self._dest_dualboot.set_subtitle(
-                "Enabled — GRUB will scan for Windows / other Linux installs."
+                "Search enabled. "
+                f"{GLib.markup_escape_text(OTHER_SYSTEMS_NOT_ADDED)}"
             )
         else:
             self._dest_dualboot.set_subtitle(

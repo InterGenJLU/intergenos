@@ -1733,6 +1733,18 @@ def _foreign_os_bootnums(entries, our_label):
     return out
 
 
+#: What both installers tell a person about Windows or another Linux on the
+#: same machine. The menu is grub-mkconfig's, and os-prober finds the other
+#: systems for it, but os-prober 1.84 opens a partition only through grub-mount
+#: and the grub package ships none, so no entry is ever added. The other system
+#: keeps its own entry in the firmware, which the installer does not remove.
+OTHER_SYSTEMS_NOT_ADDED = (
+    "Windows or another Linux on this computer is not added to the InterGenOS "
+    "boot menu in this release. Start it from your firmware's boot menu (often "
+    "F12, F11, F9 or Esc at power-on)."
+)
+
+
 def has_other_os_boot_entries():
     """Confirm-time probe (live host, not chroot): does UEFI NVRAM already hold
     another installed OS's boot entry?
