@@ -11,7 +11,8 @@ your memory" was read as removing a package named car.
 WHAT IS JUDGED IS THE STORE, NEVER THE REPLY. Each case below is one ordinary way to ask, by its key, routed whole on
 both floors with a store of the case's own holding two facts (a car and a bike). What was removed is read from the
 store before and after the turn, and the reply is then held to it:
-* something was removed: exactly what the case names, and the reply says it is done, with the count that was removed;
+* something was removed: exactly what the case names, and the reply says it is done, with the count that was removed
+  and, for a forget of one thing, each fact that went by the name it was kept under;
 * nothing was removed: the reply says in plain words that nothing was forgotten or cleared.
 
 A REQUEST THAT LIMITS "EVERYTHING" NEVER CLEARS THE MEMORY, because a clear cannot be undone: "forget everything about
@@ -75,7 +76,8 @@ CASES = {
     "everything-about-my-job": ("forget everything about my job", frozenset({"job"}), (), ("job", "a nurse")),
 }
 
-_DONE_RE = re.compile(r"Done\. I've (?:cleared all|forgotten) (\d+) ")
+_DONE_RE = re.compile(r"Done\. I've (?:cleared all (?P<all>\d+) memories\."
+                      r"|forgotten (?P<count>\d+) things? about '.+': (?P<names>.+)\.)$")
 _NOT_DONE_RE = re.compile(r"I haven't (?:forgotten|cleared)\b|\b[Nn]othing was forgotten\b")
 
 
@@ -115,11 +117,13 @@ def _asked(h, monkeypatch, tmp_path, text, before=(), beside=None, facts=FACTS, 
 
 
 def _is_true_to_the_store(text, removed, result):
-    """The reply says what the store shows: the count removed, or that nothing was."""
+    """The reply says what the store shows: the count removed and the name of each thing a named forget took, or that
+    nothing was."""
     reply = result.text or ""
     done = _DONE_RE.match(reply)
     if removed:
-        assert done and int(done.group(1)) == len(removed), (text, removed, result.source, reply)
+        assert done and int(done["all"] or done["count"]) == len(removed), (text, removed, result.source, reply)
+        assert done["all"] or sorted(done["names"].split(", ")) == sorted(removed), (text, removed, reply)
     else:
         assert done is None and _NOT_DONE_RE.search(reply), (text, result.source, reply)
 
@@ -309,6 +313,8 @@ OWNED = {
     "in-the-value-of-anothers-fact": (("my son's school is Hill School",), "forget my school", NOTHING),
     "in-the-value-beside-my-own": (("my son's favorite toy is a red car",), "forget my car", CAR),
     # What is the person's own, and what is about the thing named, still goes.
+    "my-company-name-beside-mine": (("my name is Sam", "my company name is Acme"), "forget my name",
+                                    frozenset({"name", "company name"})),
     "my-full-name": (("my full name is Sam Hill",), "forget my name", frozenset({"full name"})),
     "my-list-of-groceries": (("my list of groceries is milk",), "forget my list", frozenset({"list of groceries"})),
     "my-password-for-the-router": (("remember that the password for the router is swordfish",), "forget my password",
@@ -350,3 +356,34 @@ def test_ten_more_wordings_remove_what_they_name(h, monkeypatch, tmp_path, text)
     removed, result, _store = _asked(h, monkeypatch, tmp_path, text, facts=(), told=FOUR_TOLD)
     assert removed == TEN[text], (text, sorted(removed), result.source, result.text)
     _is_true_to_the_store(text, removed, result)
+
+
+# WHAT WENT IS SAID, by the name each fact was kept under and in the order the person told them. "forget my name" also
+# takes "company name", and "I've forgotten 2 things about 'my name'" never said which two.
+SAID = {
+    "one": (("my name is Sam",), "forget my name", "Done. I've forgotten 1 thing about 'my name': name."),
+    "a-second-that-went-too": (("my name is Sam", "my company name is Acme"), "forget my name",
+                               "Done. I've forgotten 2 things about 'my name': name, company name."),
+    "in-the-order-told": (("my company name is Acme", "my name is Sam"), "forget my name",
+                          "Done. I've forgotten 2 things about 'my name': company name, name."),
+    "found-by-its-value": (("my son's school is Hill School",), "forget Hill School",
+                           "Done. I've forgotten 1 thing about 'Hill School': son's school."),
+    "said-with-its-value": (("my name is Sam", "my company name is Acme"), "forget that my name is Sam",
+                            "Done. I've forgotten 1 thing about 'my name is Sam': name."),
+}
+
+
+@pytest.mark.parametrize("key", SAID)
+def test_the_reply_to_a_forget_names_each_thing_that_went(h, monkeypatch, tmp_path, key):
+    told, text, reply = SAID[key]
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text, facts=(), told=told)
+    assert result.text == reply, (text, sorted(removed))
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("held, rest", ((10, ""), (11, " and 1 more"), (13, " and 3 more")))
+def test_over_ten_the_reply_names_the_first_ten_and_counts_the_rest(h, monkeypatch, tmp_path, held, rest):
+    names = [f"car key {n}" for n in range(1, held + 1)]
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, "forget my car", facts=tuple((n, "in a drawer") for n in names))
+    assert removed == frozenset(names)
+    assert result.text == f"Done. I've forgotten {held} things about 'my car': {', '.join(names[:10])}{rest}."

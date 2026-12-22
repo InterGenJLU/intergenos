@@ -2862,8 +2862,8 @@ def test_a_turn_the_memory_entry_does_not_claim_gives_its_note_and_names_the_off
 @pytest.mark.parametrize("text, offer, facts, first_call, answer, slot, holds", [
     (REMEMBER, None, [SHELL], "extract_and_store", "Got it. I'll remember: **backup drive** = /dev/sdb1", None,
      [DRIVE, SHELL]),
-    (FORGET, None, [SHELL, DRIVE], "format_forget_response", "Done. I've forgotten 1 thing about 'my backup drive'.",
-     None, [SHELL]),
+    (FORGET, None, [SHELL, DRIVE], "format_forget_response",
+     "Done. I've forgotten 1 thing about 'my backup drive': backup drive.", None, [SHELL]),
     (KNOWN, None, [SHELL], "format_transparency_response", "- **shell**: zsh", None, [SHELL]),
     (LAST_TIME, None, [SHELL], "format_welcome_back", "I don't have any record of a previous session.", None, [SHELL]),
     (RECALL, None, [SHELL], "list_all", "Shell is zsh.", None, [SHELL]),

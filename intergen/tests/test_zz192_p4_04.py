@@ -88,7 +88,7 @@ class AWildcardSubjectNamesNothing(unittest.TestCase):
 
         removed = mm.delete_by_key("_")
 
-        self.assertEqual(removed, 0, (
+        self.assertEqual(removed, [], (
             "the subject '_' names no stored fact, yet delete_by_key reported "
             f"removing {removed}: the underscore reached SQLite as the "
             "single-character LIKE wildcard in the pattern '%_%', which matches "
@@ -103,7 +103,7 @@ class AWildcardSubjectNamesNothing(unittest.TestCase):
 
         removed = mm.delete_by_key("%")
 
-        self.assertEqual(removed, 0, (
+        self.assertEqual(removed, [], (
             "the subject '%' names no stored fact, yet delete_by_key reported "
             f"removing {removed}: it reached SQLite as the any-run LIKE "
             f"wildcard in the pattern '%%%'. Rows: {_rows(mm)}"))
@@ -123,7 +123,7 @@ class AWildcardSubjectNamesNothing(unittest.TestCase):
 
         removed = mm.delete_by_key("project_notes")
 
-        self.assertEqual(removed, 1, (
+        self.assertEqual(removed, ["project_notes"], (
             "the subject 'project_notes' names exactly one stored key, yet "
             f"delete_by_key reported removing {removed}: the underscore matched "
             f"the 'X' in the other key as well. Rows: {_rows(mm)}"))
@@ -169,7 +169,7 @@ class TheOrdinaryForgetStillForgets(unittest.TestCase):
 
         removed = mm.delete_by_key("my backup drive")
 
-        self.assertGreater(removed, 0, (
+        self.assertEqual(removed, ["backup drive"], (
             "the forget the user actually types stopped working: "
             f"rows {_rows(mm)}"))
         self.assertIsNone(mm.get("backup drive"),

@@ -138,7 +138,7 @@ class ALiteralMetacharacterStillNamesItsOwnFactTests(unittest.TestCase):
 
         removed = mm.delete_by_key("SAVE10%")
 
-        self.assertEqual(removed, 1, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["discount code"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
     def test_a_subject_holding_an_underscore_forgets_the_fact_that_holds_it(self) -> None:
@@ -148,7 +148,7 @@ class ALiteralMetacharacterStillNamesItsOwnFactTests(unittest.TestCase):
 
         removed = mm.delete_by_key("project_notes")
 
-        self.assertEqual(removed, 1, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["project_notes"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
     def test_a_subject_holding_the_escape_character_is_text_too(self) -> None:
@@ -161,7 +161,7 @@ class ALiteralMetacharacterStillNamesItsOwnFactTests(unittest.TestCase):
             "a backslash in the query must find a backslash in the fact")
         removed = mm.delete_by_key("C:\\Users")
 
-        self.assertEqual(removed, 1, (
+        self.assertEqual(removed, ["windows share"], (
             "a backslash in the subject must match a backslash in the fact; "
             f"rows: {_rows(mm)}"))
         self.assertEqual(_live_keys(mm), ["editor"])

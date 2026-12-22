@@ -200,7 +200,7 @@ class AForgetOnItsOwnStillForgets(_Case):
                 result = self._turn(self._router(mm), request)
                 self.assertEqual(
                     (result.source, result.text),
-                    ("memory", "Done. I've forgotten 1 thing about 'my car'."))
+                    ("memory", "Done. I've forgotten 1 thing about 'my car': car."))
                 self.assertEqual(self._live_keys(mm), ["editor"])
                 self.assertEqual(self.model_calls, [])
 

@@ -144,7 +144,7 @@ class AResetPhraseAboutASubjectForgetsThatSubject(unittest.TestCase):
         self.assertEqual(_live_keys(mm), ["editor"], (
             "a request naming the car cleared facts it did not name; it said "
             f"{reply!r}. Rows: {_rows(mm)}"))
-        self.assertEqual(reply, "Done. I've forgotten 1 thing about 'my car'.")
+        self.assertEqual(reply, "Done. I've forgotten 1 thing about 'my car': car.")
 
     def test_the_memory_turn_takes_only_the_car(self) -> None:
         mm = _store(("car", "a red hatchback"), ("editor", "vim"))
@@ -190,7 +190,7 @@ class ASubjectEndsWhereItsPunctuationBegins(unittest.TestCase):
 
                 self.assertEqual(_live_keys(mm), ["editor"], (
                     f"the car the person named was not forgotten; it said {reply!r}"))
-                self.assertEqual(reply, "Done. I've forgotten 1 thing about 'my car'.")
+                self.assertEqual(reply, "Done. I've forgotten 1 thing about 'my car': car.")
 
     def test_punctuation_alone_names_nothing(self) -> None:
         mm = _store(("backup drive", "mounted at /dev/sdb1."), ("editor", "vim"))
@@ -397,7 +397,7 @@ class WhatTheParserStillReads(unittest.TestCase):
             MemoryManager.is_forget_request("forget the car"))
 
         self.assertEqual(_live_keys(mm), ["bike", "editor", "phone"], f"rows: {_rows(mm)}")
-        self.assertEqual(reply, "Done. I've forgotten 1 thing about 'the car'.")
+        self.assertEqual(reply, "Done. I've forgotten 1 thing about 'the car': car.")
 
     def test_the_imperative_dont_remember(self) -> None:
         for sentence, subject in (

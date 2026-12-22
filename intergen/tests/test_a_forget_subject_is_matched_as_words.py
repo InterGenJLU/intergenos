@@ -102,7 +102,7 @@ class TheCarIsNotTheCarpet(unittest.TestCase):
 
         removed = mm.delete_by_key("my car")
 
-        self.assertEqual(removed, 1, (
+        self.assertEqual(removed, ["car"], (
             "the subject 'my car' names one stored fact, yet delete_by_key "
             f"reported removing {removed}: 'car' was matched inside 'carpet'. "
             f"Rows: {_rows(mm)}"))
@@ -115,7 +115,7 @@ class TheCarIsNotTheCarpet(unittest.TestCase):
 
         removed = mm.delete_by_key("my car")
 
-        self.assertEqual(removed, 1, (
+        self.assertEqual(removed, ["car"], (
             f"'car' was matched inside the value 'carport'. Rows: {_rows(mm)}"))
         self.assertEqual(_live_keys(mm), ["parking spot"])
 
@@ -125,7 +125,7 @@ class TheCarIsNotTheCarpet(unittest.TestCase):
         reply = mm.format_forget_response(
             MemoryManager.is_forget_request("forget my car"))
 
-        self.assertEqual(reply, "Done. I've forgotten 1 thing about 'my car'.", (
+        self.assertEqual(reply, "Done. I've forgotten 1 thing about 'my car': car.", (
             "the reply counted a fact the person did not name as one they "
             "asked to forget"))
 
@@ -140,7 +140,7 @@ class AMultiWordSubjectIsMatchedAsItsWords(unittest.TestCase):
 
         removed = mm.delete_by_key("my backup drive")
 
-        self.assertEqual(removed, 1, (
+        self.assertEqual(removed, ["backup drive"], (
             "'backup drive' was matched inside 'backup driver version'. "
             f"Rows: {_rows(mm)}"))
         self.assertEqual(_live_keys(mm), ["backup driver version"])
@@ -212,7 +212,7 @@ class WhatAWordStillNames(unittest.TestCase):
 
         removed = mm.delete_by_key("my car")
 
-        self.assertEqual(removed, 2, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["car insurance", "rental car"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
     def test_the_words_inside_a_longer_phrase(self) -> None:
@@ -220,7 +220,7 @@ class WhatAWordStillNames(unittest.TestCase):
 
         removed = mm.delete_by_key("my backup drive")
 
-        self.assertEqual(removed, 1, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["old backup drive"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
     def test_a_word_beside_punctuation(self) -> None:
@@ -228,7 +228,7 @@ class WhatAWordStillNames(unittest.TestCase):
 
         removed = mm.delete_by_key("my car")
 
-        self.assertEqual(removed, 1, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["car-park pass"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
     def test_case_is_not_part_of_the_word(self) -> None:
@@ -236,7 +236,7 @@ class WhatAWordStillNames(unittest.TestCase):
 
         removed = mm.delete_by_key("my CAR")
 
-        self.assertEqual(removed, 1, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["Car"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
     def test_a_subject_that_starts_and_ends_on_punctuation(self) -> None:
@@ -246,7 +246,7 @@ class WhatAWordStillNames(unittest.TestCase):
 
         removed = mm.delete_by_key("/dev/sdb1.")
 
-        self.assertEqual(removed, 1, f"rows: {_rows(mm)}")
+        self.assertEqual(removed, ["backup drive"], f"rows: {_rows(mm)}")
         self.assertEqual(_live_keys(mm), ["editor"])
 
 
