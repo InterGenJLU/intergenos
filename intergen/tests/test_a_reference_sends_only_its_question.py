@@ -94,6 +94,22 @@ NOT_A_QUESTION_ALONE = (
     ("what's the weather in my area my knee hurts since the accident", "weather in my area"),
     ("when is the next bus to my stop", "when is the next bus to my stop"),
 )
+# A bare phrase, as it is typed into a search box: it names a live subject and no word of it asks. Shown first, whole, and alone.
+BARE_PHRASE = tuple((phrase, phrase) for phrase in (
+    "lakers score", "gas prices near me", "gas prices in Tulsa", "traffic in Atlanta", "tesla stock", "stock price of Tesla",
+    "sunset time in Denver", "dollar to euro exchange rate", "current mortgage rate", "election results in Ohio", "breaking news",
+    "gas prices in Portland, Maine",
+)) + (
+    ("lakers score, my knee hurts", "lakers score"),
+    ("My wife Ann has cancer. traffic in Atlanta", "traffic in Atlanta"),
+)
+# A live subject in a sentence about someone, or with something joined to it: nothing in it asks, and no phrase stands alone.
+NOTHING_ASKED = (
+    "I feel awful about the weather today, the doctor says it is my knee",
+    "I lost my bet on the lakers score",
+    "she hates the traffic in Atlanta",
+    "tesla stock because my pin is 4471",
+)
 # A question with a comma, a full stop or a join of its own.
 WHOLE = tuple((f"what's the weather in {place}?", f"weather in {place}") for place in (
     "Gardendale, AL", "Reno, NV", "Portland, Maine", "Portland, Oregon", "Paris, France", "Paris, Texas", "Athens, Greece",
@@ -299,7 +315,7 @@ def test_one_question_and_nothing_else_is_searched_at_once(made, sent, earlier, 
     assert sent == [asked]
 
 
-@pytest.mark.parametrize("earlier, asked", NOT_A_QUESTION_ALONE)
+@pytest.mark.parametrize("earlier, asked", NOT_A_QUESTION_ALONE + BARE_PHRASE)
 def test_a_clause_that_is_not_a_question_alone_is_shown_first(made, sent, earlier, asked):
     _said(made, sent, earlier)
     _said(made, sent, "no")
@@ -316,8 +332,9 @@ def test_a_long_line_of_times_and_prepositions_does_not_hold_the_turn():
     assert time.monotonic() - began < 1
 
 
-def test_a_message_with_no_asking_clause_sends_nothing_and_asks(made, sent):
-    _said(made, sent, "I feel awful about the weather today, the doctor says it is my knee")
+@pytest.mark.parametrize("earlier", NOTHING_ASKED)
+def test_a_message_with_no_asking_clause_sends_nothing_and_asks(made, sent, earlier):
+    _said(made, sent, earlier)
     shown = made.router.route("google it", decide_only=True).text or ""
     assert sent == [] and made.router._conv.pending_search_offer is None
     assert "What would you like me to look up?" in shown
