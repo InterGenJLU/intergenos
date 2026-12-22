@@ -41,6 +41,14 @@ class TestTheUserPageBuilds(unittest.TestCase):
         self.assertEqual(page._key_confirm_row.get_title(),
                          "Confirm signing key passphrase")
 
+    def test_the_enrollment_password_has_a_second_row(self):
+        from installer.frontend.gui.screens.user import UserPage
+        page = UserPage(None)
+        self.assertEqual(page._mok_confirm_row.get_title(),
+                         "Confirm MOK enrollment password")
+        self.assertIs(page._mok_confirm_row.get_parent(),
+                      page._mok_pw_row.get_parent())
+
     def test_the_two_secrets_are_presented_as_different_things(self):
         """A person told 'another password' twice learns nothing about either."""
         from installer.frontend.gui.screens.user import UserPage

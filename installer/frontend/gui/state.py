@@ -135,7 +135,7 @@ class InstallerState:
     root_password_confirm: str = ""
     mok_password: str = ""
     # The passphrase that protects this machine's signing key. A DIFFERENT
-    # secret from the enrollment password above: that one is typed once at the
+    # secret from the enrollment password above: that one is used once at the
     # firmware's key manager to confirm an enrollment, this one guards the key
     # that signs every boot image and driver module for the life of the
     # machine, and it is asked for each time something is signed. Required on

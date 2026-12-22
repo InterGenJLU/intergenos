@@ -242,10 +242,17 @@ class UserPage(_ForgePage):
         self._mok_pw_row.set_show_apply_button(False)
         self._mok_pw_row.connect("notify::text", self._on_mok_pw_changed)
         mok_group.add(self._mok_pw_row)
+        # Typed twice because it is never shown and is needed once more, at the
+        # firmware's prompt, where a slip made here cannot be put right.
+        self._mok_confirm_row = Adw.PasswordEntryRow()
+        self._mok_confirm_row.set_title("Confirm MOK enrollment password")
+        self._mok_confirm_row.set_show_apply_button(False)
+        self._mok_confirm_row.connect("notify::text", self._on_mok_pw_changed)
+        mok_group.add(self._mok_confirm_row)
 
         # ─── THE SIGNING KEY'S OWN PASSPHRASE ────────────────────────
         # A different secret from the one above, and the difference is worth
-        # the two extra rows. The enrollment password is typed once, at the
+        # the two extra rows. The enrollment password is used once, at the
         # firmware's key manager, to confirm that this machine's key may be
         # trusted. This passphrase protects the key itself, which signs every
         # boot image and driver module this machine will load, and it is asked
@@ -431,6 +438,7 @@ class UserPage(_ForgePage):
         r_pw = self._root_pw_row.get_text()
         r_cf = self._root_confirm_row.get_text()
         mok = self._mok_pw_row.get_text()
+        mok_match = bool(mok) and mok == self._mok_confirm_row.get_text()
 
         username_filled = bool((self._username_row.get_text() or "").strip())
         user_pw_match = bool(u_pw) and u_pw == u_cf
@@ -440,7 +448,7 @@ class UserPage(_ForgePage):
             badge("Username", username_filled),
             badge("User password", user_pw_match),
             badge("Admin password", root_pw_match),
-            badge("MOK (optional)", bool(mok), optional=True),
+            badge("MOK (optional)", mok_match, optional=True),
         ]
         self._hero_badges.set_markup("   ·   ".join(parts))
 
@@ -503,6 +511,7 @@ class UserPage(_ForgePage):
         self._root_pw_row.set_text("")
         self._root_confirm_row.set_text("")
         self._mok_pw_row.set_text("")
+        self._mok_confirm_row.set_text("")
         self._key_pw_row.set_text("")
         self._key_confirm_row.set_text("")
         self._user_strength_row.set_visible(False)
@@ -550,6 +559,9 @@ class UserPage(_ForgePage):
             _toast(self._window, root_pw_err)
             return False
 
+        if state.mok_password != self._mok_confirm_row.get_text():
+            _toast(self._window, "MOK enrollment passwords don't match.")
+            return False
         mok_pw_err = validate_mok_password(state.mok_password)
         if mok_pw_err:
             _toast(self._window, mok_pw_err)
