@@ -526,7 +526,10 @@ class Engine:
             intent = {"layer": layer, "scope": scope, "reason": reason,
                       "trigger_time": self._wall_clock(),
                       "estimate": int(estimate or 0)}
-            result = {"queued": self.queue.enqueue(intent)}
+            waiting = self.queue.of_layer(layer) if (
+                layer in _paths.TARGET_ONLY_LAYERS) else []
+            result = {"queued": (waiting[0]["id"] if waiting
+                                 else self.queue.enqueue(intent))}
             self._save_state()
             result["queue_summary"] = self.queue_status()["summary"]
             return result
@@ -594,6 +597,9 @@ class Engine:
                 )
             self._finalize_target_candidate(target_root, layer, vid)
             self._forget_failure(layer)
+            # Every one of them asked for the whole of the homes as they are.
+            for intent in self.queue.of_layer(layer):
+                self.queue.remove(intent["id"])
         else:  # pragma: no cover - guarded above
             raise EngineError(f"unhandled layer: {layer}")
         if layer in _paths.LOCAL_LAYERS:

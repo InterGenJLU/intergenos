@@ -76,6 +76,12 @@ class Queue:
                     continue
         return out
 
+    def of_layer(self, layer):
+        """The queued intents of one layer. A user-data backup takes the homes
+        as they are when it runs, so one that waits stands for every later
+        one, and one that has run stands for all that waited."""
+        return [i for i in self.list() if i.get("layer") == layer]
+
     def get(self, intent_id):
         p = self._path(intent_id)
         if not p.exists():
@@ -104,8 +110,8 @@ class Queue:
         An intent for a layer that lives on the backup target cannot run in
         the off-peak window while no target is attached: it waits for the
         target, and the line says that instead of promising a time. The
-        hourly user-data trigger queues one such intent an hour while the
-        target is away, so this is what a person without a target reads."""
+        hourly user-data trigger leaves one such intent while the target is
+        away, so this is what a person without a target reads."""
         intents = self.list()
         if not intents:
             return ""
@@ -141,6 +147,8 @@ class Queue:
         """
         drained = 0
         for intent in self.list():
+            if not self._path(intent["id"]).exists():
+                continue  # the backup just made stood for this one too
             ok = run_intent(intent)
             if ok:
                 self.remove(intent["id"])

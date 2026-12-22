@@ -593,3 +593,43 @@ def test_the_hourly_task_says_it_in_one_line(adopted, monkeypatch, capsys):
 
 def paths_of_the_tool():
     return paths.Path(paths.__file__).resolve().parents[1]
+
+
+# -- one backup waits while the disk is away --------------------------------
+
+
+def test_a_week_without_the_disk_leaves_one_backup_waiting_and_makes_one(
+        adopted, disk, pulled, monkeypatch):
+    clock = [1_800_000_000]
+    monkeypatch.setattr(adopted, "_now_fn", lambda: clock[0])
+    pulled.add(str(disk))
+    for _hour in range(168):
+        clock[0] += 3600
+        assert sentinel.userdata_trigger(adopted, now_min=600)["outcome"] == "queued-absent"
+    assert adopted.queue.count() == 1
+    assert "1 user-data capture is waiting" in said_by(adopted, "status")
+
+    pulled.clear()
+    drained, remaining, _missed = sentinel.drain_offpeak(adopted, now_min=0)
+    assert (drained, remaining) == (1, 0)
+    assert len(adopted.list_versions(paths.LAYER_USER_DATA)) == 1
+
+
+def test_the_backups_an_older_engine_left_waiting_are_made_once(adopted):
+    for hour in range(5):
+        adopted.queue.enqueue({"layer": paths.LAYER_USER_DATA, "scope": None, "reason": "hourly user-data",
+                               "trigger_time": 1_800_000_000 + 3600 * hour, "estimate": 0})
+    adopted.capture(paths.LAYER_CONFIG_STATE, scope=adopted.scope, sync=False)
+    assert adopted.queue.count() == 6
+    _drained, remaining, _missed = sentinel.drain_offpeak(adopted, now_min=0)
+    assert remaining == 0
+    assert len(adopted.list_versions(paths.LAYER_USER_DATA)) == 1
+    assert len(adopted.list_versions(paths.LAYER_CONFIG_STATE)) == 1
+
+
+def test_the_hourly_backup_with_the_disk_back_leaves_nothing_waiting(adopted, disk, pulled):
+    pulled.add(str(disk))
+    sentinel.userdata_trigger(adopted, now_min=600)
+    pulled.clear()
+    assert sentinel.userdata_trigger(adopted, now_min=600)["outcome"].startswith("captured:")
+    assert adopted.queue.count() == 0

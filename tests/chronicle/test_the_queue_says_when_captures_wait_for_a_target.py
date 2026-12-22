@@ -39,7 +39,7 @@ def test_hourly_captures_with_no_target_say_they_wait_for_one(eng):
             "queued-absent"
     summary = _summary(built)
     assert "will back up after" not in summary
-    assert summary == ("3 user-data captures are waiting for the backup "
+    assert summary == ("1 user-data capture is waiting for the backup "
                        "target and will run once one is adopted and "
                        "attached.")
 
