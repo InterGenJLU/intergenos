@@ -111,5 +111,16 @@ class TestValidateMokPassword(unittest.TestCase):
         self.assertIn("must be a string", err)
 
 
+
+class TestValidatePasswordSaysOnePlainSentence(unittest.TestCase):
+    """Both installers show it as it is, so it says what to do and no more."""
+
+    def test_too_short_and_too_long(self):
+        self.assertEqual("user password must be at least 8 characters",
+                         validate_password("hunter2", "user password"))
+        self.assertEqual("root password must be at most 256 characters",
+                         validate_password("a" * 257, "root password"))
+
+
 if __name__ == "__main__":
     unittest.main()

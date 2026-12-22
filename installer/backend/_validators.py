@@ -261,17 +261,9 @@ def validate_password(value, role="password"):
     if not isinstance(value, str):
         return f"{role} must be a string"
     if len(value) < _PASSWORD_MIN_LEN:
-        return (
-            f"{role} must be at least {_PASSWORD_MIN_LEN} characters "
-            f"(installer-side floor mirrors the MOK enrollment "
-            f"requirement; running-system PAM enforces RHEL 9 baseline "
-            f"libpwquality minlen=12 + complexity separately)"
-        )
+        return f"{role} must be at least {_PASSWORD_MIN_LEN} characters"
     if len(value) > _PASSWORD_MAX_LEN:
-        return (
-            f"{role} must be at most {_PASSWORD_MAX_LEN} characters "
-            f"(matches mokutil ceiling)"
-        )
+        return f"{role} must be at most {_PASSWORD_MAX_LEN} characters"
     return None
 
 
