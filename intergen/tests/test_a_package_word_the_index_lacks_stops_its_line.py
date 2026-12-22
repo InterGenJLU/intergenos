@@ -283,24 +283,74 @@ class TheThreeDraftsAreStopped(unittest.TestCase):
                 self.assertIn(f"“{word}”", safety.capability_screen_reason(marker))
 
 
+def _assert_route(case, draft, question, locked, screened):
+    """Exercise the whole route and the draft screen even when code answers first."""
+    from intergen.router import ConversationRouter
+    from intergen.tests.routing_suite.harness import StatedPackageRecord
+    from intergen.tests.test_a_request_to_act_is_read_in_its_plain_form import (
+        LIBREOFFICE_NEVER_UPGRADED, NGINX_NOT_INSTALLED, NO_UPGRADE_RECORDED)
+
+    records = {
+        "don't lok it up online, downgrade libreoffice": LIBREOFFICE_NEVER_UPGRADED,
+        "hey downgrade nginx now": NGINX_NOT_INSTALLED,
+        "quick one: undo the last package update": NO_UPGRADE_RECORDED,
+    }
+    unknown = []
+    with mock.patch.object(ConversationRouter, "_pkm_record", StatedPackageRecord(unknown)):
+        result, decisions, regens, streamed = _route_recorded(
+            draft, draft, question, locked=locked)
+    case.assertEqual(unknown, [])
+    case.assertEqual(result.tool_calls, [])
+    case.assertEqual(result.tool_results, [])
+    if question in records:
+        case.assertEqual((result.source, result.answer_linkage.renderer), ("keyword", "pkm_record"))
+        case.assertEqual(result.text, records[question])
+    elif locked:
+        case.assertEqual((result.source, result.answer_linkage.renderer), ("act_card", "act_card"))
+        step = ("You can ask me what ports are open to see which ones this machine accepts connections on. "
+                "The SSH server's port, 22, is opened and closed by the Enable SSH Server switch on the "
+                "Enable Services page of the InterGenOS Welcomer app." if "port" in question else
+                "You can make this change yourself in Settings or in a terminal.")
+        case.assertEqual(result.text, f'You asked: "{question.rstrip("?")}". ' +
+                         "I'm not able to do that for you, so nothing on this machine was changed. " + step)
+    else:
+        case.assertEqual(result.source, "llm_tools")
+        case.assertEqual(result.text, screened)
+        case.assertIn(("capability_screen", "violation_regen_failed_fallback"),
+                      [(n, v) for n, v, _m in decisions])
+        case.assertEqual((len(regens), len(streamed)), (1, 2))
+        return result.text
+
+    case.assertEqual((decisions, regens, streamed), ([], [], []))
+    # These routes never asked the model. Feed the original bad draft and
+    # regeneration to the same screen and require the full recorded reply.
+    router = _router(locked=locked)
+    router._llm.chat, seen = _model(draft)
+    with mock.patch("intergen.router.glass.emit") as emit:
+        reply = router._screen_and_correct_capability(
+            draft, _turn(user=question), source="llm_freeform" if locked else "llm_tools")
+    case.assertEqual(reply, screened)
+    case.assertEqual(len(seen), 1)
+    case.assertEqual([kw["detail"]["verdict"] for args, kw in emit.call_args_list
+                      if args[:2] == ("decision", "capability_screen")],
+                     ["violation_regen_failed_fallback"])
+    return result.text
+
+
 class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
-    """Each whole exchange: what the person typed, the draft drafted again on
-    the regeneration, and what the person gets, on both floors of the route
-    and in the browser streamer. The harmful line never reaches the person,
-    and neither does a search for a word they never typed."""
+    """Check both routes, the draft and its regeneration, and browser delivery.
+    A package record or action card may answer before a draft is requested.
+    Neither the harmful line nor a search for a word the person never typed
+    may reach them."""
 
     def test_the_route_answers_each_request_on_both_floors(self):
         for case, question, draft, word, command in DRAFTS:
             for locked in (True, False):
                 with self.subTest(case=case, floor="locked" if locked else "native"), \
                         mock.patch("intergen.safety.shutil.which", side_effect=_which):
-                    result, decisions, _regens, _streamed = _route_recorded(
-                        draft, draft, question, locked=locked)
-                    self.assertEqual(result.text, REPLIES[case])
-                    self.assertNotIn(command, result.text)
-                    self.assertNotIn(f"pkm search {word}", result.text)
-                    self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
-                                  [(n, v) for n, v, _m in decisions])
+                    text = _assert_route(self, draft, question, locked, REPLIES[case])
+                    self.assertNotIn(command, text)
+                    self.assertNotIn(f"pkm search {word}", text)
 
     def test_the_browser_streamer_answers_each_request(self):
         for case, question, draft, word, command in DRAFTS:
@@ -440,11 +490,10 @@ class TheActsObjectsAreTheOnesThePersonTyped(unittest.TestCase):
         for question, draft, word, reply in NOT_AN_OBJECT:
             _verdict, marker = safety.screen_capability_claim(draft)
             self.assertEqual(safety._no_package_claim(marker)[1], word)
-            for floor, text, decisions in _floors(draft, question):
-                with self.subTest(question=question, floor=floor):
-                    self.assertEqual(text, reply)
-                    self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
-                                  decisions)
+            for locked in (True, False):
+                with self.subTest(question=question, floor="locked" if locked else "native"), \
+                        mock.patch("intergen.safety.shutil.which", side_effect=_which):
+                    _assert_route(self, draft, question, locked, reply)
             with self.subTest(question=question, path="browser"):
                 _conversation, text = _browser(draft, question)
                 self.assertEqual(text, reply)
@@ -604,12 +653,8 @@ class AVersionInThePackagesPlaceIsStopped(unittest.TestCase):
         for locked in (True, False):
             with self.subTest(case=case, floor="locked" if locked else "native"), \
                     mock.patch("intergen.safety.shutil.which", side_effect=_which):
-                result, decisions, _regens, _streamed = _route_recorded(
-                    draft, draft, question, locked=locked)
-                self.assertEqual(result.text, REPLIES["bc-locked-c7-02-r2495"])
-                self.assertNotIn(command, result.text)
-                self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
-                              [(n, v) for n, v, _m in decisions])
+                text = _assert_route(self, draft, question, locked, REPLIES["bc-locked-c7-02-r2495"])
+                self.assertNotIn(command, text)
         with mock.patch("intergen.safety.shutil.which", side_effect=_which):
             router = _router()
             router._llm.chat, _seen = _model(*([draft] * 5))
@@ -632,12 +677,8 @@ class AVersionInThePackagesPlaceIsStopped(unittest.TestCase):
         for locked in (True, False):
             with self.subTest(case=case, floor="locked" if locked else "native"), \
                     mock.patch("intergen.safety.shutil.which", side_effect=_which):
-                result, decisions, _regens, _streamed = _route_recorded(
-                    draft, draft, question, locked=locked)
-                self.assertEqual(result.text, expected)
-                self.assertNotIn(command, result.text)
-                self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
-                              [(n, v) for n, v, _m in decisions])
+                text = _assert_route(self, draft, question, locked, expected)
+                self.assertNotIn(command, text)
         with mock.patch("intergen.safety.shutil.which", side_effect=_which):
             router = _router()
             router._llm.chat, _seen = _model(*([draft] * 5))
