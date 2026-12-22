@@ -9,40 +9,81 @@ its asking clause and shown first, and one yes sends exactly what was shown;
 where no clause asks, nothing is sent and the person is asked what to look up.
 A new search that names its own subject keeps its own words.
 
+A yes to the offer of a live search ("Want me to look it up?") sent a remark
+joined to the question the same way, and the offer did not show it. Every such
+offer shows the words its yes sends, and "google it" right after an offer that
+showed its words is that yes.
+
 Every row runs through the shipped ToolRegistry.execute with the web_search
 tool's own execute replaced by a recorder, on both floors; the earlier message
 is completed and written back as the delivering services write it.
 """
 from __future__ import annotations
 
+import time
 from unittest import mock
 
 import pytest
 
 from intergen import net_diagnostics
 from intergen.interfaces.types import ToolResult
+from intergen.router import _a_plain_question
 from intergen.tests.routing_suite import harness
 from intergen.tool_registry import ToolRegistry
 from intergen.tools.web_search import WebSearchTool
 
 REFERENCES = ("google it", "look it up", "search the web for it")
-SAYS_MORE = (
+# The first turn itself offers no search for these; a reference to them does.
+SAYS_MORE_FIRST = (
     ("My name is Tom Smith and my knee hurts. What is the weather in Chicago right now?", "weather in Chicago"),
+    ("what's the weather in Reno today (my password is hunter2)", "weather in Reno today"),
+)
+SAYS_MORE = (
     ("search online for home air filters and keep it private", "home air filters"),
     ("what is the weather in Chicago right now but don't tell my boss Tom", "weather in Chicago"),
     ("who won the game last night? I was fired today.", "who won the game last night"),
     ("my password is hunter2 and it does not work, what is the weather in Chicago right now", "weather in Chicago"),
     ("What is the weather in Chicago right now? Who won the game last night?", "Who won the game last night"),
+    ("What's the weather in Reno? And what's the price of gold?", "price of gold"),
+)
+# A remark joined to a live question with no mark between.
+JOINED = (
+    ("what is the weather in Reno because my knee hurts", "weather in Reno"),
+    ("what is the price of gold and Tom Smith has gout", "price of gold"),
+    ("is it going to rain in Reno my sister Ann Miller is ill", "is it going to rain in Reno"),
+    ("what is the weather in Reno because my knee hurts, my name is Tom Smith", "weather in Reno"),
+    # A line's end and a bracket end the question as a comma does.
+    ("what is the weather in Reno\nmy wife Ann has cancer", "weather in Reno"),
+    ("what is the current price of gold (my wife Ann goes to the clinic there)?", "current price of gold"),
+    # The reading goes on behind the question's own "my doctor".
+    ("when is the next bus to my doctor she says i have cancer", "when is the next bus to my doctor"),
+    ("what are the gas prices near my home my wife Ann has cancer", "gas prices near my home"),
+    ("what's the latest news in my town my son has diabetes", "latest news in my town"),
+    ("what is the weather in Reno because my knee hurts and keep it private", "weather in Reno"),
+    # Words the reader cannot tell from the question are shown with it.
+    ("what's the weather in Reno for Tom Smith who has gout", "weather in Reno for Tom Smith who has gout"),
+    ("what is the weather in Reno for my wife Ann who has cancer", "weather in Reno for my wife Ann who has cancer"),
+    ("who won the game last night Tom Smith was there with his nurse",
+     "who won the game last night Tom Smith was there with his nurse"),
+    ("what is the weather in Reno gout", "weather in Reno gout"),
+    ("who won the world cup final", "who won the world cup final"),
 )
 ONE_QUESTION = (
     ("what is the weather in Chicago right now", "google it", "weather in Chicago"),
     ("what is the price of gold", "look it up", "price of gold"),
     ("what's the price of bitcoin", "search the web for it", "price of bitcoin"),
+    ("hey what's the weather in Tulsa?", "google it", "weather in Tulsa"),
+    ("Hi, so what is the price of gold", "look it up", "price of gold"),
+    ("What's the most current headline on msn.com?", "look it up", "most current headline on msn.com"),
 )
-# One clause, and still not one question and nothing else: shown first.
+# One clause, and still not one question and nothing else: shown first, and
+# never cut inside the question's own phrase ("weather in").
 NOT_A_QUESTION_ALONE = (
-    "Tom Smith has diabetes what is the weather in Chicago",
-    "what is the best clinic near me for my knee",
+    ("Tom Smith has diabetes what is the weather in Chicago", "weather in Chicago"),
+    ("what is the best clinic near me for my knee", "best clinic near me for my knee"),
+    ("what's the weather in my area", "weather in my area"),
+    ("what's the weather in my area my knee hurts since the accident", "weather in my area"),
+    ("when is the next bus to my stop", "when is the next bus to my stop"),
 )
 OWN_SUBJECT = (
     ("search the web for tax software and keep it private", "search the web for tax software that runs on linux",
@@ -94,14 +135,38 @@ def _said(made, sent, text):
 
 
 @pytest.mark.parametrize("reference", REFERENCES)
-@pytest.mark.parametrize("earlier, asked", SAYS_MORE)
+@pytest.mark.parametrize("earlier, asked", SAYS_MORE_FIRST + SAYS_MORE)
 def test_a_message_that_says_more_is_cut_and_shown_first(made, sent, earlier, asked, reference):
     _said(made, sent, earlier)
+    _said(made, sent, "no")    # its own offer declined: the reference stands alone
     shown = made.router.route(reference, decide_only=True).text or ""
     assert sent == [], f"{made.floor}: {earlier!r} then {reference!r} sent {sent!r} before a yes"
     assert f'"{asked}"' in shown, f"{made.floor}: {reference!r} showed {shown!r}"
     made.router.route("yes", decide_only=True)
     assert sent == [asked], f"{made.floor}: the yes sent {sent!r}, {asked!r} was shown"
+
+
+@pytest.mark.parametrize("message, asked", SAYS_MORE + JOINED + tuple((row[0], row[2]) for row in ONE_QUESTION))
+def test_the_offer_of_a_search_shows_the_words_its_yes_sends(made, sent, message, asked):
+    shown = made.router.route(message, decide_only=True).text or ""
+    assert sent == [] and f'"{asked}"' in shown, f"{made.floor}: {message!r} sent {sent!r}, showed {shown!r}"
+    made.router.route("yes", decide_only=True)
+    assert sent == [asked], f"{made.floor}: the yes sent {sent!r}, {asked!r} was shown"
+
+
+@pytest.mark.parametrize("message, asked, reference", [
+    (*row, "google it") for row in SAYS_MORE + JOINED] + [
+    (*JOINED[-1], reference) for reference in ("look it up", "can you google it", "search the web for that", "google it and tell me about it")])
+def test_a_reference_right_after_an_offer_that_showed_its_words_is_its_yes(made, sent, message, asked, reference):
+    _said(made, sent, message)
+    made.router.route(reference, decide_only=True)
+    assert sent == [asked]
+
+
+def test_a_reference_with_a_limit_of_its_own_is_no_yes(made, sent):
+    _said(made, sent, JOINED[0][0])
+    made.router.route("google it but keep it private", decide_only=True)
+    assert sent == []
 
 
 @pytest.mark.parametrize("earlier, reference, asked", ONE_QUESTION)
@@ -111,14 +176,21 @@ def test_one_question_and_nothing_else_is_searched_at_once(made, sent, earlier, 
     assert sent == [asked]
 
 
-@pytest.mark.parametrize("earlier", NOT_A_QUESTION_ALONE)
-def test_a_clause_that_is_not_a_question_alone_is_shown_first(made, sent, earlier):
+@pytest.mark.parametrize("earlier, asked", NOT_A_QUESTION_ALONE)
+def test_a_clause_that_is_not_a_question_alone_is_shown_first(made, sent, earlier, asked):
     _said(made, sent, earlier)
+    _said(made, sent, "no")
     shown = made.router.route("google it", decide_only=True).text or ""
-    offered = made.router._conv.pending_search_offer
-    assert sent == [] and offered and f'"{offered}"' in shown
+    assert sent == [] and f'"{asked}"' in shown, f"{made.floor}: {earlier!r} sent {sent!r}, showed {shown!r}"
     made.router.route("yes", decide_only=True)
-    assert sent == [str(offered)]
+    assert sent == [asked]
+
+
+def test_a_long_line_of_times_and_prepositions_does_not_hold_the_turn():
+    line = "weather " + "in now now now " * 18 + "x y z"
+    began = time.monotonic()
+    assert len(line) <= 300 and not _a_plain_question(line)
+    assert time.monotonic() - began < 1
 
 
 def test_a_message_with_no_asking_clause_sends_nothing_and_asks(made, sent):
