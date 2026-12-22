@@ -100,6 +100,24 @@ class WebSearchTargetExtraction(unittest.TestCase):
                 with self.subTest(target=target, mark=mark):
                     self.assertEqual(_web_search_target(f"search the web for {target}{mark}"), target)
 
+    def test_the_first_word_of_what_is_looked_up_is_kept(self):
+        """A word that is also a filler ("it", "that", "about") is the first
+        word of the subject after the search phrase's own "for", as "it" is before
+        a noun; alone, or before another filler, it still goes."""
+        for target in ("IT support jobs in Chicago", "it certifications worth getting", "that 70s show cast",
+                       "this old house episodes", "up movie reviews", "on the road book review", "about time movie cast",
+                       "to kill a mockingbird summary", "for sale by owner homes"):
+            with self.subTest(target=target):
+                self.assertEqual(_web_search_target(f"search the web for {target}"), target)
+        for sentence, target in {
+                "search the web to find IT jobs": "IT jobs",
+                "search the web for me for IT jobs": "IT jobs",
+                "search the web for me the weather in Paris": "the weather in Paris",
+                "search the web for it and tell me the price": "the price",
+                "search the web for that please": None, "search the web for it": None}.items():
+            with self.subTest(sentence=sentence):
+                self.assertEqual(_web_search_target(sentence), target)
+
     def test_a_courtesy_and_a_filler_of_their_own_still_go(self):
         for sentence, target in self.A_WORD_OF_ITS_OWN_GOES.items():
             with self.subTest(sentence=sentence):

@@ -3626,8 +3626,21 @@ _WORD_ENDS = r"(?![" + _WORD_JOINS + r"]|\.\w)"
 _WEB_SEARCH_JOINER_RE = re.compile(
     r"^\s*(?:and\s+(?:see|find|tell\s+me|show\s+me|check)"
     r"|to\s+(?:see|find|find\s+out|tell\s+me|show\s+me|check|get)"
-    r"|and|to|for|about|on|up|me|it|that|this|please|then)" + _WORD_ENDS,
+    r"|(?P<own>for)(?!\s+me\b)|and|to|for|about|on|up|me|that|this|please|then"
+    r"|it(?=\s*(?:[?!.,;:]|$)|\s+(?:and|to|for|about|on|up|me|please|then)\b))" + _WORD_ENDS,
     re.IGNORECASE)
+# AFTER THE SEARCH PHRASE'S OWN "FOR" COMES WHAT IS LOOKED UP (2026-12-22), and
+# a filler word there is its first word: "IT support jobs" was searched as
+# "support jobs", "that 70s show" as "70s show". Only a filler that can be no
+# part of it still goes: a joined one ("and tell me"), "please", and "it",
+# "that" or "this" with nothing but such a filler after it. "For me" is no such
+# "for", and "it" before a noun is kept with no "for" too ("search the web to
+# find IT jobs").
+_WEB_SEARCH_AFTER_FOR_RE = re.compile(
+    r"^\s*(?:and\s+(?:see|find|tell\s+me|show\s+me|check)"
+    r"|to\s+(?:see|find|find\s+out|tell\s+me|show\s+me|check|get)|please"
+    r"|(?:it|that|this)(?=\s*(?:[?!.,;:]|$)|\s+(?:(?:and|to)\s+(?:see|find|tell|show|check)|for\s+me|please|then)\b))"
+    + _WORD_ENDS, re.IGNORECASE)
 # Trailing politeness and addressing, removed from the end.
 _WEB_SEARCH_TAIL_RE = re.compile(
     r"(?:\s*" + _WORD_BEGINS + r"(?:for\s+me|please|thanks|thank\s+you|ok|okay))*\s*[?!.,]*\s*$",
@@ -4201,8 +4214,12 @@ def _web_search_target(normalized: str, *, for_query: bool = False
         return None
     text = text[verb.end():]
     # Peel the connectives one at a time — "and see how much …" is two of them.
+    joiner = _WEB_SEARCH_JOINER_RE
     while True:
-        stripped = _WEB_SEARCH_JOINER_RE.sub("", text, count=1)
+        filler = joiner.match(text)
+        stripped = text[filler.end():] if filler else text
+        if filler and joiner is _WEB_SEARCH_JOINER_RE and filler["own"]:
+            joiner = _WEB_SEARCH_AFTER_FOR_RE
         # A colon after the verb or its "for" is no part of what is looked up.
         stripped = re.sub(r"^\s*:\s*", "", stripped)
         if stripped == text:
