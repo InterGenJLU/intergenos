@@ -105,16 +105,20 @@ class StartedAction:
             if host not in self.contacted:
                 self.contacted.append(host)
 
-    def hand_over(self, closer: Callable[[], str | tuple[str, str]]) -> None:
+    def hand_over(self, closer: Callable[[], str | tuple[str, str]],
+                  not_begun: str = "") -> None:
         """Hand the action a process it is about to start: `closer`, called
         once when the action is closed, ends that process and answers what it
         saw of its end ("stopped", "finished" or "running"), or that and the
         sentence the reply says for what it stopped, as a pair. Refused once
-        stopped, so a process the stop came before is never started."""
+        stopped, so a process the stop came before is never started; the reply
+        then says `not_begun`."""
         with self._lock:
             stopped = self.stopped()
             if not stopped:
                 self._closers.append(closer)
+            elif not_begun:
+                self.words.append(not_begun)
         if stopped:
             self.check()
 
@@ -231,13 +235,13 @@ def current_action() -> StartedAction | None:
     return _ACTION.get()
 
 
-def hand_over(closer: Callable[[], str | tuple[str, str]]) -> None:
+def hand_over(closer: Callable[[], str | tuple[str, str]], not_begun: str = "") -> None:
     """Hand the started action in this context a process it is about to start
     (StartedAction.hand_over): ActionStopped once its turn has stopped, so the
     process is not started; nothing outside a started action."""
     action = _ACTION.get()
     if action is not None:
-        action.hand_over(closer)
+        action.hand_over(closer, not_begun)
 
 
 def check_action() -> None:

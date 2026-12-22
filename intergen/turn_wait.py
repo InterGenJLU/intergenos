@@ -138,10 +138,10 @@ def action_words(ended: WaitEnded) -> str:
     Never that it stopped or finished when it did not."""
     report = ended.action_report
     if ended.timed_out and ended.bound_s is not None:
-        opening = (f"The action went past its own limit of {ended.bound_s:g} seconds, "
-                   "so this turn stopped.")
+        opening = (f"{ended.label} went past its own limit of {ended.bound_s:g} seconds, "
+                   "so this request stopped.")
     elif ended.timed_out:
-        opening = "This turn reached its time limit."
+        opening = "This request reached its time limit."
     else:
         opening = "Stopped at your request."
     if report.detail:

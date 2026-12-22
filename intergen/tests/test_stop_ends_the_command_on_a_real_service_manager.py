@@ -35,8 +35,8 @@ def test_stop_ends_the_command_and_every_process_it_started(exchanges, case):
     assert seen["ran with"] == 3, seen
     assert seen["left at the reply"] == 0, seen
     assert seen["seconds"] < 3, seen
-    assert seen["words"] == ("Stopped at your request. The command was stopped. It may "
-                             "have left partial output."), seen
+    assert seen["words"] == (f"Stopped at your request. The command `{seen['command']}` was "
+                             "stopped. It may have left partial output."), seen
 
 
 def test_a_command_that_does_not_end_is_force_stopped_and_only_when_it_was_offered(exchanges):
@@ -47,8 +47,8 @@ def test_a_command_that_does_not_end_is_force_stopped_and_only_when_it_was_offer
     assert seen["ran when offered"] == 3, seen
     assert seen["the second press is taken"] is True, seen
     assert seen["left at the reply"] == 0, seen
-    assert seen["words"] == ("Stopped at your request. The command was cut off by Force "
-                             "stop. It may have left something half-done."), seen
+    assert seen["words"] == (f"Stopped at your request. The command `{seen['command']}` was "
+                             "cut off by Force stop. It may have left something half-done."), seen
 
 
 def test_a_command_nobody_force_stops_is_ended_by_the_system_and_the_reply_says_so(exchanges):
@@ -56,8 +56,9 @@ def test_a_command_nobody_force_stops_is_ended_by_the_system_and_the_reply_says_
     assert seen["left at the reply"] == 0, seen
     assert 3.5 <= seen["seconds"] < 9, seen
     assert seen["words"] == (
-        "Stopped at your request. The command did not end when it was told to, so the "
-        "system ended it 90 seconds later. It may have left something half-done."), seen
+        f"Stopped at your request. The command `{seen['command']}` did not end when it was "
+        "told to, so the system ended it 90 seconds later. It may have left something "
+        "half-done."), seen
 
 
 def test_a_package_being_written_is_finished_whatever_is_pressed(exchanges):
@@ -82,7 +83,7 @@ def test_a_stop_that_cannot_be_checked_ends_the_command_and_never_says_it_was_pr
     seen = exchanges["administrator, stop not checked"]
     assert seen["left at the reply"] == 0 and seen["seconds"] < 5, seen
     assert ("Whether Stop was pressed could not be checked while the action ran, so it "
-            "was told to end. The command was stopped.") in seen["words"], seen
+            f"was told to end. The command `{seen['command']}` was stopped.") in seen["words"], seen
     assert "request" not in seen["words"].lower(), seen
 
 

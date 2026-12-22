@@ -45,8 +45,8 @@ from intergen.tools.run_command import RunCommandTool
 
 REQUEST = "Run sleep 30"
 CALL = {"command": "sleep 30", "timeout": 60}
-STOPPED = "The command was stopped. It may have left partial output."
-NOT_BEGUN = "The action that was running was stopped, and nothing more was sent from it."
+STOPPED = "The command `%s` was stopped. It may have left partial output." % CALL["command"]
+NOT_BEGUN = "The command `%s` was stopped before it started, so nothing ran." % CALL["command"]
 
 SYSTEMD_RUN = """\
     import os, subprocess, sys
@@ -303,7 +303,7 @@ def test_the_control_runs_the_command_to_its_end_when_no_stop_comes(chain, monke
 
 @pytest.mark.parametrize("ending,opening", [
     ("stopped-by-user", "Stopped at your request."),
-    ("timeout", "This turn reached its time limit."),
+    ("timeout", "This request reached its time limit."),
 ], ids=["stop-while-the-command-runs", "time-limit-while-the-command-runs"])
 def test_a_command_running_at_the_stop_is_stopped_before_the_reply(chain, ending, opening):
     seen, stop_at, ticks, units, stops, record = _exchange(chain, ending=ending)
@@ -357,12 +357,19 @@ def test_a_stop_before_the_service_is_started_starts_nothing(chain):
     figures = {
         "services started": len(units),
         "ticks": len(ticks),
-        "words say it was stopped": NOT_BEGUN in words,
+        "words say it was stopped before it started": NOT_BEGUN in words,
         "words say it may still complete": "may still complete" in words,
     }
     assert figures == {
         "services started": 0,
         "ticks": 0,
-        "words say it was stopped": True,
+        "words say it was stopped before it started": True,
         "words say it may still complete": False,
     }, record
+
+
+def test_a_long_command_is_named_by_its_beginning():
+    from intergen.tools import run_command
+    assert run_command.as_named("sleep 30") == "`sleep 30`"
+    long = "grep -r " + "a" * 200
+    assert run_command.as_named(long) == "`" + long[:79] + "\u2026`"

@@ -408,7 +408,7 @@ def test_the_control_sees_the_page_request_when_no_stop_comes(services, monkeypa
 
 @pytest.mark.parametrize("ending,serper,opening", [
     ("stopped-by-user", False, "Stopped at your request."),
-    ("timeout", False, "This turn reached its time limit."),
+    ("timeout", False, "This request reached its time limit."),
     ("stopped-by-user", True, "Stopped at your request."),
 ], ids=["stop-during-the-search", "time-limit-during-the-search",
         "stop-during-the-first-service-that-then-fails"])
@@ -651,9 +651,7 @@ def _model_stopped(model, surface, seen, stop_at, exchange):
     assert seen["reply_at"] - stop_at <= 0.5, exchange
     if surface == "bus":
         assert seen["reply"]["source"] == "stopped-by-user", exchange
-        assert seen["reply"]["response"] == (
-            "Stopped at your request. Any action already running finished at its "
-            "next safe boundary."), exchange
+        assert seen["reply"]["response"] == "Stopped at your request.", exchange
         transcript = seen["daemon"]._conversation.transcript
         assert transcript[-1] == (MODEL_ASK, seen["reply"]["response"]), exchange
     else:

@@ -118,6 +118,11 @@ class NoLineAPersonReadsSaysThisTurn(unittest.TestCase):
         # later one.
         self.assertEqual({(row[0], row[1]) for row in found} & allowed, allowed)
 
+    def test_the_pages_own_controls_do_not_say_it(self):
+        page = (PACKAGE / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="btn-stop"', page)
+        self.assertNotIn("this turn", page.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

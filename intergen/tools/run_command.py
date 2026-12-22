@@ -72,17 +72,25 @@ SANDBOX_REFUSED_WORDS = (
 #: What a person reads of a command their Stop ended, by how the manager saw it end
 #: (tool_process.wind_down).
 STOPPED_WORDS = {
-    "stopped": "The command was stopped. It may have left partial output.",
-    "cut off": ("The command was cut off by Force stop. It may have left something "
+    "stopped": "The command {} was stopped. It may have left partial output.",
+    "cut off": ("The command {} was cut off by Force stop. It may have left something "
                 "half-done."),
-    "timed out": ("The command did not end when it was told to, so the system ended "
+    "timed out": ("The command {} did not end when it was told to, so the system ended "
                   "it 90 seconds later. It may have left something half-done."),
-    "running": ("The command was told to end, and whether it has ended could not be "
+    "running": ("The command {} was told to end, and whether it has ended could not be "
                 "read. It may still be running."),
+    "not begun": "The command {} was stopped before it started, so nothing ran.",
 }
 
 
-def end_stopped_command(service: tool_process.ToolService, wind) -> str | tuple[str, str]:
+def as_named(command: str) -> str:
+    """The command as a reply names it: whole, or the beginning of a long one."""
+    command = command.strip()
+    return f"`{command if len(command) <= 80 else command[:79] + chr(0x2026)}`"
+
+
+def end_stopped_command(service: tool_process.ToolService, wind,
+                        command: str) -> str | tuple[str, str]:
     """The closer a started command hands its action (http_deadline.hand_over): end
     it, wait until it has ended, and say what the person reads of it. A package
     change says what pkm's own account says was done and was not."""
@@ -98,7 +106,8 @@ def end_stopped_command(service: tool_process.ToolService, wind) -> str | tuple[
             # It had no further point at which to stop, so it did the whole of it.
             return "finished"
         return how, words or NO_ACCOUNT_WORDS
-    return ("running" if how == "running" else "stopped"), STOPPED_WORDS[how]
+    return (("running" if how == "running" else "stopped"),
+            STOPPED_WORDS[how].format(as_named(command)))
 
 
 def private_tmp_record(word: str, directory: str) -> str:
@@ -426,8 +435,10 @@ class RunCommandTool(BaseTool):
             # the request stays open until it has ended, and the reply says how
             # (end_stopped_command). A turn already stopped starts nothing
             # (http_deadline.ActionStopped).
-            http_deadline.hand_over(lambda: end_stopped_command(
-                service, action.wind if action is not None else None))
+            http_deadline.hand_over(
+                lambda: end_stopped_command(
+                    service, action.wind if action is not None else None, command),
+                STOPPED_WORDS["not begun"].format(as_named(command)))
             try:
                 result = subprocess.run(
                     launch,

@@ -109,7 +109,7 @@ class TurnStop(threading.Event):
     def text(self) -> str:
         if self.reason == "timeout":
             return "This request reached its time limit and has stopped. Please try a shorter one."
-        return "Stopped at your request. Any action already running finished at its next safe boundary."
+        return "Stopped at your request."
 
 
 class TurnStopped(Exception):
