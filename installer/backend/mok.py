@@ -76,7 +76,8 @@ _COMMON_NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,64}$")
 #   - openssl takes `-passin`/`-passout env:NAME` and reads NAME here.
 #   - the boot-image signer (sbsign) has no option and no variable at all. It
 #     loads the key through OpenSSL's default passphrase callback, which reads
-#     ONE LINE from standard input when standard input is a pipe. One line per
+#     ONE LINE from standard input when it has no terminal, and asks on the
+#     terminal when it has one, so it runs in a session of its own. One line per
 #     invocation: a loop that signs four images needs four feeds.
 #   - the module signer (the kernel's scripts/sign-file) reads one named
 #     variable and does not read standard input.
@@ -793,7 +794,8 @@ def sign_efi_binary(target, binary_path, key_path, cert_path, output_path=None,
     The key is encrypted, so the signer needs the owner's passphrase. sbsign has
     no option and no environment variable for it: it loads the key through
     OpenSSL's default passphrase callback, which reads ONE LINE from standard
-    input when standard input is a pipe. That is measured behaviour of the
+    input when the process has no terminal and asks on the terminal when it has
+    one; run_chroot_stdin runs it without one. That is measured behaviour of the
     installed sbsign, not an assumption, and it is why this feeds exactly one
     line and why a caller signing several binaries calls this once per binary
     rather than once for the set.

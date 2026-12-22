@@ -144,10 +144,16 @@ def run_chroot_stdin(target, command, input_data):
 
     Use this instead of shell echo pipes for sensitive data (passwords)
     to avoid process table exposure.
+
+    The command runs in a session of its own, so it has no terminal. The
+    boot-image signer asks for its key's passphrase on the terminal whenever
+    there is one and ignores what it was handed on standard input; the text
+    installer's service has one, and its installations stopped at that question.
     """
     result = subprocess.run(
         ["chroot", str(target), "/bin/bash", "-c", command],
-        input=input_data, capture_output=True, text=True
+        input=input_data, capture_output=True, text=True,
+        start_new_session=True
     )
     return result.returncode, result.stdout, result.stderr
 

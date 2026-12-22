@@ -418,7 +418,7 @@ mok_record_protection() {
 # none. Measured with the installed sbsign and an encrypted key: under a
 # terminal, with the passphrase piped in, it printed "Enter PEM pass phrase:" on
 # the terminal and waited there; detached from the terminal it read the piped
-# line, signed, and the signature verified. The installer has no terminal,
+# line, signed, and the signature verified. The graphical installer has no terminal,
 # which is why this worked there and failed the first time a person ran a driver
 # install from a terminal window: the raw prompt, then a refused key.
 #
