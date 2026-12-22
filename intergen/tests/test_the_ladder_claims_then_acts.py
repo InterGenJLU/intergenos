@@ -4646,11 +4646,13 @@ def test_a_rule_that_names_no_tool_is_claimed_as_the_decline_the_route_makes_and
         "conditional", "decline", "stand_in", None, None, (), "intent_without_tool"), claim
     (at_the_act, _text, _gap), = handed
     under_the_act = written[at_the_act:after[0][0]]
-    declined = {"tool": "", "intent": "stand_in", "reason": "intent_without_tool"}
-    assert written[stood:at_the_act] == [] and under_the_act[:2] == [
+    matched = {"tool": "", "intent": "stand_in", "keyword_evidence": None}
+    declined = {**matched, "reason": "intent_without_tool"}
+    assert written[stood:at_the_act] == [] and under_the_act[:3] == [
+        ("emit", ("decision", "keyword_match"), matched),
         ("emit", ("decision", "keyword_dispatch_declined"), declined),
         KEYWORD_REJECTED + ({"tool": "", "reason": "intent_without_tool"},)], under_the_act
-    assert [w for w in under_the_act[2:] if w[:2] != LADDER_ENTRY] == [NOT_MATCHED, KEYWORD_DECLINED], under_the_act
+    assert [w for w in under_the_act[3:] if w[:2] != LADDER_ENTRY] == [NOT_MATCHED, KEYWORD_DECLINED], under_the_act
 
 
 def test_the_claim_does_not_ask_the_argument_builder_and_the_dispatch_asks_it_once(h, monkeypatch):
