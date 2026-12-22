@@ -18,6 +18,10 @@ refused, and the legitimate neighbouring shape is NOT — a detector that fires
 on ordinary technical writing gets exempted into uselessness within a week, so
 the false-positive direction is as load-bearing as the true-positive one.
 
+The scanner refuses to run without a private pattern file, so every case runs on
+the two that the content_gate_patterns fixture (conftest.py here) hands it: a
+stand-in, the same on every machine, and the private file the run was handed.
+
 Nothing here reads the network, needs privilege, or writes inside the tree.
 """
 from __future__ import annotations
@@ -30,16 +34,22 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent.parent
 SCANNER = REPO / "scripts" / "check-public-content.py"
 
+pytestmark = pytest.mark.usefixtures("content_gate_patterns")
+
 
 def _scan(tmp_path: Path, filename: str, content: str) -> subprocess.CompletedProcess:
     tree = tmp_path / "tree"
     target = tree / filename
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    return subprocess.run(
+    result = subprocess.run(
         ["python3", str(SCANNER), "--dir", str(tree)],
         capture_output=True, text=True, timeout=180,
     )
+    # A refusal (exit 2) reports no category, so every "is not refused" case
+    # below would pass on a scan that never ran.
+    assert result.returncode in (0, 1), f"the scan did not run: {result.stderr}"
+    return result
 
 
 def _blocked(result: subprocess.CompletedProcess, category: str) -> bool:
@@ -121,13 +131,22 @@ def test_private_repository_citation_is_refused(tmp_path: Path) -> None:
 def test_functional_locator_paths_stay_legal(tmp_path: Path) -> None:
     """The audit tooling must LOCATE that repository to do its work. Those
     paths are functional, not citations, and are exempt by path."""
-    for rel in ("scripts/anchor-tracker.sh", "scripts/audit-package.py",
-                ".githooks/pre-push"):
+    for rel in ("scripts/anchor-tracker.sh", "scripts/audit-package.py"):
         result = _scan(
             tmp_path / rel.replace("/", "_"), rel,
             'PRIVATE_REPO="${INTERGENOS_PRIVATE_REPO:-../' + _PRIVATE_REPO + '}"\n')
         assert not _blocked(result, "PRIVATE-REPO-PATH"), (
             f"{rel} must stay able to find the repository it audits\n{result.stdout}")
+    # --dir passes over directories that begin with a dot, so a hook laid in a
+    # scratch tree is never scanned. The repository's own hook is, by --file.
+    hook = ".githooks/pre-push"
+    assert _PRIVATE_REPO in (REPO / hook).read_text(encoding="utf-8")
+    result = subprocess.run(
+        ["python3", str(SCANNER), "--file", hook],
+        capture_output=True, text=True, timeout=180, cwd=REPO)
+    assert result.returncode == 0, (
+        f"{hook} must stay able to find the repository it audits\n"
+        f"{result.stdout}{result.stderr}")
 
 
 # --------------------------------------------------------------------------
