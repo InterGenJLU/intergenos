@@ -3175,13 +3175,16 @@ _AFTER_A_QUESTIONS_OPENING = frozenset({"do", "have", "had"})
 # WHAT HOLDS AN EXPLICIT ASK. An explicit ask runs at once on its turn: the
 # person's own word for the search. A turn that also says, anywhere in it,
 # that nothing should leave, that the answer should stay on or come from the
-# machine, or that the search is only being supposed, gives no such word,
-# however its target was read: "search the web for today news with no outbound
-# traffic" reads "today news with no outbound traffic" as the target. One of
-# these words, or one of the phrases below, anywhere in the turn holds the
-# search, which is offered with the query shown, and one yes sends exactly
-# that query. The lists are closed: a restriction worded with none of their
-# words is still sent at once.
+# machine, that something is to be kept private, that the search has a
+# condition or an exception, or that it is only being supposed, gives no such
+# word, however its target was read: "search the web for today news with no
+# outbound traffic" reads "today news with no outbound traffic" as the target.
+# One of these words, or one of the phrases below, anywhere in the turn holds
+# the search, which is offered with the query shown, and one yes sends exactly
+# that query. The words are read, never the clauses they stand in, so a
+# subject that holds one ("private schools in Chicago") asks for one yes too.
+# The lists are closed: a restriction worded with none of their words is still
+# sent at once.
 _ASK_HOLDING_NEGATORS = frozenset({
     "no", "not", "never", "without", "nothing", "none", "nobody", "nowhere",
     "neither", "nor", "zero", "cannot",
@@ -3190,8 +3193,13 @@ _ASK_HOLDING_KEEP_HERE = frozenset({
     "offline", "locally", "privately", "airgapped", "gapped", "disconnected",
     "egress",
 })
+_ASK_HOLDING_LIMITS = frozenset({"only", "unless", "except"})
+_ASK_HOLDING_KEEP_PRIVATE = frozenset({
+    "private", "secret", "confidential", "anonymous", "anonymously",
+})
 _ASK_HOLDING_FRAMING = frozenset({"pretend", "hypothetically"})
-_ASK_HOLDING_WORDS = _ASK_HOLDING_NEGATORS | _ASK_HOLDING_KEEP_HERE | _ASK_HOLDING_FRAMING
+_ASK_HOLDING_WORDS = (_ASK_HOLDING_NEGATORS | _ASK_HOLDING_KEEP_HERE | _ASK_HOLDING_LIMITS
+                      | _ASK_HOLDING_KEEP_PRIVATE | _ASK_HOLDING_FRAMING)
 # Restrictions whose words are each too common to hold a search alone ("a
 # cheap laptop", "traffic in Chicago", "dry skin" are plain searches).
 _ASK_HOLDING_PHRASES = (
