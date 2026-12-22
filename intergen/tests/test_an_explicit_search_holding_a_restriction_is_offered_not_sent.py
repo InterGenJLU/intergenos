@@ -197,7 +197,7 @@ THE_WORD_IS_THE_SUBJECTS = (
     ("search the web for laptop on but no display", "laptop on but no display"),
     ("search the web for photos taken but not saved", "photos taken but not saved"),
     ("search the web for sound but only from one speaker", "sound but only from one speaker"),
-    ("search the web for outlook opens but it won't send", "outlook opens but it won't send"),
+    ("search the web for email not sending but receiving", "email not sending but receiving"),
     ("search the web for hp printer offline", "hp printer offline"),
     ("search the web for what to do if my dog is not eating", "what to do if my dog is not eating"),
     ("search the web for how to fry chicken and make sure it does not burn",

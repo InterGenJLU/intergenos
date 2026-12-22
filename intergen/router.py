@@ -3352,8 +3352,10 @@ _LIMIT_QUESTION_RE = re.compile(
     r"(?:how|why|what|when|where|who|which|whether|that|if|does|do|did|is|are|was|can|could|should|will|would"
     r"|to (?:do|be|get|make|use|play|go|keep|tell|send|share|save|watch|read|eat|cook|fix|stop|remove|install|learn|know))\b")
 _LIMIT_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['\u2019][A-Za-z]+)*")
-# The asking itself: what follows its "for" is what to look up, where nothing
-# but a limit stands before that ("search online, privately, for desk lamps").
+# A limit inside the asking itself ("search online, privately, for desk lamps"):
+# what follows the "for" is what to look up. With nothing there the words stay:
+# they can be the subject of a statement ("search online for updates is
+# disabled"), which is offered under its own whole wording.
 _LIMIT_ASKING_RE = re.compile(
     r"\W*(?:(?:please|(?:can|could|would|will)\s+you)\W+)*(?:search|look|browse)\s+(?:(?:on\s+)?the\s+(?:web|internet)|online)\b"
     r"(?P<inside>(?:(?!\bfor\b)[^.!?])*)\bfor\s+(?=\S)", re.IGNORECASE)
@@ -3381,7 +3383,7 @@ def _without_its_limits(text: str, *, of_a_question: "bool | None" = None) -> st
         inside = " ".join(re.sub(r"['\u2019]", "", m.group().lower())
                           for m in _LIMIT_WORD_RE.finditer(asking.group("inside")))
         inside = re.sub(r"^(?:and|but) ", "", inside)
-        if not inside or any(_a_limit_opens(inside, 0, joined=joined, asks=False) for joined in (True, False)):
+        if any(_a_limit_opens(inside, 0, joined=joined, asks=False) for joined in (True, False)):
             text = text[asking.end():]
     found = list(_LIMIT_WORD_RE.finditer(text))
     words = [re.sub(r"['\u2019]", "", m.group().lower()) for m in found]
