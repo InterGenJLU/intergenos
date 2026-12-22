@@ -3,16 +3,21 @@
 
 import json
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+import pytest
 
 from chronicle import engine as _engine
 from chronicle import paths as _paths
 
 
 class ChronicledScrubStatusTest(unittest.TestCase):
+    @pytest.fixture(autouse=True)
+    def _own_process(self, as_if_mounted):
+        self.as_if_mounted = as_if_mounted
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chronicle-scrub-status-")
         root = Path(self.tmp.name)
@@ -36,8 +41,8 @@ class ChronicledScrubStatusTest(unittest.TestCase):
 
     def _run_scrub(self):
         return subprocess.run(
-            [sys.executable, str(self.script), "--local-root", str(self.local),
-             "--config", str(self.config),
+            [*self.as_if_mounted, str(self.script),
+             "--local-root", str(self.local), "--config", str(self.config),
              "--task", "scrub"],
             check=False,
             capture_output=True,
@@ -89,6 +94,7 @@ class ChronicledScrubStatusTest(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertTrue(report["clean"])
         self.assertNotIn("target_refused", report)
+        self.assertNotIn("target_absent", report)
 
     def _check_refused_target(self, corrupt_local):
         engine, version = self._capture_with_target()

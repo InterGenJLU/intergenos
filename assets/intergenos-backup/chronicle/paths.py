@@ -19,6 +19,7 @@ Every store, wherever rooted, has the same internal shape:
     <root>/
         cas/                content-addressed blobs, sha256-sharded (ab/cdef…)
         versions/<layer>/   committed version manifests (one JSON per version)
+        store-id            the store's own mark, by which its disk is known
         queue/              durable capture-intent spool (local store only)
         state.json          engine state (monotonic sequence, adopted target)
 
@@ -26,7 +27,11 @@ The engine never hard-codes these strings; it derives every path through this
 module so the layout has exactly one source of truth.
 """
 
+import fcntl
 import os
+import re
+import tempfile
+import uuid
 from pathlib import Path
 
 from . import held_open as _held
@@ -131,6 +136,88 @@ def ensure_store_skeleton(root):
         if os.stat(directory).st_mode & 0o7777 != STORE_DIR_MODE:
             os.chmod(directory, STORE_DIR_MODE)
     return root
+
+
+#: The kernel's own name for a filesystem: its UUID, asked of any directory on
+#: it (linux/fs.h FS_IOC_GETFSUUID). It needs neither root nor /dev, which the
+#: scheduled tasks cannot see, and a bind mount of a folder answers with the
+#: UUID of the filesystem the folder is on.
+_FS_IOC_GETFSUUID = (2 << 30) | (17 << 16) | (0x15 << 8)
+
+
+def filesystem_identity(directory):
+    """The filesystem `directory` is on: ("uuid", hex) as the kernel names it,
+    or ("device", number) where the filesystem has no UUID of its own."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        answer = bytearray(17)
+        try:
+            fcntl.ioctl(fd, _FS_IOC_GETFSUUID, answer)
+        except OSError:
+            return ("device", os.fstat(fd).st_dev)
+        return ("uuid", bytes(answer[1:1 + answer[0]]).hex())
+    finally:
+        os.close(fd)
+
+
+def not_a_mounted_disk(folder):
+    """Why `folder` is not the place a disk of its own is mounted at, in words
+    a person can act on, or None when it is.
+
+    A folder stays when its disk goes, so a folder alone says nothing about
+    the disk: everything written into it then lands on the system disk."""
+    if not os.path.isdir(folder):
+        return f"{folder} does not exist"
+    if not os.path.ismount(folder):
+        return f"nothing is mounted at {folder}"
+    if filesystem_identity(folder) == filesystem_identity("/"):
+        return f"{folder} is on the system disk"
+    return None
+
+
+#: The mark a store carries, so that a backup disk is known by what is on it
+#: and never by the folder it is mounted at. Root alone can read it.
+STORE_ID_NAME = "store-id"
+_STORE_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def read_store_id(root):
+    """The mark of the store at `root`, or None when it carries none."""
+    try:
+        fd, _info = _held.open_held(
+            os.path.join(os.path.abspath(os.fspath(root)), STORE_ID_NAME),
+            os.O_RDONLY)
+    except (FileNotFoundError, _held.HeldOpenRefused):
+        return None
+    try:
+        mark = os.read(fd, 64).decode("ascii", "replace").strip()
+    finally:
+        os.close(fd)
+    return mark if _STORE_ID_RE.fullmatch(mark) else None
+
+
+def ensure_store_id(root):
+    """The mark of the store at `root`, written first when it carries none. A
+    store that has one keeps it, so a machine installed again can choose its
+    old backup disk without parting it from another machine that knows it."""
+    mark = read_store_id(root)
+    if mark is not None:
+        return mark
+    mark = uuid.uuid4().hex
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=os.fspath(root))
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:   # mkstemp made it 0600
+            f.write(mark + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(root, STORE_ID_NAME))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return mark
 
 
 def target_store_root(volume_mountpoint, directory_class=False):

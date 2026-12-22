@@ -20,6 +20,7 @@ import sys
 from . import api as _api
 from . import engine as _engine
 from . import paths as _paths
+from . import protection as _protection
 
 LAYER_CHOICES = list(_paths.LAYERS)
 
@@ -109,7 +110,8 @@ def cmd_status(backend, args, rep):
         rep.warn(f"Target: {t.get('mountpoint')} ({t.get('class')}) — REFUSED: "
                  f"{st['target_refused']}")
     elif t:
-        present = "attached" if st.get("target_present") else "NOT attached"
+        present = ("attached" if st.get("target_present")
+                   else f"NOT attached: {st.get('target_absent')}")
         rep.info(f"  Target: {t.get('mountpoint')} ({t.get('class')}) — {present}")
     else:
         rep.info("  Target: none adopted — only the always-on local history is active")
@@ -166,7 +168,7 @@ def cmd_list(backend, args, rep):
     if args.json:
         return _emit_json(vs)
     if not vs:
-        rep.info(f"No {args.layer} versions yet.")
+        rep.info(_protection.empty_timeline(args.layer, backend.call("status")))
         return
     rep.info(f"{args.layer} timeline ({len(vs)} version(s)):")
     for v in vs:
@@ -314,7 +316,7 @@ def cmd_verify(backend, args, rep):
             _emit_json(res)
         else:
             if res["clean"]:
-                if res.get("target_refused"):
+                if res.get("target_refused") or res.get("target_absent"):
                     rep.info("Local store scrub complete — every local stored "
                              "version verifies.")
                 else:
@@ -327,6 +329,9 @@ def cmd_verify(backend, args, rep):
                               f"{', '.join(c.get('versions', []))}")
             if res.get("target_refused"):
                 rep.warn(f"Backup target was not checked: {res['target_refused']}")
+            if res.get("target_absent"):
+                rep.warn(f"The backup disk was not checked, it is not "
+                         f"attached: {res['target_absent']}")
         return 0 if res["clean"] and not res.get("target_refused") else 1
     if not (args.layer and args.version):
         rep.error("verify needs <layer> <version>, or --scrub")

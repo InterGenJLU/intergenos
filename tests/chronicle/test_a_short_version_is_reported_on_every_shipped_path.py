@@ -162,6 +162,7 @@ class _ScheduledTaskCase(unittest.TestCase):
         self.addCleanup(self._config_set.stop)
         cfg = _config.load(str(self.conf))
         eng = _engine.Engine(local_root=self.store, config=cfg)
+        (root / "target").mkdir()
         eng.target_adopt(str(root / "target"), target_class="directory",
                          cap_bytes=1 << 30)
         self.chronicled = _load_chronicled()

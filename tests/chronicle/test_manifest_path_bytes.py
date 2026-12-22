@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
 
@@ -18,7 +17,7 @@ from chronicle import api, cas, config, engine, escalate, manifest, paths, userd
 @pytest.mark.parametrize("name", [b"ordinary.bin", "café.bin".encode(), b"download\xffed.bin"])
 @pytest.mark.parametrize("spelling", ["escaped", "raw"])
 def test_manifest_readers_and_native_consumers_preserve_path_bytes(
-        tmp_path, monkeypatch, layer, name, spelling):
+        tmp_path, monkeypatch, as_if_mounted, layer, name, spelling):
     source = tmp_path / "home"
     source.mkdir()
     document = source / os.fsdecode(name)
@@ -76,7 +75,7 @@ def test_manifest_readers_and_native_consumers_preserve_path_bytes(
     conf.write_text("# Isolated read commands.\n")
     cli = Path(__file__).resolve().parents[2] / "assets/intergenos-backup/chronicle-cli"
     result = subprocess.run([
-        sys.executable, str(cli), "--local-root", str(local), "--config", str(conf),
+        *as_if_mounted, str(cli), "--local-root", str(local), "--config", str(conf),
         "--socket", str(tmp_path / "absent.sock"), "restore", layer, version,
         str(document), "--dry-run", "--json",
     ], capture_output=True, check=False)

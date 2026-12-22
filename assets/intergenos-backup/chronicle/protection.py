@@ -144,6 +144,15 @@ def classify(status):
     return NO_CAPTURES
 
 
+def empty_timeline(layer, status):
+    """What an empty timeline means. "None yet" is said only where it is true:
+    versions kept on a backup disk that is not attached are not gone."""
+    if layer == "user-data" and status.get("target_absent"):
+        return (f"The {layer} versions are on the backup disk, which is not "
+                f"attached: {status['target_absent']}")
+    return f"No {layer} versions yet."
+
+
 def short_version_note(status):
     """The verdict row's clause about a newest version that could not read
     everything — or "" when every layer's newest version is complete.

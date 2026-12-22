@@ -166,6 +166,7 @@ def engine_with_target(tmp_path):
     cfg = _config.Config()
     cfg.user_data_paths = [str(source)]
     eng = _engine.Engine(local_root=tmp_path / "store", config=cfg)
+    (tmp_path / "target").mkdir()
     eng.target_adopt(str(tmp_path / "target"), target_class="directory",
                      cap_bytes=1 << 30)
     return eng, source

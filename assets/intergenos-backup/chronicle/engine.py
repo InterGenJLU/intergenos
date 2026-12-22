@@ -121,6 +121,10 @@ class EngineError(Exception):
     pass
 
 
+class TargetAbsent(EngineError):
+    """The chosen backup disk is not the one mounted at its folder."""
+
+
 class Engine:
     def __init__(self, local_root=None, config=None, config_path=None,
                  now_fn=None):
@@ -232,34 +236,95 @@ class Engine:
     # -- target ---------------------------------------------------------
 
     def target_root(self):
-        """The target store root when a target is adopted AND present, else
-        None. Directory-class targets root at <mount>/ChronicleBackups.
+        """The target store root when the adopted backup disk is attached, else
+        None (target_absence says why). Directory-class targets root at
+        <mount>/ChronicleBackups.
+
+        Every caller comes through here, so this is where the disk is known by
+        its own mark: the folder alone proves nothing, because it stays when
+        the disk goes and another disk can be mounted at it.
 
         Raises EngineError when the store root, or a directory above it, is
         one another account could change (paths.require_trusted_root): every
         verb that reads or writes the target refuses it, rather than capture
         into, or restore as root from, a store whose manifests and files
         another account could have replaced."""
+        return self._attached_target()[0]
+
+    def target_absence(self):
+        """Why the adopted backup disk is not attached, in words, or None when
+        it is attached or none was adopted."""
+        return self._attached_target()[1]
+
+    def _attached_target(self):
+        """(store root, None) when the adopted disk is the one mounted at its
+        folder, (None, why not) when it is not, (None, None) with no target."""
         t = self.state.get("target")
-        if not t:
-            return None
-        mount = t.get("mountpoint")
-        if not mount or not os.path.ismount(mount) and not os.path.isdir(mount):
-            return None
+        if not t or not t.get("mountpoint"):
+            return None, None
+        mount = t["mountpoint"]
+        why = _paths.not_a_mounted_disk(mount)
+        if why:
+            return None, why
         root = _paths.target_store_root(
             mount, directory_class=(t.get("class") == "directory")
         )
+        kept = t.get("store_id") or self._mark_known_by_its_versions(t, root)
+        if kept is None:
+            return None, (f"the disk mounted at {mount} holds nothing this "
+                          f"machine recognises; if it is your backup disk, "
+                          f"choose it again with: "
+                          f"chronicle target adopt {mount}")
+        if _paths.read_store_id(root) != kept:
+            return None, (f"the disk mounted at {mount} is not your backup "
+                          f"disk; to back up to it instead, choose it with: "
+                          f"chronicle target adopt {mount}")
         try:
             # A store not made yet is made under its mount by the first write.
             _paths.require_trusted_root(
                 root if os.path.lexists(root) else mount)
         except FileNotFoundError:
-            return None
+            return None, f"{root} is gone"
         except _held.HeldOpenRefused as refused:
             raise EngineError(
                 f"the backup target's store {root} is refused: {refused}"
             ) from refused
-        return root
+        return root, None
+
+    def _mark_known_by_its_versions(self, target, root):
+        """The mark of a disk adopted before disks were marked, which this
+        binds at its first use, or None when it is not known to be that disk.
+
+        The local layers are copied to the disk under the same version ids (a
+        sequence and a hash of the content), so a disk that holds one this
+        machine also holds is this machine's: nobody has to choose it again."""
+        def held(store):
+            found = set()
+            for layer in _paths.LOCAL_LAYERS:
+                try:
+                    names = os.listdir(_paths.versions_dir(store, layer))
+                except OSError:
+                    continue
+                found.update((layer, name) for name in names
+                             if _manifest.is_canonical_version_id(
+                                 name.removesuffix(".json")))
+            return found
+
+        if not held(self.local_root) & held(root):
+            return None
+        try:
+            _paths.require_trusted_root(root)
+            mark = _paths.ensure_store_id(root)
+        except OSError as error:
+            raise EngineError(
+                f"the backup target's store {root} could not be marked as "
+                f"this machine's: {error}") from error
+        with self._state_transaction():
+            now = self.state.get("target") or {}
+            if now.get("mountpoint") == target["mountpoint"]:
+                now["store_id"] = mark
+                self._save_state()
+        return mark
 
     def target_store(self):
         root = self.target_root()
@@ -281,7 +346,12 @@ class Engine:
     def target_adopt(self, mountpoint, target_class="whole-volume",
                      device=None, cap_bytes=None):
         """Initialize a target and record it. Creates the store skeleton at the
-        resolved root (directory-class => <mount>/ChronicleBackups)."""
+        resolved root (directory-class => <mount>/ChronicleBackups) and marks
+        the store, so that from here on the disk is known by its mark.
+
+        Only the folder a disk of its own is mounted at is taken: any other
+        folder is on the system disk, where a backup would fill it and be lost
+        with it."""
         if target_class not in ("whole-volume", "directory"):
             raise EngineError(f"unknown target class: {target_class}")
         mountpoint = os.path.normpath(os.fspath(mountpoint))
@@ -295,23 +365,22 @@ class Engine:
         # The mountpoint and every directory above it, then the store root
         # made in it, must be ones no other account can change: the store
         # holds what a restore writes as root (paths.require_trusted_root).
-        # A mountpoint not made yet is made only under a directory that
-        # passes the same check.
+        why = _paths.not_a_mounted_disk(mountpoint)
+        if why:
+            raise EngineError(
+                f"{why}: mount the backup disk first, then choose the folder "
+                f"it is mounted at. Nothing was written.")
         try:
-            existing = mountpoint
-            while not os.path.lexists(existing):
-                existing = os.path.dirname(existing)
-            _paths.require_trusted_root(existing)
-            os.makedirs(mountpoint, exist_ok=True)
             _paths.require_trusted_root(mountpoint)
             _paths.ensure_store_skeleton(root)
+            mark = _paths.ensure_store_id(root)
         except (_held.HeldOpenRefused, FileNotFoundError) as refused:
             raise EngineError(
                 f"{mountpoint} cannot hold a backup target: {refused}"
             ) from refused
         self.state["target"] = {
             "class": target_class, "mountpoint": str(mountpoint),
-            "device": device, "cap_bytes": cap_bytes,
+            "device": device, "cap_bytes": cap_bytes, "store_id": mark,
         }
         self._save_state()
         return {"adopted": True, "root": str(root), "class": target_class}
@@ -379,9 +448,7 @@ class Engine:
         elif layer == _paths.LAYER_USER_DATA:
             target_root = self.target_root()
             if not target_root:
-                raise EngineError(
-                    "user-data capture needs the backup target attached"
-                )
+                raise TargetAbsent(self._absent_words())
             self._cap_inventory_preflight(target_root)
             prev = self._latest(_paths.LAYER_USER_DATA, root=target_root)
             vid = _userdata.capture(
@@ -541,6 +608,13 @@ class Engine:
             target_root, layer, version_id, created=created
         )
 
+    def _absent_words(self):
+        why = self.target_absence()
+        if why is None:
+            return ("no backup disk has been chosen; user-data is kept on one "
+                    "only (chronicle target scan lists the disks)")
+        return f"the backup disk is not attached: {why}"
+
     def _store_root_for(self, layer):
         if layer in _paths.TARGET_ONLY_LAYERS:
             return self.target_root()
@@ -587,7 +661,9 @@ class Engine:
     @_state_locked
     def get_manifest(self, layer, version_id):
         root = self._store_root_for(layer)
-        m = _manifest.find_version(root, layer, version_id) if root else None
+        if not root:
+            raise TargetAbsent(self._absent_words())
+        m = _manifest.find_version(root, layer, version_id)
         if not m:
             raise EngineError(f"version {version_id} not found in {layer}")
         return m
@@ -625,7 +701,9 @@ class Engine:
     @_state_locked
     def verify(self, layer, version_id):
         root = self._store_root_for(layer)
-        m = _manifest.find_version(root, layer, version_id) if root else None
+        if not root:
+            raise TargetAbsent(self._absent_words())
+        m = _manifest.find_version(root, layer, version_id)
         if not m:
             raise EngineError(f"version {version_id} not found")
         if layer == _paths.LAYER_USER_DATA:
@@ -650,10 +728,12 @@ class Engine:
         roots = []
         seen_roots = set()
         try:
-            target_root = self.target_root()
+            target_root, absent = self._attached_target()
         except EngineError as refused:
-            target_root = None
+            target_root = absent = None
             report["target_refused"] = str(refused)
+        if absent:
+            report["target_absent"] = absent
         for candidate in filter(None, [self.local_root, target_root]):
             root = Path(candidate)
             key = os.path.realpath(root)
@@ -1413,9 +1493,13 @@ class Engine:
     @_state_locked
     def status(self):
         try:
-            target_root, refused = self.target_root(), None
+            (target_root, absent), refused = self._attached_target(), None
         except EngineError as error:
-            target_root, refused = None, str(error)
+            target_root, absent, refused = None, None, str(error)
+        # The mark is what a disk is known by, so it is not told: status is
+        # answered to every account that may ask how the backups are.
+        target = {k: v for k, v in (self.state.get("target") or {}).items()
+                  if k != "store_id"} or None
         free = None
         if target_root and os.path.isdir(target_root):
             try:
@@ -1424,7 +1508,7 @@ class Engine:
             except OSError:
                 free = None
         return {
-            "target": self.state.get("target"),
+            "target": target,
             "target_present": target_root is not None,
             "target_free_bytes": free,
             "last_capture": self.state.get("last_capture", {}),
@@ -1434,6 +1518,7 @@ class Engine:
             "retention_events": self.state.get("retention_events", []),
             "pins": self.state.get("pins", []),
             **({"target_refused": refused} if refused else {}),
+            **({"target_absent": absent} if absent else {}),
         }
 
     def _newest_unreadable_by_layer(self):

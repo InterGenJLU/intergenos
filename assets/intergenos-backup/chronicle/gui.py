@@ -384,7 +384,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
             sub = (f"{t.get('mountpoint')} ({t.get('class')}) — refused: "
                    f"{st['target_refused']}")
         elif t:
-            present = "attached" if st.get("target_present") else "not attached"
+            present = ("attached" if st.get("target_present")
+                       else f"not attached: {st.get('target_absent')}")
             sub = f"{t.get('mountpoint')} ({t.get('class')}) — {present}"
         else:
             sub = "No external target — only the always-on local history is active."
@@ -621,8 +622,13 @@ class ChronicleWindow(Adw.ApplicationWindow):
                                              subtitle=GLib.markup_escape_text(str(e))))
             return
         if not versions:
+            try:
+                words = _protection.empty_timeline(
+                    layer, self.engine.call("status"))
+            except RuntimeError as e:
+                words = str(e)
             self._versions_add(Adw.ActionRow(
-                title="No versions yet", subtitle="Nothing has been captured for this layer."))
+                title=GLib.markup_escape_text(words)))
             return
         for v in reversed(versions):  # newest first
             row = Adw.ActionRow(

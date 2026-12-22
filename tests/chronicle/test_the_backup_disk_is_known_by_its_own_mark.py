@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""The backup disk is the disk a person chose, never the folder it is mounted at.
+
+The folder stays when the disk goes, and another disk can be mounted at it.
+Judged by the folder alone, the hourly backup filled the system disk and said
+"captured", or copied every home onto a disk that was not the person's.
+"""
+
+import io
+import json
+import os
+import stat
+
+import pytest
+
+from chronicle import cli, engine, paths, sentinel
+from chronicle.config import Config
+
+FILES = {"letter.txt": b"first draft\n", "photo.bin": b"\x00\x01" * 400}
+
+
+@pytest.fixture
+def machine(tmp_path):
+    return make_machine(tmp_path, "machine")
+
+
+def make_machine(tmp_path, name):
+    home = tmp_path / name / "home" / "ada"
+    home.mkdir(parents=True)
+    for file_name, data in FILES.items():
+        (home / file_name).write_bytes(data)
+    (tmp_path / name / "app.conf").write_text("colour = green\n")
+    config = Config()
+    config.user_data_paths = [str(home)]
+    eng = engine.Engine(local_root=tmp_path / name / "local", config=config)
+    eng.scope = [str(tmp_path / name / "app.conf")]
+    eng.home = home
+    return eng
+
+
+@pytest.fixture
+def disk(tmp_path):
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    return folder
+
+
+def everything_in(folder):
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*"))
+
+
+def said_by(eng, *argv):
+    out, err = io.StringIO(), io.StringIO()
+    args = cli.build_parser().parse_args(argv)
+    for name in ("json", "quiet", "verbose"):
+        setattr(args, name, getattr(args, name, False))
+    backend = cli.Backend(socket_path="/nonexistent/engine.sock")
+    backend._engine = eng
+    cli.COMMANDS[args.command](backend, args, cli.Reporter(stream=out, err=err))
+    return out.getvalue() + err.getvalue()
+
+
+# -- choosing a disk --------------------------------------------------------
+
+
+def test_a_folder_with_no_disk_mounted_at_it_is_refused(machine, disk, real_mounts):
+    with pytest.raises(engine.EngineError, match="nothing is mounted at"):
+        machine.target_adopt(str(disk))
+    assert everything_in(disk) == []
+    assert machine.status()["target"] is None
+
+
+def test_a_missing_folder_is_refused_and_never_made(machine, tmp_path, real_mounts):
+    with pytest.raises(engine.EngineError, match="does not exist"):
+        machine.target_adopt(str(tmp_path / "absent"))
+    assert not (tmp_path / "absent").exists()
+
+
+def test_the_machine_is_asked_what_is_mounted_where(tmp_path, real_mounts):
+    assert paths.not_a_mounted_disk("/") == "/ is on the system disk"
+    assert paths.not_a_mounted_disk("/proc") is None
+    assert "nothing is mounted at" in paths.not_a_mounted_disk(tmp_path)
+    assert "does not exist" in paths.not_a_mounted_disk(tmp_path / "absent")
+
+
+def test_the_mark_is_for_root_alone_and_no_answer_tells_it(machine, disk):
+    machine.target_adopt(str(disk))
+    mark = paths.read_store_id(disk)
+    assert mark and stat.S_IMODE(os.stat(disk / paths.STORE_ID_NAME).st_mode) == 0o600
+    assert mark not in json.dumps(machine.status())
+
+
+def test_a_machine_installed_again_takes_its_old_disk_with_its_mark(machine, disk, tmp_path):
+    machine.target_adopt(str(disk))
+    mark = paths.read_store_id(disk)
+    again = make_machine(tmp_path, "again")
+    again.target_adopt(str(disk))
+    assert paths.read_store_id(disk) == mark
+    assert again.status()["target_present"] and machine.status()["target_present"]
+
+
+# -- the disk is gone, its folder stays -------------------------------------
+
+
+def test_with_the_disk_gone_nothing_is_written_and_the_person_is_told(machine, disk, pulled):
+    machine.target_adopt(str(disk))
+    machine.capture(paths.LAYER_USER_DATA)
+    before = everything_in(disk)
+    pulled.add(str(disk))
+
+    assert sentinel.userdata_trigger(machine)["outcome"] == "queued-absent"
+    with pytest.raises(engine.EngineError, match="not attached: nothing is mounted at"):
+        machine.capture(paths.LAYER_USER_DATA)
+    kept = machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    assert [v["version_id"] for v in machine.list_versions(paths.LAYER_CONFIG_STATE)] == [kept["version_id"]]
+    assert everything_in(disk) == before
+
+    assert f"NOT attached: nothing is mounted at {disk}" in said_by(machine, "status")
+    assert "waiting for the backup target" in said_by(machine, "status")
+    said = said_by(machine, "list", "user-data")
+    assert "not attached" in said and "No user-data versions yet" not in said
+    assert "The backup disk was not checked" in said_by(machine, "verify", "--scrub")
+
+    pulled.clear()
+    assert machine.status()["target_present"]
+    assert sentinel.userdata_trigger(machine)["outcome"].startswith("captured:")
+
+
+# -- another disk at the same folder ----------------------------------------
+
+
+@pytest.mark.parametrize("other", ["blank", "another machine's"])
+def test_another_disk_at_the_folder_is_never_written_to_or_read(machine, disk, tmp_path, other):
+    machine.target_adopt(str(disk))
+    version = machine.capture(paths.LAYER_USER_DATA)["version_id"]
+    mine = disk.rename(tmp_path / "mine, in a drawer")
+    disk.mkdir()
+    if other != "blank":
+        stranger = make_machine(tmp_path, "stranger")
+        stranger.target_adopt(str(disk))
+        stranger.capture(paths.LAYER_USER_DATA)
+    before = everything_in(disk)
+
+    status = machine.status()
+    assert not status["target_present"]
+    assert "is not your backup disk" in status["target_absent"]
+    assert f"chronicle target adopt {disk}" in status["target_absent"]
+    assert sentinel.userdata_trigger(machine)["outcome"] == "queued-absent"
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    assert machine.list_versions(paths.LAYER_USER_DATA) == []
+    for act in (lambda: machine.capture(paths.LAYER_USER_DATA),
+                lambda: machine.get_manifest(paths.LAYER_USER_DATA, version),
+                lambda: machine.verify(paths.LAYER_USER_DATA, version),
+                lambda: machine.restore_plan(paths.LAYER_USER_DATA, version, [str(machine.home)])):
+        with pytest.raises(engine.EngineError, match="is not your backup disk"):
+            act()
+    assert everything_in(disk) == before
+
+    disk.rename(tmp_path / "the other one")
+    mine.rename(disk)
+    assert machine.status()["target_present"]
+    assert [v["version_id"] for v in machine.list_versions(paths.LAYER_USER_DATA)] == [version]
+
+
+# -- a disk chosen before disks were marked ---------------------------------
+
+
+def forget_the_mark(eng, disk):
+    eng.state["target"].pop("store_id", None)
+    eng._save_state()
+    (disk / "store-id").unlink(missing_ok=True)
+
+
+def test_a_disk_chosen_before_the_update_is_bound_by_a_version_it_shares(machine, disk):
+    machine.target_adopt(str(disk))
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    forget_the_mark(machine, disk)
+
+    assert machine.status()["target_present"]
+    assert machine.state["target"]["store_id"] == paths.read_store_id(disk)
+    machine.capture(paths.LAYER_USER_DATA)
+
+
+def test_a_disk_chosen_before_the_update_that_shares_nothing_is_asked_for_again(machine, disk, tmp_path):
+    machine.target_adopt(str(disk))
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
+    forget_the_mark(machine, disk)
+    disk.rename(tmp_path / "mine")
+    disk.mkdir()
+    stranger = make_machine(tmp_path, "stranger")
+    (tmp_path / "stranger" / "app.conf").write_text("colour = red\n")
+    stranger.target_adopt(str(disk))
+    stranger.capture(paths.LAYER_CONFIG_STATE, scope=stranger.scope)
+    before = everything_in(disk)
+
+    assert "holds nothing this machine recognises" in machine.status()["target_absent"]
+    with pytest.raises(engine.EngineError, match="choose it again"):
+        machine.capture(paths.LAYER_USER_DATA)
+    assert everything_in(disk) == before

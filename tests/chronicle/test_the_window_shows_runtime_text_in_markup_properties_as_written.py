@@ -515,6 +515,15 @@ def _capture_reason_on_the_timeline(w):
         "v1 · 3 files · before <upgrade> & reboot · 2 path(s) could not be read")
 
 
+def _empty_timeline_with_the_disk_away(w):
+    w._layer_drop.get_selected.return_value = 1   # paths.LAYERS: user-data
+    w.engine.answers.update(list=[], status={"target_absent": f"nothing is mounted at {MOUNT}"})
+    w._reload_timeline()
+    (row,) = w._version_rows
+    return row.given["title"], (
+        f"The user-data versions are on the backup disk, which is not attached: nothing is mounted at {MOUNT}")
+
+
 def _engine_error_on_the_setup_page(w):
     w.engine.answers["target_scan"] = RuntimeError("lsblk: <sdb> & <sdc> unreadable")
     w._reload_targets()
@@ -594,6 +603,7 @@ FIRED = {
     "a failed start": (_failed_start, [("_add_service_down_rows", "self._start_failure")]),
     "the timeline's engine error": (_engine_error_on_the_timeline, [("_reload_timeline", "str(e)")]),
     "a capture's reason": (_capture_reason_on_the_timeline, [("_reload_timeline", "timeline_subtitle(v)")]),
+    "an empty timeline, the disk away": (_empty_timeline_with_the_disk_away, [("_reload_timeline", "words")]),
     "the setup page's engine error": (_engine_error_on_the_setup_page, [("_reload_targets", "str(e)")]),
     "a device-mapper name": (_device_mapper_name, [("_reload_targets", 'f"{c[\'device\']}  [{c[\'fstype\']}]"')]),
     "the whole-volume offer": (_whole_volume, [("_add_adopt_row", "tgt['description']")]),
