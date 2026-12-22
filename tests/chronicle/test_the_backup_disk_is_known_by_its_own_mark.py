@@ -569,9 +569,9 @@ def failing_with(monkeypatch, code):
 
 
 @pytest.mark.parametrize("code, words, state", [
-    (errno.ENOSPC, "is full: this backup does not fit in the", protection.TARGET_FULL),
-    (errno.EIO, "could not be written: Input/output error", protection.TARGET_UNWRITABLE),
-    (errno.EROFS, "could not be written: Read-only file system", protection.TARGET_UNWRITABLE)])
+    (errno.ENOSPC, "is full: this backup does not fit in the", "TARGET_FULL"),
+    (errno.EIO, "could not be written: Input/output error", "TARGET_UNWRITABLE"),
+    (errno.EROFS, "could not be written: Read-only file system", "TARGET_UNWRITABLE")])
 def test_a_disk_that_takes_no_backup_is_said_until_one_succeeds(
         adopted, disk, monkeypatch, code, words, state):
     before = adopted.capture(paths.LAYER_USER_DATA)["version_id"]
@@ -583,7 +583,7 @@ def test_a_disk_that_takes_no_backup_is_said_until_one_succeeds(
     assert f"the backup disk at {disk} {words}" in str(told.value)
     assert "the backups already there are kept" in str(told.value)
     assert [v["version_id"] for v in adopted.list_versions(paths.LAYER_USER_DATA)] == [before]
-    assert protection.classify(adopted.status()) == state
+    assert protection.classify(adopted.status()) == getattr(protection, state)
     assert str(adopted.home) not in json.dumps(adopted.status())
     assert "The newest user-data backup is NOT on the disk" in said_by(adopted, "status")
 
