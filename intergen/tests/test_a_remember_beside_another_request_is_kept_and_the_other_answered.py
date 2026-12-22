@@ -187,7 +187,14 @@ def test_a_trigger_outside_the_list_is_never_swallowed_nor_said_kept_unkept(
             _verdict(said.held, other), said.held, said.reply)
         assert said.reply == KEPT + "\n\n" + by_itself.reply, said.reply
     else:
-        assert not SAYS_A_KEEPING.search(said.reply), said.reply
+        # A refusal quotes the request verbatim. Only the assistant's own
+        # words could claim it kept the fact.
+        prefix = f'You asked: "{text}". '
+        answer = said.reply.removeprefix(prefix)
+        if answer != said.reply:
+            assert answer == ("I'm not able to do that for you, so nothing on this machine was changed. "
+                              "You can make this change yourself in Settings or in a terminal.")
+        assert not SAYS_A_KEEPING.search(answer), said.reply
 
 
 @pytest.mark.parametrize("text, other", (
