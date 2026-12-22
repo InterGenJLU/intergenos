@@ -39,7 +39,14 @@ same physical disk as the system is disqualified.
 .B status
 Show target health, per-layer capture recency, and the retention record:
 every prune plan is announced before it runs and its outcome (completed,
-stopped, or refused with nothing removed) is listed here.
+stopped, or refused with nothing removed) is listed here. A target that is not
+attached is said with the reason, and so is a backup that did not succeed, until
+one does. Backups that lie in the target's folder itself, on this machine and
+not on the backup disk, are named with their size: an earlier version of this
+program wrote them there while no disk was mounted at the folder. They are not
+used and not deleted; their files are in
+.I userdata
+beneath that folder, one directory for each version.
 .TP
 .BR list " \fILAYER\fR [\fB\-\-since\fR \fIEPOCH\fR] [\fB\-\-until\fR \fIEPOCH\fR]"
 Browse a layer's timeline. \fILAYER\fR is
@@ -129,7 +136,15 @@ Enumerate candidate target volumes with their labels.
 .TP
 .BR target " adopt \fIMOUNTPOINT\fR [\fB\-\-class\fR whole-volume|directory] \
 [\fB\-\-device\fR \fIDEV\fR] [\fB\-\-cap\fR \fIBYTES\fR]"
-Initialize a target. The
+Initialize a target. \fIMOUNTPOINT\fR is the folder the backup disk is mounted
+at; a folder with no disk of its own mounted at it is refused, because a backup
+there would fill the system disk and be lost with it. The disk is given a mark
+of its own, the file
+.I store\-id
+in its store, and is known by that mark from then on: when the disk is away, or
+another one is mounted at the same folder, nothing is written, the reason is
+said, and backups go on by themselves when the disk is back. Adopting again is
+needed only to change to another disk. The
 .B directory
 class owns only \fIMOUNTPOINT\fR/ChronicleBackups up to \fB\-\-cap\fR bytes and
 never touches the rest of the volume.

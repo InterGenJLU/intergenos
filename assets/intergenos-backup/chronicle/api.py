@@ -84,10 +84,13 @@ _GROUP_RESOLVER = None
 # per-user partition. Any response carrying a path from that store is another
 # user's business.
 #
-#   status        — target identity, whether the target is attached, free bytes,
-#                   last-capture time, each layer's newest version id and
-#                   unreadable-path COUNT, clock-skew events, pinned version ids,
-#                   and a queue COUNT plus a human sentence. Machine-level backup
+#   status        — target identity, whether the target is attached or why not,
+#                   free bytes, the size of backups that lie in the target's
+#                   folder with no disk mounted at it, last-capture time, each
+#                   layer's newest version id and unreadable-path COUNT, why a
+#                   layer's newest backup did not succeed (in words that name no
+#                   path of a home), clock-skew events, pinned version ids, and a
+#                   queue COUNT plus a human sentence. Machine-level backup
 #                   health. Path-bearing fields are stripped (see _redact_for_read).
 #   queue-status  — the same queue view, same stripping.
 #   list          — per-version metadata only: version id, layer, sequence,
