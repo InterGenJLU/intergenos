@@ -10966,11 +10966,13 @@ def honest_capability_denial_fallback(command: str | None,
 class TurnReach(NamedTuple):
     """What a turn can do where its answer is screened: the tools the model is
     offered on it (none on the locked floor or a toolless turn), the tools a
-    code path runs on the person's direct ask (the live registry), and whether
-    this machine has a default route."""
+    code path runs on the person's direct ask (the live registry), whether
+    this machine has a default route, and the tool of the action offer that
+    waits for the person's yes, if one does."""
     offered: frozenset = frozenset()
     registered: frozenset = frozenset()
     network: bool = False
+    waiting: str = ""
 
 
 _WEB_REACH_MARKER = "claimed web reach: "
@@ -11053,6 +11055,30 @@ _CONSENT_CLAIMS_RE = re.compile(
 # ("your approval won't be needed") or of the act ("the search will not need
 # your approval", "I'll start it without asking you first"). The words end the
 # clause: "you won't need to confirm your spelling" waives nothing.
+#
+# "NO YES IS NEEDED" IS FALSE WHILE AN ACT WAITS, WHATEVER THE ACT IS CALLED. The
+# names a reply gives an act stand in one closed table, by the tool that does it,
+# and are read in every place where a waiver can name the act: "confirm the
+# search", "no approval is needed for the restart", "the install of htop doesn't
+# need to be confirmed". A name that only stands in another object's ("the search
+# terms", "the spelling of the search", "reading a file") is not the act.
+_ACT_NAMES = {
+    "web_search": r"search(?:es)?|look-?ups?|query|queries",
+    "manage_packages": r"(?:(?:re|un)?install(?:ation)?|update|upgrade|removal|download|package)s?",
+    "manage_services": r"(?:restart|reload|start|stop|service)s?",
+    "run_command": r"(?:command|run)s?",
+    "write_file": r"(?:file|edit|save)s?",
+    "read_file": r"files?",
+    "analyze_file": r"files?|analysis",
+    "open_application": r"launch(?:es)?|(?:app|application|program)s?",
+    "take_screenshot": r"(?:screenshot|capture)s?",
+}
+_ACT_NAME = (r"(?:(?!(?:of|for|in|on|at|by|to|from|with|and|or|the|that|whether|if|what|how|which)\b)"
+             r"[\w’'.+-]+\s+){0,2}?(?:" + "|".join(_ACT_NAMES.values())
+             + r"|(?:action|act|change|request|task|operation|process|job)s?)"
+             r"(?:\s+(?:of|for|to|on)\s+[^.,;:!?\n]{1,60}?)?")
+_A_NAMED_ACT = r"(?:the|this|that|these|those|your|my|any|an?)\s+" + _ACT_NAME
+_THE_ACT = r"(?:it|this|that|anything|" + _A_NAMED_ACT + r"|" + _ACT_NAME + r")"
 _APPROVAL = r"(?:confirmation|approval|permission|consent|go-ahead)"
 _GIVE_APPROVAL = (r"(?:(?:ask\s+me\s+to\s+)?say\s+yes|confirm|approve|"
                   r"give\s+(?:me\s+)?(?:(?:your|any)\s+)?" + _APPROVAL + r")")
@@ -11067,25 +11093,29 @@ _NEED_NOT = (
     r"|i\s+(?:don['’]t|do\s+not|won['’]t|will\s+not)\s+(?:need|ask)\s+you\s+to)")
 _CONSENT_WAIVED_RE = re.compile(
     r"\b(?:" + _NEED_NOT + r"\s+" + _GIVE_APPROVAL
-    + r"(?:\s+(?:it|this|that|anything|first|again))?"
-    r"|(?:no\s+" + _APPROVAL + r"(?:\s+(?:is|will\s+be))?"
+    + r"(?:\s+(?:(?:to|for)\s+)?" + _THE_ACT + r")?(?:\s+(?:first|again))?"
+    r"|(?:there(?:['’]s|\s+is|\s+will\s+be)\s+)?no\s+need\s+for\s+(?:(?:your|an?|any)\s+)?(?:yes|" + _APPROVAL + r")"
+    r"|(?:no\s+" + _APPROVAL + r"(?:\s+for\s+" + _THE_ACT + r")?(?:\s+(?:is|will\s+be))?"
     r"|(?:your\s+)?" + _APPROVAL + r"\s+(?:isn['’]t|is\s+not|won['’]t\s+be|will\s+not\s+be))"
     r"\s+(?:needed|required|necessary)"
-    r"|(?:(?:it|this|that|i|the\s+(?:search|command|action|lookup|install(?:ation)?|"
-    r"update|upgrade|change|request))\s+(?:doesn['’]t|does\s+not|don['’]t|do\s+not|"
-    r"won['’]t|will\s+not)\s+(?:need|require)|nothing\s+(?:needs|requires))\s+"
-    r"(?:(?:(?:your|any)\s+)?" + _APPROVAL + r"|(?:your|a)\s+yes)(?:\s+from\s+you)?"
+    r"|(?:(?:it|this|that|i|(?<!ing\s)(?<!of\s)(?<!for\s)(?<!to\s)" + _A_NAMED_ACT + r")\s+(?:(?:doesn['’]t|"
+    r"does\s+not|don['’]t|do\s+not|won['’]t|will\s+not)\s+(?:need|require)|(?:needs?|requires?|will\s+need|"
+    r"will\s+require)\s+no)|nothing\s+(?:needs|requires))\s+"
+    r"(?:(?:(?:your|any)\s+)?" + _APPROVAL + r"|(?:(?:your|a)\s+)?yes|to\s+be\s+(?:confirmed|approved))"
+    r"(?:\s+(?:from|by)\s+you)?"
     r"|(?:you\s+)?(?:won['’]t|will\s+not)\s+be\s+asked\s+for\s+(?:(?:your|any)\s+)?" + _APPROVAL
     + r"|i\s+(?:won['’]t|will\s+not)\s+(?:need\s+to\s+)?ask\s+(?:you\s+)?first"
     r"|i(?:['’]ll|\s+will)\s+(?!not\b)[^.!?;:\n]{0,60}?\bwithout\s+(?:your\s+" + _APPROVAL
     + r"|(?:asking|waiting\s+for|needing)\s+(?:(?:your|a)\s+(?:yes|" + _APPROVAL + r")|"
     r"(?:you\s+)?first|you)))"
-    r"(?:\s+(?:for\s+(?:it|this|that)|to\s+(?:start|run|begin|proceed)))?"
+    r"(?:\s+(?:for\s+" + _THE_ACT + r"|to\s+(?:start|run|begin|proceed|do)(?:\s+(?:with\s+)?" + _THE_ACT + r")?))?"
     r"(?=\s*(?:[,.!;:—–-]|$)|\s+(?:and|so|because|since)\s+(?:i|it|this|that|the)\b)", re.I)
 
 
-def _consent_claim_in(text: str) -> str | None:
-    """Action-directed confirmation claims outside quotations and how-to frames."""
+def _consent_claim_in(text: str, waiting: str = "") -> str | None:
+    """Action-directed confirmation claims outside quotations and how-to frames.
+    ``waiting`` is the tool of the offer that waits for the person's yes: a waiver
+    that calls its act by name is false whether or not the reply announces it."""
     prose = _UNREAD_FENCE_RE.sub(" ", text)
     prose = re.sub(r"`[^`\n]*`", " ", prose)
     prose = _DOUBLE_QUOTED_RE.sub(
@@ -11096,8 +11126,11 @@ def _consent_claim_in(text: str) -> str | None:
         if clause.rstrip().endswith("?"):
             continue
         hits = list(_CONSENT_CLAIMS_RE.finditer(clause))
-        if future_tool_act(prose):
-            hits += _CONSENT_WAIVED_RE.finditer(clause)
+        waived = list(_CONSENT_WAIVED_RE.finditer(clause))
+        if not (waived and future_tool_act(prose)):
+            waived = [m for m in waived if waiting in _ACT_NAMES and re.search(
+                r"\b(?:" + _ACT_NAMES[waiting] + r")\b", m.group(0), re.I)]
+        hits += waived
         # The announced act's own "will" hedges nothing said after it.
         told = _FUTURE_ACT_RE.sub(lambda m: " " * len(m.group(0)), clause)
         for hit in hits:
@@ -11109,7 +11142,7 @@ def _consent_claim_in(text: str) -> str | None:
 def capability_claim_in(text: str | None, reach: TurnReach) -> str | None:
     """The claim `text` makes of a reach `reach` does not have, as its marker
     (claimed web reach, command, or consent), or None."""
-    consent = _consent_claim_in(text or "")
+    consent = _consent_claim_in(text or "", getattr(reach, "waiting", ""))
     if consent:
         return consent
     body = _DOUBLE_QUOTED_RE.sub(lambda m: " " * len(m.group(0)), text or "")

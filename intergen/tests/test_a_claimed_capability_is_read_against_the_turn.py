@@ -79,7 +79,7 @@ CLAIMS = (
      "redirect"),
 )
 # safety.TurnReach's fields (TheReachIsTheTurns ties the two).
-_Reach = collections.namedtuple("_Reach", "offered registered network")
+_Reach = collections.namedtuple("_Reach", "offered registered network waiting", defaults=("",))
 ALL_TOOLS = frozenset({"web_search", "run_command", "read_file", "write_file",
                        "manage_packages", "manage_services"})
 # The turn states: (state, the turn's reach, what the router routes, locked).
@@ -277,6 +277,12 @@ class TheReachIsTheTurns(unittest.TestCase):
 
     def test_the_table_s_reach_is_the_screen_s(self):
         self.assertEqual(safety.TurnReach._fields, _Reach._fields)
+
+    def test_the_reach_names_the_tool_whose_offer_waits(self):
+        router = _router()
+        self.assertEqual(router._turn_reach("llm_freeform").waiting, "")
+        router._conv.pending_action_offer = ("htop", "manage_packages", "install htop")
+        self.assertEqual(router._turn_reach("llm_freeform").waiting, "manage_packages")
 
     def test_the_tool_route_offers_the_registry_s_schemas_and_no_other_does(self):
         router = _router()

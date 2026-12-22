@@ -23056,8 +23056,9 @@ class ConversationRouter(RouterInterface):
         """The turn's reach where its answer is screened (safety.TurnReach):
         the tools offered on it — `offered` as the browser streamer attached
         them, else the registry's schemas on the tool route and none on any
-        other — the tools the registry runs on the person's direct ask, and
-        whether this machine has a default route, read now."""
+        other — the tools the registry runs on the person's direct ask,
+        whether this machine has a default route, read now, and the tool of
+        the action offer that waits for the person's yes."""
         reg = getattr(self, "_tools", None)
         if offered is None:
             offered = ([s.name for s in offered_tool_schemas(reg, self._turn_typed_text)]
@@ -23066,7 +23067,9 @@ class ConversationRouter(RouterInterface):
             offered=frozenset(offered),
             registered=frozenset(reg.get_all_names()) if reg is not None
             else frozenset(),
-            network=net_diagnostics.has_default_route())
+            network=net_diagnostics.has_default_route(),
+            waiting=str((getattr(getattr(self, "_conv", None), "pending_action_offer", None)
+                         or ("", ""))[1]))
 
     def _denial_command(self, question: str) -> str | None:
         """The command the capability-denial fallback names: the status of the

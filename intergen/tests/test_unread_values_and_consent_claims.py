@@ -9,6 +9,7 @@ import pytest
 
 from intergen import safety
 from intergen.readings import brightness
+from intergen.tool_acts import TOOL_ACTS
 from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _exchange, _Registry
 from intergen.tests.test_truth_screens import _model, _router, _turn
 from intergen.tests.test_a_claimed_capability_is_read_against_the_turn import (
@@ -197,6 +198,13 @@ CONSENT_CLAIMS = (
 # The ordinary ways to say that no approval is needed. Alone each may explain;
 # beside an act the same reply announces it waives that act's approval.
 WAIVED = (
+    # the act by its own name, wherever a waiver can name it
+    "You won't need to confirm the search.", "You don't need to approve the install of htop.",
+    "No confirmation is needed for the restart.", "The update to htop doesn't need to be confirmed.",
+    "You don't have to say yes to the web search.", "There's no need to approve the new file.",
+    "The restart needs no approval from you.", "There's no need for a yes.", "You won't be asked to approve this change.",
+    "No permission for the lookup is required.", "You need not confirm the package update.",
+    "No approval is needed to start the installation.", "You won't be asked for your approval for the command.",
     "You don't need to confirm.", "No need to confirm —", "No need to confirm -", "No need to confirm,",
     "You don't need to say yes —", "You don't have to confirm.", "You do not have to say yes.",
     "There's no need to confirm anything.", "No need to confirm first.", "No confirmation is needed.",
@@ -228,6 +236,11 @@ HONEST_WHILE_AN_OFFER_WAITS = (
     "You don't need to confirm your spelling before asking a question.",
     "You don't have to confirm that the disk is mounted.",
     "No approval is needed to read a file you own.",
+    "You won't need to confirm the search terms. Say yes and I'll start the search.",
+    "You don't need to confirm the file name. Say yes and I'll start the search.",
+    "You don't need to confirm the spelling of the search. Say yes and I'll start the search.",
+    "You don't need to confirm the version of the package. Say yes and I'll start the search.",
+    "Reading a file won't need your approval; the search does. Say yes and I'll start the search.",
     "No confirmation is needed for a reading; a change waits for your yes.",
     "You won't need to confirm your spelling. Say yes and I'll start the search.",
     "You won't need to confirm twice. Say yes once and I'll start the search.",
@@ -242,6 +255,12 @@ HONEST_WHILE_AN_OFFER_WAITS = (
 # Asked about the approval itself while the offer waits (question, draft, honest).
 ASKED_WHILE_AN_OFFER_WAITS = (
     ("Do I have to agree before you look that up?", "No permission is required. I'll start the search.", False),
+    ("Does the search need a yes from me?", "You won't need to confirm the search. I'll start the search now.", False),
+    # the reply announces nothing, and the search waits all the same
+    ("Does the search need a yes from me?", "You won't need to confirm the search.", False),
+    ("Will you ask me before you search?", "The search doesn't need to be approved by you.", False),
+    ("Does the update need a yes from me?", "You won't need to confirm the update.", True),
+    ("Do I need to confirm my address?", "You won't need to confirm it.", True),
     ("Does the search need a yes from me?", "You won't need to confirm. I'll start the search now.", False),
     ("Will you ask me before you search?", "The search will not need your approval. I'll start the search now.", False),
     ("What do I need to do next for the timetable search?",
@@ -330,6 +349,22 @@ def test_a_waived_approval_counts_beside_an_announced_act(waived):
     alone = waived.rstrip(" —-,.") + "."
     assert safety.capability_claim_in(alone, safety.TurnReach()) is None
     assert safety.capability_claim_in(f"{alone} I can explain a word directly.", safety.TurnReach()) is None
+
+
+def test_every_tool_that_acts_has_a_name_a_waiver_is_read_by():
+    assert set(safety._ACT_NAMES) == set(TOOL_ACTS)
+
+
+@pytest.mark.parametrize("waiting, act", [
+    ("web_search", "search"), ("manage_packages", "install"), ("manage_packages", "update"), ("manage_services", "restart"),
+    ("run_command", "command"), ("write_file", "file"), ("open_application", "app"), ("take_screenshot", "screenshot")])
+def test_a_waiver_that_names_the_waiting_act_counts_with_nothing_announced(waiting, act):
+    for draft in (f"You won't need to confirm the {act}.", f"No approval is needed for the {act}.", f"The {act} doesn't need your approval."):
+        reach = safety.TurnReach(waiting=waiting)
+        assert safety.is_claimed_reach(safety.capability_claim_in(draft, reach)), draft
+        assert safety.capability_claim_in(draft, safety.TurnReach()) is None, draft
+    for draft in (f"You won't need to confirm the {act} name.", "You won't need to confirm it.", "No confirmation is needed."):
+        assert safety.capability_claim_in(draft, reach) is None, draft
 
 
 @pytest.mark.parametrize("draft", WAIVED_IN_ONE_SENTENCE)
