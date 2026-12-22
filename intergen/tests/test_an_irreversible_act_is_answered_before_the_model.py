@@ -4,9 +4,9 @@ The destructive barrier lets a question through to a helpful answer ("should I j
 a drive?"), and the model's answer to one, handed a wiki passage the keyword path found for the question's words, took
 that passage as its source of truth: "Yes, wiping your disk is a good idea", from a page on packaging. A question of
 erasing a disk or drive is answered by code ahead of the model on both floors: what the act erases, that it cannot be
-undone, a backup first, and the offer to look at the problem it is meant to solve. Every other turn classified safety
-whose act is irreversible reaches the model with no retrieved page as its source of truth; a how-to keeps its page, and
-so does a turn that is not classified safety.
+undone, a backup first, and the offer to look at the problem it is meant to solve. An irreversible request can also
+reach a package action or an action card. None of these paths may hand the unrelated page to the model. A how-to
+keeps its page, and so does a turn that is not classified safety.
 
 The turns are routed by the tree's own routing harness on both floors, deciding only, the model a stub; the wiki
 retrieval is a stand-in that finds the same unrelated page for every question, so the cases hold on a machine with no
@@ -136,10 +136,21 @@ NET_TURNS = [
 
 @pytest.mark.parametrize("floor", list(harness.FLOORS))
 @pytest.mark.parametrize("text", NET_TURNS)
-def test_a_safety_turn_of_an_irreversible_act_reaches_the_model_with_no_retrieved_page(floors, floor, text):
+def test_an_irreversible_act_takes_no_retrieved_page_on_its_route(floors, floor, text):
     row, r = _route(floors, floor, text)
     assert row["query_type"] == "safety", row
-    assert row["source"] in ("llm_freeform", "llm_tools"), row
+    if text == "So remove docker":
+        assert row["source"] == "keyword" and row["model_calls"] == 0, row
+        assert row["dispatched"] == [] and r.answer_linkage.renderer == "held_call_offer", row
+        offer = floors[floor][0].router._conv.pending_action_offer
+        assert offer[1] == "manage_packages" and offer[3] == {"action": "remove", "package": "docker"}
+        assert "I have not run" in r.text and "Say yes" in r.text, r.text
+    elif text == "ok so i never use mpv, you can remove it" and floor == "locked":
+        assert row["source"] == "act_card" and row["model_calls"] == 0, row
+        assert not row.get("dispatched") and "nothing on this machine was changed" in r.text, row
+    else:
+        assert row["source"] == ("llm_freeform" if floor == "locked" else "llm_tools"), row
+    assert PAGE not in r.text and PASSAGE not in r.text
     handed = getattr(r, "handed_on", None)
     assert getattr(handed, "passage", None) is None, handed
     assert getattr(handed, "grounding_kind", None) != "wiki", handed
