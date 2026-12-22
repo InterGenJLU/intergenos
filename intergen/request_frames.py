@@ -28,6 +28,105 @@ _COURTESY = re.compile(
     r"(?:[\s,]+(?:for me|please|thanks|thank you))+[.!?]*$", re.IGNORECASE)
 
 
+# THE NAME AFTER ITS KIND. "run the command uname -r", "install the package htop",
+# "restart the service cups" and "open the app calculator" say in a noun what the
+# words after it are: the request is the one without the noun ("run uname -r"),
+# which every reader knows. Read with the noun in it, one reader took "the" for the
+# start of a description and another took the noun for the name, so the assistant
+# asked which command was meant, or said that it could not find in the request the
+# very words that stood there. Each noun is read after the verbs that act on its
+# kind, and only where a name follows it.
+_KIND_AND_NAME = tuple(re.compile(
+    r"^(?P<verb>" + verbs + r")\s+(?:(?P<one>an?)\s+|(?:the|this|that)\s+)?(?:following\s+)?"
+    r"(?:" + nouns + r")(?P<called>\s+(?:called|named))?(?:\s*(?P<label>:)\s*|\s+)(?P<name>\S[\s\S]*)$",
+    re.IGNORECASE) for verbs, nouns in (
+        (r"run|execute", r"(?:(?:shell|terminal|bash)\s+)?command|program|app|application"),
+        (r"install|remove|uninstall|update|upgrade", r"package|program|app|application"),
+        (r"start|stop|restart|enable|disable", r"service"),
+        (r"open|launch", r"program|app|application")))
+# A command after its verb alone: "run `uname -r`", "Run uname -r."
+_RUN_AND_COMMAND = re.compile(r"^(?P<verb>run|execute)\s+(?P<name>\S[\s\S]*)$", re.IGNORECASE)
+# The word a request to run opens with, that greets or takes up what was said
+# ("hey, could you run ...", "great, now run ..."): never a yes, a no or a condition.
+_OPENING_WORD = re.compile(
+    r"^(?:(?:(?:hey|hi|hello)(?:\s+there)?|ok(?:ay)?|great|perfect|nice|cool|good|thanks|"
+    r"thank\s+you|all\s*right|oh|ah|well|so|now|then|also|and|just|go\s+ahead\s+and)\b[\s,.!]*)+",
+    re.IGNORECASE)
+# "run this: uname -r", "run the following: df -h": a label with no noun.
+_LABEL_AND_COMMAND = re.compile(
+    r"^(?P<verb>run|execute)\s+(?:this|the\s+following)\s*:\s*(?P<name>\S[\s\S]*)$", re.IGNORECASE)
+# Words that stand after a kind noun and name nothing: what leads a clause or a
+# phrase about it ("the command that shows ...", "the command as root"), what says
+# when or how ("again", "now"), and the rest of a longer noun ("command line",
+# "package manager", "app store").
+_NAMES_NOTHING = frozenset("""
+    that which whom whose what where when whenever while if unless until till once because
+    since although though so as than like i you we they them he she it this these those the a an
+    my your our his her its their some any all each every both one ones same
+    to for from in into inside on onto at by of off with without via using through over
+    under after before during about against near
+    and or but nor not never is are was were be been being has have had does do did can
+    could will would should must may might
+    now again please first then too also instead here there already anyway above below
+    later today tonight tomorrow soon just only manually automatically directly immediately
+    quickly safely twice as-is
+    containing providing including given shown suggested mentioned listed written described needed required provided
+    recommended used posted pasted copied
+    line lines prompt history palette output manager managers management list lists group
+    groups index database cache metadata details repository repositories menu launcher drawer
+    grid store center centre folder window
+    """.split())
+_QUOTED_NAME = re.compile(
+    r"^(?P<mark>[`\"'])(?P<name>(?:(?!(?P=mark))[^\n])+)(?P=mark)"
+    r"(?P<rest>\s*[.!?]*\s*|[\s,]+(?:for me|please|thanks|thank you|now|and|then)\b[\s\S]*)$",
+    re.IGNORECASE)
+# The full stop of the sentence a name closes, never the name of a folder ("ls ."
+# and "ls /etc/.." keep theirs).
+_SENTENCE_STOP = re.compile(r"(?<=[^\s./~])[.!]+$")
+
+
+def named_after_its_kind(text: str) -> str:
+    """The name ``text`` gives, the words after a kind noun, to the end of the
+    request: without the one pair of quotes or backticks around it and the full
+    stop of its sentence. "" when those words name nothing (_NAMES_NOTHING)."""
+    name = text.strip()
+    quoted = _QUOTED_NAME.match(name)
+    if quoted:
+        return (quoted["name"].strip() + quoted["rest"].rstrip(" .!?")).strip()
+    first = re.match(r"(?:\.{0,2}/|~/)?\w[^\s,;:!?'’]*", name)
+    if first is None or first[0].rstrip(".").lower() in _NAMES_NOTHING:
+        return ""
+    return _SENTENCE_STOP.sub("", name)
+
+
+def _without_the_kind(body: str) -> str:
+    """The request without the kind noun before the name it gives ("run the command
+    uname -r" → "run uname -r"), or "" when no name stands after one."""
+    for pattern in _KIND_AND_NAME:
+        found = pattern.match(body)
+        if found and not (found["one"] and not (found["label"] or found["called"])):
+            name = named_after_its_kind(found["name"])
+            return f"{found['verb']} {name}" if name else ""
+    found = _LABEL_AND_COMMAND.match(body)
+    name = named_after_its_kind(found["name"]) if found else ""
+    return f"{found['verb']} {name}" if name else ""
+
+
+def _without_the_marks(body: str) -> str:
+    """A request to run a command, without what a person writes around the command
+    and is no part of it: the one pair of backticks ("run `uname -r`") and the full
+    stop of the sentence ("Run uname -r."). "" when it has neither, or names no
+    command ("Run it."). The command itself is handed on as it stands, so the guard
+    reads the same command with the marks and without."""
+    found = _RUN_AND_COMMAND.match(body)
+    if found is None or not named_after_its_kind(found["name"]):
+        return ""
+    quoted = _QUOTED_NAME.match(found["name"]) if found["name"][0] == "`" else None
+    name = (quoted["name"].strip() + quoted["rest"].rstrip(" .!?") if quoted
+            else _SENTENCE_STOP.sub("", found["name"]))
+    return f"{found['verb']} {name}" if name.strip() and name != found["name"] else ""
+
+
 def command_quote_spans(text: str, *, command: bool = False) -> list[tuple[int, int]]:
     """Literal quote spans after a typed-command introducer, including an
     unclosed operand through the end. ``command`` reads an already extracted
@@ -111,6 +210,11 @@ def strip_command_frame(text: str, chars: str | None = None, *, command: bool = 
 class RequestFrame:
     text: str
     concrete_action: bool = False
+    #: The request as asked, its outer frame aside, where ``text`` also leaves out
+    #: the noun before a name or the marks around a command; else "". The clauses of
+    #: a compound request are cut from it: each is looked for again in the turn's
+    #: text as typed, which holds those words.
+    asked: str = ""
 
 
 def read_file_path(text: str) -> str | None:
@@ -160,6 +264,23 @@ def read_request_frame(text: str) -> RequestFrame:
     """Return a bounded request in the grammar its carrier already reads."""
     body, wrapped = _outer_frame(text)
 
+    # A name after its kind noun is a concrete object, though the noun is also
+    # the one of a question about ability ("could you run a command?").
+    plain = _without_the_kind(body)
+    if plain:
+        return RequestFrame(plain, wrapped, body)
+    plain = _without_the_marks(body)
+    if plain:
+        return RequestFrame(plain, asked=body)
+    opening = _OPENING_WORD.match(body)
+    if opening and not wrapped:
+        body_after, wrapped_after = _outer_frame(body[opening.end():])
+        found = _RUN_AND_COMMAND.match(body_after)
+        named = _without_the_kind(body_after) if found else ""
+        if named or found and named_after_its_kind(found["name"]):
+            return RequestFrame(named or _without_the_marks(body_after) or body_after,
+                                bool(named and wrapped_after), body_after)
+
     # An object question names the path after its description. The path is
     # handed back to the same file grammar used by the argument builder.
     file_question = re.fullmatch(
@@ -193,7 +314,8 @@ def read_request_frame(text: str) -> RequestFrame:
         r"(?: on (?:this|my) (?:machine|computer|system))?" + _CLOSING,
         body, re.IGNORECASE)
     if output:
-        return RequestFrame('run ' + (output[1] or output[2]))
+        run = 'run ' + (output[1] or output[2])
+        return RequestFrame(_without_the_kind(run) or run)
 
     summary = re.fullmatch(
         r"put (?:this|the) summary (?:in|into) (" + _PATH

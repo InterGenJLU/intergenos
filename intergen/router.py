@@ -128,8 +128,8 @@ from intergen.safety import (
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import (
-    command_frame_matches, command_frame_sub, path_named, read_file_path,
-    read_request_frame, strip_command_frame)
+    command_frame_matches, command_frame_sub, named_after_its_kind, path_named,
+    read_file_path, read_request_frame, strip_command_frame)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
@@ -1131,7 +1131,7 @@ _ACTION_ON_REFERENT_RE = re.compile(
 # reads both alike, so the follow-up path takes this name before it looks back.
 _KIND_NOUN_THEN_NAME_RE = re.compile(
     r"\b(?:(?:the|that|this)\s+)?(?P<kind>package|command|app|application|"
-    r"service|program)\s+(?P<name>\S.*)$", re.IGNORECASE)
+    r"service|program)(?:\s*:\s*|\s+)(?P<name>\S.*)$", re.IGNORECASE)
 # Words that can stand after a kind noun without naming anything.
 _NOT_A_NAME_AFTER_KIND = frozenset({
     "again", "now", "too", "then", "first", "here", "there", "already",
@@ -1142,17 +1142,29 @@ _NOT_A_NAME_AFTER_KIND = frozenset({
 def _object_the_turn_names(text: str) -> str:
     """The name the turn gives after its kind noun ("calculator" in "open the
     application calculator"), or "" when the kind noun refers back. A command
-    keeps the rest of the sentence; any other kind its first word."""
+    keeps the rest of the sentence, read as the request's frame reads it
+    (named_after_its_kind); any other kind its first word."""
     m = _KIND_NOUN_THEN_NAME_RE.search(
         _without_courtesy(text or "").strip().rstrip(".!?").strip())
     if m is None:
         return ""
+    if m.group("kind").lower() == "command":
+        return named_after_its_kind(re.sub(
+            r"^(?:called|named)\s+", "", m.group("name"), flags=re.IGNORECASE))
     words = m.group("name").split()
     first = words[0].strip(".,;:!?'\"")
     if (not first or first.lower() in _NOT_A_NAME_AFTER_KIND
             or _is_referential_argument(first)):
         return ""
-    return " ".join(words) if m.group("kind").lower() == "command" else first
+    return first
+
+
+def _runs_what_it_names(text: str) -> bool:
+    """True when the turn is a request to run the very command it names ("run the
+    command uname -r", "run this: df -h"), as the request's frame reads it: it
+    refers to nothing said before, and goes the way of "run uname -r"."""
+    request = read_request_frame(text or "")
+    return bool(request.asked and re.match(r"(?:run|execute)\s", request.text, re.IGNORECASE))
 
 
 def _the_name_as_typed(verb: str, reader: "Callable[[str], str]"
@@ -1182,10 +1194,11 @@ _POINTS_BACK_RE = re.compile(
     r"(?:\s+(?:earlier|before|just\s+now))?", re.IGNORECASE)
 
 
-# The word that takes up what was just said ("Great, ...", "I see, ...").
+# The word that greets or takes up what was just said ("Hey, ...", "Great, ...").
 _TAKES_IT_UP_RE = re.compile(
-    r"^\s*(?:(?:great|perfect|nice|cool|good|excellent|awesome|wonderful|"
-    r"all\s*right|oh|ah|hmm+|i\s+see|got\s+it|i\s+was\s+wondering)\s*[,.!]+\s*)+",
+    r"^\s*(?:(?:(?:hey|hi|hello)(?:\s+there)?\b\s*[,.!]*|(?:great|perfect|nice|cool|good|"
+    r"excellent|awesome|wonderful|all\s*right|oh|ah|hmm+|i\s+see|got\s+it|i\s+was\s+wondering|"
+    r"thanks|thank\s+you|ok(?:ay)?|well|so)\s*[,.!]+)\s*)+",
     re.IGNORECASE)
 
 
@@ -10943,8 +10956,9 @@ class ConversationRouter(RouterInterface):
     def _ladder_decomposition(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The request's split into clauses, read once for the stages after it. It answers
         nothing."""
+        request = read_request_frame(turn.user_input)
         turn.decomposition = analyze_query(
-            read_request_frame(turn.user_input).text, self._hardware_tier)
+            request.asked or request.text, self._hardware_tier)
         turn.web_clauses = _web_request_clauses(turn.original_input)
         if turn.web_clauses:
             turn.decomposition = dataclasses.replace(
@@ -11364,8 +11378,9 @@ class ConversationRouter(RouterInterface):
         that does not claim, and the entry's act sets it otherwise. The claim
         reads the turn and the conversation and writes nothing."""
         _s = time.monotonic()
-        carried = bool(self._conv.history) and depends_on_an_earlier_turn(
-            turn.user_input)
+        runs_its_own = _runs_what_it_names(turn.user_input)
+        carried = bool(self._conv.history and not runs_its_own
+                       and depends_on_an_earlier_turn(turn.user_input))
         refused = getattr(turn, "refused_offer", None)
         if refused is not None and (
                 _NEGATION_WORDS & set(_reply_words(turn.user_input))
@@ -11385,7 +11400,7 @@ class ConversationRouter(RouterInterface):
                              act=("follow_up_ask_once", _s, refused, carried))
         said = _pointing_back_plainly(turn.user_input)
         referent_act = bool(not carried and self._conv.history
-                            and _acts_on_a_referent(said))
+                            and not runs_its_own and _acts_on_a_referent(said))
         if not (carried or referent_act):
             return Claim(
                 "follow_up_action",
@@ -11405,7 +11420,7 @@ class ConversationRouter(RouterInterface):
             # application calculator" after any earlier turn asked which
             # application, as though the turn had named none.
             named = _object_the_turn_names(said)
-            if named:
+            if named and (kind != "command" or _IMPERATIVE_START_RE.match(said)):
                 resolved, origin = f"{verb} {named}", "named_in_turn"
             elif kind or not self._asks_back_this_turn(turn.user_input):
                 # A follow-up with no kind ("do it") resolves to the person's
@@ -23454,6 +23469,12 @@ class ConversationRouter(RouterInterface):
         typed command ends."""
         from intergen.semantic import typed_command_spans, typed_final_mark_readings
         typed = self._turn_typed_text
+        reentry = getattr(self._typed_storage(), "reentry", None)
+        if callable(reentry) and typed is not None:
+            # This turn named the command after its kind noun: the re-entry's
+            # text is made from the turn as typed, as an operand's is
+            # (_typed_arguments).
+            typed = reentry(typed) or typed
         readings = set()
         moved = None
         for span in (typed_command_spans(clause, typed) if typed is not None else ()):
