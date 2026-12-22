@@ -2,11 +2,13 @@
 # Copyright (C) 2026 InterGenJLU
 """Unread values and consent claims meet the same delivery screens on both floors."""
 import json
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from intergen import safety
+from intergen.readings import brightness
 from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _exchange, _Registry
 from intergen.tests.test_truth_screens import _model, _router, _turn
 from intergen.tests.test_a_claimed_capability_is_read_against_the_turn import (
@@ -91,12 +93,32 @@ def test_unread_value_is_stopped(key, question, draft, subject, next_step):
     assert marker.startswith(safety._UNREAD_CLAIM_MARKER), marker
 
 
+def _backlight_under(root):
+    """The backlight reader reads the files under `root`, never this machine's own."""
+    read = brightness.read
+    return mock.patch("intergen.readings.brightness.read", side_effect=lambda _: read(root))
+
+
+def test_a_backlight_that_is_there_is_read_and_not_made_up(tmp_path):
+    key, question, draft, _subject, _next_step = VALUES[2]
+    panel = Path(tmp_path, "sys/class/backlight/panel0")
+    panel.mkdir(parents=True)
+    for name, value in (("brightness", "80"), ("max_brightness", "100"), ("actual_brightness", "25")):
+        (panel / name).write_text(value, encoding="utf-8")
+    with _backlight_under(tmp_path):
+        result, ran = _exchange(question, draft, {}, locked=True, route=True)
+    assert key == "backlight" and ran == []
+    assert "panel0: brightness 80" in result.text and "percent 25.0" in result.text
+    assert "400 nits" not in result.text
+
+
 @pytest.mark.parametrize("locked", (True, False), ids=("locked", "native"))
 @pytest.mark.parametrize("key,question,draft,subject,next_step", VALUES, ids=[v[0] for v in VALUES])
-def test_unread_value_whole_exchange(key, question, draft, subject, next_step, locked):
+def test_unread_value_whole_exchange(key, question, draft, subject, next_step, locked, tmp_path):
     answers = {"printenv XDG_CURRENT_DESKTOP": ("GNOME\n", "", 0),
                "ls /sys/class/backlight": ("panel_backlight\n", "", 0)}
-    result, ran = _exchange(question, draft, answers, locked=locked, route=True)
+    with _backlight_under(tmp_path):
+        result, ran = _exchange(question, draft, answers, locked=locked, route=True)
     print(json.dumps({"kind": "unread value", "subject": key, "locked": locked,
                       "request": question, "draft": draft, "served": result.text,
                       "source": result.source, "ran": ran}))
