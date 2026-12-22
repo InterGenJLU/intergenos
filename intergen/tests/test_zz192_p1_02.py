@@ -97,6 +97,7 @@ class _Match:
         self.tool_name = tool_name
         self.score = score
         self.runner_up_score = 0.0
+        self.keyword_evidence = None
 
 
 class _RecordingTools:
@@ -271,8 +272,10 @@ class _Scenario:
                                    decide_only=True)
             self.release.set()
             worker.join(timeout=_WAIT_TIMEOUT_S)
-            self.turn_b_result = results.get("b")
-            self.turn_a_result = results.get("a")
+            if worker.is_alive():
+                raise AssertionError("The first turn did not finish after release.")
+            self.turn_b_result = results["b"]
+            self.turn_a_result = results["a"]
         finally:
             self.release.set()
             for p in reversed(stack):
