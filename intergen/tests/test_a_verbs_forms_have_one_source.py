@@ -140,6 +140,18 @@ OUTSIDE_THE_LEAF = {
         "the words a completion report is read by, an act's past form written "
         "as the text of a pattern: decided with the change that makes the "
         "code-owned answers read verb_forms.py"),
+    ("safety.py", "(unbound)", "_search_predicate_word"): (
+        "D", "stays",
+        "auxiliaries that identify a finite clause at the subject boundary, "
+        "including does and did, with no mapping to an action"),
+    ("safety.py", "_ERASE_GERUND", "-"): (
+        "M", "stays",
+        "display labels for disk erasure, keyed by stems and including "
+        "different verbs for the same wording"),
+    ("safety.py", "_REMOVAL_GERUND", "-"): (
+        "D M", "stays",
+        "display labels for system removals, mapping stems and command names "
+        "to wording for the person, including rm to Deleting"),
     ("safety.py", "_GENERAL_SUBJECTS", "-"): (
         "D", "stays",
         "the words before a state's verb that name nothing that changed: "
