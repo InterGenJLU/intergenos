@@ -57,9 +57,14 @@ INTERGEN_DIR = pathlib.Path(__file__).resolve().parents[1]
 #: The words the code offers a held search in (router._offer_a_held_search):
 #: the held call's own query is shown, and the yes sends exactly it.
 OFFER_WORDS = "Say yes and I will search for exactly that."
-#: The locked floor's own live-data offer, verbatim, which must not move.
-LOCKED_OFFER = ("That's live data I can't know from memory — but I can search "
-                "the web for it right now. Want me to look it up?")
+
+
+def live_offer(query):
+    """The code's own live-data offer, verbatim: it shows the query its yes sends."""
+    return ("That's live data I can't know from memory — I can search the web for "
+            f"\"{query}\", and nothing has been sent yet. Say yes and I will search "
+            "for exactly that.")
+
 
 #: A conversational question the model may decide to search on.
 CONVERSATIONAL = "who won the world cup in 1998?"
@@ -449,7 +454,7 @@ class TheLockedFloorIsUnchangedTests(unittest.TestCase):
     def test_a_live_data_question_gets_the_same_offer(self):
         router, search, model = _router(True, emits=_model_search)
         result = router.route("what is the current price of bitcoin?")
-        self.assertEqual(result.text, LOCKED_OFFER)
+        self.assertEqual(result.text, live_offer("current price of bitcoin"))
         self.assertEqual(search.ran, [])
         self.assertEqual(model["offered"], [])
         router.route("yes")

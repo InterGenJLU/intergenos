@@ -31,13 +31,14 @@ from __future__ import annotations
 import unittest
 
 from intergen.tests.test_a_search_the_person_did_not_ask_for_is_offered_not_run import (
-    LOCKED_OFFER, _model_search, _Recorded, _router)
+    _model_search, _Recorded, _router, live_offer)
 
 #: The floors that make the offer: the locked floor (True) and the native (False).
 FLOORS_THAT_OFFER = (True, False)
 
 #: A live-data question of the class the offer recognises.
 LIVE = "what is the current price of bitcoin?"
+LIVE_QUERY = "current price of bitcoin"
 #: The figure a model invents for it, presented as current.
 INVENTED = "The price of Bitcoin is currently $37,935.50."
 #: A question outside the class, which the model answers itself.
@@ -113,7 +114,7 @@ class TheMachineAnswersTheseItselfTests(unittest.TestCase):
                                   sentence=sentence):
                     router, search, result, offered = self._route(lock, sentence)
                     self.assertNotEqual(result.source, "current_data_offer")
-                    self.assertNotEqual(result.text, LOCKED_OFFER)
+                    self.assertNotIn("That's live data", result.text)
                     self.assertFalse(router._conv.pending_search_offer)
                     self.assertEqual((offered, search.ran), (0, []))
         for lock in FLOORS_THAT_OFFER:
@@ -122,9 +123,9 @@ class TheMachineAnswersTheseItselfTests(unittest.TestCase):
                                   live=sentence):
                     router, search, result, offered = self._route(lock, sentence)
                     self.assertEqual(result.source, "current_data_offer")
-                    self.assertEqual(result.text, LOCKED_OFFER)
-                    self.assertEqual(router._conv.pending_search_offer,
-                                     sentence.strip())
+                    staged = router._conv.pending_search_offer
+                    self.assertEqual(result.text, live_offer(staged))
+                    self.assertIn(staged.rstrip("? "), sentence)
                     self.assertEqual((offered, search.ran), (1, []))
 
     def test_a_unit_conversion_is_not_a_currency_conversion(self):
@@ -179,12 +180,12 @@ class TheNativeFloorOffersLiveDataTests(unittest.TestCase):
     def test_a_live_data_question_gets_the_offer_and_no_figure(self):
         router, search, model = _native()
         result = router.route(LIVE)
-        self.assertEqual(result.text, LOCKED_OFFER)
+        self.assertEqual(result.text, live_offer(LIVE_QUERY))
         self.assertNotIn("$", result.text)
         self.assertEqual(result.source, "current_data_offer")
         self.assertEqual(model["asked"], 0, "the model was asked")
         self.assertEqual(search.ran, [])
-        self.assertEqual(router._conv.pending_search_offer, LIVE)
+        self.assertEqual(router._conv.pending_search_offer, LIVE_QUERY)
         self.assertTrue(self.rec.glass_rows("current_data_offer"))
 
     def test_yes_runs_the_search_through_the_resolver(self):
@@ -217,7 +218,7 @@ class TheNativeFloorOffersLiveDataTests(unittest.TestCase):
                     "current_data_offer_declined_for_dispatch"))
                 router, search, _model = _native(emits=_model_search)
                 result = router.route(sentence)
-                self.assertNotEqual(result.text, LOCKED_OFFER)
+                self.assertNotIn("That's live data", result.text)
                 self.assertEqual(len(search.ran), 1, search.ran)
                 self.assertFalse(self.rec.glass_rows("current_data_offer"))
                 declined = len(self.rec.glass_rows(
@@ -235,7 +236,7 @@ class TheLockedFloorAnswersAsBeforeTests(unittest.TestCase):
     def test_a_live_data_question_gets_the_same_offer(self):
         router, search, model = _router(True)
         result = router.route(LIVE)
-        self.assertEqual(result.text, LOCKED_OFFER)
+        self.assertEqual(result.text, live_offer(LIVE_QUERY))
         self.assertEqual(result.source, "current_data_offer")
         self.assertEqual((search.ran, model["offered"]), ([], []))
         router.route("yes")

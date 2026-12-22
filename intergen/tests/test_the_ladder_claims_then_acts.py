@@ -1004,6 +1004,7 @@ def test_the_capability_claim_leaves_the_embedding_to_its_act_and_is_made_again_
 # ----------------------------------------------------------------------------- the current-data offer
 
 DOW = "what is the dow trading at right now?"
+DOW_QUERY = "dow trading at right now"
 NO_ROUTE = "a stand-in notice: this machine has no route to the internet"
 SEARCH_NAMED = "do a web search for the weather in paris"
 OFFER_MADE = ("emit", ("decision", "current_data_offer"))
@@ -1072,9 +1073,10 @@ def test_the_current_data_entry_claims_its_offer_and_the_act_makes_it_once(h, mo
     kind, _since, (word, _why, answer, staged, _detail) = claim.act
     assert (kind, word) == ("current_data_offer_made", "offers"), claim
     offers_a_search = registered and notice is None
-    assert staged == (((DOW,) if offers_a_search else (None,)) if registered else ()), staged
-    assert ("Want me to look it up?" in answer) == offers_a_search and (answer == notice) == bool(notice), answer
-    assert router._conv.pending_search_offer == (DOW if offers_a_search else None)       # staged by the act alone
+    assert staged == (((DOW_QUERY,) if offers_a_search else (None,)) if registered else ()), staged
+    assert (f'for "{DOW_QUERY}", and nothing has been sent yet' in answer) == offers_a_search, answer
+    assert (answer == notice) == bool(notice), answer
+    assert router._conv.pending_search_offer == (DOW_QUERY if offers_a_search else None)       # staged by the act alone
     assert (whole["source"], whole["winner_stage"], whole["linkage"]["kind"]) == (
         "current_data_offer", "current_data_offer", "code"), whole
     assert whole["dispatched"] == [] and whole["model_calls"] == 0, whole

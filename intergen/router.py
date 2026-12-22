@@ -3923,7 +3923,8 @@ def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[
     """The reply clauses that accept only the staged search's own target."""
     def reads(clause):
         bare = _clause_key(_without_search_courtesy(clause))
-        if bare in ("look it up", "look that up", "look this up"):
+        if (_WEB_SEARCH_REFERENCE_RE.fullmatch(_web_request_text(bare))
+                or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" and " + clause.strip())):
             return True
         if MemoryManager.is_bare_affirmative(clause) or MemoryManager.is_acceptance_restating_tail(bare):
             return True
@@ -4062,6 +4063,15 @@ class _EarlierSearchToShow(str):
     than its question (_search_of_an_earlier_message): shown before it is
     sent, and no search the person has given their word for. Empty where no
     clause of the message asks, and the person is asked what to look up."""
+
+
+def _the_query_a_yes_sends(offered: str, tail: str = "") -> str:
+    """The query a yes to the staged search ``offered`` sends. A QUERY THE OFFER
+    SHOWED IS SENT EXACTLY AS SHOWN (_SearchQueryAsShown); a question is
+    distilled to its query, with a place named in the yes (``tail``). The
+    live-data offer shows what this returns for its bare yes."""
+    return (str(offered) if isinstance(offered, _SearchQueryAsShown)
+            else _distilled_web_query(_merge_named_place(offered, tail)))
 
 
 class _ExternalIPv4Offer(str):
@@ -4531,13 +4541,18 @@ def _a_live_question(clause: str) -> bool:
 #
 # ONE QUESTION AND NOTHING ELSE is read from the words that would be sent
 # (_a_plain_question). The lists say what a plain question is made of, never
-# what a private remark looks like: a question they do not know costs one yes,
-# and a remark they do not know is not sent unshown. Each word is read as its
-# class; a word of no class is part of a name, at most two words long, or four
-# where each is written with a capital ("Salt Lake City"). The classes stand in
-# the order of a question (_PLAIN_QUESTION_RE): after its subject and its verb
-# come only a time or a preposition with what it names, so a remark typed on
-# with no mark before it ("weather in Tulsa grandma fell") is no part of one.
+# what a private remark looks like: a question they do not know costs one yes.
+# Each word is read as its class; a word of no class is part of a name, one or
+# two small words, or up to four that each have a capital ("Salt Lake City").
+# The classes stand in the order of a question (_PLAIN_QUESTION_RE): after its
+# subject and its verb come only a time or a preposition with what it names, so
+# a remark typed on with no mark before it ("weather in Tulsa grandma fell",
+# "in Reno gout") is no part of one. What stays: words typed straight on to a
+# name and written as it is, one small one ("in reno gout") or up to three with
+# a capital ("in Reno Tom Smith"), read as the name and are sent unshown.
+#
+# The live-data offer reads its message the same way (_current_data_reading),
+# and shows the search it makes of it in every case.
 _PLAIN_CLASSES = {word: letter for letter, words in (
     ("q", "what who when where how which much many"),
     ("h", "hot cold warm high low long late early"),    # as "how hot", or "is it hot"
@@ -4546,7 +4561,7 @@ _PLAIN_CLASSES = {word: letter for letter, words in (
     ("i", "it there"),
     ("p", "in at for of on about near around from by per vs versus between"),
     ("o", "to"),                            # a preposition, or "going to rain"
-    ("d", "the a an any new current best cheapest nearest average local today's tonight's tomorrow's"),
+    ("d", "the a an any new most current best cheapest nearest average local today's tonight's tomorrow's"),
     ("l", "next last this these"),          # as "last night", or "the last game"
     ("t", "now right today tonight tomorrow yesterday recently week weekend month year days morning afternoon"
           " evening night here outside online"),
@@ -4560,8 +4575,8 @@ _PLAIN_CLASSES = {word: letter for letter, words in (
           " selling start starts touring"),
 ) for word in words.split()} | {
     word: "qx" for word in "what's whats who's whos when's whens where's wheres how's hows".split()}
-_PLAIN_SUBJECT = r"[dl]*(?:[gwc]|[nN]{1,2}|N{3,4})[gwc]*"                 # n: a word of a name; N: with a capital
-_PLAIN_REST = r"(?:[po](?:" + _PLAIN_SUBJECT + r"|[dlt]*t|m)|[tl])*"
+_PLAIN_SUBJECT = r"[dl]*(?:[gwc]|n{1,2}|N{1,4})[gwc]*"                    # n: a word of a name; N: with a capital
+_PLAIN_REST = r"(?:[po](?:" + _PLAIN_SUBJECT + r"|(?>[dlt]*t)|m)|[tl])*"
 _PLAIN_QUESTION_RE = re.compile(
     r"(?:" + _PLAIN_SUBJECT + r"[vwoh]*"                                  # the weather going to be like
     r"|q?v[vpo]*(?:" + _PLAIN_SUBJECT + r")?"                             # who won the game, going on in Reno
@@ -4576,6 +4591,19 @@ _JOINS_SOMETHING_ELSE = frozenset(
     "and or but because cuz cause since as so while whilst though although yet plus if unless except that then"
     " after before until".split())
 _PLAIN_NAME_WORD_RE = re.compile(r"[\w$][\w&$%+.'-]*")
+# The small words in front of a question ("hey", "ok so", "please,") are no part
+# of it. They go only before a word that opens one, so that a subject keeps its
+# first word ("hello kitty store near me").
+_IN_FRONT_OF_A_QUESTION_RE = re.compile(
+    r"^\s*(?:(?:hey|hi|hello|ok(?:ay)?|so|please|just|but|and|well|oh|also|now)\b[\s,.!]+)+(?=(?:"
+    + "|".join(re.escape(word) for word, letter in _PLAIN_CLASSES.items() if letter in ("q", "x", "qx", "d", "g"))
+    + r")\b)", re.IGNORECASE)
+# Someone's own thing, or someone, after a preposition is what the question
+# names ("the weather in my area", "the news about him"), and is read as "the
+# area" and "about me" where a remark behind it is looked for.
+_NAMED_BY_THE_QUESTION_RE = re.compile(
+    r"\b(?P<at>(?:" + "|".join(word for word, letter in _PLAIN_CLASSES.items() if letter in ("p", "o")) + r")\s+)"
+    r"(?:(?P<own>(?:my|our|his|her|their)(?=\s+\w))|(?:him|her|them|us)\b)", re.IGNORECASE)
 _STATE_AFTER_A_PLACE_RE = re.compile(
     r",(?=\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]"
     r"|UT|V[AT]|W[AIVY])\b)")
@@ -4611,13 +4639,21 @@ def _the_question_alone(query: str) -> str:
     knee hurts", "... and Tom has gout", "... (my sister lives there)", never
     "gold and silver prices"), where what stands before it is a plain question
     whole and keeps the live subject ``query`` names; else as it is, for the
-    person to read."""
+    person to read. What stands before it is not whole where it ends on a
+    preposition ("weather in" my area): the word after it is then the
+    question's own, and the reading goes on behind it
+    (_NAMED_BY_THE_QUESTION_RE)."""
+    def whole(kept: str) -> bool:
+        return (_PLAIN_CLASSES.get((kept.split() or [""])[-1].lower()) not in ("p", "o")
+                and _a_plain_question(_NAMED_BY_THE_QUESTION_RE.sub(
+                    lambda named: named["at"] + ("the" if named["own"] else "me"), kept)))
+
     for found in _AT_THE_NEXT_WORD_RE.finditer(query):
         kept, word = query[:found.start()], (found.group("word") or "").lower().replace("\u2019", "'")
         if ((found.group("mark") or word in _SPEAKS_OF_SOMEONE or word in ("because", "cuz", "but")
              or (found.group("colon") and not _a_plain_question(query[found.end():]))
              or (word in _JOINS_SOMETHING_ELSE and not _a_plain_question(query[found.end("word"):])))
-                and _a_plain_question(kept)
+                and whole(kept)
                 and (_names_a_live_subject(kept) or not _names_a_live_subject(query))):
             return kept
     return query
@@ -4641,13 +4677,15 @@ def _the_asking_part(clause: str) -> str:
 
 def _search_of_an_earlier_message(text: str) -> str:
     """The search an earlier message ``text`` asks for, where a later turn only
-    points back to it (the section above): a query to send at once where the
+    points back to it, or says yes to the offer of it (the section above): a
+    query to send with nothing shown, the small words in front cut, where the
     message is one plain question, or one search in the person's own word, and
     holds no word that holds an ask (_ask_held_by_its_words); else its last
     asking clause, a limit and anything else said in it cut, to be shown first
     (_EarlierSearchToShow, empty where no clause asks). A line's end ends a
     clause, and a state is kept with its place ("Gardendale, AL")."""
-    clauses = [clause.replace("\ue000", ",") for line in (text or "").splitlines()
+    text = _IN_FRONT_OF_A_QUESTION_RE.sub("", text or "", count=1)
+    clauses = [clause.replace("\ue000", ",") for line in text.splitlines()
                for clause in turn_clauses(_STATE_AFTER_A_PLACE_RE.sub("\ue000", line))]
     asking = [part for part in map(_the_asking_part, clauses) if part]
     if not asking:
@@ -4655,7 +4693,7 @@ def _search_of_an_earlier_message(text: str) -> str:
     if len(clauses) == 1 and not _ask_held_by_its_words(text):
         query, normalized = _distilled_web_query(text), SemanticMatcher._normalize_input(text)
         if (_web_search_target(normalized) and _is_the_persons_word(normalized)) or _a_plain_question(query):
-            return query
+            return query.rstrip("? ")
     explicit = _web_search_target(SemanticMatcher._normalize_input(asking[-1])) is not None
     return _EarlierSearchToShow(_the_question_alone(_distilled_web_query(
         _without_its_limits(asking[-1], of_a_question=None if explicit else False))))
@@ -14295,8 +14333,9 @@ class ConversationRouter(RouterInterface):
                 # A search that names something of its own keeps its own words
                 # ("search the web for tax software that runs on linux"): the
                 # earlier one stands in for a bare reference, or for a search
-                # that names less than it ("search the web for that weather").
-                if reference or _content_words(target) < _content_words(previous):
+                # that names less than it ("search the web for that weather"), a
+                # limit on it aside.
+                if reference or _content_words(_without_its_limits(target)) < _content_words(previous):
                     if isinstance(previous, _EarlierSearchToShow):
                         return previous, True, own
                     target = previous or target
@@ -14619,6 +14658,7 @@ class ConversationRouter(RouterInterface):
         # The clauses of the turn the live-data question reads, and the first
         # clause no code-owned carrier reads (clause_residue's readers).
         _residue = _first_residue(_clauses, lambda c: c in _asks or _clause_read_as_an_ask(c))
+        _search = _search_of_an_earlier_message(text)
         if route_notice:
             answer, staged = route_notice, (None,)
         elif has_web and turn_forbids_tools(text):
@@ -14642,32 +14682,35 @@ class ConversationRouter(RouterInterface):
             # offer shows the query its yes sends, the question's own clauses
             # distilled, and the yes sends exactly that (_SearchQueryAsShown);
             # nothing of the other clauses leaves the machine.
-            query = _distilled_web_query(" ".join(
-                _without_its_limits(c, of_a_question=False) for c in _asks))
+            query = _the_question_alone(_distilled_web_query(" ".join(
+                _without_its_limits(c, of_a_question=False) for c in _asks)))
             answer = (f"That's live data I can't know from memory — I can search the web "
                       f"for \"{query}\", and nothing has been sent yet: your message says "
                       f"more than the question (\"{_residue}\"). Say yes and I will search "
                       "for exactly that.")
             staged = (_SearchQueryAsShown(query),)
-        elif has_web and _ask_held_by_its_words(text):
-            # A LIMIT IN THE QUESTION'S OWN CLAUSE ("... and keep it private"):
-            # the offer shows the query its yes sends, the limit cut from it
-            # (_without_its_limits), and the yes sends exactly that.
-            query = _distilled_web_query(_without_its_limits(text, of_a_question=False))
-            answer = ("That's live data I can't know from memory — I can search the web "
-                      f"for \"{query}\", and nothing has been sent yet. Say yes and I will "
-                      "search for exactly that.")
-            staged = (_SearchQueryAsShown(query),)
         elif has_web:
-            answer = ("That's live data I can't know from memory — but I can search "
-                      "the web for it right now. Want me to look it up?")
+            # EVERY LIVE-DATA OFFER SHOWS THE QUERY ITS YES SENDS. An offer that
+            # showed no words ("Want me to look it up?") staged the whole message,
+            # and its yes sent a remark joined to the question ("... because my
+            # knee hurts") that the person had not seen would go. The message is
+            # read as a reference to it is (_search_of_an_earlier_message): a
+            # limit in it ("... and keep it private") and such a remark are cut.
+            held = str(_search) or _distilled_web_query(text)
+            # One plain question is held as a question: a place named in the yes
+            # ("yes, for Mount Olive AL") joins it.
+            if isinstance(_search, _EarlierSearchToShow):
+                held = _SearchQueryAsShown(held)
+            answer = ("That's live data I can't know from memory — I can search the web "
+                      f"for \"{_the_query_a_yes_sends(held)}\", and nothing has been sent "
+                      "yet. Say yes and I will search for exactly that.")
             # Hold the question the offer is about. The offer and the acceptance
             # are two different turns, and without this the "yes" arrives with
             # nothing behind it: it gets routed as a brand-new sentence, which is
             # why three accepted offers in one person's first three days ran no
             # search. Only staged when web_search is actually registered — an
             # offer that cannot be made must not leave something to accept.
-            staged = (text.strip(),)
+            staged = (held,)
         else:
             answer = ("That's real-time information I don't have, and web search "
                       "isn't available on this system — so I can't look it up rather "
@@ -17271,6 +17314,11 @@ class ConversationRouter(RouterInterface):
             if read is not None and read[0] == "accepted":
                 return "ask", offered, None
         if not MemoryManager.is_affirmative(user_input):
+            if _WEB_SEARCH_REFERENCE_RE.fullmatch(
+                    _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", _web_request_text(user_input))):
+                # "Google it" right after an offer points to the words the offer
+                # has just shown: it is that offer's yes.
+                return "accepted", offered, _the_query_a_yes_sends(offered)
             # Not an answer to the offer at all — it lapses and this turn routes
             # on its own merits, exactly as the action offer does.
             return "lapsed", offered, ()
@@ -17292,12 +17340,7 @@ class ConversationRouter(RouterInterface):
             # new ask. The offer lapses and the new ask routes itself; the old
             # question is never searched on the strength of the word "yes".
             return "lapsed", offered, (("tail", tail), ("reason", "new_ask"))
-        # A QUERY THE OFFER SHOWED IS SENT EXACTLY AS SHOWN (_SearchQueryAsShown:
-        # a held search, offered with its query); a question is distilled to its
-        # query as before.
-        return "accepted", offered, (
-            str(offered) if isinstance(offered, _SearchQueryAsShown)
-            else _distilled_web_query(_merge_named_place(offered, tail)))
+        return "accepted", offered, _the_query_a_yes_sends(offered, tail)
 
     def _pending_action_reply(self, user_input: str,
                               offer: "tuple | None" = None, *,

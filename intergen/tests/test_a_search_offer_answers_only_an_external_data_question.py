@@ -170,13 +170,20 @@ TWO_CLAUSE = {
 assert set(TWO_CLAUSE) <= set(EXTERNAL)
 
 
+def _offers_the_questions_own_words(router, answer, text):
+    """The offer shows the query its yes sends, a part of the question as asked."""
+    staged = router._conv.pending_search_offer
+    assert staged and staged.rstrip('? ') in text, (staged, text)
+    assert f'I can search the web for "{staged}", and nothing has been sent yet.' in answer.text, answer.text
+
+
 @pytest.mark.parametrize('locked', (True, False))
 @pytest.mark.parametrize('text', [t for t in EXTERNAL if t not in TWO_CLAUSE])
 def test_external_questions_keep_the_offer_without_dispatch(locked, text):
     router, search, model = _router(locked)
     answer = router._try_current_data_offer(text, 0)
     assert answer is not None and answer.source == 'current_data_offer'
-    assert router._conv.pending_search_offer == text.strip()
+    _offers_the_questions_own_words(router, answer, text)
     assert search.ran == []
 
 
@@ -246,5 +253,5 @@ def test_a_named_price_question_keeps_its_offer(locked, head, modal):
     router, search, model = _router(locked)
     answer = router._try_current_data_offer(text, 0)
     assert answer is not None and answer.source == 'current_data_offer'
-    assert router._conv.pending_search_offer == text
+    _offers_the_questions_own_words(router, answer, text)
     assert search.ran == []

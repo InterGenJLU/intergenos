@@ -41,8 +41,9 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 # The turn the person saw before typing /clear: their question and the
 # offer the server staged with its answer.
 QUESTION = "what is the bitcoin price right now?"
-OFFER = ("That's live data I can't know from memory — but I can search the "
-         "web for it right now. Want me to look it up?")
+OFFER = ("That's live data I can't know from memory — I can search the web for "
+         "\"bitcoin price right now\", and nothing has been sent yet. Say yes and "
+         "I will search for exactly that.")
 
 
 class _RecordingClient:
