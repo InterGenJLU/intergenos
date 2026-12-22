@@ -780,10 +780,77 @@ def _pkm_act(argv: tuple[str, ...]) -> str:
     return f"run pkm {shlex.join(argv[1:])}"
 
 
-def _pkm_sentence(commands: tuple[tuple[str, ...], ...]) -> str:
-    acts = [_pkm_act(argv) for argv in commands]
-    sentence = ", then ".join(acts)
-    sentence = sentence[:1].upper() + sentence[1:] + "."
+def _install_sentence(package: str, plan: dict) -> str:
+    """An install, with everything it brings (package_questions.install_plan)."""
+    asked = f"Install the package {package!r}"
+    names = plan.get("packages")
+    if names is None:
+        return (f"{asked}. Whether it needs other packages could not be read "
+                f"({plan.get('unread') or 'no reason given'}); if it needs "
+                f"any, nothing is installed.")
+    others = [name for name in names if name != package]
+    if others:
+        asked += (f" and the {len(others)} packages it needs" if len(others) > 1
+                  else " and the one package it needs")
+        sentence = f"{asked}: {plan['sizes']}: {', '.join(names)}."
+    elif names:
+        sentence = f"{asked} and no other: {plan['sizes']}."
+    else:
+        sentence = f"{asked}. pkm's record holds it already, so no package is added."
+    if plan.get("license"):
+        sentence += (f" It downloads the vendor's own program as well, under "
+                     f"the vendor's license: {plan['license']}.")
+    return sentence
+
+
+def _install_named_by(command: object) -> "tuple[list[str], bool]":
+    """The packages a `pkm install` command line names, and whether it answers
+    pkm's question itself (--yes); ([], False) for any other line, and for one
+    that installs a file (--archive), which its card shows by its path."""
+    try:
+        words = shlex.split(str(command or ""))
+    except ValueError:
+        return [], False
+    if words[:1] not in (["pkm"], ["/usr/bin/pkm"]) or words[1:2] != ["install"]:
+        return [], False
+    flags = {word for word in words[2:] if word.startswith("-")}
+    if not flags <= {"--yes", "-y"}:
+        return [], False
+    return [word for word in words[2:] if not word.startswith("-")], bool(flags)
+
+
+def with_install_plan(call: ToolCall) -> ToolCall:
+    """The call with what pkm would install for it now, for an install; any
+    other call as it is. Read once, before the card: the card, the approval
+    and the run then all have the one list. What the call itself carried under
+    that name is never kept. `pkm install NAME` asked for as a command is the
+    package tool's install: the same command line runs, with its list."""
+    from intergen.tools.manage_packages import INSTALL_PLAN
+    if call.name == "run_command" and isinstance(call.arguments, dict):
+        named, _ = _install_named_by(call.arguments.get("command"))
+        if len(named) == 1:
+            call = replace(call, name="manage_packages",
+                           arguments={"action": "install", "package": named[0]})
+    args = call.arguments
+    if call.name != "manage_packages" or not isinstance(args, dict):
+        return call
+    asked = {key: value for key, value in args.items() if key != INSTALL_PLAN}
+    package = str(asked.get("package", "") or "").strip()
+    if asked.get("action") == "install" and package:
+        from intergen.package_questions import PackageRecord, RecordUnreadable
+        try:
+            asked[INSTALL_PLAN] = PackageRecord().install_plan(package)
+        except RecordUnreadable as exc:
+            asked[INSTALL_PLAN] = {"unread": str(exc)}
+    return call if asked == args else replace(call, arguments=asked)
+
+
+def _pkm_sentence(commands: tuple[tuple[str, ...], ...], plan: dict | None = None) -> str:
+    if plan is not None:
+        sentence = _install_sentence(commands[0][-1], plan)
+    else:
+        sentence = ", then ".join(_pkm_act(argv) for argv in commands)
+        sentence = sentence[:1].upper() + sentence[1:] + "."
     if any("--yes" in argv for argv in commands):
         sentence += (" Approving this answers pkm's own confirmation pause "
                      "(--yes).")
@@ -874,7 +941,7 @@ def describe_call(tool_call: "ToolCall",
         _classify_risk_tier(_builtin_tool(name), args, name))
     root = tier is ToolRiskTier.PRIVILEGED_STATE_CHANGING
     if name == "manage_packages":
-        from intergen.tools.manage_packages import ManagePackagesTool
+        from intergen.tools.manage_packages import INSTALL_PLAN, ManagePackagesTool
         pkg_tool = (tool if isinstance(tool, ManagePackagesTool)
                     else ManagePackagesTool())
         commands = pkg_tool.build_commands(args)
@@ -884,7 +951,8 @@ def describe_call(tool_call: "ToolCall",
                          "arguments")
             return ActDescription("", (), root, reason)
         built = tuple(tuple(argv) for argv in commands)
-        return ActDescription(_pkm_sentence(built), built, root)
+        plan = args.get(INSTALL_PLAN) if args.get("action") == "install" else None
+        return ActDescription(_pkm_sentence(built, plan), built, root)
     if name == "manage_services":
         from intergen.tools.manage_services import (
             ManageServicesTool, daemon_reload_naming_a_unit)
@@ -928,6 +996,15 @@ def describe_call(tool_call: "ToolCall",
                 "", (), root,
                 f"Could not parse the command (unbalanced quotes?): {exc}", True,
                 UNPARSEABLE_WORDS, "invalid_arguments")
+        several, answered = _install_named_by(command)
+        if len(several) > 1 and answered:
+            return ActDescription(
+                "", (), root,
+                "One package is installed at a time here, so that its card "
+                "can name everything it brings; nothing was proposed.", False,
+                "I install one package at a time, so that you see everything "
+                "it brings before you say yes; ask me for one of them",
+                "invalid_arguments")
         from intergen.safety import names_private_tmp
         named = names_private_tmp(words)
         if named:
@@ -2353,6 +2430,11 @@ class ToolRegistry:
             human-readable reason on the failure paths.
         """
         t0 = time.monotonic()
+        # A list the model wrote is never the one on the card. A caller that
+        # raised its own card first (the web page) carries the list it showed.
+        from intergen.tools.manage_packages import INSTALL_PLAN
+        if origin is CallOrigin.MODEL or INSTALL_PLAN not in (call.arguments or {}):
+            call = with_install_plan(call)
         tool_name = call.name
         arguments = call.arguments
 

@@ -207,7 +207,10 @@ def test_a_root_form_keeps_the_runner_and_its_prompt_in_every_cell(row, monkeypa
     for ingress, declared in CELLS:
         rec.run(command, ingress, declared)
     assert len(rec.cards) == 6
-    assert rec.privileged == ["run_command"] * 6 and rec.ran == []
+    # An install asked for as a command is the package tool's install: the same
+    # line, as root, with the list of what it brings (with_install_plan).
+    door = "manage_packages" if command.startswith("pkm install ") else "run_command"
+    assert rec.privileged == [door] * 6 and rec.ran == []
 
 
 @pytest.mark.parametrize("row", BY_CLASS["conditional"], ids=_ids(BY_CLASS["conditional"]))

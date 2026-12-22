@@ -175,6 +175,35 @@ class PackageRecord:
             raise RecordUnreadable(_why_no_index(repo))
         return entry
 
+    def install_plan(self, name: str) -> "dict[str, Any]":
+        """What ``pkm install name`` would install now, from pkm's own resolver
+        on the index kept here: ``packages``, the build of each by name in
+        install order; ``sizes``, the number and the two sizes as pkm puts them
+        above its own question; ``license``, the vendor's, for a package that
+        downloads the vendor's own program ("" for any other).
+        RecordUnreadable when pkm cannot say."""
+        db = self._database()
+        try:
+            from pkm.repo import RepoManager
+            from pkm.txn import TransactionPlan
+            repo = RepoManager(make_cache_dirs=False)
+            asked = repo.get_package(name)
+            if asked is None and not repo.indexes:
+                raise RecordUnreadable(_why_no_index(repo))
+            found, names = repo.resolve_dependencies(name, db)
+            if not found:
+                raise RecordUnreadable(_first_sentence(names))
+            plan = TransactionPlan(name, [(n, repo.get_package(n)) for n in names])
+            return {"packages": plan.builds,
+                    "sizes": plan.summary_line().replace(" · ", ", "),
+                    "license": str(asked.get("payload_license") or "")}
+        except RecordUnreadable:
+            raise
+        except Exception as exc:  # noqa: BLE001 — pkm's refusal is the reason
+            raise RecordUnreadable(_first_sentence(exc)) from exc
+        finally:
+            db.close()
+
     def rollback_copies(self, name: str) -> "list[tuple[str, int, Path]]":
         """(version, release, path) for each copy of ``name``'s archive in
         pkm's rollback cache. A cache that is not there holds none; a cache

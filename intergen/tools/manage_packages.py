@@ -84,7 +84,28 @@ _PKM_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._@-]{0,127}$")
 _ACTION_VERB = {"install": "installed", "remove": "removed", "update": "upgraded"}
 
 
-def _run_stoppable(cmd: list[str], timeout: int, action) -> tuple[subprocess.CompletedProcess, bool]:
+# What an install brings, read before its card and carried in the call beside
+# what was asked (tool_registry.with_install_plan): the card lists it, the
+# approval is given for it (the token is over the arguments), and pkm is handed
+# it in this variable and installs that list or nothing (pkm/cli.py,
+# _only_the_install_approved).
+INSTALL_PLAN = "install_plan"
+APPROVED_INSTALL_ENV = "PKM_APPROVED_INSTALL"
+#: pkm's exit status for an install it did not begin because its list is not
+#: that one (pkm/cli.py, EXIT_NOT_AS_APPROVED).
+NOT_AS_APPROVED = 4
+
+
+def _with_the_approved_list(arguments: dict[str, Any]) -> dict[str, str]:
+    """pkm's environment for an install. A call that carries no list was
+    approved for the package it names, and for that one alone."""
+    approved = (arguments.get(INSTALL_PLAN) or {}).get("packages")
+    if approved is None:
+        approved = {str(arguments.get("package", "") or "").strip(): None}
+    return {**os.environ, APPROVED_INSTALL_ENV: json.dumps(approved)}
+
+
+def _run_stoppable(cmd: list[str], timeout: int, action, **how) -> tuple[subprocess.CompletedProcess, bool]:
     """Run one pkm command of a mutation, looking at the person's Stop
     (action.stopped()) every STOP_POLL_SECONDS. Once it is set pkm is sent ONE
     TERM, which it holds as pkm/stop.py says: it stops at its next point
@@ -92,7 +113,7 @@ def _run_stoppable(cmd: list[str], timeout: int, action) -> tuple[subprocess.Com
     It is then waited for. Returns the completed process and whether the TERM
     was sent. At the command's own limit pkm is killed, as subprocess.run's
     timeout does."""
-    child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **how)
     deadline = time.monotonic() + timeout
     termed = False
     while True:
@@ -449,6 +470,7 @@ class ManagePackagesTool(BaseTool):
         verb = _ACTION_VERB.get(action, "changed")
         output_parts: list[str] = []
         returncode = 0
+        how = {"env": _with_the_approved_list(arguments)} if action == "install" else {}
         for index, cmd in enumerate(commands):
             if started is not None and started.stopped():
                 return self._stopped(output_parts, _stopped_words(
@@ -461,10 +483,10 @@ class ManagePackagesTool(BaseTool):
             termed = False
             try:
                 if started is not None:
-                    result, termed = _run_stoppable(cmd, timeout, started)
+                    result, termed = _run_stoppable(cmd, timeout, started, **how)
                 else:
                     result = subprocess.run(
-                        cmd, capture_output=True, text=True, timeout=timeout,
+                        cmd, capture_output=True, text=True, timeout=timeout, **how,
                     )
             except subprocess.TimeoutExpired:
                 output_parts.append(
@@ -485,6 +507,14 @@ class ManagePackagesTool(BaseTool):
                 output_parts.append(f"[stderr] {result.stderr}")
             if result.returncode != 0:
                 output_parts.append(f"[exit code: {result.returncode}]")
+            if how and result.returncode == NOT_AS_APPROVED:
+                # Nothing was begun: told in pkm's own words, never narrated
+                # as a run that failed.
+                return ToolResult(
+                    call_id="", name=self.name, content="\n".join(output_parts),
+                    success=False, executed=False, outcome="not_started",
+                    refusal=" ".join((result.stderr or "").split())
+                    .removeprefix("✗ ").removeprefix("error: "))
             if termed:
                 # pkm stopped at a point of its own and said what it did; one
                 # that ran to its end before any point reads as finished.

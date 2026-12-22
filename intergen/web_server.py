@@ -2872,6 +2872,11 @@ class WebServer:
             # below asks again, so a refusal that comes true while the card is
             # open still refuses there.
             _check_ctx = glass.bind_context()
+            # What an install brings is read once, before the card, off the
+            # page's loop: the dispatch below hands on the list the card shows.
+            from intergen.tool_registry import with_install_plan
+            call = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: _check_ctx.run(with_install_plan, call))
             refused = await asyncio.get_running_loop().run_in_executor(
                 None,
                 lambda: _check_ctx.run(

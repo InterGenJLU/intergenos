@@ -164,6 +164,12 @@ button.igc-ghost {{ color: {_TEXT_DIM}; background-image: none;
 """
 
 
+# A headline longer than this is drawn in a view of this height that scrolls
+# (_headline_view); measured, the window then fits a screen of 1366x768.
+LONG_HEADLINE_CHARS = 200
+LONG_HEADLINE_HEIGHT = 160
+
+
 def _badge(text: str, css_classes: list[str]) -> Gtk.Label:
     """A plain, inert label — markup and mnemonics OFF (§E). Used for CHROME and
     for short content fields that are sanitised before being passed in."""
@@ -357,6 +363,22 @@ class _DialogApp(Gtk.Application):
         sw.set_child(tv)
         return sw
 
+    def _headline_view(self, text: str) -> Gtk.Widget:
+        """The headline. A long one, an install that names every package it
+        brings, scrolls inside the window, with its scrollbar always drawn:
+        the answer buttons stay on the screen and it is seen that more
+        follows."""
+        label = _badge(text, ["igc-headline"])
+        if len(text) <= LONG_HEADLINE_CHARS:
+            return label
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_overlay_scrolling(False)
+        sw.set_min_content_height(LONG_HEADLINE_HEIGHT)
+        sw.set_max_content_height(LONG_HEADLINE_HEIGHT)
+        sw.set_child(label)
+        return sw
+
     def _button(self, label: str, css: str, code: int) -> Gtk.Button:
         btn = Gtk.Button(label=label)
         btn.set_use_underline(False)
@@ -404,8 +426,7 @@ class _DialogApp(Gtk.Application):
         # verbatim tool+args box stays below as the always-verifiable original.
         headline_text = str(s.get(proto.K_HEADLINE) or "").strip()
         if headline_text:
-            box.append(_badge(
-                sanitize_for_display(headline_text), ["igc-headline"]))
+            box.append(self._headline_view(sanitize_for_display(headline_text)))
         else:
             tool_raw = sanitize_for_display(str(s.get(proto.K_TOOL) or "?"))
             args_raw = sanitize_for_display(
