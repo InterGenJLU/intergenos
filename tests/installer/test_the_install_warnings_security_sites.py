@@ -35,8 +35,9 @@ SECURITY_SITES = {
     "still enabled for SSH",
     "retiring earlier Machine Owner Keys did not happen ({}: {}); nothing was "
     "removed and the machine still trusts them",
-    "MOK enrollment queueing failed ({}: {}); system IS bootable — re-enroll "
-    "via mokutil from running install",
+    "MOK enrollment queueing failed ({}: {}); the installed system starts only "
+    "while Secure Boot is off — start it that way and enroll the key with: "
+    "sudo mokutil --import {}",
     "LFS test account(s) {} could not be removed from the target",
     "test-account scrub failed ({}: {})",
 }

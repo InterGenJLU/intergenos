@@ -14,8 +14,8 @@ Phase order:
     validate → partition → mount → virtual_fs → packages → config →
     users → mok (keypair) → bootloader → hooks → services → cleanup
     (mok enrollment is queued AFTER services so a queue-fail leaves
-    the system bootable; the user can re-enroll via mokutil from the
-    running install if needed.)
+    a complete system. It starts only while Secure Boot is off, and the
+    user enrolls the key from it with mokutil.)
 
 Progress is reported via a caller-supplied callback fn(phase, current,
 total, message). Phase identifiers are stable strings (PHASE_*); current
@@ -201,7 +201,7 @@ class InstallResult:
                      during the install. Frontends should render these to
                      the user on the done screen even when success=True.
                      Examples: audit-log copy failed during cleanup; MOK
-                     enrollment queueing failed but system is bootable.
+                     enrollment queueing failed.
     cancelled: True iff the install was cancelled via the cancel_event arg
                      before completion. When True, success is False and
                      phase_completed names the last phase that finished
@@ -1303,12 +1303,13 @@ def run_install(yaml_path, install_io, archive_dir, packages_dir=None,
         result.phase_completed = PHASE_SERVICES
         _emit(PHASE_SERVICES, 12, "services enabled")
 
-        # MOK enrollment last — failure here leaves system bootable; user
-        # can re-enroll via mokutil from running install if needed. Catch
+        # MOK enrollment last — failure here leaves a complete system whose
+        # key the firmware does not trust yet: it starts only while Secure
+        # Boot is off, and the key is enrolled from it with mokutil. Catch
         # the failure explicitly + surface as a warning rather than letting
         # it propagate to the outer except, which would mark the install
-        # FAILED even though the system IS fully usable. The user can
-        # then act on the warning instead of redoing the install.
+        # FAILED. The user can then act on the warning instead of redoing
+        # the install.
         if efi and install_io.get("mok_password") and mok_keypair:
             _emit(PHASE_MOK, 12, "queueing MOK enrollment for first boot")
             try:
@@ -1349,8 +1350,10 @@ def run_install(yaml_path, install_io, archive_dir, packages_dir=None,
             except Exception as e:
                 msg = (
                     f"MOK enrollment queueing failed "
-                    f"({type(e).__name__}: {e}); system IS bootable — "
-                    f"re-enroll via mokutil from running install"
+                    f"({type(e).__name__}: {e}); the installed system starts "
+                    f"only while Secure Boot is off — start it that way and "
+                    f"enroll the key with: sudo mokutil --import "
+                    f"{mok_keypair['der_path']}"
                 )
                 result.warnings.append(msg)
                 _emit(PHASE_MOK, 12, f"warning: {msg}")
