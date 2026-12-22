@@ -333,7 +333,7 @@ here is a substitute for those documents.
 | GPL source availability | §6d network access + §6b 3-year written offer | [SOURCES.md](SOURCES.md) |
 | Brand assets (name, logo, color palette, shell-theme name) | Common-law trademark; **carved out of GPL-3** | [TRADEMARK.md](TRADEMARK.md) |
 | AGPL-licensed packages shipped (ghostscript, mupdf) | AGPL-3.0-or-later, with project posture not exposing as network service | [docs/governance/license-policy.md](docs/governance/license-policy.md) § 3 |
-| Patent-encumbered codecs (FDK-AAC; H.264/H.265 — opt-in) | Various; the default ISO ships the FDK-AAC library, which PipeWire and GStreamer's bad plugins link, and builds FFmpeg without it unless you install the opt-in `ffmpeg-nonfree` | [docs/legal/PATENTS.md](docs/legal/PATENTS.md) |
+| Patent-encumbered codecs (FDK-AAC, H.264/H.265) | Various; the default ISO ships the FDK-AAC library, which PipeWire and GStreamer's bad plugins link, and an FFmpeg built with H.264 and H.265 but not with FDK-AAC; the opt-in `ffmpeg-nonfree` builds one that has it | [docs/legal/PATENTS.md](docs/legal/PATENTS.md) |
 | Proprietary-fetched helpers (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, Spotify, Steam, VS Code, Zoom) | Each vendor's EULA, accepted at install time | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
 | Fetched-at-runtime LLM weights (via InterGen) | As declared per model in the signed model manifest — currently Apache-2.0 for every shipped entry, which the acceptance gate treats as permissive and auto-accepts | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
 | Privacy posture | Local-first, no telemetry; GDPR / CCPA disclosures | [PRIVACY.md](PRIVACY.md) |

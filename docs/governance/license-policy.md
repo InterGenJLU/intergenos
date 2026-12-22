@@ -335,7 +335,7 @@ is required in the same change.
 |---|---|---|
 | fdk-aac | `packages/desktop/fdk-aac/` | Allowed only as a source dep for opt-in ffmpeg-nonfree; never linked into default ffmpeg |
 | ffmpeg | `packages/desktop/ffmpeg/` | Default build **drops** `--enable-nonfree` and `--enable-libfdk-aac`; opt-in nonfree variant ships as `ffmpeg-nonfree` |
-| x264 / x265 | (as bundled) | Default ffmpeg drops; opt-in via helper |
+| x264 / x265 | `packages/desktop/x264/`, `packages/desktop/x265/` | The default ffmpeg is built with both; see [`PATENTS.md`](../legal/PATENTS.md), section 4.2. |
 
 See [`docs/legal/PATENTS.md`](../legal/PATENTS.md) for the user-facing
 patent posture.
