@@ -75,6 +75,7 @@ def print_usage() -> None:
     print("                     --limit N     show last N records (default 50)")
     print("  glass            Reconstruct turns from the M1 glass trace")
     print("                     --turn ID     the full causal chain for one turn")
+    print("                     --full        with --turn ID, show complete system messages")
     print("                     --tail N      the last N rows (default 40)")
     print("                     --json        JSON records, with any status notice first")
     print("  test             Run self-test (hardware + tools)")
