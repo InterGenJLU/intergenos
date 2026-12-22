@@ -14,6 +14,10 @@ joined to the question the same way, and the offer did not show it. Every such
 offer shows the words its yes sends, and "google it" right after an offer that
 showed its words is that yes.
 
+A question is looked up whole: a town with its state ("Portland, Maine"), a
+name with a full stop in it ("St. Louis"), every place it names and every
+question of the message. What stands beside it is still cut.
+
 Every row runs through the shipped ToolRegistry.execute with the web_search
 tool's own execute replaced by a recorder, on both floors; the earlier message
 is completed and written back as the delivering services write it.
@@ -27,7 +31,7 @@ import pytest
 
 from intergen import net_diagnostics
 from intergen.interfaces.types import ToolResult
-from intergen.router import _a_plain_question
+from intergen.router import _a_plain_question, _search_of_an_earlier_message
 from intergen.tests.routing_suite import harness
 from intergen.tool_registry import ToolRegistry
 from intergen.tools.web_search import WebSearchTool
@@ -35,16 +39,19 @@ from intergen.tools.web_search import WebSearchTool
 REFERENCES = ("google it", "look it up", "search the web for it")
 # The first turn itself offers no search for these; a reference to them does.
 SAYS_MORE_FIRST = (
-    ("My name is Tom Smith and my knee hurts. What is the weather in Chicago right now?", "weather in Chicago"),
+    ("My name is Tom Smith and my knee hurts. What is the weather in Chicago right now?", "weather in Chicago right now"),
     ("what's the weather in Reno today (my password is hunter2)", "weather in Reno today"),
 )
 SAYS_MORE = (
     ("search online for home air filters and keep it private", "home air filters"),
-    ("what is the weather in Chicago right now but don't tell my boss Tom", "weather in Chicago"),
+    ("what is the weather in Chicago right now but don't tell my boss Tom", "weather in Chicago right now"),
     ("who won the game last night? I was fired today.", "who won the game last night"),
-    ("my password is hunter2 and it does not work, what is the weather in Chicago right now", "weather in Chicago"),
-    ("What is the weather in Chicago right now? Who won the game last night?", "Who won the game last night"),
-    ("What's the weather in Reno? And what's the price of gold?", "price of gold"),
+    ("my password is hunter2 and it does not work, what is the weather in Chicago right now", "weather in Chicago right now"),
+    ("What is the weather in Chicago right now? Who won the game last night?",
+     "weather in Chicago right now and Who won the game last night"),
+    ("What's the weather in Reno? And what's the price of gold?", "weather in Reno and price of gold"),
+    ("what is the weather in Reno and who won the game last night", "weather in Reno and who won the game last night"),
+    ("What's the weather in Reno? My knee hurts. Who won the game last night?", "weather in Reno and Who won the game last night"),
 )
 # A remark joined to a live question with no mark between.
 JOINED = (
@@ -69,7 +76,7 @@ JOINED = (
     ("who won the world cup final", "who won the world cup final"),
 )
 ONE_QUESTION = (
-    ("what is the weather in Chicago right now", "google it", "weather in Chicago"),
+    ("what is the weather in Chicago right now", "google it", "weather in Chicago right now"),
     ("what is the price of gold", "look it up", "price of gold"),
     ("what's the price of bitcoin", "search the web for it", "price of bitcoin"),
     ("hey what's the weather in Tulsa?", "google it", "weather in Tulsa"),
@@ -85,6 +92,41 @@ NOT_A_QUESTION_ALONE = (
     ("what's the weather in my area my knee hurts since the accident", "weather in my area"),
     ("when is the next bus to my stop", "when is the next bus to my stop"),
 )
+# A question with a comma, a full stop or a join of its own.
+WHOLE = tuple((f"what's the weather in {place}?", f"weather in {place}") for place in (
+    "Gardendale, AL", "Reno, NV", "Portland, Maine", "Portland, Oregon", "Paris, France", "Paris, Texas", "Athens, Greece",
+    "London, Ontario", "Rochester, New York", "Charleston, West Virginia", "Coeur d'Alene, Idaho", "Washington, D.C.",
+    "Washington, DC", "St. Louis", "St. Paul, MN", "Mt. Vernon", "Ft. Worth", "Fort Worth, Texas", "portland, maine",
+    "Atlanta, Georgia this weekend", "Reno, NV, tomorrow", "Reno, tomorrow", "Reno and in Tahoe", "Reno today and tomorrow",
+    "Reno, Tahoe and Carson City", "Reno, Nevada and Boise, Idaho")) + (
+    ("What is the current weather in Chicago, Illinois?", "current weather in Chicago, Illinois"),
+    ("Is a mall in Chicago, Illinois open right now?", "Is a mall in Chicago, Illinois open right now"),
+    ("What time does the Chicago Cubs game against the St. Louis Cardinals start tonight?",
+     "What time does the Chicago Cubs game against the St. Louis Cardinals start tonight"),
+    ("what is the latest news in Washington, D.C. this weekend", "latest news in Washington, D.C. this weekend"),
+    ("who won the Yankees vs. Red Sox game last night?", "who won the Yankees vs. Red Sox game last night"),
+    ("what's the price of gold and of silver", "price of gold and of silver"),
+    ("what's the price of gold, silver, and platinum", "price of gold, silver, and platinum"),
+    ("how much is 10,000 yen in dollars", "how much is 10,000 yen in dollars"),
+    ("what was the price of gold on March 3, 2026", "what was the price of gold on March 3, 2026"),
+)
+# The same marks with something else behind them.
+STILL_CUT = tuple((f"what's the weather in {said}", f"weather in {place}") for said, place in (
+    ("Reno, my knee hurts", "Reno"),
+    ("Reno, Ann has cancer", "Reno"),
+    ("Reno, Tom Smith", "Reno"),
+    ("Reno, Virginia has cancer", "Reno"),
+    ("Reno, tomorrow my knee is cut open", "Reno"),
+    ("Reno, Tom and Ann are ill", "Reno"),
+    ("Portland, Maine, my wife Ann has cancer", "Portland, Maine"),
+    ("Portland, Maine my knee hurts", "Portland, Maine"),
+    ("Chicago, Illinois and Tom Smith has gout", "Chicago, Illinois"),
+    ("St. Louis. My wife Ann has cancer", "St. Louis"),
+    ("St. Louis because my knee hurts", "St. Louis"),
+    ("Gardendale, AL gout", "Gardendale"),
+    ("Reno and in Tahoe because my knee hurts", "Reno and in Tahoe"),
+    ("Paris right now, keep it local", "Paris right now"),
+))
 OWN_SUBJECT = (
     ("search the web for tax software and keep it private", "search the web for tax software that runs on linux",
      "tax software that runs on linux"),
@@ -152,6 +194,41 @@ def test_the_offer_of_a_search_shows_the_words_its_yes_sends(made, sent, message
     assert sent == [] and f'"{asked}"' in shown, f"{made.floor}: {message!r} sent {sent!r}, showed {shown!r}"
     made.router.route("yes", decide_only=True)
     assert sent == [asked], f"{made.floor}: the yes sent {sent!r}, {asked!r} was shown"
+
+
+@pytest.mark.parametrize("message, asked", WHOLE + STILL_CUT)
+def test_a_question_is_kept_whole_and_nothing_else_of_its_message(made, sent, message, asked):
+    """By the offer and its yes, and by a reference that stands alone after a "no"."""
+    shown = made.router.route(message, decide_only=True).text or ""
+    offered = made.router._conv.pending_search_offer is not None
+    assert sent == [] and (f'"{asked}"' in shown or not offered), f"{made.floor}: {message!r} sent {sent!r}, showed {shown!r}"
+    if offered:
+        made.router.route("yes", decide_only=True)
+        assert sent == [asked], f"{made.floor}: the yes sent {sent!r}, {asked!r} was shown"
+    made.router.reset_conversation_state()
+    _said(made, sent, message)
+    _said(made, sent, "no")
+    shown = made.router.route("google it", decide_only=True).text or ""
+    if not sent:
+        assert f'"{asked}"' in shown, f"{made.floor}: 'google it' after {message!r} showed {shown!r}"
+        made.router.route("yes", decide_only=True)
+    assert sent == [asked], f"{made.floor}: 'google it' after {message!r} sent {sent!r}"
+
+
+def test_a_bare_question_and_the_same_with_a_limit_look_up_the_same_words(made, sent):
+    for message in ("What is the weather in Paris right now?", "what is the weather in Paris right now, keep it local."):
+        made.router.reset_conversation_state()
+        made.router._tools._cache.clear()
+        made.router.route(message, decide_only=True)
+        made.router.route("yes", decide_only=True)
+    assert sent == ["weather in Paris right now"] * 2
+
+
+def test_a_long_list_does_not_hold_the_turn():
+    line = "what's the weather in " + "Reno, " * 4000 + "and Tahoe, St. " * 2000
+    began = time.monotonic()
+    _search_of_an_earlier_message(line)
+    assert time.monotonic() - began < 2
 
 
 @pytest.mark.parametrize("message, asked, reference", [
