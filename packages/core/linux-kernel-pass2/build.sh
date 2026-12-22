@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Linux Kernel 6.18.60 — Pass 2 rebuild with merged config fragments
+# Linux Kernel 6.18.70 — Pass 2 rebuild with merged config fragments
 #
 # Pass 1 (core) builds with whatever intergenos.config existed at the time.
 # This pass rebuilds with all fragments merged, ensuring USB_STORAGE=y,
