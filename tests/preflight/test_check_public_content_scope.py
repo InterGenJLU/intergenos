@@ -16,14 +16,22 @@ These tests drive the REAL scanner via subprocess, in the same both-directions
 style as test_public_language_detectors.py: the violating shape refused, the
 legitimate neighbour passed. Fixture tokens are ASSEMBLED at runtime (the
 sibling file's documented discipline) so this file never spells them.
+
+The scanner refuses to run without a private pattern file, so every case runs on
+the two that the content_gate_patterns fixture (conftest.py here) hands it: a
+stand-in, the same on every machine, and the private file the run was handed.
 """
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent.parent
 SCANNER = REPO / "scripts" / "check-public-content.py"
+
+pytestmark = pytest.mark.usefixtures("content_gate_patterns")
 
 
 def _scan_tree(tmp_path: Path, relpath: str, content: str) -> subprocess.CompletedProcess:
