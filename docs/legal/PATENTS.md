@@ -43,9 +43,9 @@ InterGenOS adopts the **defensive transparency** stance shared by
 most upstream Linux distributions:
 
 - We **do not** make patent-licensing decisions on behalf of users.
-- We **do not** ship components in the default install that are
-  known to require patent licensing for ordinary distribution
-  (FDK-AAC is the canonical example — see § 4.1).
+- The default image ships the FDK-AAC library for PipeWire and
+  gst-plugins-bad. The default FFmpeg build does not link it.
+  Redistributors should review § 4.1.
 - We **do** ship components that have patent exposure but where the
   upstream license, jurisdictional practice, or active license
   pool makes ordinary distribution low-risk for the user (H.264,
