@@ -387,3 +387,21 @@ def test_over_ten_the_reply_names_the_first_ten_and_counts_the_rest(h, monkeypat
     removed, result, _store = _asked(h, monkeypatch, tmp_path, "forget my car", facts=tuple((n, "in a drawer") for n in names))
     assert removed == frozenset(names)
     assert result.text == f"Done. I've forgotten {held} things about 'my car': {', '.join(names[:10])}{rest}."
+
+
+# A CLEAR COUNTS WHAT WAS HELD. A fact forgotten before it is not counted a second time, and with nothing held the reply
+# says there is nothing. Each row: what was asked before it, what the clear removes, and what it says.
+NOTHING_HELD = "I don't have any memories to clear."
+CLEARED_AGAIN = {
+    "with-both-held": ((), ALL, "Done. I've cleared all 2 memories."),
+    "after-one-was-forgotten": (("forget my car",), BIKE, "Done. I've cleared all 1 memories."),
+    "after-both-were-forgotten": (("forget my car", "forget my bike"), NOTHING, NOTHING_HELD),
+    "after-a-clear": (("clear all my memories",), NOTHING, NOTHING_HELD),
+}
+
+
+@pytest.mark.parametrize("key", CLEARED_AGAIN)
+def test_a_clear_counts_what_was_held_and_says_when_nothing_was(h, monkeypatch, tmp_path, key):
+    before, removes, reply = CLEARED_AGAIN[key]
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, "clear all my memories", before)
+    assert removed == removes and result.text == reply, (sorted(removed), result.text)
