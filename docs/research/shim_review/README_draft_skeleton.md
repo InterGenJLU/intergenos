@@ -236,7 +236,7 @@ The complete SBAT block on master across all signed binaries:
 | `shim.intergenos` | 1 | `docker/shim-build/sbat/sbat.intergenos.csv` (InterGenOS vendor entry) |
 | `grub` | 5 | upstream GNU GRUB 2.14 baked-in baseline |
 | `grub.intergenos` | 1 | `packages/core/grub/sbat.csv` (InterGenOS vendor entry) |
-| `linux` | 1 | upstream linux-kernel 6.18.70 baked-in baseline |
+| `linux` | 1 | upstream linux-kernel 6.18.71 baked-in baseline |
 
 Reviewer-runnable verification (post-Phase-1 GRUB build): `objcopy --dump-section .sbat=/dev/stdout grub2.efi` produces output that matches the union of upstream `SbatLevel_Variable.txt` entries plus the on-master CSV entries above. The pre-build content of `packages/core/grub/sbat.csv` is itself reviewable on master without needing the binary build to land.
 
@@ -262,9 +262,9 @@ __FILLED__ (per maintainer review item 6, 2026-04-29T17:31:35Z — kernel-lockdo
 
 **Specific upstream commits called out by rhboot/shim-review template (verification):**
 
-The shim-review submission template explicitly requires confirmation that 3 specific lockdown commits are applied. All 3 are mainline-merged in the Linux 5.4-5.6 era and are transitively included in InterGenOS's pinned Linux 6.18.70:
+The shim-review submission template explicitly requires confirmation that 3 specific lockdown commits are applied. All 3 are mainline-merged in the Linux 5.4-5.6 era and are transitively included in InterGenOS's pinned Linux 6.18.71:
 
-| Commit SHA | Title | Author | Files modified | Status in InterGenOS Linux 6.18.70 |
+| Commit SHA | Title | Author | Files modified | Status in InterGenOS Linux 6.18.71 |
 |---|---|---|---|---|
 | [`1957a85b`](https://github.com/torvalds/linux/commit/1957a85b0032a81e6482ca4aab883643b8dae06e) | efi: Restrict efivar_ssdt_load when the kernel is locked down | Matthew Garrett `<mjg59@google.com>` | `drivers/firmware/efi/efi.c` | ✓ included (mainline-merged via James Morris in the Linux 5.4 lockdown LSM patchset) |
 | [`75b0cea7`](https://github.com/torvalds/linux/commit/75b0cea7bf307f362057cc778efe89af4c615354) | ACPI: configfs: Disallow loading ACPI tables when locked down | Jason A. Donenfeld `<Jason@zx2c4.com>` | `drivers/acpi/acpi_configfs.c` | ✓ included (mainline-merged via Rafael J. Wysocki; commit message includes `Cc: 5.4+` for stable backport) |
@@ -272,7 +272,7 @@ The shim-review submission template explicitly requires confirmation that 3 spec
 
 Each commit can be independently verified against the InterGenOS-built kernel by:
 
-1. Cloning the upstream Linux source tree at the InterGenOS-pinned tag (`v6.18.70`)
+1. Cloning the upstream Linux source tree at the InterGenOS-pinned tag (`v6.18.71`)
 2. Running `git log <sha>^..<sha> -- <files>` to confirm the commit is in the tree
 3. Cross-checking against the InterGenOS kernel source tarball SHA256 (per `packages/core/linux-kernel/package.yml` source URL + checksum)
 
@@ -315,17 +315,21 @@ The override-config addition was discovered as a gap during this 39Q draft's pop
 
 ## 18. Do you build your signed kernel with additional local patches?
 
-(verified against `packages/core/linux-kernel/package.yml`, `packages/core/linux-kernel-pass2/package.yml` and `build.sh`; revised 2026-09-11 for the move to Linux 6.18.51, 2026-11-02 for the move to Linux 6.18.60 and 2026-12-22 for the move to Linux 6.18.70)
+(verified against `packages/core/linux-kernel/package.yml`, `packages/core/linux-kernel-pass2/package.yml` and `build.sh`; revised 2026-09-11 for the move to Linux 6.18.51, 2026-11-02 for the move to Linux 6.18.60, 2026-12-22 for the move to Linux 6.18.70 and 2026-12-23 for the move to Linux 6.18.71 and its four carried fixes)
 
-**Yes — one local patch**, declared identically in both kernel recipes' `patches:` lists and applied — its `sha256sum` checked against the declaration first — by the loop in `packages/core/linux-kernel/build.sh` before configure (the second pass's driver applies the same declaration through `apply_package_patches`). A test (`tests/igos_build/test_kernel_patch_lockstep.py`) fails the suite the moment the two declarations differ, a declared file is absent, or a kernel patch file exists in `build/patches/` that neither recipe declares. Reviewer-runnable verification: `ls build/patches/linux-*` plus inspection of the `patches:` declarations and the patch-application loop.
+**Yes — five patches: one of our own, and four fixes of the kernel team's that the 6.18 series does not have yet.** They are declared identically in both kernel recipes' `patches:` lists and applied — each `sha256sum` checked against the declaration first — by the loop in `packages/core/linux-kernel/build.sh` before configure (the second pass's driver applies the same declaration through `apply_package_patches`). Both passes refuse a patch that does not fit the source exactly, so a carried fix that the series has taken up stops the build; each carried fix names at its head the upstream change, the fault, the lines that differ and the day it goes. A test (`tests/igos_build/test_kernel_patch_lockstep.py`) fails the suite the moment the two declarations differ, a declared file is absent, or a kernel patch file exists in `build/patches/` that neither recipe declares. Reviewer-runnable verification: `ls build/patches/linux-*` plus inspection of the `patches:` declarations and the patch-application loop.
 
 | Patch file | Subject | Upstream status | Class |
 |---|---|---|---|
-| `linux-6.18.70-amdgpu-runtime-resume-hotplug-only-on-change-1.patch` | `drm/amdgpu`: on a runtime resume, report a hotplug only if a connector changed | InterGenOS patch, not upstream (an upstream patch for the class was posted in 2021 and not merged) | Desktop behaviour: a graphics card with no display attached announced every runtime resume as a hotplug and the desktop rebuilt its monitor layout. Not security-relevant. |
+| `linux-6.18.71-amdgpu-runtime-resume-hotplug-only-on-change-1.patch` | `drm/amdgpu`: on a runtime resume, report a hotplug only if a connector changed | InterGenOS patch, not upstream (an upstream patch for the class was posted in 2021 and not merged) | Desktop behaviour: a graphics card with no display attached announced every runtime resume as a hotplug and the desktop rebuilt its monitor layout. Not security-relevant. |
+| `linux-6.18.71-bluetooth-iso-guard-iso-data-against-free-1.patch` | `Bluetooth: ISO`: fix race of kfree vs kref_get_unless_zero | Upstream `af24e338bf5d`, in 7.2 and 7.1.8, not in the 6.18 series; two lines differ, named at the patch's head | Security fix: CVE-2026-74533. |
+| `linux-6.18.71-bluetooth-l2cap-guard-l2cap-data-against-free-1.patch` | `Bluetooth: L2CAP`: use proto_lock for l2cap_data to fix l2cap_disconn_ind | Upstream `2b66c83ff175`, in 7.3, 7.2.6, 6.12.114 and 6.6.160, not in the 6.18 series; no line differs | Security fix: CVE-2026-90256. It uses the lock that the patch above adds. |
+| `linux-6.18.71-ath12k-unmap-the-right-buffer-on-a-full-ring-1.patch` | `wifi: ath12k`: fix DMA unwind for ext MSDU descriptor retry | Upstream `4de5a8a0eddd`, in 7.4 and 7.3.6, not in the 6.18 series; the file's place and three lines differ, named at the patch's head | Security fix: CVE-2026-139738. |
+| `linux-6.18.71-kvm-retry-a-cached-page-after-any-invalidation-1.patch` | `KVM: pfncache`: use a dedicated invalidation sequence for cache refresh | Upstream `da260bcb56fe`, in 7.4 and 7.3.2, not in the 6.18 series; the place of one line differs, named at the patch's head | Security fix: CVE-2026-99472. |
 
-**History of the declared set.** From 2026-04-29 to 2026-09-11 the pinned kernel was Linux 6.18.10 and the recipes declared upstream security backports beside the local patch: CVE-2026-31431 (`crypto: algif_aead`, landed `fa3feb9b`), then CVE-2026-43284, CVE-2026-43500 and CVE-2026-46300 (the Dirty Frag and Fragnesia cluster, landed `ed09604d`; the rxrpc one was a locally authored backport because the upstream fix targeted a later refactor), then a backport of the `hid-asus` probe fix (`7253091766de`). On 2026-09-11 the kernel moved to 6.18.51, whose source carries every one of those fixes from the stable branch (`fafe0fa2`, `71a1d9d9`, `3bd9e113`, `3eae0f4f` with its follow-up `46cb765e`, and `fb9364ba`), verified before the move against the pristine 6.18.51 tree — the xfrm, skbuff and `hid-asus` backports by clean reverse-apply, the algif and rxrpc fixes by the presence of the fixed code (later upstream edits sit above those two, so their backports do not reverse-apply cleanly). The backports were retired from the declaration at that point; the locally authored rxrpc backport is replaced by upstream's reviewed fix. The move also closed CVE-2026-53362 (fixed upstream in 6.18.38), which 6.18.10 did not carry — see `docs/security/advisories/CVE-2026-53362-ipv6-fraggap.md`. On 2026-11-02 the kernel moved to 6.18.60 for CVE-2026-98432 (upstream's "ipv4: free inet_opt and ireq_opt after an RCU grace period"); the stable `hid-asus` keyboard-handshake fix (`36981ba106d9`), which the 6.18.51 recipes carried as a declared patch, is in the 6.18.60 source (upstream since 6.18.54) and left the declaration at that move, and the `drm/amdgpu` patch was re-based onto 6.18.60 with its hunks unchanged. On 2026-12-22 the kernel moved to 6.18.70, the current release of the 6.18 long-term series, for the fixes published since 6.18.60; the declared set is unchanged and the `drm/amdgpu` patch was re-based onto 6.18.70 with its hunks unchanged.
+**History of the declared set.** From 2026-04-29 to 2026-09-11 the pinned kernel was Linux 6.18.10 and the recipes declared upstream security backports beside the local patch: CVE-2026-31431 (`crypto: algif_aead`, landed `fa3feb9b`), then CVE-2026-43284, CVE-2026-43500 and CVE-2026-46300 (the Dirty Frag and Fragnesia cluster, landed `ed09604d`; the rxrpc one was a locally authored backport because the upstream fix targeted a later refactor), then a backport of the `hid-asus` probe fix (`7253091766de`). On 2026-09-11 the kernel moved to 6.18.51, whose source carries every one of those fixes from the stable branch (`fafe0fa2`, `71a1d9d9`, `3bd9e113`, `3eae0f4f` with its follow-up `46cb765e`, and `fb9364ba`), verified before the move against the pristine 6.18.51 tree — the xfrm, skbuff and `hid-asus` backports by clean reverse-apply, the algif and rxrpc fixes by the presence of the fixed code (later upstream edits sit above those two, so their backports do not reverse-apply cleanly). The backports were retired from the declaration at that point; the locally authored rxrpc backport is replaced by upstream's reviewed fix. The move also closed CVE-2026-53362 (fixed upstream in 6.18.38), which 6.18.10 did not carry — see `docs/security/advisories/CVE-2026-53362-ipv6-fraggap.md`. On 2026-11-02 the kernel moved to 6.18.60 for CVE-2026-98432 (upstream's "ipv4: free inet_opt and ireq_opt after an RCU grace period"); the stable `hid-asus` keyboard-handshake fix (`36981ba106d9`), which the 6.18.51 recipes carried as a declared patch, is in the 6.18.60 source (upstream since 6.18.54) and left the declaration at that move, and the `drm/amdgpu` patch was re-based onto 6.18.60 with its hunks unchanged. On 2026-12-22 the kernel moved to 6.18.70, the current release of the 6.18 long-term series, for the fixes published since 6.18.60; the declared set is unchanged and the `drm/amdgpu` patch was re-based onto 6.18.70 with its hunks unchanged. On 2026-12-23 the kernel moved to 6.18.71, released that day, which closes CVE-2026-139082 and CVE-2026-139085; the `drm/amdgpu` patch fits it as it stood, and the four upstream fixes in the table joined the declaration.
 
-No other local patches. Kernel source is the upstream Linux 6.18.70 tarball (sha256 `92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c` per `packages/core/linux-kernel/package.yml`).
+No other local patches. Kernel source is the upstream Linux 6.18.71 tarball (sha256 `d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536` per `packages/core/linux-kernel/package.yml`).
 
 ---
 
@@ -603,7 +607,7 @@ GRUB2 module list to be confirmed in Q30.
 
 ## 37. What kernel are you using? Which patches and configuration does it include?
 
-**Kernel:** Linux 6.18.70 (version pin in `packages/core/linux-kernel/package.yml`; sha256 `92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c`; moved from 6.18.60 on 2026-12-22, from 6.18.51 on 2026-11-02, and from 6.18.10 on 2026-09-11).
+**Kernel:** Linux 6.18.71 (version pin in `packages/core/linux-kernel/package.yml`; sha256 `d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536`; moved from 6.18.70 on 2026-12-23, from 6.18.60 on 2026-12-22, from 6.18.51 on 2026-11-02, and from 6.18.10 on 2026-09-11).
 
 **Configuration:** generated from `config/kernel/fragments/*.config` via the InterGenOS Forge kernel-config-merge pipeline. Key fragments:
 
