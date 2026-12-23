@@ -105,8 +105,12 @@ UNRESOLVED_SOURCES_READS = {
     ("packages/compute/rocprofiler-sdk", "${tarball}.tar.gz"): f"the loop's eight submodule tarballs; {_DECLARED}",
     ("packages/core/cryptsetup-static", "${tarball}"): f"_extract_secondary's arguments; {_DECLARED}",
     ("packages/core/fido2-tools-static", "${tarball}"): f"_extract_secondary's arguments; {_DECLARED}",
+    ("packages/core/linux-kernel", "${_file}"):
+        "the patches that package.yml declares; each lies in build/patches and stands in source_tree",
     ("packages/core/linux-kernel", "linux-${pkg_ver}.tar.xz"):
         f"pkg_ver is set to ${{PKG_VERSION}} in build.sh; {_DECLARED}",
+    ("packages/core/linux-kernel-pass2", "${_file}"):
+        "the patches that package.yml declares; each lies in build/patches and stands in source_tree",
     ("packages/core/linux-kernel-pass2", "linux-${pkg_ver}.tar.xz"):
         f"pkg_ver is set to ${{PKG_VERSION}} in build.sh; {_DECLARED}",
     ("packages/core/tpm2-tools-static", "${tarball}"): f"_extract_secondary's arguments; {_DECLARED}",

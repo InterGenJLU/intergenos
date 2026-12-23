@@ -96,6 +96,7 @@ landed is in the repository README, not here.
 
 ### Changed
 
+- **The kernel source on a machine is the source of the kernel that runs there.** The tree under `/usr/src` used to be the plain archive, while the kernel itself was built with patches on top. The tree now has them, all five in this release, and the files lie beside it in `/usr/src/patches-linux-6.18.71`; each says at its head where it comes from, what it closes and when it goes. A driver, or a kernel of one's own, built from that tree has the same fixes and the same structures as the kernel InterGenOS ships.
 - `pkm upgrade --security-only` offers every security fix of this release. It takes what `docs/governance/security-advisories.yml` lists, and that file held one package. It now has an entry for each package whose fix this section names, and a test compares the two.
 - Preserve the disabled BPF framework selection explicitly in all three systemd recipes.
 - Make the FreeRDP SDL3 native Wayland helpers honor WITH_WAYLAND=OFF while retaining the SDL3 client.

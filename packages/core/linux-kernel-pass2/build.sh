@@ -192,7 +192,7 @@ do_install() {
     # Every path below is the pass-1 form, which is proven — that staging is
     # what actually delivers the kernel on installed systems today. The two
     # deliberate divergences from pass 1 are kept: the LFS §5.4 header idiom
-    # (see below) and the idempotent source-tree extract.
+    # (see below) and a source tree that is always laid out anew.
     make INSTALL_MOD_PATH="$DESTDIR" modules_install
 
     install -vm755 -d "${DESTDIR}/boot"
@@ -228,10 +228,37 @@ do_install() {
     local src_dst="${DESTDIR}/usr/src/linux-${pkg_ver}"
     install -v -dm755 "${DESTDIR}/usr/src"
 
-    # Idempotent extract: a re-run against an already-populated staging tree
-    # skips the untar rather than unpacking over itself.
-    if [ ! -d "${src_dst}" ]; then
-        tar -xf "${IGOS_SOURCES}/linux-${pkg_ver}.tar.xz" -C "${DESTDIR}/usr/src/"
+    # The tree a person gets is the tree this kernel was built from. The archive
+    # is the kernel team's, byte for byte, and lies beside it; this kernel has the
+    # declared patches on top, and so has the tree. Without them a person who
+    # builds a kernel from it loses every fix carried here and is told nothing;
+    # and a driver built against its headers looks for fields in the wrong place,
+    # because two of the fixes add one inside struct hci_conn and struct kvm, and
+    # CONFIG_MODVERSIONS is off, so nothing refuses such a driver.
+    # A patch that does not fit exactly stops the package, as configure() has it.
+    # The files lie beside the tree, so anyone can read what each one changes,
+    # where it comes from and when it goes. The other pass has the same lines;
+    # tests/igos_build/test_the_kernel_source_on_a_machine_is_what_runs_there.py
+    # holds both to it.
+    # Always from the archive: a tree left by an earlier run may hold the patches
+    # already, or some of them.
+    rm -rf "${DESTDIR:?}/usr/src/linux-${pkg_ver}"
+    tar -xf "${IGOS_SOURCES}/linux-${pkg_ver}.tar.xz" -C "${DESTDIR}/usr/src/"
+    local _list _file _sha _near
+    _list=$(python3 /mnt/intergenos/scripts/parse-package-yml-patches.py \
+                "${_KERNEL_RECIPE_DIR}/package.yml") || return 1
+    while IFS='|' read -r _file _sha; do
+        [ -n "$_file" ] || continue
+        sha256sum -c --quiet <<< "${_sha}  ${IGOS_PATCHES:-/sources}/${_file}" || return 1
+        patch -d "${DESTDIR}/usr/src/linux-${pkg_ver}" -Np1 < "${IGOS_PATCHES:-/sources}/${_file}" || return 1
+        install -Dvm644 "${IGOS_PATCHES:-/sources}/${_file}" \
+            "${DESTDIR}/usr/src/patches-linux-${pkg_ver}/${_file}" || return 1
+    done <<< "$_list"
+    _near=$(find "${DESTDIR}/usr/src/linux-${pkg_ver}" -name '*.orig') || return 1
+    if [ -n "$_near" ]; then
+        echo "  FATAL: a declared patch does not fit the source tree that ships exactly:" >&2
+        sed 's/^/    /; s/\.orig$//' <<< "$_near" >&2
+        return 1
     fi
 
     # Always refresh .config + Module.symvers (pass2 may have rebuilt with
