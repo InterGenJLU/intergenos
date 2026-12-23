@@ -142,6 +142,13 @@ READS = [
 
 #: Every git form asks first (git runs the programs its configuration names):
 #: CONFIRM, its read forms too, listed here for the verdict, not as changes.
+#: Reads that ask all the same: each stands behind a wrapper, or an option of a wrapper
+#: or a shell, that the grammar of what may go without a card does not hold (safety._fits).
+HELD_BY_THE_GRAMMAR = {
+    "time -f x true", "time -p true", "strace true", "strace -f -e trace=file true", "strace -c true",
+    "env -u HOME ls", "env -i ls", "env -S 'ls -l'", "bash -e -c ls", "xargs ls", "ionice -p 4242",
+    "env FOO=bar", "env PATH=/home/user/d/bin", "env -iu HOME ls", "env --unset HOME ls",
+    "env --split-string='ls -l'", "ionice -c 3 ls", "flock 3", "stdbuf -oL ls", "setsid ls"}
 GIT_READS = [
     "git --no-pager log", "git --no-pager log -p", "git --no-pager log --oneline", "git --no-pager diff --stat",
     "git --no-pager diff --text", "git --no-pager show HEAD", "git --no-pager branch", "git --no-pager branch -a",
@@ -161,7 +168,8 @@ class AnOptionThatRunsOrWritesIsNotARead(unittest.TestCase):
     def test_each_read_form_stays_auto(self):
         for command in READS:
             with self.subTest(command=command):
-                self.assertEqual(classify_command(command).value, "auto")
+                self.assertEqual(classify_command(command).value,
+                                 "confirm" if command in HELD_BY_THE_GRAMMAR else "auto")
 
     def test_each_git_read_form_asks_first(self):
         for command in GIT_READS:

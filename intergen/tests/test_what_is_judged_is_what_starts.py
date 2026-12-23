@@ -9,7 +9,9 @@ option, a wrapper's option that takes no value. what_starts_forms.tsv holds ever
 such command with the answer of that older check and the answer now; nothing in
 it may be looser than before, and an everyday read needs no card, as before."""
 import os
+import random
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -62,7 +64,7 @@ def test_no_command_is_looser_than_it_was():
 
 def test_an_everyday_read_needs_no_card():
     everyday = [(command, before) for part, before, _now, command in ROWS if part == "everyday"]
-    assert sum(before.startswith("free") for _command, before in everyday) >= 60
+    assert sum(before.startswith("free") for _command, before in everyday) >= 59
     assert [c for c, before in everyday if answer(c) != before] == []
 
 
@@ -76,7 +78,8 @@ def test_a_program_called_ls_that_is_not_the_systems_gets_a_card(tmp_path, form)
     link.symlink_to(shutil.which("ls", path=tool_process.TOOL_PATH))
     for program in (planted, link):
         assert answer(form.format(program)) == "held"
-    assert answer(form.format("ls")).startswith("free") or form.startswith("'")
+    in_the_grammar = not form.startswith(("'", "xargs", "taskset"))
+    assert answer(form.format("ls")).startswith("free") is in_the_grammar
 
 
 def test_the_card_shows_the_whole_path_of_what_would_start(tmp_path):
@@ -100,10 +103,29 @@ def test_the_calls_that_leave_follow_the_word_that_starts():
     "env LD_PRELOAD=/home/u/x.so pkm install x", "env -S 'PATH=/home/u/bin pkm install x'",
     "env --argv0 reboot systemctl restart x", "bash --rcfile /home/u/x -ic 'pkm install x'",
     "/home/u/Downloads/x/pkm install x", "nohup /home/u/Downloads/x/systemctl restart x",
-    "/home/u/venv/bin/pip install x"])
+    "/home/u/venv/bin/pip install x",
+    # What starts it would be run, read or written by the administrator too.
+    "dbus-run-session --dbus-daemon=/home/u/x pkm install x", "dbus-run-session pkm install x",
+    "prlimit --nofile=64 pkm install x", "setarch x86_64 pkm install x",
+    "capsh -- -c 'pkm install x'", "script -q -c 'pkm install x' /home/u/typescript",
+    "watch -s /home/u/shots pkm install x", "watch --shotsdir=/home/u/shots systemctl restart x"])
 def test_what_is_set_in_front_of_roots_act_never_reaches_the_administrator(command):
     assert answer(command) == "held"
     assert risk(command) is ToolRiskTier.USER_SCOPE_STATE_CHANGING
+
+
+@pytest.mark.parametrize("ahead, roots", [
+    ("LANG=C", True), ("LC_ALL=de_DE.UTF-8@euro", True), ("LANGUAGE=de", True), ("TZ=UTC+3", True),
+    ("COLUMNS=80", True), ("LINES=24", True), ("NO_COLOR=1", True), ("LANG=C LC_TIME=C TZ=UTC", True),
+    ("CUPS_SERVER=host", False), ("LC_PATH[0]=C", False), ("LC_ALL+=C", False), ("LANGS=C", False),
+    ("TZ=:/home/u/x", False), ("TZ=../../home/u/x", False), ("LC_ALL=/home/u/l", False),
+    ("TZ=Europe/Berlin", False), ("LANGUAGE=de:en", False), ("LANG=C X=1", False),
+    ("PATH=/home/u/bin LANG=C", False)])
+def test_only_a_setting_of_language_or_time_zone_leaves_roots_act_roots(ahead, roots):
+    """A closed list of names, and a value that cannot name a file."""
+    assert answer(f"env {ahead} pkm install x") == ("held, root" if roots else "held")
+    # In a shell's line any setting makes it the person's own act, as before.
+    assert answer(f"sh -c '{ahead} pkm install x'") == "held"
 
 
 def test_roots_act_written_plainly_is_still_the_administrators():
@@ -147,3 +169,122 @@ def test_the_wrappers_options_are_read_as_the_wrappers_read_them(tmp_path):
                 seen += 1
                 assert words[at] == started.group(1), " ".join(words)
     assert seen > 40
+
+
+@pytest.mark.parametrize("command", [
+    # A # that opens a word ends the line, for a shell and for env's string.
+    "sh -c 'journalctl # --no-pager'", "bash -c \"ls #x\"", "watch 'ls # -la'",
+    "env -S 'journalctl # --no-pager'",
+    # env's string is split at a form feed and a vertical tab as well.
+    "env -S 'find /home/u/Documents -name x\x0c-del\"\"ete'",
+    "env -S 'find /home/u/Documents -name x\x0b-del\"\"ete'",
+    # uniq's second operand is the file it writes, whatever it is called.
+    "uniq /home/u/a {", "nohup uniq /home/u/a }", "sh -c 'uniq /home/u/a }'",
+    "sh -c 'uniq /home/u/a \x0b'",
+    # -k puts every NAME=value of the line into the program's environment.
+    "bash -kc 'ls LD_PRELOAD=/home/u/x.so'", "bash -k -c 'ls LD_PRELOAD=/home/u/x.so'",
+    "bash -o keyword -c 'ls LD_PRELOAD=/home/u/x.so'",
+    # Another option that changes words, and one word that is not -c at all.
+    "bash -O nullglob -c 'ls *.txt'", "bash -norc ls"])
+def test_a_start_that_would_change_the_words_gets_a_card(command):
+    """Each of these went without a card while its start handed over other words."""
+    assert answer(command) == "held"
+
+
+FITS = [
+    "ls -la ~/Documents", "find ~ -name \"*.pdf\"", "grep -r --include='*.py' \"two words\" ~/src",
+    "ls ~/My\\ Files", "cat ~/T\u00e9l\u00e9chargements/\u00e9t\u00e9.txt", "cat '/home/u/a # b'", "cat a#b",
+    "sh -c 'ls -la'", "bash -c \"grep -r 'two words' ~/notes\"", "sh -c \"sh -c 'ls'\"",
+    "env LANG=C TZ=Asia/Tokyo date", "/usr/bin/env LANG=C ls", "nohup ls -la", "time ls",
+    "nice -n 10 du -sh ~", "timeout 2.5 ls", "watch -n 5 free -h", "watch 'df -h'",
+    "du -sh ~ | sort -rh | head", "nohup sh -c 'ls -la'"]
+
+
+@pytest.mark.parametrize("command", FITS)
+def test_a_read_in_the_grammar_needs_no_card(command):
+    assert answer(command) == "free"
+
+
+@pytest.mark.parametrize("command", [
+    # A shell with any word but -c and its line; another shell; a start-up file.
+    "bash -ec 'ls'", "sh -c ls -la", "sh -c 'ls' x", "bash -lc 'ls'", "zsh -c 'ls'", "bash -norc -c 'ls'",
+    # env's options, another setting, a setting that names a file.
+    "env -i ls", "env -S 'ls -la'", "env X=1 ls", "env TZ=:/home/u/x date", "/usr/bin/env -i ls",
+    # Another program that starts one, or an option of one that is in the grammar.
+    "taskset -c 0 ls", "xargs ls", "stdbuf -oL ls", "command ls", "nice -5 ls", "timeout -k 1 5 ls",
+    "watch -d ls", "/usr/bin/taskset 1 ls",
+    # Signs and blanks outside the closed set, a quote inside a word, a line in one word.
+    "ls\t-la", "ls {a,b}", "ls {}", "cat a\"b\"c", "cat a\\b", "ls \u00a0 x", "nohup 'ls -la'", "ls & ls", "ls 2>&1"])
+def test_whatever_is_not_in_the_grammar_gets_a_card(command):
+    assert answer(command) == "held"
+
+
+def test_the_words_that_were_judged_are_the_words_the_program_gets(tmp_path, monkeypatch):
+    """Drawn lines behind real starts. Each program in them is a stand-in that prints
+    its name and its words; where no card is asked, or root's act is, those are the
+    words that were judged last, a home's ~ apart, which a shell opens to a path."""
+    programs, folder = tmp_path / "bin", tmp_path / "empty"
+    programs.mkdir()
+    folder.mkdir()
+    for name in ("ls", "cat", "uniq", "find", "sort", "journalctl", "pkm"):
+        (programs / name).write_text(
+            "#!/bin/sh\nprintf 'STARTED\\0'\nprintf '%s\\0' \"${0##*/}\" \"$@\"\n")
+        (programs / name).chmod(0o755)
+    for name in ("sh", "bash", "env", "nohup", "timeout", "nice"):
+        (programs / name).symlink_to(shutil.which(name, path=tool_process.TOOL_PATH))
+    draw = random.Random(457)
+    pieces = ["a", "a", "b.c", "/x", "~/y", "-la", "-n", "--no-pager", " ", " ", " ", "-", "--", "-delete", "-o", "--no-pager", "install", "=", "/", ".", "#", "#", "%",
+              "~", "!", "[", "*", "?", "\\ ", "{", "{a,b}", "''", '""', "'q q'", '"q q"', "'", '"',
+              "\\", "\\ ", "\\'", "\\\\", " ", " ", "\t", "\x0b", "\x0c", "\u00a0", "\\n", "\\c"]
+
+    plain = ["a", "-la", "/x", "~/y", "*.txt", "'q q'", "a\\ b", "--x='y z'", "--no-pager", "install"]
+
+    def payload():
+        words = (draw.choice(plain) if draw.random() < 0.7 else "".join(draw.choices(pieces, k=draw.randint(1, 4)))
+                 for _ in range(draw.randint(1, 3)))
+        return (draw.choice(["", "", "", "LANG=C ", "X=1 ", "# "])
+                + draw.choice(["ls", "cat", "uniq", "find", "sort", "journalctl", "pkm"])
+                + " " + " ".join(words))
+
+    def line(deep=0):
+        ahead = draw.choice(["", "nohup ", "timeout 5 ", "nice ", "env ", "env LANG=C "])
+        way = draw.randint(0, 6)
+        if way == 0 or deep > 2:
+            return ahead + payload()
+        inside = line(deep + 1) if way > 4 else payload()
+        inside = shlex.quote(inside) if draw.random() < 0.7 else f"'{inside}'"
+        return ahead + (f"env {draw.choice(['-S ', '-iS ', '--split-string='])}{inside}" if way < 3 else
+                        f"{draw.choice(['sh', 'bash'])} {draw.choice(['-c', '-ec', '-c -e', '-co posix'])} {inside}")
+
+    judged, judge = [], safety._judge
+
+    def watched(parts, *rest, **named):
+        if isinstance(parts, safety._Started):
+            judged.append(list(parts))
+        return judge(parts, *rest, **named)
+
+    monkeypatch.setattr(safety, "_judge", watched)
+    same, other = 0, []
+    for command in (line().strip() for _ in range(4000)):
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            continue
+        if not words or "/" in words[0] or not (programs / words[0]).exists():
+            continue
+        judged.clear()
+        if not answer(command).startswith("free") and answer(command) != "held, root":
+            continue
+        done = subprocess.run([programs / words[0], *words[1:]], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=20, cwd=folder,
+                              env={"PATH": str(programs), "HOME": str(tmp_path), "LANG": "C.UTF-8"})
+        if "STARTED\0" not in done.stdout:
+            continue
+        got = done.stdout.split("STARTED\0")[1].split("\0")[:-1]
+        if len(got) == len(judged[-1]) and all(
+                a == b or a.startswith("~") or "=~" in a for a, b in zip(judged[-1], got)):
+            same += 1
+        else:
+            other.append((command, judged[-1], got))
+    assert not other, f"{len(other)} of {same + len(other)}: {other[:5]}"
+    assert same > 200

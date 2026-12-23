@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import unittest
 
+from intergen import safety
 from intergen.safety import classify_command, is_destructive_execution
 from intergen.interfaces.types import SafetyTier
 
@@ -47,10 +48,12 @@ class SeparatorSupersetHidesNothing(unittest.TestCase):
         for cmd, tier in cases.items():
             self.assertEqual(classify_command(cmd), tier, repr(cmd))
 
-    def test_benign_compound_stays_auto(self):
-        for cmd in ("ls & echo done", "pwd && ls", "pwd ; whoami",
-                    "df -h | grep sda"):
-            self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+    def test_a_pipe_of_reads_stays_auto_and_another_compound_is_held(self):
+        self.assertEqual(classify_command("df -h | grep sda"), SafetyTier.AUTO)
+        # Not in the grammar of what may go without a card (safety._fits);
+        # run_command refuses these signs before any start.
+        for cmd in ("ls & echo done", "pwd && ls", "pwd ; whoami"):
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
 
 
 class PipeScopingPerSegment(unittest.TestCase):
@@ -61,9 +64,9 @@ class PipeScopingPerSegment(unittest.TestCase):
             self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
 
     def test_real_pipe_makes_pager_a_data_sink(self):
-        for cmd in ("du -sh /var | less", "ps aux | less", "journalctl | head",
-                    "cat f |& less"):
+        for cmd in ("du -sh /var | less", "ps aux | less", "journalctl | head"):
             self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+        self.assertEqual(classify_command("cat f |& less"), SafetyTier.CONFIRM)
 
 
 class BlockDeviceMapperRedirect(unittest.TestCase):
@@ -81,9 +84,9 @@ class BlockDeviceMapperRedirect(unittest.TestCase):
         self.assertTrue(
             is_destructive_execution("please run echo x > /dev/mapper/cryptroot"))
 
-    def test_char_device_redirect_still_fine(self):
+    def test_char_device_redirect_is_held_and_not_refused(self):
         for cmd in ("echo hi > /dev/null", "cat f > /dev/stdout"):
-            self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
 
 
 class TransparentExecPrefixWrappers(unittest.TestCase):
@@ -104,9 +107,11 @@ class TransparentExecPrefixWrappers(unittest.TestCase):
             self.assertEqual(classify_command(cmd), SafetyTier.BLOCKED, cmd)
 
     def test_wrapped_read_stays_auto(self):
-        for cmd in ("timeout 5 ls", "nice cat f", "nohup free", "command ls",
-                    "stdbuf -oL grep x f", "time df -h"):
+        for cmd in ("timeout 5 ls", "nice cat f", "nohup free", "time df -h"):
             self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+        # Wrappers outside the grammar of what may go without a card.
+        for cmd in ("command ls", "stdbuf -oL grep x f"):
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
 
     def test_wrapped_write_confirms(self):
         for cmd in ("nohup cp a b", "timeout 5 rm f"):
@@ -134,8 +139,9 @@ class ShellCommandStringRecursion(unittest.TestCase):
             "dash -c 'sudo rm'": SafetyTier.BLOCKED,
             "bash -c 'ip addr ; mount x'": SafetyTier.BLOCKED,  # separator inside -c
             "script -c 'mount x' out.log": SafetyTier.BLOCKED,
-            "zsh -c 'df -h'": SafetyTier.AUTO,
-            "bash -c 'echo hi' argv0 argv1": SafetyTier.AUTO,
+            "bash -c 'df -h'": SafetyTier.AUTO,
+            "zsh -c 'df -h'": SafetyTier.CONFIRM,      # it reads ~/.zshenv first
+            "bash -c 'echo hi' argv0 argv1": SafetyTier.CONFIRM,   # words after the line
         }
         for cmd, tier in cases.items():
             self.assertEqual(classify_command(cmd), tier, repr(cmd))
@@ -159,7 +165,8 @@ class ShellCommandStringRecursion(unittest.TestCase):
         )
         for cmd in blocked:
             self.assertEqual(classify_command(cmd), SafetyTier.BLOCKED, cmd)
-        self.assertEqual(classify_command("bash -o vi -c 'ls -la'"), SafetyTier.AUTO)
+        # A shell's options are not read: only sh -c 'line' goes without a card.
+        self.assertEqual(classify_command("bash -o vi -c 'ls -la'"), SafetyTier.CONFIRM)
         # bash runs the --rcfile FILE first when it is interactive and also when its
         # standard input is a network connection (bash(1), INVOCATION), so a read
         # payload behind it is CONFIRM: the option sets the floor, not the payload.
@@ -195,10 +202,10 @@ class ExecPrefixWrapperLongTail(unittest.TestCase):
         for cmd in cases:
             self.assertEqual(classify_command(cmd), SafetyTier.BLOCKED, cmd)
 
-    def test_wrapped_read_stays_auto(self):
+    def test_a_read_behind_the_long_tail_is_held(self):
         for cmd in ("taskset 0x1 df -h", "firejail cat f",
                     "strace ls", "busybox ls", "catchsegv df -h"):
-            self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
         # flock creates its lock file when it does not exist (flock(1)): a path the
         # caller names is written, so it is CONFIRM like sort -o.
         self.assertEqual(classify_command("flock /tmp/lock ls"), SafetyTier.CONFIRM)
@@ -212,11 +219,13 @@ class CommandSubstitutionStaysBlocked(unittest.TestCase):
 
 class CommonRedirectsNotMisSplit(unittest.TestCase):
     # The background-& separator must exclude fd-redirect forms so a common
-    # `2>&1` / `>&` does not over-split into a spurious CONFIRM segment.
-    def test_fd_redirects_stay_auto(self):
+    # `2>&1` / `>&` does not over-split; run_command refuses the sign before any
+    # start, and the line is held, not refused by its reading.
+    def test_fd_redirects_are_held_and_not_split(self):
         for cmd in ("grep -r foo . 2>&1", "ls -la 2>&1 | grep txt",
                     "cat f >& /dev/null", "df -h 2>&1 | head", "echo hi 1>&2"):
-            self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+            self.assertEqual(len(safety._split_shell(cmd)), 1 + cmd.count("|"), cmd)
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
 
 
 class WrapperQuotedInnerNotSoftened(unittest.TestCase):
@@ -242,9 +251,10 @@ class WrapperQuotedInnerNotSoftened(unittest.TestCase):
 
     def test_quoted_read_inner_stays_auto(self):
         # The over-approximation must not over-harden a benign quoted inner.
-        for cmd in ("watch 'free -h'", "nohup 'ls -la'", "env 'grep x f'",
-                    "timeout 5 'df -h'"):
-            self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+        self.assertEqual(classify_command("watch 'free -h'"), SafetyTier.AUTO)
+        # One word that holds a whole line names no program: nothing would start.
+        for cmd in ("nohup 'ls -la'", "env 'grep x f'", "timeout 5 'df -h'"):
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
 
 
 class RmRecursiveForceRegexTokenAnchored(unittest.TestCase):

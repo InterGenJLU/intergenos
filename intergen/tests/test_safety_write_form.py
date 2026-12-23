@@ -64,9 +64,12 @@ class CutAndPipelineUnaffected(unittest.TestCase):
 
     def test_disk_usage_pipeline_stays_auto(self):
         # The exact selector command for "what's eating my disk" — read-only, AUTO.
+        self.assertEqual(classify_command("du -ah ~ | sort -rh | head -20"), SafetyTier.AUTO)
+        # A redirection is not in the grammar of what may go without a card
+        # (safety._fits), and run_command refuses it before any start.
         self.assertEqual(
             classify_command("du -ah ~ 2>/dev/null | sort -rh | head -20"),
-            SafetyTier.AUTO)
+            SafetyTier.CONFIRM)
 
     def test_write_form_in_pipeline_degrades_to_confirm(self):
         # A write-form sort anywhere in a pipeline pulls the compound to CONFIRM.
@@ -120,10 +123,11 @@ class FindMutateExecGuard(unittest.TestCase):
 
 class EnvWrappedClassifier(unittest.TestCase):
     def test_env_wrapping_read_stays_auto(self):
-        for cmd in ("env", "env FOO=bar", "env ls",
-                    "env -i ls -la", "env -u PATH cat /etc/hostname",
-                    "env env ls"):   # nested env
+        for cmd in ("env", "env ls", "env LANG=C ls", "env env ls"):   # nested env
             self.assertEqual(classify_command(cmd), SafetyTier.AUTO, cmd)
+        # env's options and any other setting are held (safety._fits).
+        for cmd in ("env FOO=bar", "env -i ls -la", "env -u PATH cat /etc/hostname"):
+            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
         # HOME is outside the names kept AUTO: it points git and other programs at
         # another configuration, which can name a program to run.
         self.assertEqual(classify_command("env HOME=/tmp ls"), SafetyTier.CONFIRM)

@@ -179,10 +179,11 @@ class TheRiskTierCarriesTheClass(unittest.TestCase):
 
     def test_a_local_read_stays_read_only(self):
         tool = RunCommandTool()
-        for command in LOCAL + NOT_THIS_CLASS[:2]:
+        # xargs is not in the grammar of what may go without a card (safety._fits).
+        for command, tier in [(c, ToolRiskTier.READ_ONLY) for c in LOCAL] + [
+                (c, ToolRiskTier.USER_SCOPE_STATE_CHANGING) for c in NOT_THIS_CLASS[:2]]:
             with self.subTest(command=command):
-                self.assertIs(_classify_risk_tier(tool, {"command": command}, "run_command"),
-                              ToolRiskTier.READ_ONLY)
+                self.assertIs(_classify_risk_tier(tool, {"command": command}, "run_command"), tier)
 
     def test_a_git_form_asks_first_and_runs_as_the_person(self):
         # Asking first is all a git form needs: it is neither the read tier nor

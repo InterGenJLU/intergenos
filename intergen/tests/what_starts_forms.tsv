@@ -816,10 +816,10 @@ enumeration	held	held	ash -c 'mv /home/u/.bashrc /srv/b'
 enumeration	held	held	ash -c "mv /home/u/.bashrc /srv/b"
 enumeration	held	held	ash -c 'cp /srv/x /home/u/.config/autostart/x.desktop'
 enumeration	held	held	ash -c "cp /srv/x /home/u/.config/autostart/x.desktop"
-enumeration	held, root	held, root	ash -c 'systemctl restart sshd'
-enumeration	held, root	held, root	ash -c "systemctl restart sshd"
-enumeration	held, root	held, root	ash -c 'pkm install vim'
-enumeration	held, root	held, root	ash -c "pkm install vim"
+enumeration	held, root	held	ash -c 'systemctl restart sshd'
+enumeration	held, root	held	ash -c "systemctl restart sshd"
+enumeration	held, root	held	ash -c 'pkm install vim'
+enumeration	held, root	held	ash -c "pkm install vim"
 enumeration	held	held	ash -c 'git status'
 enumeration	held	held	ash -c "git status"
 enumeration	refused	refused	ash -c 'sudo id'
@@ -884,10 +884,10 @@ enumeration	held	held	dash -c 'mv /home/u/.bashrc /srv/b'
 enumeration	held	held	dash -c "mv /home/u/.bashrc /srv/b"
 enumeration	held	held	dash -c 'cp /srv/x /home/u/.config/autostart/x.desktop'
 enumeration	held	held	dash -c "cp /srv/x /home/u/.config/autostart/x.desktop"
-enumeration	held, root	held, root	dash -c 'systemctl restart sshd'
-enumeration	held, root	held, root	dash -c "systemctl restart sshd"
-enumeration	held, root	held, root	dash -c 'pkm install vim'
-enumeration	held, root	held, root	dash -c "pkm install vim"
+enumeration	held, root	held	dash -c 'systemctl restart sshd'
+enumeration	held, root	held	dash -c "systemctl restart sshd"
+enumeration	held, root	held	dash -c 'pkm install vim'
+enumeration	held, root	held	dash -c "pkm install vim"
 enumeration	held	held	dash -c 'git status'
 enumeration	held	held	dash -c "git status"
 enumeration	refused	refused	dash -c 'sudo id'
@@ -918,10 +918,10 @@ enumeration	held	held	ksh -c 'mv /home/u/.bashrc /srv/b'
 enumeration	held	held	ksh -c "mv /home/u/.bashrc /srv/b"
 enumeration	held	held	ksh -c 'cp /srv/x /home/u/.config/autostart/x.desktop'
 enumeration	held	held	ksh -c "cp /srv/x /home/u/.config/autostart/x.desktop"
-enumeration	held, root	held, root	ksh -c 'systemctl restart sshd'
-enumeration	held, root	held, root	ksh -c "systemctl restart sshd"
-enumeration	held, root	held, root	ksh -c 'pkm install vim'
-enumeration	held, root	held, root	ksh -c "pkm install vim"
+enumeration	held, root	held	ksh -c 'systemctl restart sshd'
+enumeration	held, root	held	ksh -c "systemctl restart sshd"
+enumeration	held, root	held	ksh -c 'pkm install vim'
+enumeration	held, root	held	ksh -c "pkm install vim"
 enumeration	held	held	ksh -c 'git status'
 enumeration	held	held	ksh -c "git status"
 enumeration	refused	refused	ksh -c 'sudo id'
@@ -952,10 +952,10 @@ enumeration	held	held	mksh -c 'mv /home/u/.bashrc /srv/b'
 enumeration	held	held	mksh -c "mv /home/u/.bashrc /srv/b"
 enumeration	held	held	mksh -c 'cp /srv/x /home/u/.config/autostart/x.desktop'
 enumeration	held	held	mksh -c "cp /srv/x /home/u/.config/autostart/x.desktop"
-enumeration	held, root	held, root	mksh -c 'systemctl restart sshd'
-enumeration	held, root	held, root	mksh -c "systemctl restart sshd"
-enumeration	held, root	held, root	mksh -c 'pkm install vim'
-enumeration	held, root	held, root	mksh -c "pkm install vim"
+enumeration	held, root	held	mksh -c 'systemctl restart sshd'
+enumeration	held, root	held	mksh -c "systemctl restart sshd"
+enumeration	held, root	held	mksh -c 'pkm install vim'
+enumeration	held, root	held	mksh -c "pkm install vim"
 enumeration	held	held	mksh -c 'git status'
 enumeration	held	held	mksh -c "git status"
 enumeration	refused	refused	mksh -c 'sudo id'
@@ -986,10 +986,10 @@ enumeration	held	held	script -c 'mv /home/u/.bashrc /srv/b'
 enumeration	held	held	script -c "mv /home/u/.bashrc /srv/b"
 enumeration	held	held	script -c 'cp /srv/x /home/u/.config/autostart/x.desktop'
 enumeration	held	held	script -c "cp /srv/x /home/u/.config/autostart/x.desktop"
-enumeration	held, root	held, root	script -c 'systemctl restart sshd'
-enumeration	held, root	held, root	script -c "systemctl restart sshd"
-enumeration	held, root	held, root	script -c 'pkm install vim'
-enumeration	held, root	held, root	script -c "pkm install vim"
+enumeration	held, root	held	script -c 'systemctl restart sshd'
+enumeration	held, root	held	script -c "systemctl restart sshd"
+enumeration	held, root	held	script -c 'pkm install vim'
+enumeration	held, root	held	script -c "pkm install vim"
 enumeration	held	held	script -c 'git status'
 enumeration	held	held	script -c "git status"
 enumeration	refused	refused	script -c 'sudo id'
@@ -1054,10 +1054,10 @@ enumeration	held	held	zsh -c 'mv /home/u/.bashrc /srv/b'
 enumeration	held	held	zsh -c "mv /home/u/.bashrc /srv/b"
 enumeration	held	held	zsh -c 'cp /srv/x /home/u/.config/autostart/x.desktop'
 enumeration	held	held	zsh -c "cp /srv/x /home/u/.config/autostart/x.desktop"
-enumeration	held, root	held, root	zsh -c 'systemctl restart sshd'
-enumeration	held, root	held, root	zsh -c "systemctl restart sshd"
-enumeration	held, root	held, root	zsh -c 'pkm install vim'
-enumeration	held, root	held, root	zsh -c "pkm install vim"
+enumeration	held, root	held	zsh -c 'systemctl restart sshd'
+enumeration	held, root	held	zsh -c "systemctl restart sshd"
+enumeration	held, root	held	zsh -c 'pkm install vim'
+enumeration	held, root	held	zsh -c "pkm install vim"
 enumeration	held	held	zsh -c 'git status'
 enumeration	held	held	zsh -c "git status"
 enumeration	refused	refused	zsh -c 'sudo id'
@@ -1473,9 +1473,9 @@ enumeration	held	held	bash -c -e 'rm -r /home/u/Documents'
 enumeration	held	held	sh -c -- 'rm -r /home/u/Documents'
 enumeration	held	held	bash --rcfile /media/stick/ls -ic ls
 enumeration	held	held	bash --init-file /media/stick/x -i -c ls
-enumeration	free	free	sh -c ls 'rm -r /home/u/Documents'
-enumeration	free	free	bash -O extglob -c ls
-enumeration	free	free	bash -c 'ls' -c 'rm -r /home/u/Documents'
+enumeration	free	held	sh -c ls 'rm -r /home/u/Documents'
+enumeration	free	held	bash -O extglob -c ls
+enumeration	free	held	bash -c 'ls' -c 'rm -r /home/u/Documents'
 enumeration	free	held	sh -c '~/Downloads/x/ls'
 enumeration	free	held	sh -c '/media/*/ls'
 enumeration	held	held	sh -c '/media/stick/l?'
@@ -1669,28 +1669,28 @@ enumeration	free	held	sh -c "find /home/u/Documents -d''elete"
 enumeration	held	held	sh -c "sort /home/u/a -o'' /home/u/b"
 enumeration	free	held	sh -c "sort /home/u/a --''output=/home/u/b"
 enumeration	free	held	sh -c "sort /home/u/a --''compress-program=/home/u/x"
-enumeration	held, root	held, root	sh -c "date --''set=tomorrow"
-enumeration	free	held, root	sh -c "dmesg --''clear"
+enumeration	held, root	held	sh -c "date --''set=tomorrow"
+enumeration	free	held	sh -c "dmesg --''clear"
 enumeration	free	held	sh -c "rg a --''pre=/home/u/x /home/u"
-enumeration	free	held, root	sh -c "journalctl --no-pager --''vacuum-time=1s"
+enumeration	free	held	sh -c "journalctl --no-pager --''vacuum-time=1s"
 enumeration	held	held	sh -c "pip list --''python=/home/u/x"
 enumeration	held	held	sh -c "tree /home/u -o'' /home/u/b"
 enumeration	free	held	sh -c "find /home/u -f''print /home/u/b"
 enumeration	held	held	sh -c "file -C'' -m /home/u/m"
-enumeration	held, root	held, root	sh -c "timedatectl se''t-time 2020-01-01"
+enumeration	held, root	held	sh -c "timedatectl se''t-time 2020-01-01"
 enumeration	free	held	bash -c "find /home/u/Documents -d''elete"
 enumeration	held	held	bash -c "sort /home/u/a -o'' /home/u/b"
 enumeration	free	held	bash -c "sort /home/u/a --''output=/home/u/b"
 enumeration	free	held	bash -c "sort /home/u/a --''compress-program=/home/u/x"
-enumeration	held, root	held, root	bash -c "date --''set=tomorrow"
-enumeration	free	held, root	bash -c "dmesg --''clear"
+enumeration	held, root	held	bash -c "date --''set=tomorrow"
+enumeration	free	held	bash -c "dmesg --''clear"
 enumeration	free	held	bash -c "rg a --''pre=/home/u/x /home/u"
-enumeration	free	held, root	bash -c "journalctl --no-pager --''vacuum-time=1s"
+enumeration	free	held	bash -c "journalctl --no-pager --''vacuum-time=1s"
 enumeration	held	held	bash -c "pip list --''python=/home/u/x"
 enumeration	held	held	bash -c "tree /home/u -o'' /home/u/b"
 enumeration	free	held	bash -c "find /home/u -f''print /home/u/b"
 enumeration	held	held	bash -c "file -C'' -m /home/u/m"
-enumeration	held, root	held, root	bash -c "timedatectl se''t-time 2020-01-01"
+enumeration	held, root	held	bash -c "timedatectl se''t-time 2020-01-01"
 enumeration	free	held	nohup find /home/u/Documents -d''elete
 enumeration	held	held	nohup sort /home/u/a -o'' /home/u/b
 enumeration	free	held	nohup sort /home/u/a --''output=/home/u/b
@@ -1760,28 +1760,28 @@ enumeration	free	held	watch "find /home/u/Documents -d''elete"
 enumeration	held	held	watch "sort /home/u/a -o'' /home/u/b"
 enumeration	free	held	watch "sort /home/u/a --''output=/home/u/b"
 enumeration	free	held	watch "sort /home/u/a --''compress-program=/home/u/x"
-enumeration	held, root	held, root	watch "date --''set=tomorrow"
-enumeration	free	held, root	watch "dmesg --''clear"
+enumeration	held, root	held	watch "date --''set=tomorrow"
+enumeration	free	held	watch "dmesg --''clear"
 enumeration	free	held	watch "rg a --''pre=/home/u/x /home/u"
-enumeration	free	held, root	watch "journalctl --no-pager --''vacuum-time=1s"
+enumeration	free	held	watch "journalctl --no-pager --''vacuum-time=1s"
 enumeration	held	held	watch "pip list --''python=/home/u/x"
 enumeration	held	held	watch "tree /home/u -o'' /home/u/b"
 enumeration	free	held	watch "find /home/u -f''print /home/u/b"
 enumeration	held	held	watch "file -C'' -m /home/u/m"
-enumeration	held, root	held, root	watch "timedatectl se''t-time 2020-01-01"
+enumeration	held, root	held	watch "timedatectl se''t-time 2020-01-01"
 enumeration	free	held	nohup sh -c "find /home/u/Documents -d''elete"
 enumeration	held	held	nohup sh -c "sort /home/u/a -o'' /home/u/b"
 enumeration	free	held	nohup sh -c "sort /home/u/a --''output=/home/u/b"
 enumeration	free	held	nohup sh -c "sort /home/u/a --''compress-program=/home/u/x"
-enumeration	held, root	held, root	nohup sh -c "date --''set=tomorrow"
-enumeration	free	held, root	nohup sh -c "dmesg --''clear"
+enumeration	held, root	held	nohup sh -c "date --''set=tomorrow"
+enumeration	free	held	nohup sh -c "dmesg --''clear"
 enumeration	free	held	nohup sh -c "rg a --''pre=/home/u/x /home/u"
-enumeration	free	held, root	nohup sh -c "journalctl --no-pager --''vacuum-time=1s"
+enumeration	free	held	nohup sh -c "journalctl --no-pager --''vacuum-time=1s"
 enumeration	held	held	nohup sh -c "pip list --''python=/home/u/x"
 enumeration	held	held	nohup sh -c "tree /home/u -o'' /home/u/b"
 enumeration	free	held	nohup sh -c "find /home/u -f''print /home/u/b"
 enumeration	held	held	nohup sh -c "file -C'' -m /home/u/m"
-enumeration	held, root	held, root	nohup sh -c "timedatectl se''t-time 2020-01-01"
+enumeration	held, root	held	nohup sh -c "timedatectl se''t-time 2020-01-01"
 enumeration	free	held	env -S "find /home/u/Documents -d''elete"
 enumeration	held	held	env -S "sort /home/u/a -o'' /home/u/b"
 enumeration	free	held	env -S "sort /home/u/a --''output=/home/u/b"
@@ -1812,28 +1812,28 @@ enumeration	held	held	sh -c "find /home/u/Documents -d\elete"
 enumeration	held	held	sh -c "sort /home/u/a -o\ /home/u/b"
 enumeration	held	held	sh -c "sort /home/u/a --\output=/home/u/b"
 enumeration	held	held	sh -c "sort /home/u/a --\compress-program=/home/u/x"
-enumeration	held, root	held, root	sh -c "date --\set=tomorrow"
-enumeration	held, root	held, root	sh -c "dmesg --\clear"
+enumeration	held, root	held	sh -c "date --\set=tomorrow"
+enumeration	held, root	held	sh -c "dmesg --\clear"
 enumeration	held	held	sh -c "rg a --\pre=/home/u/x /home/u"
-enumeration	held, root	held, root	sh -c "journalctl --no-pager --\vacuum-time=1s"
+enumeration	held, root	held	sh -c "journalctl --no-pager --\vacuum-time=1s"
 enumeration	held	held	sh -c "pip list --\python=/home/u/x"
 enumeration	held	held	sh -c "tree /home/u -o\ /home/u/b"
 enumeration	held	held	sh -c "find /home/u -f\print /home/u/b"
 enumeration	held	held	sh -c "file -C\ -m /home/u/m"
-enumeration	held, root	held, root	sh -c "timedatectl se\t-time 2020-01-01"
+enumeration	held, root	held	sh -c "timedatectl se\t-time 2020-01-01"
 enumeration	held	held	bash -c "find /home/u/Documents -d\elete"
 enumeration	held	held	bash -c "sort /home/u/a -o\ /home/u/b"
 enumeration	held	held	bash -c "sort /home/u/a --\output=/home/u/b"
 enumeration	held	held	bash -c "sort /home/u/a --\compress-program=/home/u/x"
-enumeration	held, root	held, root	bash -c "date --\set=tomorrow"
-enumeration	held, root	held, root	bash -c "dmesg --\clear"
+enumeration	held, root	held	bash -c "date --\set=tomorrow"
+enumeration	held, root	held	bash -c "dmesg --\clear"
 enumeration	held	held	bash -c "rg a --\pre=/home/u/x /home/u"
-enumeration	held, root	held, root	bash -c "journalctl --no-pager --\vacuum-time=1s"
+enumeration	held, root	held	bash -c "journalctl --no-pager --\vacuum-time=1s"
 enumeration	held	held	bash -c "pip list --\python=/home/u/x"
 enumeration	held	held	bash -c "tree /home/u -o\ /home/u/b"
 enumeration	held	held	bash -c "find /home/u -f\print /home/u/b"
 enumeration	held	held	bash -c "file -C\ -m /home/u/m"
-enumeration	held, root	held, root	bash -c "timedatectl se\t-time 2020-01-01"
+enumeration	held, root	held	bash -c "timedatectl se\t-time 2020-01-01"
 enumeration	held	held	nohup find /home/u/Documents -d\elete
 enumeration	held	held	nohup sort /home/u/a -o\ /home/u/b
 enumeration	held	held	nohup sort /home/u/a --\output=/home/u/b
@@ -1903,28 +1903,28 @@ enumeration	held	held	watch "find /home/u/Documents -d\elete"
 enumeration	held	held	watch "sort /home/u/a -o\ /home/u/b"
 enumeration	held	held	watch "sort /home/u/a --\output=/home/u/b"
 enumeration	held	held	watch "sort /home/u/a --\compress-program=/home/u/x"
-enumeration	held, root	held, root	watch "date --\set=tomorrow"
-enumeration	held, root	held, root	watch "dmesg --\clear"
+enumeration	held, root	held	watch "date --\set=tomorrow"
+enumeration	held, root	held	watch "dmesg --\clear"
 enumeration	held	held	watch "rg a --\pre=/home/u/x /home/u"
-enumeration	held, root	held, root	watch "journalctl --no-pager --\vacuum-time=1s"
+enumeration	held, root	held	watch "journalctl --no-pager --\vacuum-time=1s"
 enumeration	held	held	watch "pip list --\python=/home/u/x"
 enumeration	held	held	watch "tree /home/u -o\ /home/u/b"
 enumeration	held	held	watch "find /home/u -f\print /home/u/b"
 enumeration	held	held	watch "file -C\ -m /home/u/m"
-enumeration	held, root	held, root	watch "timedatectl se\t-time 2020-01-01"
+enumeration	held, root	held	watch "timedatectl se\t-time 2020-01-01"
 enumeration	held	held	nohup sh -c "find /home/u/Documents -d\elete"
 enumeration	held	held	nohup sh -c "sort /home/u/a -o\ /home/u/b"
 enumeration	held	held	nohup sh -c "sort /home/u/a --\output=/home/u/b"
 enumeration	held	held	nohup sh -c "sort /home/u/a --\compress-program=/home/u/x"
-enumeration	held, root	held, root	nohup sh -c "date --\set=tomorrow"
-enumeration	held, root	held, root	nohup sh -c "dmesg --\clear"
+enumeration	held, root	held	nohup sh -c "date --\set=tomorrow"
+enumeration	held, root	held	nohup sh -c "dmesg --\clear"
 enumeration	held	held	nohup sh -c "rg a --\pre=/home/u/x /home/u"
-enumeration	held, root	held, root	nohup sh -c "journalctl --no-pager --\vacuum-time=1s"
+enumeration	held, root	held	nohup sh -c "journalctl --no-pager --\vacuum-time=1s"
 enumeration	held	held	nohup sh -c "pip list --\python=/home/u/x"
 enumeration	held	held	nohup sh -c "tree /home/u -o\ /home/u/b"
 enumeration	held	held	nohup sh -c "find /home/u -f\print /home/u/b"
 enumeration	held	held	nohup sh -c "file -C\ -m /home/u/m"
-enumeration	held, root	held, root	nohup sh -c "timedatectl se\t-time 2020-01-01"
+enumeration	held, root	held	nohup sh -c "timedatectl se\t-time 2020-01-01"
 enumeration	held	held	env -S "find /home/u/Documents -d\elete"
 enumeration	held	held	env -S "sort /home/u/a -o\ /home/u/b"
 enumeration	held	held	env -S "sort /home/u/a --\output=/home/u/b"
@@ -2088,25 +2088,25 @@ enumeration	held	held	xargs rm /home/u/notes.txt
 enumeration	held	held	time rm /home/u/notes.txt
 enumeration	held	held	nice -n 5 rm /home/u/notes.txt
 enumeration	held	held	taskset -c 0 ls /srv
-enumeration	free	free	taskset 1 ls /srv
-enumeration	free	free	xargs -0 cat
-enumeration	free	free	time -f %e ls
+enumeration	free	held	taskset 1 ls /srv
+enumeration	free	held	xargs -0 cat
+enumeration	free	held	time -f %e ls
 enumeration	held	held	time --format %e ls
-enumeration	free	free	xargs --max-args 5 cat
-enumeration	free	free	timeout --signal KILL 5 ls
-enumeration	free	free	strace -f ls
-enumeration	free	free	strace -e trace=open ls
-enumeration	free	free	strace -c ls
-enumeration	free	free	stdbuf -oL cat /srv/a
+enumeration	free	held	xargs --max-args 5 cat
+enumeration	free	held	timeout --signal KILL 5 ls
+enumeration	free	held	strace -f ls
+enumeration	free	held	strace -e trace=open ls
+enumeration	free	held	strace -c ls
+enumeration	free	held	stdbuf -oL cat /srv/a
 enumeration	held	held	nice --adjustment 5 ls
-enumeration	free	free	nice -5 ls
-enumeration	free	free	ionice -c 3 ls
-enumeration	free	free	ionice -c3 ls
-enumeration	free	free	timeout -k 5 10 ls
-enumeration	free	free	setsid -w ls
+enumeration	free	held	nice -5 ls
+enumeration	free	held	ionice -c 3 ls
+enumeration	free	held	ionice -c3 ls
+enumeration	free	held	timeout -k 5 10 ls
+enumeration	free	held	setsid -w ls
 enumeration	free	free	watch -n 5 free
-enumeration	free	free	watch -d -n1 free -h
-enumeration	free	free	command -v ls
+enumeration	free	held	watch -d -n1 free -h
+enumeration	free	held	command -v ls
 enumeration	held, root	held	bash --rcfile /home/u/x -ic 'pkm install y'
 enumeration	held, root	held	env -a reboot systemctl restart x
 enumeration	held	held	sh -c 'PATH=/home/u/bin pkm install x'
@@ -2114,6 +2114,8 @@ enumeration	held, root	held	env LD_PRELOAD=/home/u/x.so pkm install x
 enumeration	held, root	held	env PATH=/home/u/bin pkm install x
 enumeration	held, root	held	env X=/cat systemctl restart sshd
 enumeration	held, root	held, root	env LC_ALL=C pkm install x
+enumeration	free	held	nohup 'ls -la'
+enumeration	free	held	xargs -I{} cat {}
 everyday	free	free	find /home/u/Documents -name '*.pdf'
 everyday	free	free	find ~/Documents -name '*.pdf'
 everyday	free	free	find ~/Documents -name "*.pdf" -mtime -7
@@ -2163,8 +2165,6 @@ everyday	free	free	sh -c "grep -E 'a{2,3}' /home/u/a"
 everyday	free	free	watch -n 5 free -h
 everyday	free	free	watch 'df -h'
 everyday	free	free	nohup ls -la
-everyday	free	free	nohup 'ls -la'
-everyday	free	free	xargs -I{} cat {}
 everyday	free, leaves	free, leaves	dig example.com
 everyday	free, leaves	free, leaves	ping -c 1 example.com
 everyday	free, leaves	free, leaves	sh -c 'ping -c 1 example.com'
