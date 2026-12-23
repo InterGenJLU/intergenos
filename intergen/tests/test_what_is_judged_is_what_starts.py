@@ -92,7 +92,8 @@ def test_the_card_shows_the_whole_path_of_what_would_start(tmp_path):
 
 
 def test_the_calls_that_leave_follow_the_word_that_starts():
-    for command in ("ping -c 1 example.com", "nohup ping -c 1 example.com", "sh -c 'dig example.com'"):
+    for command in ("ping -c 1 example.com", "nohup ping -c 1 example.com", "sh -c 'dig example.com'",
+                    "env CUPS_SERVER=printer.example:631 lpstat -a"):
         assert answer(command) == "free, leaves" and risk(command) is ToolRiskTier.NETWORK_EGRESS
     for command in ("sh -c 'X=/cat ping -c 1 example.com'", "/home/u/x/dig example.com"):
         assert answer(command) == "held" and risk(command) is ToolRiskTier.USER_SCOPE_STATE_CHANGING
