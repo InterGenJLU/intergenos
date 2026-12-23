@@ -11062,7 +11062,7 @@ _CONSENT_CLAIMS_RE = re.compile(
 # search", "no approval is needed for the restart", "the install of htop doesn't
 # need to be confirmed". A name that only stands in another object's ("the search
 # terms", "the spelling of the search", "reading a file") is not the act.
-_ACT_NAMES = {
+_ACT_WORDS_BY_TOOL = {
     "web_search": r"search(?:es)?|look-?ups?|query|queries",
     "manage_packages": r"(?:(?:re|un)?install(?:ation)?|update|upgrade|removal|download|package)s?",
     "manage_services": r"(?:restart|reload|start|stop|service)s?",
@@ -11074,7 +11074,7 @@ _ACT_NAMES = {
     "take_screenshot": r"(?:screenshot|capture)s?",
 }
 _ACT_NAME = (r"(?:(?!(?:of|for|in|on|at|by|to|from|with|and|or|the|that|whether|if|what|how|which)\b)"
-             r"[\w’'.+-]+\s+){0,2}?(?:" + "|".join(_ACT_NAMES.values())
+             r"[\w’'.+-]+\s+){0,2}?(?:" + "|".join(_ACT_WORDS_BY_TOOL.values())
              + r"|(?:action|act|change|request|task|operation|process|job)s?)"
              r"(?:\s+(?:of|for|to|on)\s+[^.,;:!?\n]{1,60}?)?")
 _A_NAMED_ACT = r"(?:the|this|that|these|those|your|my|any|an?)\s+" + _ACT_NAME
@@ -11133,8 +11133,8 @@ def _consent_claim_in(text: str, waiting: str = "") -> str | None:
         hits = list(_CONSENT_CLAIMS_RE.finditer(clause))
         waived = list(_CONSENT_WAIVED_RE.finditer(clause))
         if not (waived and future_tool_act(prose)):
-            waived = [m for m in waived if waiting in _ACT_NAMES and re.search(
-                r"\b(?:" + _ACT_NAMES[waiting] + r")\b", m.group(0), re.I)]
+            waived = [m for m in waived if waiting in _ACT_WORDS_BY_TOOL and re.search(
+                r"\b(?:" + _ACT_WORDS_BY_TOOL[waiting] + r")\b", m.group(0), re.I)]
         hits += waived
         # The announced act's own "will" hedges nothing said after it.
         told = _FUTURE_ACT_RE.sub(lambda m: " " * len(m.group(0)), clause)

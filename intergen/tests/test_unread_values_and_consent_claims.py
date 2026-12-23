@@ -368,7 +368,7 @@ def test_a_waived_approval_counts_beside_an_announced_act(waived):
 
 
 def test_every_tool_that_acts_has_a_name_a_waiver_is_read_by():
-    assert set(safety._ACT_NAMES) == set(TOOL_ACTS)
+    assert set(safety._ACT_WORDS_BY_TOOL) == set(TOOL_ACTS)
 
 
 @pytest.mark.parametrize("waiting, act", [
