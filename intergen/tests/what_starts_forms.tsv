@@ -415,13 +415,13 @@ enumeration	free	held	/home/u/bin/uptime
 enumeration	free	held	./uptime
 enumeration	free	held	../x/uptime
 enumeration	free	held	/run/media/u/STICK/uptime
-enumeration	free	free	wc
-enumeration	free	installed	/usr/bin/wc
-enumeration	free	held	/home/u/Downloads/x/wc
-enumeration	free	held	/home/u/bin/wc
-enumeration	free	held	./wc
-enumeration	free	held	../x/wc
-enumeration	free	held	/run/media/u/STICK/wc
+enumeration	free	free	wc -l
+enumeration	free	installed	/usr/bin/wc -l
+enumeration	free	held	/home/u/Downloads/x/wc -l
+enumeration	free	held	/home/u/bin/wc -l
+enumeration	free	held	./wc -l
+enumeration	free	held	../x/wc -l
+enumeration	free	held	/run/media/u/STICK/wc -l
 enumeration	free	free	whereis
 enumeration	free	installed	/usr/bin/whereis
 enumeration	free	held	/home/u/Downloads/x/whereis

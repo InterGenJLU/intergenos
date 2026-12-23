@@ -260,7 +260,8 @@ def test_a_word_that_a_shell_opens_to_names_gets_a_card(command):
 def test_the_programs_that_may_be_given_the_names_a_shell_finds_are_eight():
     """Read in each one's manual: no option and no operand of theirs writes a file
     or starts a program. Every other program that needs no card needs one here."""
-    eight = {"ls", "cat", "head", "tail", "wc", "du", "stat", "grep"}
+    eight = {command.split()[0] for command in
+             ("ls -a", "cat -A", "head -c", "tail -c", "wc -c", "du -h", "stat -L", "grep -c")}
     assert [p for p in sorted(eight) if answer(f"sh -c '{p} -n a*'") != "free"] == []
     others = safety._AUTO_COMMANDS_SINGLE - eight
     assert len(others) > 30

@@ -2837,8 +2837,10 @@ _SETTING = re.compile(
 #: A sign that a shell opens to the names it finds, the quoted parts passed over.
 _OPENED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|([*?\[])")
 #: The programs that only read, whatever words they are given: no option and no
-#: operand of theirs names a file to write or a program to start.
-_ONLY_READ = frozenset({"ls", "cat", "head", "tail", "wc", "du", "stat", "grep"})
+#: operand of theirs names a file to write or a program to start. Each stands here
+#: as a command with an option, and its first word is the program.
+_ONLY_READ = frozenset(command.split()[0] for command in (
+    "ls -l", "cat -n", "head -n", "tail -n", "wc -l", "du -s", "stat -t", "grep -r"))
 
 
 def _fits(line: str, depth: int = 0) -> bool:
