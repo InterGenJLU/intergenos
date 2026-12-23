@@ -33,11 +33,12 @@ from prompt_toolkit.layout import (
     FormattedTextControl,
     HSplit,
     Layout,
-    ScrollablePane,
+    ScrollbarMargin,
     VSplit,
     Window,
     WindowAlign,
 )
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 from prompt_toolkit.history import FileHistory
@@ -170,10 +171,16 @@ class ConsoleShell:
             ]),
         )
         self._hud_control = FormattedTextControl(text=self._render_hud)
-        self._chat_control = FormattedTextControl(text=self._render_chat)
-        self._chat_pane = ScrollablePane(content=Window(
+        # The first line the pane shows once PageUp has moved it (_page_chat);
+        # None while it keeps the conversation's last line in view, so that the
+        # newest message and an approval card are always on the screen.
+        self._chat_top: int | None = None
+        self._chat_lines = 1
+        self._chat_control = FormattedTextControl(
+            text=self._render_chat, get_cursor_position=self._chat_cursor)
+        self._chat_pane = Window(
             content=self._chat_control, wrap_lines=True,
-        ))
+            right_margins=[ScrollbarMargin(display_arrows=True)])
 
         self._app = Application(
             layout=self._build_layout(),
@@ -226,6 +233,14 @@ class ConsoleShell:
             if not self._input_buffer.text:
                 event.app.exit()
 
+        @kb.add("pageup")
+        def _(event: Any) -> None:
+            self._page_chat(-1)
+
+        @kb.add("pagedown")
+        def _(event: Any) -> None:
+            self._page_chat(1)
+
         @kb.add("c-l")
         def _(event: Any) -> None:
             # A second door to /clear: emptying only the pane left the offers
@@ -243,6 +258,38 @@ class ConsoleShell:
                     self._send_gate_decision(card, "deny", "deny"))
 
         return kb
+
+    # -- Scrolling the conversation ------------------------------------------
+
+    def _chat_cursor(self) -> Point:
+        last = max(0, self._chat_lines - 1)
+        return Point(0, last if self._chat_top is None
+                     else min(self._chat_top, last))
+
+    def _page_chat(self, pages: int) -> None:
+        """Move the pane a page back or on; past its end it follows the newest
+        line again, as it does whenever a message is added."""
+        drawn = self._chat_pane.render_info
+        if drawn is None:
+            return
+        # Counted from where the last key left it, not from what was last drawn:
+        # keys pressed faster than the pane is drawn each count.
+        shown = max(1, len(set(drawn.displayed_lines)))
+        end = max(0, self._chat_lines - shown)
+        top = end if self._chat_top is None else self._chat_top
+        top = max(0, top + pages * max(1, shown - 2))
+        if pages > 0 and top >= end:
+            self._chat_top = None
+        else:
+            self._chat_top = self._chat_pane.vertical_scroll = top
+        self._draw_afresh()
+
+    def _draw_afresh(self) -> None:
+        """Draw the whole screen again. A drawing that sends only what changed
+        leaves stray characters where the terminal draws a sign (an emoji) wider
+        than it is counted here, and the text of a card must read as it is."""
+        self._app.renderer.clear()
+        self._app.invalidate()
 
     # -- HUD rendering ------------------------------------------------------
 
@@ -358,7 +405,9 @@ class ConsoleShell:
                     border_style=ACCENT_BRIGHT,
                     padding=(0, 1),
                 ))
-        return ANSI(cap.get())
+        drawn = cap.get()
+        self._chat_lines = drawn.count("\n") + 1
+        return ANSI(drawn)
 
     def _before_render(self, app: Application) -> None:
         self._hud_control.text = self._render_hud
@@ -382,7 +431,11 @@ class ConsoleShell:
         if handled is not None:
             entry["handled"] = handled
         self._messages.append(entry)
-        self._app.invalidate()
+        self._chat_top = None
+        if source == "gate":
+            self._draw_afresh()
+        else:
+            self._app.invalidate()
 
     def _build_telemetry(self, msg: dict) -> dict:
         """Extract the per-turn telemetry InterGen already sends over the wire
