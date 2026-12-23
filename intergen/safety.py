@@ -2817,10 +2817,12 @@ def _refused_by_pattern(line: str) -> bool:
 #   word    = plain characters | 'text' | "text" | --option='text'
 #
 # Read by the program that starts, by env, by a shell or by watch, such a line is the
-# same words, so what is judged is what starts. Which programs only read, and with
-# which options, the tables above say. A line that does not fit is held, whatever it
-# may mean (classify_command).
-_WORD = (r"(?:(?:--?[A-Za-z0-9-]+=)?(?:'[^']*'|\"(?:[^\"\\]|\\.)*\")"
+# same words, so what is judged is what starts. One sign is not: a shell puts every
+# name it finds in the place of an open *, ? or [, so in a shell's line one stands
+# only behind the programs of _ONLY_READ. Which programs only read, and with which
+# options, the tables above say. A line that does not fit is held, whatever it may
+# mean (classify_command).
+_WORD = (r"(?:(?:--?[A-Za-z0-9-]+=)?(?:'[^']*'|\"(?:[^\"\\$`]|\\[^$`])*\")"
          r"|(?!#)(?:[A-Za-z0-9_./:,@%+=~*?^!#\[\]-]|[^\x00-\x7f]|\\[ *])+)")
 _COMMAND = re.compile(rf" *{_WORD}(?: +{_WORD})* *")
 _PROGRAM = re.compile(r"/?[A-Za-z0-9_][A-Za-z0-9_./+-]*")
@@ -2832,20 +2834,31 @@ _SETTING = re.compile(
     r"|TZ=[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*|CUPS_SERVER=[A-Za-z0-9_.:-]+")
 
 
+#: A sign that a shell opens to the names it finds, the quoted parts passed over.
+_OPENED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|([*?\[])")
+#: The programs that only read, whatever words they are given: no option and no
+#: operand of theirs names a file to write or a program to start.
+_ONLY_READ = frozenset({"ls", "cat", "head", "tail", "wc", "du", "stat", "grep"})
+
+
 def _fits(line: str, depth: int = 0) -> bool:
-    """True when a line is written in the grammar above, at every level."""
+    """True when a line is written in the grammar above, at every level. Below the
+    first (depth) it is a shell that reads it."""
     return depth < 5 and line.isprintable() and all(
-        _COMMAND.fullmatch(command) and _command_fits(shlex.split(command), depth)
+        _COMMAND.fullmatch(command) and _command_fits(
+            shlex.split(command), depth,
+            depth > 0 and any(sign[1] for sign in _OPENED.finditer(command)))
         for command in line.split("|"))
 
 
-def _command_fits(words: list[str], depth: int) -> bool:
+def _command_fits(words: list[str], depth: int, opened: bool) -> bool:
     while words:
         name = words.pop(0)
         if "/" in name and is_the_systems_program(name):
             name = os.path.basename(name)
         if name in ("sh", "bash"):
-            return len(words) == 2 and words[0] == "-c" and _fits(words[1], depth + 1)
+            return (not opened and len(words) == 2 and words[0] == "-c"
+                    and _fits(words[1], depth + 1))
         if name == "env":
             while words and _SETTING.fullmatch(words[0]):
                 words.pop(0)
@@ -2857,10 +2870,11 @@ def _command_fits(words: list[str], depth: int) -> bool:
         elif name not in ("nohup", "time", "nice", "watch"):
             # Any other program that starts one it is given is not in the grammar.
             return (_PROGRAM.fullmatch(name) is not None
+                    and (not opened or name in _ONLY_READ)
                     and os.path.basename(name) not in _CMDSTRING_WRAPPERS | {"env", "watch"}
                     | _PREFIX_SPECS.keys() | _RUNNER_SPECS.keys())
         if name == "watch":
-            return not words or _fits(" ".join(words), depth + 1)
+            return not words or (not opened and _fits(" ".join(words), depth + 1))
     return True                           # env or nohup alone: nothing starts
 
 
@@ -3111,7 +3125,7 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
     if base_cmd == "watch":
         wrapped = _watch_wrapped_command(parts)
         acts = _watch_acts(parts)
-        plain = not acts and isinstance(wrapped, str) and _fits(wrapped)
+        plain = not acts and isinstance(wrapped, str) and _fits(wrapped, 1)
         tier = SafetyTier.AUTO if wrapped is None else inside(wrapped, _root if plain else None)
         return _at_least_confirm(tier) if acts else tier
 
@@ -3125,7 +3139,7 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
         cmd_str = _shell_c_argument(parts)
         if cmd_str:
             # Root's act is one only in the grammar's own form, sh -c 'line'.
-            plain = base_cmd in ("sh", "bash") and parts[1:-1] == ["-c"] and _fits(cmd_str)
+            plain = base_cmd in ("sh", "bash") and parts[1:-1] == ["-c"] and _fits(cmd_str, 1)
             tier = inside(cmd_str, _root if plain else None)
             if base_cmd == "script" or _shell_runs_startup(parts):
                 return _at_least_confirm(tier)

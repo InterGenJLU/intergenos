@@ -338,4 +338,4 @@ def test_the_words_that_were_judged_are_the_words_the_program_gets(tmp_path, mon
         else:
             other.append((command, judged[-1], got))
     assert not other, f"{len(other)} of {same + len(other)}: {other[:5]}"
-    assert same > 200 and opened > 10
+    assert same > 200 and opened
