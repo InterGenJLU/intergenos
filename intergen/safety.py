@@ -1151,12 +1151,7 @@ def _env_acts(parts: list[str]) -> bool:
     argv = _argv(parts)
     if argv is None:
         return True
-    start, split = _env_command_start(argv)
-    own = argv[1:start]                                   # env's own words
-    if split is None and start < len(argv) and _env_splits_next(argv[start - 1]):
-        split = argv[start]
-    if split and ("\\" in split or "${" in split):
-        return True                                       # env rewrites its -S string
+    own = argv[1:_env_command_start(argv)[0]]             # env's own words
     if _long_given(own, ("chdir", "argv0")) or _short_given(own, "aC", "Su"):
         return True
     return any("=" in t and not t.startswith("-")
@@ -1164,13 +1159,18 @@ def _env_acts(parts: list[str]) -> bool:
                for t in own)
 
 
+#: What may stand in front of an administrator's act and leave it one: a setting of
+#: language, time zone or screen, by a closed list of names, and a value of these
+#: characters alone, which cannot name a file (TZ=:/home/u/x and LC_ALL=/home/u/l do).
+#: CUPS_SERVER is not one of them: it names a destination.
+_CHANGES_NO_PROGRAM = re.compile(
+    r"(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|COLUMNS|LINES|NO_COLOR)=[A-Za-z0-9_.@+-]*")
+
+
 def _changes_no_program(word: str) -> bool:
-    """True for a setting of language, time zone or screen width that names no
-    file: the one thing that may stand in front of an administrator's act and
-    leave it one."""
-    name, equals, value = word.partition("=")
-    return bool(equals) and "/" not in value and (name in _ENV_NAMES_KEPT_AUTO
-                                                  or name.startswith("LC_"))
+    """True for a setting that cannot decide what a program loads or does
+    (_CHANGES_NO_PROGRAM)."""
+    return _CHANGES_NO_PROGRAM.fullmatch(word) is not None
 
 
 def _watch_acts(parts: list[str]) -> bool:
@@ -2806,10 +2806,62 @@ def _refused_by_pattern(line: str) -> bool:
     return False
 
 
-def _a_shell_makes_words(line: str) -> bool:
-    """True when a shell's line has an open brace outside quotes: the shell makes
-    words of it ({-delete,-print}) that nothing here has read."""
-    return "{" in re.sub(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", "", line)
+# ── What may go without a card: one short grammar (2026-12-23) ──
+#
+#   line    = command { "|" command }
+#   command = { front } program { word }
+#   front   = env { setting } | nohup | time | nice [ -n N ] | timeout N
+#           | sh -c 'line' | bash -c 'line'     (these three words and no other)
+#           | watch [ -n N ] line
+#   program = a name, or the system's own program by its path
+#   word    = plain characters | 'text' | "text" | --option='text'
+#
+# Read by the program that starts, by env, by a shell or by watch, such a line is the
+# same words, so what is judged is what starts. Which programs only read, and with
+# which options, the tables above say. A line that does not fit is held, whatever it
+# may mean (classify_command).
+_WORD = (r"(?:(?:--?[A-Za-z0-9-]+=)?(?:'[^']*'|\"(?:[^\"\\]|\\.)*\")"
+         r"|(?!#)(?:[A-Za-z0-9_./:,@%+=~*?^!#\[\]-]|[^\x00-\x7f]|\\[ *])+)")
+_COMMAND = re.compile(rf" *{_WORD}(?: +{_WORD})* *")
+_PROGRAM = re.compile(r"/?[A-Za-z0-9_][A-Za-z0-9_./+-]*")
+_NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?[smhd]?")
+#: What env may set in front of a read: language, a time zone by its name, the screen,
+#: and the print server, which command_leaves_the_machine reads as a destination.
+_SETTING = re.compile(
+    r"(?:LANG|LANGUAGE|LC_[A-Z]+|COLUMNS|LINES|NO_COLOR)=[A-Za-z0-9_.@:+-]*"
+    r"|TZ=[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*|CUPS_SERVER=[A-Za-z0-9_.:-]+")
+
+
+def _fits(line: str, depth: int = 0) -> bool:
+    """True when a line is written in the grammar above, at every level."""
+    return depth < 5 and line.isprintable() and all(
+        _COMMAND.fullmatch(command) and _command_fits(shlex.split(command), depth)
+        for command in line.split("|"))
+
+
+def _command_fits(words: list[str], depth: int) -> bool:
+    while words:
+        name = words.pop(0)
+        if "/" in name and is_the_systems_program(name):
+            name = os.path.basename(name)
+        if name in ("sh", "bash"):
+            return len(words) == 2 and words[0] == "-c" and _fits(words[1], depth + 1)
+        if name == "env":
+            while words and _SETTING.fullmatch(words[0]):
+                words.pop(0)
+        elif name == "timeout" or (name in ("nice", "watch") and words[:1] == ["-n"]):
+            number = 0 if name == "timeout" else 1
+            if not _NUMBER.fullmatch("".join(words[number:number + 1])):
+                return False
+            del words[:number + 1]
+        elif name not in ("nohup", "time", "nice", "watch"):
+            # Any other program that starts one it is given is not in the grammar.
+            return (_PROGRAM.fullmatch(name) is not None
+                    and os.path.basename(name) not in _CMDSTRING_WRAPPERS | {"env", "watch"}
+                    | _PREFIX_SPECS.keys() | _RUNNER_SPECS.keys())
+        if name == "watch":
+            return not words or _fits(" ".join(words), depth + 1)
+    return True                           # env or nohup alone: nothing starts
 
 
 def classify_command(command: str, _piped: bool = False,
@@ -2847,7 +2899,8 @@ def _tier_of_command(command: str, _piped: bool = False,
     stricter answer stands. One reading is made of the exact words its start hands
     over, at every level of a command inside a command (_judge_started): it alone
     can answer AUTO, and it alone names root's acts. The other reads the line as
-    text, quotes taken out; it can only hold or refuse more.
+    text, quotes taken out; it can only hold or refuse more. AUTO is only for a line
+    in the one grammar of _fits: any other is held.
 
     Args:
         command: The shell command string to classify.
@@ -2864,19 +2917,17 @@ def _tier_of_command(command: str, _piped: bool = False,
     as_text = _read_line(command, _piped, _egress, None, started=False)
     if as_text is SafetyTier.BLOCKED:
         return as_text
-    return _stricter(as_text, _read_line(command, _piped, _egress, _root, started=True))
+    tier = _stricter(as_text, _read_line(command, _piped, _egress, _root, started=True))
+    return tier if _fits(command.strip()) else _at_least_confirm(tier)
 
 
 def _read_line(command: str, _piped: bool, _egress: list[str] | None,
-               _root: list[str] | None, started: bool, depth: int = 0,
-               shell: bool = False) -> SafetyTier:
+               _root: list[str] | None, started: bool, depth: int = 0) -> SafetyTier:
     """One reading of a command line: of the words its start hands over (started),
-    or of its text. `shell` marks a line that a shell reads."""
+    or of its text."""
     command = command.strip()
     if not command or _refused_by_pattern(command):
         return SafetyTier.BLOCKED
-    if started and shell and _a_shell_makes_words(command):
-        return _at_least_confirm(_read_line(command, _piped, _egress, None, started, depth))
 
     # Compound command: classify by the worst SEGMENT so a benign segment cannot
     # mask a dangerous one. Done AFTER the whole-string pattern scan (which catches
@@ -2898,10 +2949,13 @@ def _read_line(command: str, _piped: bool, _egress: list[str] | None,
         return worst
     if not segments:
         return SafetyTier.AUTO            # only separators/grouping -> nothing runs
+    whole = command
     command, seg_piped = segments[0]      # single command (grouping stripped)
     _piped = _piped or seg_piped
     if not started:
         return _judge(command.split(), command, _piped, _egress, _root, depth)
+    if not re.search(r"[;&|()\r\n]", whole):
+        command = whole                   # no group here: a brace at an end is a word of its own
     try:
         words = _Started(shlex.split(command))
     except ValueError:
@@ -2915,8 +2969,7 @@ def _judge_started(words: _Started, _piped: bool, _egress: list[str] | None,
 
     A setting in front of the command (NAME=value) holds it, and the command
     behind it is judged as if it stood alone, but not as root's act: what is set in
-    front of one is the person's own, and could decide what root loads. A setting of
-    language or time zone could not (_changes_no_program).
+    front of one is the person's own, and could decide what root loads.
 
     A program named by a path is the system's own only where that path is
     (is_the_systems_program). Any other is judged by its bare name for what is
@@ -2931,8 +2984,7 @@ def _judge_started(words: _Started, _piped: bool, _egress: list[str] | None,
                  len(words))
     if ahead:
         return _at_least_confirm(_judge_started(
-            _Started(words[ahead:]), _piped, _egress,
-            _root if all(map(_changes_no_program, words[:ahead])) else None, depth + 1))
+            _Started(words[ahead:]), _piped, _egress, None, depth + 1))
     program = words[0]
     if "/" in program and not is_the_systems_program(program):
         return _at_least_confirm(_judge_started(
@@ -2958,7 +3010,7 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
         """The tier of the command that this one runs."""
         if isinstance(inner, _Started):
             return _judge_started(inner, _piped, _egress, root, depth + 1)
-        return _read_line(inner, _piped, _egress, root, started, depth + 1, shell=True)
+        return _read_line(inner, _piped, _egress, root, started, depth + 1)
 
     base_cmd = os.path.basename(parts[0])
     two_word = f"{base_cmd} {parts[1]}" if len(parts) > 1 else ""
@@ -3046,7 +3098,8 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
         wrapped = _env_wrapped_command(parts)
         if wrapped is None:
             return SafetyTier.AUTO
-        # What env sets in front of root's act makes it the person's own.
+        # What env sets in front of root's act makes it the person's own, a setting
+        # of language or time zone apart.
         ahead = len(parts) - len(wrapped)
         kept = started and parts[ahead:] == list(wrapped) and all(
             map(_changes_no_program, parts[1:ahead]))
@@ -3057,8 +3110,10 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
     # `watch 'rm -rf x'` is BLOCKED and `watch free` is AUTO, never a flat pass.
     if base_cmd == "watch":
         wrapped = _watch_wrapped_command(parts)
-        tier = SafetyTier.AUTO if wrapped is None else inside(wrapped)
-        return _at_least_confirm(tier) if _watch_acts(parts) else tier
+        acts = _watch_acts(parts)
+        plain = not acts and isinstance(wrapped, str) and _fits(wrapped)
+        tier = SafetyTier.AUTO if wrapped is None else inside(wrapped, _root if plain else None)
+        return _at_least_confirm(tier) if acts else tier
 
     # Shell (or `script`) with a `-c` command-string: classify the command-string
     # itself (worst tier) so the shell token cannot hide a recognition-tier inner
@@ -3069,9 +3124,10 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
     if base_cmd in _CMDSTRING_WRAPPERS:
         cmd_str = _shell_c_argument(parts)
         if cmd_str:
-            startup = _shell_runs_startup(parts)
-            tier = inside(cmd_str, None if startup else _root)
-            if base_cmd == "script" or startup:
+            # Root's act is one only in the grammar's own form, sh -c 'line'.
+            plain = base_cmd in ("sh", "bash") and parts[1:-1] == ["-c"] and _fits(cmd_str)
+            tier = inside(cmd_str, _root if plain else None)
+            if base_cmd == "script" or _shell_runs_startup(parts):
                 return _at_least_confirm(tier)
             return tier
 
@@ -3092,13 +3148,15 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
         return _at_least_confirm(tier)
 
     # A runner that acts itself (_RUNNER_SPECS): the command it runs, as the
-    # private-/tmp reader reads it, held at least for the person's consent. A
-    # runner with nothing read to run keeps the unknown-command CONFIRM below.
+    # private-/tmp reader reads it, held at least for the person's consent, and
+    # never as root's act: root would run and read what the runner is given
+    # (dbus-run-session --dbus-daemon=FILE). A runner with nothing read to run
+    # keeps the unknown-command CONFIRM below.
     if base_cmd in _RUNNER_SPECS:
         wrapped = _runner_command(parts)
         if wrapped and wrapped is not _UNREAD:
             return _at_least_confirm(inside(
-                _Started(wrapped) if started else _dequote(" ".join(wrapped))))
+                _Started(wrapped) if started else _dequote(" ".join(wrapped)), None))
 
     # Interactive-pager guard: a bare pager is a shell-escapable interactive
     # program -> CONFIRM; a piped pager is a data-sink -> AUTO.
