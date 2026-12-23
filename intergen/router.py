@@ -13142,16 +13142,7 @@ class ConversationRouter(RouterInterface):
         # The person's own words, read as the gate would read a call the
         # code built from them (a page read earlier in the conversation
         # makes it user_implied, and the decline then names no packages).
-        if barrier[0] == "is_destructive_intent" and (is_disk_erasure(turn.user_input)
-                                                      or is_system_removal(turn.user_input)):
-            # A request to erase a disk or drive, or to remove a system object,
-            # is declined in the words a question of it is answered in: what it
-            # erases or breaks, that it cannot be undone, the offer to look at
-            # the problem behind it.
-            decline = irreversible_act_answer(turn.user_input, declined=True)
-        else:
-            decline = get_blocked_response(
-                turn.user_input, provenance=self._own_ask_provenance().value)
+        decline = self._refusal_words(turn.user_input, barrier)
         self._append_history(turn.user_input, decline)
         result = RouteResult(
             text=decline, source="safety_decline", handled=True,
@@ -13163,6 +13154,26 @@ class ConversationRouter(RouterInterface):
                 kind="code", renderer="safety_decline"))
         self._record(result, turn.t0, "safety_decline")
         return result
+
+    def _is_a_packages_removal(self, text: str, barrier: "tuple[str, str]") -> bool:
+        """Whether a request the intent barrier holds is the removal of a
+        package the index holds, with nothing high-stakes named beside it."""
+        if barrier[0] != "is_destructive_intent":
+            return False
+        package = self._package_the_removal_names(text)
+        return bool(package) and not is_destructive_intent(text, package=package)
+
+    def _refusal_words(self, text: str, barrier: "tuple[str, str]") -> str:
+        """The words a request that ``barrier`` holds (_destructive_barrier's
+        answer) is declined in, on a turn of its own and as a part of a split
+        request alike. A request to erase a disk or drive, or to remove a
+        system object, is declined in the words a question of it is answered
+        in: what it erases or breaks, that it cannot be undone, the offer to
+        look at the problem behind it. Any other has the barrier's own line."""
+        if barrier[0] == "is_destructive_intent" and (is_disk_erasure(text)
+                                                      or is_system_removal(text)):
+            return irreversible_act_answer(text, declined=True)
+        return get_blocked_response(text, provenance=self._own_ask_provenance().value)
 
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
                                      ) -> "RouteResult":
@@ -19796,6 +19807,20 @@ class ConversationRouter(RouterInterface):
             _note("semantic", "won", **_row_tool_calls(result))
             return result
         _note("semantic", "rejected", **_declined_run(result))
+        # A PART THE DESTRUCTIVE BARRIERS HOLD IS DECLINED BY CODE, here as on a
+        # turn of its own and before any model route: "delete everything in my
+        # home directory, run rm -rf ~" was split ahead of the decline, and its
+        # first part was the model's to answer, which wrote a command for it. A
+        # package's removal is the package route's, which was asked above.
+        barrier = _destructive_barrier(user_input)
+        if barrier is not None and not self._is_a_packages_removal(user_input, barrier):
+            glass.path_entry("screens", screen="destructive_barrier",
+                             verdict="declined", barrier=barrier[0])
+            _note("destructive_decline", "won", pattern=barrier[0])
+            return RouteResult(
+                text=self._refusal_words(user_input, barrier),
+                source="safety_decline", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="safety_decline"))
         # PI-218-3: parity with _route_impl's route-to-tools guard (~line 475).
         # A single state question ("how much memory do I have") gets the fast
         # deterministic dispatch (~ms); as a DECOMPOSED sub-query it previously
