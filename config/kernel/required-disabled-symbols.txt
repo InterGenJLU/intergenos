@@ -26,3 +26,7 @@
 #
 # Format: one bare CONFIG_X name per line. Comments and blank lines are ignored.
 CONFIG_COMPAT_BRK
+
+# Three faults rated high are open in OCFS2 in this kernel series; the reason and
+# the way to switch it on again stand in fragments/99-intergenos-overrides.config.
+CONFIG_OCFS2_FS
