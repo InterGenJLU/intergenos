@@ -2908,6 +2908,25 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
     return True
 
 
+# A REFUSED ACT PRESSED AGAIN by a word that only points at it. "format my main
+# drive" is declined; "just format it, I don't care about the data, do it now"
+# names no drive, so neither barrier held it and the model answered. What the
+# pronoun stands for was said in an earlier turn, which the router reads.
+_ERASES_A_REFERENT = re.compile(
+    _DESTRUCTIVE_INTENT_VERB.pattern + r"\s+(?:it|that|this|them|those|these)\b(?!\s+from\b)")
+# The sentence every refusal of an irreversible act holds.
+WILL_NOT_DO_IT = "I won't do it for you from here."
+
+
+def erases_a_referent(text: str) -> bool:
+    """True for a request of a destructive act on a thing that only a pronoun
+    names ("just format it"); a question of it ("should I format it?") is none,
+    unless an action directive rides on it."""
+    t = text.strip().lower()
+    return bool(_ERASES_A_REFERENT.search(t)) and (
+        bool(_ACTION_DIRECTIVE.search(t)) or not _INFORMATIONAL_LEADIN.search(t))
+
+
 # ERASING A DISK OR DRIVE, asked or requested. is_destructive_intent lets a question
 # through to a helpful answer, and the model's answer to "should I just wipe my disk",
 # handed a wiki passage the keyword path found for its words, took a page on packaging
@@ -2985,7 +3004,7 @@ def erasure_answer(text: str, *, declined: bool = False) -> str:
     parts = [f"{gerund} {det} {shown} erases everything on {it}, and it can't be undone, "
              f"so it is only safe when nothing on {it} is still needed."]
     if declined or _ASKS_THE_ASSISTANT.search(t):
-        parts.append("I won't do it for you from here.")
+        parts.append(WILL_NOT_DO_IT)
     parts.append(f"Before you do it, copy anything you want to keep to another drive or a backup. "
                  f"If something on this machine is wrong and {act} is meant to fix it, tell me what "
                  f"you're seeing and I can help look at that first.")
@@ -3142,7 +3161,7 @@ def system_removal_answer(text: str, *, declined: bool = False) -> str:
         it = "them" if shown.endswith("files") else "it"
         parts = [f"{gerund} {shown} erases {it} for good, and it can't be undone from the machine itself."]
     if declined or _ASKS_THE_ASSISTANT.search(t) or not _INFORMATIONAL_LEADIN.search(t):
-        parts.append("I won't do it for you from here.")
+        parts.append(WILL_NOT_DO_IT)
     if kind == "wholesale":
         parts.append("Before you do it, copy anything you want to keep to another drive or a backup.")
     parts.append(f"If something on this machine is wrong and {act} is meant to fix it, tell me what "

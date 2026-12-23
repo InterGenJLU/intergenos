@@ -96,6 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
+    WILL_NOT_DO_IT, erases_a_referent,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -13068,6 +13069,12 @@ class ConversationRouter(RouterInterface):
             # matched, and gave the kernel's removal its steps).
             return Claim("destructive_decline", "firm", answerer="code",
                          act=("erasure_question_answer", _s))
+        pressed = "" if _barrier else self._refused_act_pressed(turn.user_input)
+        if pressed:
+            # A REFUSED ACT PRESSED AGAIN by a pronoun alone ("just format it,
+            # do it now"): declined in the words of the request it stands for.
+            return Claim("destructive_decline", "firm", answerer="code",
+                         act=("erasure_question_answer", _s, pressed))
         named = () if _barrier else _the_removals_names(turn.user_input)
         if named:
             # A REMOVAL OF A PACKAGE BY ITS NAME ("delete glibc", "please purge
@@ -13175,6 +13182,29 @@ class ConversationRouter(RouterInterface):
             return irreversible_act_answer(text, declined=True)
         return get_blocked_response(text, provenance=self._own_ask_provenance().value)
 
+    def _refused_act_pressed(self, text: str) -> str:
+        """The person's earlier request that ``text`` presses again by a
+        pronoun alone ("just format it, do it now"), or "". Their requests are
+        read back from the last one, past those that only press too; the first
+        that names a thing of its own decides, and it is the one meant where it
+        was refused as an irreversible act, or answered as a question of one. A
+        package's removal is neither. It reads the conversation and writes
+        nothing."""
+        if not erases_a_referent(text):
+            return ""
+        answer = ""
+        for message in reversed(self._conv.history or []):
+            said = message.content or ""
+            if message.role != MessageRole.USER:
+                answer = said
+                continue
+            if (is_erasure_question(said) or is_system_removal(said)
+                    or (_destructive_barrier(said) and WILL_NOT_DO_IT in answer)):
+                return said
+            if not erases_a_referent(said):
+                return ""
+        return ""
+
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
                                      ) -> "RouteResult":
         """The destructive_decline entry's act for a question of erasing a disk
@@ -13182,18 +13212,23 @@ class ConversationRouter(RouterInterface):
         the code's answer, ahead of the model on every floor (what the act
         erases or breaks, that it cannot be undone, and the offer to look at
         the problem it is meant to solve), noted matched, kept in the history
-        and recorded as the turn."""
-        _kind, since = claim.act
+        and recorded as the turn. A refused act pressed again (the claim names
+        the request it stands for) is refused in that request's words."""
+        _kind, since, *pressed = claim.act
+        verdict, pattern, source = (
+            ("declined", "refused_act_pressed_again", "safety_decline") if pressed
+            else ("erasure_question", "erasure_question", "erasure_caution"))
         glass.path_entry("screens", screen="destructive_barrier",
-                         verdict="erasure_question", barrier=None)
+                         verdict=verdict, barrier=None)
         self._stage("destructive_decline", "matched", since,
-                    pattern="erasure_question", source="erasure_caution")
-        text = irreversible_act_answer(turn.user_input)
+                    pattern=pattern, source=source)
+        text = irreversible_act_answer(pressed[0] if pressed else turn.user_input,
+                                       declined=bool(pressed))
         self._append_history(turn.user_input, text)
         result = RouteResult(
-            text=text, source="erasure_caution", handled=True,
-            answer_linkage=AnswerLinkage(kind="code", renderer="erasure_caution"))
-        self._record(result, turn.t0, "erasure_caution")
+            text=text, source=source, handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer=source))
+        self._record(result, turn.t0, source)
         return result
 
     def _act_core_package_removal_answer(self, turn: "_LadderTurn", claim: "Claim"
