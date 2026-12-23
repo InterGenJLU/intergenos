@@ -195,7 +195,7 @@ FITS = [
     "ls -la ~/Documents", "find ~ -name \"*.pdf\"", "grep -r --include='*.py' \"two words\" ~/src",
     "ls ~/My\\ Files", "cat ~/T\u00e9l\u00e9chargements/\u00e9t\u00e9.txt", "cat '/home/u/a # b'", "cat a#b",
     "sh -c 'ls -la'", "bash -c \"grep -r 'two words' ~/notes\"", "sh -c \"sh -c 'ls'\"",
-    "env LANG=C TZ=Asia/Tokyo date", "/usr/bin/env LANG=C ls", "nohup ls -la", "time ls",
+    "env LANG=C TZ=Asia/Tokyo date", "env LANGUAGE=de LC_ALL=C COLUMNS=80 LINES=24 NO_COLOR=1 ls", "/usr/bin/env LANG=C ls", "nohup ls -la", "time ls",
     "nice -n 10 du -sh ~", "timeout 2.5 ls", "watch -n 5 free -h", "watch 'df -h'",
     # A program that only reads may be given the names a shell finds.
     "sh -c 'ls *.txt'", "sh -c 'cat ~/notes-?.txt'", "watch 'du -sh /home/u/*'", "sh -c \"find ~ -name '*.pdf'\"",
@@ -234,6 +234,16 @@ def test_a_word_that_a_shell_opens_to_names_gets_a_card(command):
     """A shell puts every name it finds in the place of an open *, ? or [: words that
     nobody judged."""
     assert answer(command) == "held"
+
+
+def test_the_programs_that_may_be_given_the_names_a_shell_finds_are_eight():
+    """Read in each one's manual: no option and no operand of theirs writes a file
+    or starts a program. Every other program that needs no card needs one here."""
+    eight = {"ls", "cat", "head", "tail", "wc", "du", "stat", "grep"}
+    assert [p for p in sorted(eight) if answer(f"sh -c '{p} -n a*'") != "free"] == []
+    others = safety._AUTO_COMMANDS_SINGLE - eight
+    assert len(others) > 30
+    assert [p for p in sorted(others) if answer(f"sh -c '{p} *'").startswith("free")] == []
 
 
 def test_roots_act_with_a_word_that_a_shell_opens_is_the_persons_own():
