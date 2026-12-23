@@ -275,6 +275,54 @@ def test_roots_act_with_a_word_that_a_shell_opens_is_the_persons_own():
     assert answer("systemctl restart ssh*") == "held, root"
 
 
+@pytest.mark.parametrize("command", [
+    # Big5, GBK: the backslash is the letter's second half, and the blank or star is open.
+    "sh -c 'tree \u6f22\\ -o x'", "bash -c 'uniq \u6f22\\*'", "env LC_ALL=zh_TW.BIG5 sh -c 'tree \u6f22\\ -o x'",
+    "sh -c \"tree \u6f22\\ -o x\"", "watch 'tree \u6f22\\ -o x'", "watch tree '\u6f22\\ -o' x",
+    "sh -c \"sh -c 'cat \u00e9\\ x'\"",
+    # GB18030: a digit behind the letter goes along, and the sign behind the digit.
+    "sh -c 'tree \u6f221\\ -o x'", "bash -c 'tree \"\u6f221\" \" * \" \"\u6f221\"'",
+    # In quotes, or in a plain name.
+    "sh -c 'cat \"/home/u/\u00e9t\u00e9 1.txt\"'", "bash -c 'ls ~/T\u00e9l\u00e9chargements'",
+    "watch ls ~/T\u00e9l\u00e9chargements",
+    # As root's act such a line is the person's own.
+    "sh -c 'pkm install \u6f22\\ x'"])
+def test_a_letter_outside_ascii_gets_a_card_in_a_shells_line(command):
+    """A shell reads by the charset of its locale, and in some of them the last byte of
+    such a letter takes the signs behind it along: words that nobody judged."""
+    assert answer(command) == "held"
+
+
+def test_the_same_name_read_without_a_shell_needs_no_card():
+    for command in ("ls ~/T\u00e9l\u00e9chargements", "cat ~/\u00e9t\u00e9\\ 1.txt",
+                    "cat '/home/u/\u6f22 1.txt'", "nohup cat \u6f221\\ x"):
+        assert answer(command) == "free"
+
+
+def test_a_shell_in_a_big5_locale_reads_the_words_that_were_judged(tmp_path):
+    """Every sign that the grammar lets in, alone and behind a letter with each last byte
+    that one can have in UTF-8, read by the real shells in a locale made here."""
+    maker = shutil.which("localedef")
+    if maker:
+        subprocess.run([maker, "--no-archive", "-c", "-i", "zh_TW", "-f", "BIG5", tmp_path / "zh_TW.BIG5"],
+                       capture_output=True, timeout=60)
+    if not (tmp_path / "zh_TW.BIG5" / "LC_CTYPE").exists():
+        pytest.skip("no Big5 locale can be made here")
+    env = {"PATH": tool_process.TOOL_PATH, "LOCPATH": str(tmp_path), "LC_ALL": "zh_TW.BIG5"}
+    signs = [chr(c) for c in range(0x21, 0x7f) if chr(c) not in "|&;<>()$`"]
+    words = [quote + letter + sign + end + quote for letter in ["", *map(chr, range(0x4e00, 0x4e40))]
+             for sign in signs for end in ("", "a", " a", "*") for quote in ("", '"', "'")]
+    words = [w for w in words if safety._fits(f"uniq {w}", 1) and w[0] != "~"]
+    assert len(words) > 700
+    for shell in ("sh", "bash"):
+        for at in range(0, len(words), 500):
+            line = " ".join(words[at:at + 500])
+            done = subprocess.run([shell, "-c", "printf '%s\\0' " + line], capture_output=True, timeout=20,
+                                  cwd=tmp_path, env=env)
+            got = done.stdout.split(b"\0")[:-1]
+            assert got == [word.encode() for word in shlex.split(line)], words[at]
+
+
 #: Names that a shell would find for an open sign: options, blanks, a second command.
 ODD_NAMES = ["a", "b", "-o", "-delete", "a b", "#c", "x;y", "x.txt", "'"]
 

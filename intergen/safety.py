@@ -2819,9 +2819,11 @@ def _refused_by_pattern(line: str) -> bool:
 # Read by the program that starts, by env, by a shell or by watch, such a line is the
 # same words, so what is judged is what starts. One sign is not: a shell puts every
 # name it finds in the place of an open *, ? or [, so in a shell's line one stands
-# only behind the programs of _ONLY_READ. Which programs only read, and with which
-# options, the tables above say. A line that does not fit is held, whatever it may
-# mean (classify_command).
+# only behind the programs of _ONLY_READ. And a shell reads by the charset of its
+# locale: in some of them (Big5, GBK, GB18030) the last byte of a letter outside ASCII
+# takes the signs behind it along, so in a shell's line no such letter stands at all.
+# Which programs only read, and with which options, the tables above say. A line that
+# does not fit is held, whatever it may mean (classify_command).
 _WORD = (r"(?:(?:--?[A-Za-z0-9-]+=)?(?:'[^']*'|\"(?:[^\"\\$`]|\\[^$`])*\")"
          r"|(?!#)(?:[A-Za-z0-9_./:,@%+=~*?^!#\[\]-]|[^\x00-\x7f]|\\[ *])+)")
 _COMMAND = re.compile(rf" *{_WORD}(?: +{_WORD})* *")
@@ -2845,8 +2847,8 @@ _ONLY_READ = frozenset(command.split()[0] for command in (
 
 def _fits(line: str, depth: int = 0) -> bool:
     """True when a line is written in the grammar above, at every level. Below the
-    first (depth) it is a shell that reads it."""
-    return depth < 5 and line.isprintable() and all(
+    first (depth) it is a shell that reads it, in ASCII alone."""
+    return depth < 5 and line.isprintable() and (line.isascii() or not depth) and all(
         _COMMAND.fullmatch(command) and _command_fits(
             shlex.split(command), depth,
             depth > 0 and any(sign[1] for sign in _OPENED.finditer(command)))
