@@ -197,6 +197,9 @@ FITS = [
     "sh -c 'ls -la'", "bash -c \"grep -r 'two words' ~/notes\"", "sh -c \"sh -c 'ls'\"",
     "env LANG=C TZ=Asia/Tokyo date", "/usr/bin/env LANG=C ls", "nohup ls -la", "time ls",
     "nice -n 10 du -sh ~", "timeout 2.5 ls", "watch -n 5 free -h", "watch 'df -h'",
+    # A program that only reads may be given the names a shell finds.
+    "sh -c 'ls *.txt'", "sh -c 'cat ~/notes-?.txt'", "watch 'du -sh /home/u/*'", "sh -c \"find ~ -name '*.pdf'\"",
+    "find . -name *.txt", "sh -c 'nohup wc -l [a-c]*'",
     "du -sh ~ | sort -rh | head", "nohup sh -c 'ls -la'"]
 
 
@@ -219,13 +222,59 @@ def test_whatever_is_not_in_the_grammar_gets_a_card(command):
     assert answer(command) == "held"
 
 
+@pytest.mark.parametrize("command", [
+    # uniq writes over its second word.
+    "sh -c 'uniq /home/u/notes*'", "bash -c 'uniq ~/notes-?.txt'", "sh -c 'uniq /home/u/notes[12].txt'",
+    "watch 'uniq /home/u/notes*'", "watch uniq '/home/u/notes*'", "sh -c 'nohup uniq *'",
+    # A name can be an option that writes or starts something.
+    "sh -c 'sort *'", "sh -c 'find * -name x'", "sh -c 'tree *'", "sh -c 'rg x *'", "sh -c 'file *'",
+    # A second shell would read the names the first one found.
+    "sh -c 'watch ls *'", "sh -c \"bash -c 'uniq *'\""])
+def test_a_word_that_a_shell_opens_to_names_gets_a_card(command):
+    """A shell puts every name it finds in the place of an open *, ? or [: words that
+    nobody judged."""
+    assert answer(command) == "held"
+
+
+def test_roots_act_with_a_word_that_a_shell_opens_is_the_persons_own():
+    for command in ("sh -c 'pkm install *'", "bash -c 'systemctl restart ssh?'", "watch 'pkm install [a-z]*'"):
+        assert answer(command) == "held"
+    # Without a shell systemctl gets the star itself, as the card shows it.
+    assert answer("systemctl restart ssh*") == "held, root"
+
+
+#: Names that a shell would find for an open sign: options, blanks, a second command.
+ODD_NAMES = ["a", "b", "-o", "-delete", "a b", "#c", "x;y", "x.txt", "'"]
+
+
+def test_a_shell_reads_every_short_word_of_the_grammar_as_it_was_judged(tmp_path):
+    """Every word of one and two printable characters that the grammar lets stand
+    behind uniq in a shell's line, given to the real shells among odd names. The
+    executor refuses a few signs in any command; a ~ opens to a path."""
+    for name in ODD_NAMES:
+        (tmp_path / name).touch()
+    signs = [chr(c) for c in range(0x21, 0x7f) if chr(c) not in "|&;<>()$`"]
+    words = [w for w in signs + [a + b for a in signs for b in signs] if safety._fits(f"uniq {w}", 1)]
+    assert len(words) > 4000
+    judged = shlex.split(" ".join(words))
+    for shell in ("sh", "bash"):
+        done = subprocess.run([shell, "-c", "printf '%s\\0' " + " ".join(words)], capture_output=True, text=True,
+                              timeout=20, cwd=tmp_path, env={"PATH": tool_process.TOOL_PATH, "HOME": "/home/u"})
+        got = done.stdout.split("\0")[:-1]
+        assert len(got) == len(judged)
+        assert [(a, b) for a, b in zip(judged, got) if a != b and not a.startswith("~")] == []
+
+
 def test_the_words_that_were_judged_are_the_words_the_program_gets(tmp_path, monkeypatch):
     """Drawn lines behind real starts. Each program in them is a stand-in that prints
     its name and its words; where no card is asked, or root's act is, those are the
-    words that were judged last, a home's ~ apart, which a shell opens to a path."""
-    programs, folder = tmp_path / "bin", tmp_path / "empty"
+    words that were judged last, a home's ~ apart, which a shell opens to a path, and
+    the names a shell finds for a program that only reads."""
+    programs, folder = tmp_path / "bin", tmp_path / "names"
     programs.mkdir()
     folder.mkdir()
+    for name in ODD_NAMES:
+        (folder / name).touch()
     for name in ("ls", "cat", "uniq", "find", "sort", "journalctl", "pkm"):
         (programs / name).write_text(
             "#!/bin/sh\nprintf 'STARTED\\0'\nprintf '%s\\0' \"${0##*/}\" \"$@\"\n")
@@ -264,7 +313,7 @@ def test_the_words_that_were_judged_are_the_words_the_program_gets(tmp_path, mon
         return judge(parts, *rest, **named)
 
     monkeypatch.setattr(safety, "_judge", watched)
-    same, other = 0, []
+    same, opened, other = 0, 0, []
     for command in (line().strip() for _ in range(4000)):
         try:
             words = shlex.split(command)
@@ -284,7 +333,9 @@ def test_the_words_that_were_judged_are_the_words_the_program_gets(tmp_path, mon
         if len(got) == len(judged[-1]) and all(
                 a == b or a.startswith("~") or "=~" in a for a, b in zip(judged[-1], got)):
             same += 1
+        elif got[0] in ("ls", "cat") and got[0] == judged[-1][0] and re.search(r"[*?\[]", command):
+            opened += 1
         else:
             other.append((command, judged[-1], got))
     assert not other, f"{len(other)} of {same + len(other)}: {other[:5]}"
-    assert same > 200
+    assert same > 200 and opened > 10
