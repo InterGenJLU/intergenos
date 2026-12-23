@@ -1,0 +1,130 @@
+A fix of the kernel team's that the 6.18 series does not have yet, carried by
+InterGenOS.
+
+Where it comes from:
+    da260bcb56feeb6489a83f310308453a0a7de25e
+    "KVM: pfncache: use a dedicated invalidation sequence for cache refresh"
+    by David Woodhouse. First released in 7.4, and in the 7.3 series in 7.3.2.
+    Its message, its sign-offs and its reviews stand with it:
+    https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=da260bcb56feeb6489a83f310308453a0a7de25e
+
+What it closes:
+    CVE-2026-99472, rated high (7.8) in its record. A program that runs a
+    virtual machine can have the kernel keep a page of the program's memory at
+    hand, for the guest's clock. When the program gave that page back while the
+    kernel was still looking it up, the kernel could miss that and use the page
+    after it had been freed. Anyone who may start virtual machines on the
+    computer could bring that about. The change counts each time that memory is
+    taken back, and the kernel looks the page up again when the count has
+    moved.
+
+What is different here, line by line:
+    include/linux/kvm_host.h, struct kvm: the new field stands in another place.
+        kernel team: behind mmu_invalidate_range_end and an empty line
+        here:        behind mmu_invalidate_range_end, above the #endif that
+                     follows it in 6.18 and is gone in the newer kernels
+        So the field stands in the same block as the fields it goes with
+        (CONFIG_KVM_GENERIC_MMU_NOTIFIER). The empty line put in with it stands
+        above it here, below it there.
+    Every other line put in or taken out is the kernel team's. The line numbers
+    are those of 6.18.71.
+
+When it goes:
+    On the day the 6.18 series carries this change. This file then no longer
+    fits and the build of the kernel stops: take it out of linux-kernel and
+    linux-kernel-pass2, and say so in the release note.
+
+--- a/include/linux/kvm_host.h
++++ b/include/linux/kvm_host.h
+@@ -854,6 +854,8 @@ struct kvm {
+ 	long mmu_invalidate_in_progress;
+ 	gfn_t mmu_invalidate_range_start;
+ 	gfn_t mmu_invalidate_range_end;
++
++	unsigned long gpc_invalidate_seq;
+ #endif
+ 	struct list_head devices;
+ 	u64 manual_dirty_log_protect;
+--- a/virt/kvm/kvm_main.c
++++ b/virt/kvm/kvm_main.c
+@@ -819,6 +819,16 @@ static void kvm_mmu_notifier_invalidate_
+ 
+ 	/* Pairs with the increment in range_start(). */
+ 	spin_lock(&kvm->mn_invalidate_lock);
++	kvm->gpc_invalidate_seq++;
++
++	/*
++	 * As with the MMU sequence counter and mmu_invalidate_in_progress, the
++	 * GPC sequence increase must be visible before the invalidate count
++	 * goes to zero.  Pairs with the smp_rmb() in
++	 * mmu_notifier_retry_cache().
++	 */
++	smp_wmb();
++
+ 	if (!WARN_ON_ONCE(!kvm->mn_active_invalidate_count))
+ 		--kvm->mn_active_invalidate_count;
+ 	wake = !kvm->mn_active_invalidate_count;
+--- a/virt/kvm/pfncache.c
++++ b/virt/kvm/pfncache.c
+@@ -136,7 +136,7 @@ static void gpc_unmap(kvm_pfn_t pfn, voi
+ #endif
+ }
+ 
+-static inline bool mmu_notifier_retry_cache(struct kvm *kvm, unsigned long mmu_seq)
++static inline bool mmu_notifier_retry_cache(struct kvm *kvm, unsigned long gpc_seq)
+ {
+ 	/*
+ 	 * mn_active_invalidate_count acts for all intents and purposes
+@@ -148,20 +148,20 @@ static inline bool mmu_notifier_retry_ca
+ 	 * Note, it does not matter that mn_active_invalidate_count
+ 	 * is not protected by gpc->lock.  It is guaranteed to
+ 	 * be elevated before the mmu_notifier acquires gpc->lock, and
+-	 * isn't dropped until after mmu_invalidate_seq is updated.
++	 * isn't dropped until after gpc_invalidate_seq is updated.
+ 	 */
+ 	if (kvm->mn_active_invalidate_count)
+ 		return true;
+ 
+ 	/*
+ 	 * Ensure mn_active_invalidate_count is read before
+-	 * mmu_invalidate_seq.  This pairs with the smp_wmb() in
+-	 * mmu_notifier_invalidate_range_end() to guarantee either the
++	 * gpc_invalidate_seq.  This pairs with the smp_wmb() in
++	 * kvm_mmu_notifier_invalidate_range_end() to guarantee either the
+ 	 * old (non-zero) value of mn_active_invalidate_count or the
+-	 * new (incremented) value of mmu_invalidate_seq is observed.
++	 * new (incremented) value of gpc_invalidate_seq is observed.
+ 	 */
+ 	smp_rmb();
+-	return kvm->mmu_invalidate_seq != mmu_seq;
++	return kvm->gpc_invalidate_seq != gpc_seq;
+ }
+ 
+ static kvm_pfn_t hva_to_pfn_retry(struct gfn_to_pfn_cache *gpc)
+@@ -170,7 +170,7 @@ static kvm_pfn_t hva_to_pfn_retry(struct
+ 	void *old_khva = (void *)PAGE_ALIGN_DOWN((uintptr_t)gpc->khva);
+ 	kvm_pfn_t new_pfn = KVM_PFN_ERR_FAULT;
+ 	void *new_khva = NULL;
+-	unsigned long mmu_seq;
++	unsigned long gpc_seq;
+ 	struct page *page;
+ 
+ 	struct kvm_follow_pfn kfp = {
+@@ -193,7 +193,7 @@ static kvm_pfn_t hva_to_pfn_retry(struct
+ 	gpc->valid = false;
+ 
+ 	do {
+-		mmu_seq = gpc->kvm->mmu_invalidate_seq;
++		gpc_seq = gpc->kvm->gpc_invalidate_seq;
+ 		smp_rmb();
+ 
+ 		write_unlock_irq(&gpc->lock);
+@@ -244,7 +244,7 @@ static kvm_pfn_t hva_to_pfn_retry(struct
+ 		 * attempting to refresh.
+ 		 */
+ 		WARN_ON_ONCE(gpc->valid);
+-	} while (mmu_notifier_retry_cache(gpc->kvm, mmu_seq));
++	} while (mmu_notifier_retry_cache(gpc->kvm, gpc_seq));
+ 
+ 	gpc->valid = true;
+ 	gpc->pfn = new_pfn;

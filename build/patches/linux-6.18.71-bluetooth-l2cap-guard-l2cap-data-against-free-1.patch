@@ -1,0 +1,91 @@
+A fix of the kernel team's that the 6.18 series does not have yet, carried by
+InterGenOS.
+
+Where it comes from:
+    2b66c83ff1751d6bd3201b3017206262ab46dc05
+    "Bluetooth: L2CAP: use proto_lock for l2cap_data to fix l2cap_disconn_ind"
+    by Pauli Virtanen. First released in 7.3, and in the 7.2, 6.12 and 6.6
+    series in 7.2.6, 6.12.114 and 6.6.160.
+    Its message, its sign-offs and its reviews stand with it:
+    https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=2b66c83ff1751d6bd3201b3017206262ab46dc05
+
+What it closes:
+    CVE-2026-90256, rated high (8.8) in its record. When a Bluetooth connection
+    is about to end, the kernel asks the layer that carries its data, L2CAP,
+    for the reason. When that layer's own data was being freed at the same
+    moment, the kernel could read memory that it had already given back. A
+    device within radio range could bring that about. The change takes the
+    connection's lock for the question, and wherever that data is set or
+    cleared.
+    The lock is the one that the file
+    linux-6.18.71-bluetooth-iso-guard-iso-data-against-free-1.patch adds, so
+    this file is applied after that one.
+
+What is different here, line by line:
+    Nothing. Every line put in or taken out is the kernel team's; the line
+    numbers are those of 6.18.71. The kernel team's own versions of this change
+    for 6.12 and 6.6 (7c032b6d48a4 and 0fa448369c87) put in and take out the
+    same lines.
+
+When it goes:
+    On the day the 6.18 series carries this change. This file then no longer
+    fits and the build of the kernel stops: take it out of linux-kernel and
+    linux-kernel-pass2, and say so in the release note.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1916,7 +1916,10 @@ static void l2cap_conn_del(struct hci_co
+ 	hci_chan_del(conn->hchan);
+ 	conn->hchan = NULL;
+ 
++	spin_lock(&hcon->proto_lock);
+ 	hcon->l2cap_data = NULL;
++	spin_unlock(&hcon->proto_lock);
++
+ 	mutex_unlock(&conn->lock);
+ 	l2cap_conn_put(conn);
+ }
+@@ -7370,8 +7373,6 @@ static struct l2cap_conn *l2cap_conn_add
+ 	}
+ 
+ 	kref_init(&conn->ref);
+-	hcon->l2cap_data = conn;
+-	conn->hcon = hci_conn_get(hcon);
+ 	conn->hchan = hchan;
+ 
+ 	BT_DBG("hcon %p conn %p hchan %p", hcon, conn, hchan);
+@@ -7400,6 +7401,11 @@ static struct l2cap_conn *l2cap_conn_add
+ 
+ 	conn->disc_reason = HCI_ERROR_REMOTE_USER_TERM;
+ 
++	spin_lock(&hcon->proto_lock);
++	conn->hcon = hci_conn_get(hcon);
++	hcon->l2cap_data = conn;
++	spin_unlock(&hcon->proto_lock);
++
+ 	return conn;
+ }
+ 
+@@ -7794,13 +7800,18 @@ next:
+ 
+ int l2cap_disconn_ind(struct hci_conn *hcon)
+ {
+-	struct l2cap_conn *conn = hcon->l2cap_data;
++	struct l2cap_conn *conn;
++	int ret = HCI_ERROR_REMOTE_USER_TERM;
+ 
+ 	BT_DBG("hcon %p", hcon);
+ 
+-	if (!conn)
+-		return HCI_ERROR_REMOTE_USER_TERM;
+-	return conn->disc_reason;
++	spin_lock(&hcon->proto_lock);
++	conn = hcon->l2cap_data;
++	if (conn)
++		ret = conn->disc_reason;
++	spin_unlock(&hcon->proto_lock);
++
++	return ret;
+ }
+ 
+ static void l2cap_disconn_cfm(struct hci_conn *hcon, u8 reason)

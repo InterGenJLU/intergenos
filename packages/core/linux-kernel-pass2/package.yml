@@ -67,6 +67,23 @@ patches:
   # changed. Declared identically in both passes for the reason the CVE set is.
   - file: linux-6.18.71-amdgpu-runtime-resume-hotplug-only-on-change-1.patch
     sha256: 020dc838822a7bd359001c956f9aae0e3ec5b511bb58e5f9b54a8e4d8041ac10
+  # Four fixes of the kernel team's that the 6.18 series does not have yet, added
+  # 2026-12-23. Each file says at its head where it comes from, what it closes,
+  # what is different here and when it goes: on the day the series carries it. It
+  # then no longer fits, and configure() refuses a patch that does not fit
+  # exactly.
+  # CVE-2026-74533, Bluetooth audio channels
+  - file: linux-6.18.71-bluetooth-iso-guard-iso-data-against-free-1.patch
+    sha256: d78f2090f86fd87818548034722315d50a3b7e35c2bbb31c821c2721ccb8138b
+  # CVE-2026-90256, the end of a Bluetooth connection; it uses the lock that the one above adds
+  - file: linux-6.18.71-bluetooth-l2cap-guard-l2cap-data-against-free-1.patch
+    sha256: 6627c2785f21bce432be7eeae7b652d35fbb1894a83c5b43cdc802821026901e
+  # CVE-2026-139738, Qualcomm's Wi-Fi 7 cards
+  - file: linux-6.18.71-ath12k-unmap-the-right-buffer-on-a-full-ring-1.patch
+    sha256: ba0f367cf1096cb3da6705443eca87a77ae69f92871210609006d66d353de5a2
+  # CVE-2026-99472, virtual machines
+  - file: linux-6.18.71-kvm-retry-a-cached-page-after-any-invalidation-1.patch
+    sha256: 9b0b5fea94426fbc24f7199e616b4325602cfca25dd1a14d223f7dee83d8e801
 
 source_tree:
 - config/kernel/fragments
@@ -99,6 +116,10 @@ source_tree:
 # gate on this cut's own full-suite run, which is the gate working.
 - scripts/parse-package-yml-patches.py
 - build/patches/linux-6.18.71-amdgpu-runtime-resume-hotplug-only-on-change-1.patch
+- build/patches/linux-6.18.71-bluetooth-iso-guard-iso-data-against-free-1.patch
+- build/patches/linux-6.18.71-bluetooth-l2cap-guard-l2cap-data-against-free-1.patch
+- build/patches/linux-6.18.71-ath12k-unmap-the-right-buffer-on-a-full-ring-1.patch
+- build/patches/linux-6.18.71-kvm-retry-a-cached-page-after-any-invalidation-1.patch
 - packages/core/linux-kernel/hooks/post-install.sh
 - scripts/mok-signing.sh
 
@@ -143,6 +164,10 @@ sources_extra:
 # gate on this cut's own full-suite run, which is the gate working.
 - scripts/parse-package-yml-patches.py
 - build/patches/linux-6.18.71-amdgpu-runtime-resume-hotplug-only-on-change-1.patch
+- build/patches/linux-6.18.71-bluetooth-iso-guard-iso-data-against-free-1.patch
+- build/patches/linux-6.18.71-bluetooth-l2cap-guard-l2cap-data-against-free-1.patch
+- build/patches/linux-6.18.71-ath12k-unmap-the-right-buffer-on-a-full-ring-1.patch
+- build/patches/linux-6.18.71-kvm-retry-a-cached-page-after-any-invalidation-1.patch
 - packages/core/linux-kernel/hooks/post-install.sh
 - scripts/mok-signing.sh
 
