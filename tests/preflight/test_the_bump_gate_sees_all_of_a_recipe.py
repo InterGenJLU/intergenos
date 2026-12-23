@@ -116,6 +116,20 @@ def test_of_a_package_the_release_machine_tracks_only_the_rest_is_asked(tmp_path
     assert found == [] if said is None else said in found[0], found
 
 
+@pytest.mark.parametrize("release", [3, 4], ids=["the same release", "the next release"])
+@pytest.mark.parametrize("indent", ["", "  "], ids=["a list in column zero", "an indented list"])
+def test_a_build_flag_of_a_tracked_package_is_compared_as_data(tmp_path, indent, release):
+    """The release machine takes a field's lines by their indentation, so of a list in column zero it reads the key alone. A flag could
+    change at the old release in such a recipe (lib32-libXrender is one), and neither check named it."""
+    recipe = f"{RECIPE}configure_flags:\n{indent}- --disable-static\n"
+    changed = recipe.replace("--disable-static", "--enable-static").replace("release: 3", f"release: {release}")
+    found = refusals(tmp_path, {YML: changed}, beside={YML: recipe, "packages/extra/demo/files/hook.sh": "true\n"})
+    if release == 4:
+        assert found == []
+    else:
+        assert len(found) == 1 and "package.yml (configure_flags) changed" in found[0], found
+
+
 def test_a_commit_may_declare_that_nothing_shipped_changed(tmp_path):
     assert refusals(tmp_path, SEEN["build.sh"][0], message="tidy\n\nNO-GATE: white space only") == []
 

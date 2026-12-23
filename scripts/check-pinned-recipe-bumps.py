@@ -10,8 +10,12 @@ packages `_is_trackable()` accepts, and the pre-push release checker (gate 9b) e
 it. It never enumerates the others: a package that pins a sha256 upstream source,
 declares no `source_tree:` and ships no file of ours beyond build.sh and package.yml.
 Those are 993 of the tree's 1,195 recipes. Of a package it does track it reads build.sh,
-the files beside it, the source trees and a few keys of package.yml, and nothing else.
-This gate asks about what is left: everything of the first kind, the rest of the second.
+the files beside it, the source trees and five keys of package.yml, and nothing else.
+This gate asks about everything of the first kind. Of the second it asks about the
+patches and all of package.yml, those five keys too: the machine takes them as lines of
+text and stops at the first one in column zero. In 31 of the recipes it tracks that line
+stands inside the list, an item or a comment, so a flag or a patch could change from
+there on at the old release, and neither check named it.
 
 WHAT COUNTS AS A CHANGE between the two ends of the push range:
 
@@ -26,9 +30,8 @@ gate named four. The five others had gained a patch, four of them for a security
 
 THE BOUNDARY IT DOES NOT CROSS: it VERIFIES, it never bumps.
 
-The trackability predicate and the list of keys the machine reads are IMPORTED rather
-than restated, so the two can never disagree about who watches what. A second copy of
-either would drift, and the drift would be silent.
+The trackability predicate is IMPORTED rather than restated, so the two can never
+disagree about who watches what. A second copy would drift, and the drift would be silent.
 """
 
 import argparse
@@ -127,7 +130,6 @@ def check(repo, base, head, worktree):
     """Violations across base..head. `worktree` is a checkout AT head, used to parse
     recipes with the real parser (parse_template needs files on disk)."""
     bump = _load_bump_module(worktree)
-    from content_hash import _BUILD_AFFECTING_YML_KEYS as machine_reads  # noqa: E402
     from parser import parse_template  # noqa: E402  (resolved via igos-build on sys.path)
 
     changed = _git(repo, "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}",
@@ -176,8 +178,7 @@ def check(repo, base, head, worktree):
         for path in beside[pkg_dir] + applied:
             if path == yml_rel:
                 old, new = _what_enters_the_package(yml_base), _what_enters_the_package(yml_head)
-                keys = [key for key in sorted(old.keys() | new.keys()) if old.get(key) != new.get(key)
-                        and not (tracked and key in machine_reads)]
+                keys = [key for key in sorted(old.keys() | new.keys()) if old.get(key) != new.get(key)]
                 part = f"package.yml ({', '.join(keys)})" if keys else None
             elif path.startswith(PATCHES):
                 part = path
@@ -207,11 +208,12 @@ def main():
         print("pinned-recipe bump gate: FAIL")
         for v in violations:
             print(f"  {v}")
-        print("  bump-changed-releases.py does not see these changes and will not name them. "
-              "When it refuses the same push, it points at another package, one that "
-              "bundles the recipe; bumping that one leaves these as they are.")
-        print("  Hand-bump release: (and write the matching `# rNN:` note at the chain "
-              "head in the same commit), or NO-GATE: <reason>.")
+        print("  A package that bump-changed-releases.py names too gets its release from it. "
+              "It does not see every change listed here: when it refuses the same push and "
+              "points at another package, one that bundles the recipe, bumping that one "
+              "leaves these as they are.")
+        print("  Where it names nothing, hand-bump release: (and write the matching "
+              "`# rNN:` note at the chain head in the same commit), or NO-GATE: <reason>.")
         return 1
     print("pinned-recipe bump gate: PASS")
     return 0
