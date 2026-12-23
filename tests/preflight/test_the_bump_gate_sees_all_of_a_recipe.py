@@ -130,6 +130,78 @@ def test_a_build_flag_of_a_tracked_package_is_compared_as_data(tmp_path, indent,
         assert len(found) == 1 and "package.yml (configure_flags) changed" in found[0], found
 
 
+HOOK = {"packages/extra/demo/files/hook.sh": "true\n"}
+QUOTED = RECIPE.replace("release: 3", 'release: "3"')
+TAGGED = RECIPE.replace('version: "1.0"', "version: !!str 1.0")
+
+
+@pytest.mark.parametrize("release", [3, 4], ids=["the same release", "the next release"])
+@pytest.mark.parametrize("beside", [{}, HOOK], ids=["not tracked", "tracked"])
+@pytest.mark.parametrize("base, head", [(QUOTED, QUOTED), (RECIPE, TAGGED)], ids=["a release in quotes", "a version with a type tag"])
+def test_the_numbers_are_read_as_the_builder_reads_them(tmp_path, base, head, beside, release):
+    """A release in quotes was read as no release, and a version with YAML's type tag as another version. The builder reads the old
+    numbers in both, so a changed package passed at them."""
+    changed = head.replace("A demonstration", "A better one")
+    for quote in ("", '"'):
+        changed = changed.replace(f"release: {quote}3{quote}", f"release: {quote}{release}{quote}")
+    found = refusals(tmp_path, {YML: changed}, beside={YML: base, **beside})
+    if release == 4:
+        assert found == []
+    else:
+        assert len(found) == 1 and "package.yml (description) changed" in found[0] and "release 3->3" in found[0], found
+
+
+UNREADABLE = {
+    "a release that is no number": ("release: 3", "release: three"),
+    "no version": ('version: "1.0"\n', ""),
+    "a patch with no name": ("- demo-1.0-one.patch", "- {sha256: ab}"),
+    "no YAML": ("name: demo", "name: [demo"),
+}
+
+
+@pytest.mark.parametrize("edit", UNREADABLE.values(), ids=UNREADABLE)
+def test_a_base_that_cannot_be_read_is_refused_by_name(tmp_path, edit):
+    found = refusals(tmp_path, {YML: RECIPE.replace("A demonstration", "A better one")}, beside={YML: RECIPE.replace(*edit)})
+    assert len(found) == 1 and found[0].startswith("packages/extra/demo: ") and "cannot be read at the base" in found[0], found
+
+
+def test_a_commit_may_declare_that_it_mends_such_a_base(tmp_path):
+    broken = RECIPE.replace(*UNREADABLE["a release that is no number"])
+    assert refusals(tmp_path, {YML: RECIPE}, message="mend\n\nNO-GATE: the release was no number", beside={YML: broken}) == []
+
+
+def test_a_base_that_git_cannot_show_is_not_taken_for_a_new_recipe(tmp_path):
+    assert refusals(tmp_path, SEEN["the description"][0])
+    blob = git(tmp_path, "rev-parse", f"HEAD~1:{YML}")
+    (tmp_path / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        GATE.check(tmp_path, "HEAD~1", "HEAD", tmp_path)
+
+
+def test_a_new_recipe_passes(tmp_path):
+    new = "packages/extra/new/"
+    assert refusals(tmp_path, {new + "package.yml": RECIPE.replace("name: demo", "name: new")}, beside={new + "build.sh": "true\n"}) == []
+
+
+ONE = "patches:\n- demo-1.0-one.patch\n"
+MAPPED = "patches:\n- file: demo-1.0-one.patch\n"
+
+
+@pytest.mark.parametrize("base, head", [(ONE, MAPPED), (MAPPED, MAPPED + "  sha256: null\n"), ("", "patches: []\n")],
+                         ids=["a name and its mapping", "no checksum and a null one", "no list and an empty one"])
+def test_patch_lists_the_builder_reads_alike_are_no_change(tmp_path, base, head):
+    assert refusals(tmp_path, {YML: RECIPE.replace(ONE, head)}, beside={YML: RECIPE.replace(ONE, base)}) == []
+
+
+@pytest.mark.parametrize("head", ["- demo-1.0-two.patch\n- demo-1.0-one.patch\n", "- demo-1.0-one.patch\n",
+                                  "- demo-1.0-one.patch\n- file: demo-1.0-two.patch\n  sha256: " + "cd" * 32 + "\n"],
+                         ids=["another order", "one less", "a checksum"])
+def test_any_other_change_of_the_patch_list_counts(tmp_path, head):
+    two = RECIPE.replace(ONE, ONE + "- demo-1.0-two.patch\n")
+    found = refusals(tmp_path, {YML: RECIPE.replace(ONE, "patches:\n" + head)}, beside={YML: two})
+    assert len(found) == 1 and "package.yml (patches) changed" in found[0], found
+
+
 def test_a_commit_may_declare_that_nothing_shipped_changed(tmp_path):
     assert refusals(tmp_path, SEEN["build.sh"][0], message="tidy\n\nNO-GATE: white space only") == []
 

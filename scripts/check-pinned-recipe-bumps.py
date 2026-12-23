@@ -28,6 +28,12 @@ It read build.sh alone until 2026-12-22. Measured from the last release's commit
 9601e5e54: nine published packages had changed at an unchanged version and release. The
 gate named four. The five others had gained a patch, four of them for a security fix.
 
+THE TWO NUMBERS AND THE PATCHES are read at both ends as the builder reads them, by
+igos-build/parser.py: a release in quotes is its number, a version with a type tag is that
+version, a patch's name alone is its entry without a checksum, and no list of patches is
+an empty one. A recipe the base does not have is new and passes. One that the base has and
+nobody can read there is refused by name, for nothing can say whether its number advanced.
+
 THE BOUNDARY IT DOES NOT CROSS: it VERIFIES, it never bumps.
 
 The trackability predicate is IMPORTED rather than restated, so the two can never
@@ -77,35 +83,22 @@ def _load_bump_module(repo):
     return mod
 
 
-def _release_and_version(text):
-    """(release, version) parsed out of package.yml text, each None when absent."""
-    rel = ver = None
-    for line in (text or "").splitlines():
-        s = line.strip()
-        if s.startswith("release:") and rel is None:
-            frag = s[len("release:"):].split("#", 1)[0].strip()
-            try:
-                rel = int(frag)
-            except ValueError:
-                rel = None
-        elif s.startswith("version:") and ver is None:
-            ver = s[len("version:"):].split("#", 1)[0].strip().strip('"\'')
-    return rel, ver
-
-
-def _show(repo, sha, path):
-    try:
-        return _git(repo, "show", f"{sha}:{path}")
-    except subprocess.CalledProcessError:
+def _at(repo, sha, path):
+    """The file's text at that commit, None when the commit has no such file. A file that is
+    there and cannot be shown ends the run: it is not a new one."""
+    if not _git(repo, "ls-tree", "--name-only", sha, "--", path):
         return None
+    return _git(repo, "show", f"{sha}:{path}")
 
 
 def _data(text):
     return yaml.load(text or "{}", getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
 
 
-def _what_enters_the_package(text):
-    return {key: value for key, value in _data(text).items() if key not in NOT_IN_THE_PACKAGE}
+def _what_enters_the_package(data, patches):
+    """The recipe's keys that count, its patches as the builder takes them: file and checksum, in order."""
+    kept = {key: value for key, value in data.items() if key not in NOT_IN_THE_PACKAGE}
+    return {**kept, "patches": [(patch.file, patch.sha256 or None) for patch in patches]}
 
 
 def _patches_named(yml_text, script, names):
@@ -130,7 +123,7 @@ def check(repo, base, head, worktree):
     """Violations across base..head. `worktree` is a checkout AT head, used to parse
     recipes with the real parser (parse_template needs files on disk)."""
     bump = _load_bump_module(worktree)
-    from parser import parse_template  # noqa: E402  (resolved via igos-build on sys.path)
+    from parser import _parse_patches, parse_template  # noqa: E402  (resolved via igos-build on sys.path)
 
     changed = _git(repo, "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}",
                    "--", "packages", PATCHES).split("\0")[:-1]
@@ -162,14 +155,21 @@ def check(repo, base, head, worktree):
                               f"as in sync")
             continue
 
-        yml_base = _show(repo, base, yml_rel)
-        old_rel, old_ver = _release_and_version(yml_base)
-        new_rel, new_ver = _release_and_version(yml_head)
-        if old_rel is None and new_rel is None:
-            continue  # no release line at all: preflight-tier territory, not ours
-        if ((old_ver is not None and new_ver is not None and new_ver != old_ver)
-                or (old_rel is not None and new_rel is not None and new_rel > old_rel)
-                or (old_rel is None and new_rel is not None)):
+        yml_base = _at(repo, base, yml_rel)
+        if yml_base is None:
+            continue  # a new recipe: no machine has its package yet
+        try:
+            data = _data(yml_base)
+            old_ver, old_rel = str(data["version"]), int(data["release"])
+            old = _what_enters_the_package(data, _parse_patches(data.get("patches") or [], yml_rel))
+        except Exception as e:                       # noqa: BLE001
+            if not _exempt(repo, base, head, yml_rel):
+                violations.append(f"{pkg_dir}: refused — package.yml cannot be read at the base "
+                                  f"({type(e).__name__}: {' '.join(str(e).split())}); nothing can "
+                                  f"say whether its version or release advanced. The commit that "
+                                  f"mends it may say NO-GATE: <reason>")
+            continue
+        if pkg.version != old_ver or pkg.release > old_rel:
             continue
 
         tracked = bump._is_trackable(pkg)
@@ -177,7 +177,7 @@ def check(repo, base, head, worktree):
         parts = []
         for path in beside[pkg_dir] + applied:
             if path == yml_rel:
-                old, new = _what_enters_the_package(yml_base), _what_enters_the_package(yml_head)
+                new = _what_enters_the_package(_data(yml_head), pkg.patches)
                 keys = [key for key in sorted(old.keys() | new.keys()) if old.get(key) != new.get(key)]
                 part = f"package.yml ({', '.join(keys)})" if keys else None
             elif path.startswith(PATCHES):
@@ -190,8 +190,8 @@ def check(repo, base, head, worktree):
             more = f" and {len(parts) - 4} more" if len(parts) > 5 else ""
             violations.append(
                 f"{pkg_dir}: {', '.join(parts[:4] if more else parts)}{more} changed but "
-                f"(version,release) did not advance — version {old_ver!r}->{new_ver!r}, "
-                f"release {old_rel}->{new_rel}.")
+                f"(version,release) did not advance — version {old_ver!r}->{pkg.version!r}, "
+                f"release {old_rel}->{pkg.release}.")
     return violations
 
 
