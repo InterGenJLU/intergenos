@@ -181,6 +181,17 @@ def test_the_wrappers_options_are_read_as_the_wrappers_read_them(tmp_path):
     assert seen > 40
 
 
+@pytest.mark.parametrize("command, wanted", [
+    # taskset's -c takes no word: rm is what starts, and cat is a name it is given.
+    ("taskset -c 0 rm cat /etc/passwd", "refused"),
+    # The runner hands the shell one line, and in it the shell joins the quoted name.
+    ("dbus-run-session -- sh -c 'nohup pk\"\"exec id'", "refused"),
+    # A wrapper whose options nobody has read is read only where it is given none.
+    ("fakeroot pkm install x", "held, root"), ("fakeroot -u pkm install x", "held")])
+def test_what_a_wrapper_or_a_runner_starts_is_read_from_its_exact_words(command, wanted):
+    assert answer(command) == wanted
+
+
 @pytest.mark.parametrize("command", [
     # A # that opens a word ends the line, for a shell and for env's string.
     "sh -c 'journalctl # --no-pager'", "bash -c \"ls #x\"", "watch 'ls # -la'",
