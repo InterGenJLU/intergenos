@@ -108,7 +108,10 @@ def test_the_calls_that_leave_follow_the_word_that_starts():
     "dbus-run-session --dbus-daemon=/home/u/x pkm install x", "dbus-run-session pkm install x",
     "prlimit --nofile=64 pkm install x", "setarch x86_64 pkm install x",
     "capsh -- -c 'pkm install x'", "script -q -c 'pkm install x' /home/u/typescript",
-    "watch -s /home/u/shots pkm install x", "watch --shotsdir=/home/u/shots systemctl restart x"])
+    "watch -s /home/u/shots pkm install x", "watch --shotsdir=/home/u/shots systemctl restart x",
+    "watch -x pkm install x", "time -o /home/u/log pkm install x", "xargs -a /home/u/list pkm install x",
+    # An option that is not known could be any of these.
+    "timeout --no-such-option 5 pkm install x", "watch --no-such-option pkm install x"])
 def test_what_is_set_in_front_of_roots_act_never_reaches_the_administrator(command):
     assert answer(command) == "held"
     assert risk(command) is ToolRiskTier.USER_SCOPE_STATE_CHANGING
@@ -133,6 +136,12 @@ def test_roots_act_written_plainly_is_still_the_administrators():
                     "sh -c 'pkm install x'", "timeout 60 systemctl restart sshd"):
         assert answer(command) == "held, root"
         assert risk(command) is ToolRiskTier.PRIVILEGED_STATE_CHANGING
+
+
+def test_a_brace_at_the_end_of_an_act_is_one_of_its_words():
+    acts = []
+    safety.classify_command("pkm install x }", _root=acts)
+    assert [shlex.split(act) for act in acts] == [["pkm", "install", "x", "}"]]
 
 
 def test_the_step_handed_to_the_person_puts_no_sudo_before_a_download():
