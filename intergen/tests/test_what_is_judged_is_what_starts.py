@@ -265,6 +265,14 @@ def test_a_shell_reads_every_short_word_of_the_grammar_as_it_was_judged(tmp_path
         assert [(a, b) for a, b in zip(judged, got) if a != b and not a.startswith("~")] == []
 
 
+def test_a_line_behind_very_many_starts_is_refused_and_not_raised_over():
+    """The check answers every line: deeper than any real one, it is refused."""
+    for front in ("nice ", "env ", "nohup ", "xargs "):
+        assert answer(front * 400 + "ls") == "refused"
+        assert answer(front * 30 + "sudo id") == "refused"
+    assert answer("nohup " * 5 + "ls") == "free"
+
+
 def test_the_words_that_were_judged_are_the_words_the_program_gets(tmp_path, monkeypatch):
     """Drawn lines behind real starts. Each program in them is a stand-in that prints
     its name and its words; where no card is asked, or root's act is, those are the

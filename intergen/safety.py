@@ -2767,7 +2767,7 @@ def _as_started(command: str) -> str:
 #: What a shell takes for a setting in front of a command and not for the command:
 #: NAME=value, NAME+=value, NAME[i]=value.
 _SET_IN_FRONT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
-#: How many commands deep one command inside another is read; deeper is held.
+#: How many commands deep one command inside another is read; deeper is refused.
 _STARTS_READ = 24
 
 
@@ -2940,7 +2940,7 @@ def _read_line(command: str, _piped: bool, _egress: list[str] | None,
     """One reading of a command line: of the words its start hands over (started),
     or of its text."""
     command = command.strip()
-    if not command or _refused_by_pattern(command):
+    if depth > _STARTS_READ or not command or _refused_by_pattern(command):
         return SafetyTier.BLOCKED
 
     # Compound command: classify by the worst SEGMENT so a benign segment cannot
