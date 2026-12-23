@@ -553,6 +553,11 @@ def _needs_root_by_its_own_classification(argv: "list[str] | tuple[str, ...]"
     the command needs when a person types it at a terminal."""
     if not argv:
         return False
+    from intergen.safety import _in_a_program_folder
+    if "/" in argv[0] and not _in_a_program_folder(argv[0]):
+        # A program from a download or the home is the person's own, whatever it
+        # is called: never handed over with sudo in front of it.
+        return False
     program, words = os.path.basename(argv[0]), list(argv[1:])
     if program == "pkm":
         root = _pkm_root_subcommands()

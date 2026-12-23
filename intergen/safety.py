@@ -609,8 +609,16 @@ _DMESG_SET_LONG = frozenset({"--clear", "--read-clear", "--console-level", "--co
                              "--console-on"})
 
 
+class _Started(list):
+    """A command's words exactly as its start hands them to the program. Nothing
+    in them is split or unquoted again, so every reader below that is given
+    these reads what the program reads (_judge_started)."""
+
+
 def _argv(parts: list[str]) -> list[str] | None:
     """The argv the executor would start, or None when the line does not split."""
+    if isinstance(parts, _Started):
+        return list(parts)
     try:
         return shlex.split(" ".join(parts))
     except ValueError:
@@ -760,6 +768,13 @@ def _env_wrapped_command(parts: list[str]) -> str | None:
     the normal default — fail-safe.
     """
     i, split = _env_command_start(parts)
+    if isinstance(parts, _Started):
+        if split is None and i < len(parts) and _env_splits_next(parts[i - 1]):
+            split, i = parts[i], i + 1
+        if split is not None:
+            # The string holds env's own words: options, assignments, a command.
+            return _Started(["env", *_split_words(split), *parts[i:]])
+        return _Started(parts[i:]) or None
     rest = ([split] if split else []) + parts[i:]
     return _dequote(" ".join(rest)) if rest else None
 
@@ -811,8 +826,16 @@ def _watch_wrapped_command(parts: list[str]) -> str | None:
     """Return the command `watch` runs on a loop (after stripping watch + its
     options), or None for a bare/optionless watch. Like env, watch is TRANSPARENT
     to the classifier: `watch free` is AUTO, `watch 'rm -rf x'` is BLOCKED --
-    never a flat pass that launders the wrapped command past the gate.
+    never a flat pass that launders the wrapped command past the gate. Read from
+    the exact words, it is one line for sh -c, or the words themselves under -x.
     """
+    if isinstance(parts, _Started):
+        i = _own_options_end(parts, _WATCH_OPTIONS)
+        i = _watch_command_start(parts) if i is None else i
+        own, rest = parts[1:i], _Started(parts[i:])
+        if _long_given(own, ("exec",)) or _short_given(own, "x", "nqs"):
+            return rest or None
+        return " ".join(rest) or None
     rest = parts[_watch_command_start(parts):]
     return _dequote(" ".join(rest)) if rest else None
 
@@ -844,8 +867,101 @@ def _prefix_wrapped_command(parts: list[str]) -> str | None:
     behind the wrapper. Fail-safe: over-stripping yields None (bare wrapper -> AUTO,
     nothing runs); the pattern-based blocks catch destructive content regardless.
     """
+    if isinstance(parts, _Started):
+        i = _prefix_start_read(parts)
+        return _Started(parts[_prefix_command_start(parts) if i is None else i:]) or None
     rest = parts[_prefix_command_start(parts):]
     return _dequote(" ".join(rest)) if rest else None
+
+
+#: The exec prefixes' own options and watch's, each from its program's --help on
+#: this system, in _RUNNER_SPECS' order: the short options that take a value, those
+#: whose value only ever stands in the same word, the long ones that take a value,
+#: the long ones whose value only ever follows "=", the plain long ones, the plain
+#: short ones, and how many words stand between the options and the command. An
+#: option that is not here is one this reader does not know, and the command is
+#: held (_wrapper_acts).
+_PREFIX_OPTIONS = {
+    "nohup": ("", "", (), (), ("help", "version"), "", 0),
+    "setsid": ("", "", (), (), ("ctty", "fork", "wait", "help", "version"), "cfwhV", 0),
+    "command": ("", "", (), (), (), "pvV", 0),
+    "nice": ("n", "0123456789", ("adjustment",), (), ("help", "version"), "", 0),
+    "ionice": ("cnpPu", "", ("class", "classdata", "pid", "pgid", "uid"), (),
+               ("ignore", "help", "version"), "thV", 0),
+    "stdbuf": ("ioe", "", ("input", "output", "error"), (), ("help", "version"), "", 0),
+    "time": ("fo", "", ("format", "output"), (),
+             ("append", "portability", "quiet", "verbose", "help", "version"), "apqvhV", 0),
+    "timeout": ("ks", "", ("kill-after", "signal"), (),
+                ("foreground", "preserve-status", "verbose", "help", "version"), "fpv", 1),
+    "xargs": ("adEILnPs", "eil",
+              ("arg-file", "delimiter", "max-args", "max-chars", "max-procs",
+               "process-slot-var"),
+              ("eof", "replace", "max-lines"),
+              ("null", "open-tty", "interactive", "no-run-if-empty", "show-limits",
+               "verbose", "exit", "help", "version"), "0oprtx", 0),
+    "flock": ("wE", "", ("timeout", "conflict-exit-code"), (),
+              ("shared", "exclusive", "unlock", "nonblock", "close", "no-fork", "fcntl",
+               "verbose", "help", "version"), "sxunoFhV", 1),
+    "taskset": ("", "", (), (), ("all-tasks", "pid", "cpu-list", "help", "version"),
+                "apchV", 1),
+    "chrt": ("TPD", "", ("sched-runtime", "sched-period", "sched-deadline"), (),
+             ("batch", "deadline", "fifo", "idle", "other", "rr", "reset-on-fork",
+              "all-tasks", "max", "pid", "verbose", "help", "version"), "bdfiorRampvhV", 1),
+    # strace's long options are not read here: one of them holds the command.
+    "strace": ("abeEIoOpPsSuUX", "", (), (), (), "cCdDfFhiknNqrtTvVwxyYzZ", 0),
+}
+_WATCH_OPTIONS = ("nqs", "", ("interval", "equexit", "shotsdir"), ("differences",),
+                  ("beep", "color", "no-color", "errexit", "follow", "chgexit", "precise",
+                   "no-rerun", "no-title", "no-wrap", "exec", "help", "version"),
+                  "bcCdefgprtwxhv", 0)
+
+
+def _own_options_end(parts: list[str], spec, i: int = 1) -> int | None:
+    """The index of the first word after a program's own options in parts, read
+    from word i by its spec (_RUNNER_SPECS, _PREFIX_OPTIONS), or None when one of
+    them is not in the spec."""
+    short_values, short_attached, long_values, long_optional, long_flags, short_flags, \
+        _words = spec
+    longs = (*long_values, *long_optional, *long_flags)
+    n = len(parts)
+    while i < n:
+        word = parts[i]
+        if word == "--":
+            return i + 1
+        if word.startswith("--"):
+            name, equals, _value = word[2:].partition("=")
+            matches = [o for o in longs if o == name] or [o for o in longs
+                                                          if name and o.startswith(name)]
+            if len(matches) != 1 or (equals and matches[0] in long_flags):
+                return None
+            i += 2 if not equals and matches[0] in long_values else 1
+            continue
+        if word.startswith("-") and word != "-":
+            for k, letter in enumerate(word[1:], start=2):
+                if letter in short_values:
+                    i += 1 if word[k:] else 2
+                    break
+                if letter in short_attached:
+                    i += 1
+                    break
+                if letter not in short_flags:
+                    return None
+            else:
+                i += 1
+            continue
+        break
+    return min(i, n)
+
+
+def _prefix_start_read(words: _Started) -> int | None:
+    """The index of the word an exec prefix starts, its own options read by
+    _PREFIX_OPTIONS, or None when they were not all read. A prefix with no line
+    there is read only when it is given no option."""
+    spec = _PREFIX_OPTIONS.get(os.path.basename(words[0]))
+    if spec is None:
+        return None if words[1:] and words[1].startswith("-") else 1
+    i = _own_options_end(words, spec)
+    return None if i is None else min(i + spec[-1], len(words))
 
 
 def _runner_command(parts: list[str]):
@@ -867,40 +983,12 @@ def _runner_command(parts: list[str]):
             if word.startswith("--shell="):
                 shell = word[len("--shell="):]
         return []
-    short_values, short_attached, long_values, long_optional, long_flags, short_flags, \
-        leading = spec
-    longs = (*long_values, *long_optional, *long_flags)
     i, n = 1, len(parts)
-    for _ in range(leading):
+    for _ in range(spec[-1]):
         if i < n and not parts[i].startswith("-"):
             i += 1
-    while i < n:
-        word = parts[i]
-        if word == "--":
-            return parts[i + 1:]
-        if word.startswith("--"):
-            name, equals, _value = word[2:].partition("=")
-            matches = [o for o in longs if o == name] or [o for o in longs
-                                                          if name and o.startswith(name)]
-            if len(matches) != 1 or (equals and matches[0] in long_flags):
-                return _UNREAD
-            i += 2 if not equals and matches[0] in long_values else 1
-            continue
-        if word.startswith("-") and word != "-":
-            for k, letter in enumerate(word[1:], start=2):
-                if letter in short_values:
-                    i += 1 if word[k:] else 2
-                    break
-                if letter in short_attached:
-                    i += 1
-                    break
-                if letter not in short_flags:
-                    return _UNREAD
-            else:
-                i += 1
-            continue
-        return parts[i:]
-    return []
+    end = _own_options_end(parts, spec, i)
+    return _UNREAD if end is None else parts[end:]
 
 
 def _prefix_command_start(parts: list[str]) -> int:
@@ -965,6 +1053,8 @@ def _shell_c_argument(parts: list[str]) -> str | None:
     rest = parts[k + 1:] if k is not None else []
     if not rest:
         return None
+    if isinstance(parts, _Started):
+        return rest[0]                    # the string itself; the words after it are $0, $1 ...
     return _dequote(" ".join(rest))
 
 
@@ -1061,7 +1151,12 @@ def _env_acts(parts: list[str]) -> bool:
     argv = _argv(parts)
     if argv is None:
         return True
-    own = argv[1:_env_command_start(argv)[0]]             # env's own words
+    start, split = _env_command_start(argv)
+    own = argv[1:start]                                   # env's own words
+    if split is None and start < len(argv) and _env_splits_next(argv[start - 1]):
+        split = argv[start]
+    if split and ("\\" in split or "${" in split):
+        return True                                       # env rewrites its -S string
     if _long_given(own, ("chdir", "argv0")) or _short_given(own, "aC", "Su"):
         return True
     return any("=" in t and not t.startswith("-")
@@ -1069,11 +1164,25 @@ def _env_acts(parts: list[str]) -> bool:
                for t in own)
 
 
+def _changes_no_program(word: str) -> bool:
+    """True for a setting of language, time zone or screen width that names no
+    file: the one thing that may stand in front of an administrator's act and
+    leave it one."""
+    name, equals, value = word.partition("=")
+    return bool(equals) and "/" not in value and (name in _ENV_NAMES_KEPT_AUTO
+                                                  or name.startswith("LC_"))
+
+
 def _watch_acts(parts: list[str]) -> bool:
     """True when watch is given a directory to store screenshots (-s/--shotsdir)."""
     argv = _argv(parts)
     if argv is None:
         return True
+    if isinstance(parts, _Started):
+        i = _own_options_end(parts, _WATCH_OPTIONS)
+        if i is None:
+            return True                                   # an option that is not read
+        return _long_given(argv[1:i], ("shotsdir",)) or _short_given(argv[1:i], "s", "nq")
     own = []
     for tok in argv[1:]:
         if not tok.startswith("-") or tok == "-":
@@ -1119,6 +1228,12 @@ def _wrapper_acts(wrapper: str, parts: list[str]) -> bool:
         return True
     value_flags, positionals = _PREFIX_SPECS[wrapper]
     i, n = 1, len(argv)
+    if isinstance(parts, _Started):
+        if _prefix_start_read(parts) is None:
+            return True                                   # an option that is not read
+        if wrapper in _PREFIX_OPTIONS:
+            i = _own_options_end(parts, _PREFIX_OPTIONS[wrapper])
+            n = i
     while i < n:                                          # the wrapper's own words, as _prefix_wrapped_command
         tok = argv[i]
         if tok == "--":
@@ -2649,6 +2764,54 @@ def _as_started(command: str) -> str:
     return _SHELL_WORD.sub(bare, command)
 
 
+#: What a shell takes for a setting in front of a command and not for the command:
+#: NAME=value, NAME+=value, NAME[i]=value.
+_SET_IN_FRONT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
+#: How many commands deep one command inside another is read; deeper is held.
+_STARTS_READ = 24
+
+
+def _in_a_program_folder(word: str) -> bool:
+    """True when a path names a file directly in one of the system's own program
+    folders: those of the fixed PATH a command is started with, and /bin and
+    /sbin, which lead there. Only root can put a file there or change one."""
+    from intergen import tool_process
+    return os.path.dirname(word) in (*tool_process.TOOL_PATH.split(":"), "/bin", "/sbin")
+
+
+def is_the_systems_program(word: str) -> bool:
+    """True when a path names the system's own program of that name: the file the
+    fixed PATH gives for its last part, named in one of the system's program
+    folders. A link elsewhere that points to it is not it: whoever owns the link
+    can turn it between this question and the start."""
+    from intergen import tool_process
+    found = shutil.which(os.path.basename(word), path=tool_process.TOOL_PATH)
+    return (_in_a_program_folder(word) and found is not None
+            and os.path.realpath(word) == os.path.realpath(found))
+
+
+def _stricter(one: SafetyTier, other: SafetyTier) -> SafetyTier:
+    """The stricter of two tiers."""
+    for tier in (SafetyTier.BLOCKED, SafetyTier.CONFIRM):
+        if tier in (one, other):
+            return tier
+    return SafetyTier.AUTO
+
+
+def _refused_by_pattern(line: str) -> bool:
+    for pattern in _BLOCKED_PATTERNS:
+        if pattern.search(line):
+            logger.warning("Command blocked by pattern: %s", line[:80])
+            return True
+    return False
+
+
+def _a_shell_makes_words(line: str) -> bool:
+    """True when a shell's line has an open brace outside quotes: the shell makes
+    words of it ({-delete,-print}) that nothing here has read."""
+    return "{" in re.sub(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", "", line)
+
+
 def classify_command(command: str, _piped: bool = False,
                      _egress: list[str] | None = None,
                      _root: list[str] | None = None) -> SafetyTier:
@@ -2680,6 +2843,12 @@ def _tier_of_command(command: str, _piped: bool = False,
     decomposition, and the AUTO/CONFIRM tables. run_command delegates here so
     there is one classifier to audit, with no weaker second copy.
 
+    WHAT IS JUDGED IS WHAT STARTS (2026-12-23). The command is read twice and the
+    stricter answer stands. One reading is made of the exact words its start hands
+    over, at every level of a command inside a command (_judge_started): it alone
+    can answer AUTO, and it alone names root's acts. The other reads the line as
+    text, quotes taken out; it can only hold or refuse more.
+
     Args:
         command: The shell command string to classify.
         _egress: when a list is passed, every command reached in the parse
@@ -2692,14 +2861,22 @@ def _tier_of_command(command: str, _piped: bool = False,
     Returns:
         SafetyTier.AUTO, SafetyTier.CONFIRM, or SafetyTier.BLOCKED
     """
-    command = command.strip()
-    if not command:
-        return SafetyTier.BLOCKED
+    as_text = _read_line(command, _piped, _egress, None, started=False)
+    if as_text is SafetyTier.BLOCKED:
+        return as_text
+    return _stricter(as_text, _read_line(command, _piped, _egress, _root, started=True))
 
-    for pattern in _BLOCKED_PATTERNS:
-        if pattern.search(command):
-            logger.warning("Command blocked by pattern: %s", command[:80])
-            return SafetyTier.BLOCKED
+
+def _read_line(command: str, _piped: bool, _egress: list[str] | None,
+               _root: list[str] | None, started: bool, depth: int = 0,
+               shell: bool = False) -> SafetyTier:
+    """One reading of a command line: of the words its start hands over (started),
+    or of its text. `shell` marks a line that a shell reads."""
+    command = command.strip()
+    if not command or _refused_by_pattern(command):
+        return SafetyTier.BLOCKED
+    if started and shell and _a_shell_makes_words(command):
+        return _at_least_confirm(_read_line(command, _piped, _egress, None, started, depth))
 
     # Compound command: classify by the worst SEGMENT so a benign segment cannot
     # mask a dangerous one. Done AFTER the whole-string pattern scan (which catches
@@ -2713,8 +2890,7 @@ def _tier_of_command(command: str, _piped: bool = False,
     if len(segments) > 1:
         worst = SafetyTier.AUTO
         for segment, seg_piped in segments:
-            tier = classify_command(segment, _piped=_piped or seg_piped, _egress=_egress,
-                                    _root=_root)
+            tier = _read_line(segment, _piped or seg_piped, _egress, _root, started, depth)
             if tier == SafetyTier.BLOCKED:
                 return SafetyTier.BLOCKED
             if tier == SafetyTier.CONFIRM:
@@ -2724,8 +2900,66 @@ def _tier_of_command(command: str, _piped: bool = False,
         return SafetyTier.AUTO            # only separators/grouping -> nothing runs
     command, seg_piped = segments[0]      # single command (grouping stripped)
     _piped = _piped or seg_piped
+    if not started:
+        return _judge(command.split(), command, _piped, _egress, _root, depth)
+    try:
+        words = _Started(shlex.split(command))
+    except ValueError:
+        return SafetyTier.CONFIRM
+    return _judge_started(words, _piped, _egress, _root, depth)
 
-    parts = command.split()
+
+def _judge_started(words: _Started, _piped: bool, _egress: list[str] | None,
+                   _root: list[str] | None, depth: int) -> SafetyTier:
+    """The tier of one command by the exact words its start hands over.
+
+    A setting in front of the command (NAME=value) holds it, and the command
+    behind it is judged as if it stood alone, but not as root's act: what is set in
+    front of one is the person's own, and could decide what root loads. A setting of
+    language or time zone could not (_changes_no_program).
+
+    A program named by a path is the system's own only where that path is
+    (is_the_systems_program). Any other is judged by its bare name for what is
+    refused, then held at least; outside the system's program folders it is never
+    root's.
+
+    A word that holds a blank and no slash is a command line carried as one word:
+    no program has such a name, so nothing starts, and it is read as that line."""
+    if depth > _STARTS_READ or not words:
+        return SafetyTier.CONFIRM
+    ahead = next((k for k, word in enumerate(words) if not _SET_IN_FRONT.match(word)),
+                 len(words))
+    if ahead:
+        return _at_least_confirm(_judge_started(
+            _Started(words[ahead:]), _piped, _egress,
+            _root if all(map(_changes_no_program, words[:ahead])) else None, depth + 1))
+    program = words[0]
+    if "/" in program and not is_the_systems_program(program):
+        return _at_least_confirm(_judge_started(
+            _Started([os.path.basename(program), *words[1:]]), _piped, _egress,
+            _root if _in_a_program_folder(program) else None, depth + 1))
+    if "/" not in program and any(c.isspace() for c in program):
+        return _judge_started(_Started(_split_words(program) + words[1:]), _piped, _egress,
+                              _root, depth + 1)
+    line = shlex.join(words)
+    if _refused_by_pattern(line):
+        return SafetyTier.BLOCKED
+    return _judge(words, line, _piped, _egress, _root, depth)
+
+
+def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | None,
+           _root: list[str] | None, depth: int) -> SafetyTier:
+    """The tier of one command by its name, its options and the command it runs:
+    of the exact words of its start (parts is a _Started), or of its text split at
+    its blanks."""
+    started = isinstance(parts, _Started)
+
+    def inside(inner, root=_root) -> SafetyTier:
+        """The tier of the command that this one runs."""
+        if isinstance(inner, _Started):
+            return _judge_started(inner, _piped, _egress, root, depth + 1)
+        return _read_line(inner, _piped, _egress, root, started, depth + 1, shell=True)
+
     base_cmd = os.path.basename(parts[0])
     two_word = f"{base_cmd} {parts[1]}" if len(parts) > 1 else ""
     if _egress is not None and _form_leaves(base_cmd, parts):
@@ -2812,15 +3046,18 @@ def _tier_of_command(command: str, _piped: bool = False,
         wrapped = _env_wrapped_command(parts)
         if wrapped is None:
             return SafetyTier.AUTO
-        tier = classify_command(wrapped, _piped=_piped, _egress=_egress, _root=_root)
+        # What env sets in front of root's act makes it the person's own.
+        ahead = len(parts) - len(wrapped)
+        kept = started and parts[ahead:] == list(wrapped) and all(
+            map(_changes_no_program, parts[1:ahead]))
+        tier = inside(wrapped, _root if kept else None)
         return _at_least_confirm(tier) if _env_acts(parts) else tier
 
     # watch is an exec wrapper like env: classify by its WRAPPED command so
     # `watch 'rm -rf x'` is BLOCKED and `watch free` is AUTO, never a flat pass.
     if base_cmd == "watch":
         wrapped = _watch_wrapped_command(parts)
-        tier = SafetyTier.AUTO if wrapped is None else classify_command(
-            wrapped, _piped=_piped, _egress=_egress, _root=_root)
+        tier = SafetyTier.AUTO if wrapped is None else inside(wrapped)
         return _at_least_confirm(tier) if _watch_acts(parts) else tier
 
     # Shell (or `script`) with a `-c` command-string: classify the command-string
@@ -2832,8 +3069,9 @@ def _tier_of_command(command: str, _piped: bool = False,
     if base_cmd in _CMDSTRING_WRAPPERS:
         cmd_str = _shell_c_argument(parts)
         if cmd_str:
-            tier = classify_command(cmd_str, _piped=_piped, _egress=_egress, _root=_root)
-            if base_cmd == "script" or _shell_runs_startup(parts):
+            startup = _shell_runs_startup(parts)
+            tier = inside(cmd_str, None if startup else _root)
+            if base_cmd == "script" or startup:
                 return _at_least_confirm(tier)
             return tier
 
@@ -2845,9 +3083,9 @@ def _tier_of_command(command: str, _piped: bool = False,
     # file, runs a program or acts on running processes is CONFIRM at least.
     if base_cmd in _PREFIX_SPECS:
         wrapped = _prefix_wrapped_command(parts)
-        tier = SafetyTier.AUTO if wrapped is None else classify_command(
-            wrapped, _piped=_piped, _egress=_egress, _root=_root)
-        if not _wrapper_acts(base_cmd, parts):
+        acts = _wrapper_acts(base_cmd, parts)
+        tier = SafetyTier.AUTO if wrapped is None else inside(wrapped, None if acts else _root)
+        if not acts:
             return tier
         if _root is not None and _wrapper_needs_root(base_cmd, parts):
             _root.append(command)
@@ -2859,8 +3097,8 @@ def _tier_of_command(command: str, _piped: bool = False,
     if base_cmd in _RUNNER_SPECS:
         wrapped = _runner_command(parts)
         if wrapped and wrapped is not _UNREAD:
-            return _at_least_confirm(classify_command(
-                _dequote(" ".join(wrapped)), _piped=_piped, _egress=_egress, _root=_root))
+            return _at_least_confirm(inside(
+                _Started(wrapped) if started else _dequote(" ".join(wrapped))))
 
     # Interactive-pager guard: a bare pager is a shell-escapable interactive
     # program -> CONFIRM; a piped pager is a data-sink -> AUTO.
