@@ -63,6 +63,25 @@ KVER="${PKG_VERSION}-igos-${_KREL}"
 
 configure() {
     set -e
+
+    # A declared patch fits this source exactly, line for line, or no kernel is
+    # built. GNU patch also takes one at other lines than it names, or one whose
+    # surroundings have changed a little; it then keeps the file as it was beside
+    # the new one, as <file>.orig. The carried fixes count on being refused: a
+    # kernel that has moved under one of them may already hold that fix.
+    # This pass is patched by its driver, before this file is read.
+    # tests/igos_build/test_a_kernel_patch_fits_exactly_or_the_build_stops.py
+    # holds both passes to it.
+    local _moved
+    _moved=$(find . -name '*.orig') || return 1
+    if [ -n "$_moved" ]; then
+        echo "  FATAL: a declared patch does not fit linux-${PKG_VERSION} exactly. These files were" >&2
+        echo "  patched at other lines, or where the surroundings have changed:" >&2
+        sed 's/^/    /; s/\.orig$//' <<< "$_moved" >&2
+        echo "  See what the kernel changed there, then drop the patch or make it anew." >&2
+        return 1
+    fi
+
     make mrproper
 
     # Merge ALL config fragments (baseline + overrides)
