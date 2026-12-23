@@ -93,7 +93,7 @@ class FindMutateExecGuard(unittest.TestCase):
         return mock.patch.dict(os.environ, {
             "HOME": f"{root}/home", "XDG_STATE_HOME": f"{root}/state",
             "XDG_DATA_HOME": f"{root}/data", "XDG_CONFIG_HOME": f"{root}/config",
-            "XDG_CACHE_HOME": f"{root}/cache"})
+            "XDG_CACHE_HOME": f"{root}/cache", "XDG_RUNTIME_DIR": f"{root}/run"})
 
     def test_find_mutate_exec_forms_are_confirm(self):
         with self._bases(self._OUTSIDE):
