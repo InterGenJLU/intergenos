@@ -47,18 +47,20 @@ SEEN = "is made only after you see it"
 
 
 def _with_the_tool(name, content="", success=True):
-    """A registry that holds this one tool, which answers with these words."""
+    """A registry that holds this one tool, which answers with these words; a
+    camera is there, whatever is plugged into the machine that runs the test."""
+    from intergen.tools import take_screenshot
     from intergen.tools.read_file import ReadFileTool
     from intergen.tools.run_command import RunCommandTool
-    from intergen.tools.take_screenshot import TakeScreenshotTool
     from intergen.tools.web_search import WebSearchTool
     registry = tool_registry.ToolRegistry()
     if name == "mcp_srv_tool":
         registry.register_external(name=name, schema=None, handler=lambda _arguments: content,
                                    system_prompt_rule="an outside tool")
         return registry
-    tool = {"read_file": ReadFileTool, "web_search": WebSearchTool, "run_command": RunCommandTool,
-            "take_screenshot": TakeScreenshotTool}[name]()
+    with mock.patch.object(take_screenshot, "_find_webcam_method", return_value="fswebcam"):
+        tool = {"read_file": ReadFileTool, "web_search": WebSearchTool, "run_command": RunCommandTool,
+                "take_screenshot": take_screenshot.TakeScreenshotTool}[name]()
     tool.execute = lambda _arguments: ToolResult(call_id="b", name=name, content=content, success=success)
     registry.register(tool)
     return registry
