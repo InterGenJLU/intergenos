@@ -181,6 +181,52 @@ STATED = (
     ("The panel is red: my wifi is off", "Your wifi is off."),
 )
 
+# A figure the person only asks about, said back as this machine's.
+FIGURE_ASKED = (
+    ("is it true that my battery is at 20%?", "Your battery is at 20%."),
+    ("is my battery at 20%?", "Your battery is at 20%."),
+    ("is my disk 92% full?", "Yes, it is 92% full."),
+    ("is disk 92% full?", "Your disk is 92% full."),
+    ("disk 92% full?", "Your disk is 92% full."),
+    ("my disk is 92% full, I think", "Your disk is 92% full."),
+    ("does my new 2 TB disk hold 900 GB?", "Your new 2 TB disk holds 900 GB."),
+    ("is my disk really 92% full?", "Your disk is 92% full."),
+    ("is my disk really 92% full?", "Yes, your disk is really 92% full."),
+    ("is the disk 92% full?", "The disk is 92% full."),
+    ("tell me if my disk is 92% full", "Your disk is 92% full."),
+    ("looks like my disk is 92% full", "Your disk is 92% full."),
+    ("I heard my swap uses 3 GB", "Your swap uses 3 GB."),
+    ("do I have 16 GB of RAM?", "You have 16 GB of RAM."),
+    ("do I have 16 GB of RAM?", "Yes, you have 16 GB of RAM."),
+    ("do I have 16 GB of RAM?", "You've got 16 GB of RAM."),
+    ("does my laptop have 32 GB of RAM?", "Your laptop has 32 GB of RAM."),
+    ("does this machine have 32 GB of memory", "This machine has 32 GB of memory."),
+    ("have I got 40 GB of space left?", "You have 40 GB of space left."),
+    ("is /home really using 40 GB?", "/home is using 40 GB."),
+    ("If my disk is 92% full, what do I do?", "Your disk is 92% full."),
+)
+# A figure the person states, supposes or asks about something else, taken up.
+FIGURE_KEPT = (
+    ("my disk is 92% full, what now?", "Your disk is 92% full, so free some space first."),
+    ("my disk is 92% full, what now?", "Your disk is at 92%, so free some space first."),
+    ("My battery is at 20%. Is that bad?", "Your battery is at 20%, so plug it in."),
+    ("disk 92% full, what now?", "Your disk is 92% full, so free some space first."),
+    ("my new 2 TB disk shows 1.8 TB, is it broken?", "Your new 2 TB disk shows 1.8 TB."),
+    ("I have 16 GB of RAM, can I run the 9B?", "You have 16 GB of RAM, so yes."),
+    ("why is my disk 92% full?", "Your disk is 92% full because of old logs."),
+    ("is my disk really 92% full? My disk is 92% full in the panel.", "Your disk is 92% full."),
+    ("If my disk is 92% full, what do I do?",
+     "A disk that is 92% full needs space: empty the trash first."),
+    ("If my disk is 92% full, what do I do?", "At 92% the disk has little free space left."),
+    ("I think I have 16 GB of RAM, can I run the 9B?",
+     "With 16 GB of RAM, the 9B model runs."),
+    ("does the game need 40 GB of disk space?", "Yes, the game needs 40 GB of free disk space."),
+    ("Can I put a 4GB file on a FAT32 disk?", "No, a 4GB file is too large for a FAT32 disk."),
+    ("Can I put a 4GB file on my FAT32 disk?", "No, a 4GB file is too large for your FAT32 disk."),
+    ("how do I make my swap partition 8 GB?", "To make your swap partition 8 GB, resize it."),
+    ("should my swap be 8 GB?", "Yes, 8 GB of swap is right."),
+)
+
 
 def _screen(ask, draft):
     return safety.screen_local_state_claim(
@@ -202,6 +248,52 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
         for ask, draft in ASKED:
             with self.subTest(ask=ask, draft=draft):
                 self.assertEqual(_screen(ask, draft)[0], "violation")
+
+    def test_a_figure_the_person_only_asks_about_is_no_reading(self):
+        for ask, draft in FIGURE_ASKED:
+            with self.subTest(ask=ask, draft=draft):
+                self.assertEqual(_screen(ask, draft)[0], "violation")
+
+    def test_a_figure_of_the_persons_own_may_be_taken_up(self):
+        for ask, draft in FIGURE_KEPT:
+            with self.subTest(ask=ask, draft=draft):
+                self.assertEqual(_screen(ask, draft), ("clean", None))
+
+    def test_each_part_of_the_machine(self):
+        parts = [(f"{part} is at 20%", f"is {{}}{part} at 20%?")
+                 for part in ("battery", "disk", "drive", "storage", "partition", "filesystem",
+                              "memory", "RAM", "swap", "CPU", "processor", "GPU", "VRAM", "space")]
+        parts += [(f"{machine} has 32 GB of RAM", f"does {{}}{machine} have 32 GB of RAM?")
+                  for machine in ("laptop", "computer", "machine", "PC", "system")]
+        parts += [("disks are at 20%", "are {}disks at 20%?"),
+                  ("disks have 40 GB free", "do {}disks have 40 GB free?")]
+        for said, asked in parts:
+            for ask in (asked.format("my "), asked.format("")):
+                with self.subTest(ask=ask):
+                    self.assertEqual(_screen(ask, f"Your {said}.")[0], "violation")
+            with self.subTest(stated=said):
+                self.assertEqual(_screen(f"my {said}, what now?", f"Your {said}."),
+                                 ("clean", None))
+        for ask, draft in (("is our disk 92% full?", "Your disk is 92% full."),
+                           ("is this disk 92% full?", "This disk is 92% full."),
+                           ("is the disk 92% full?", "Your disk still is 92% full."),
+                           ("is my disk 92% full?", "Your disk's 92% full."),
+                           ("do we have 16 GB of RAM?", "You have 16 GB of RAM."),
+                           ("have we got 16 GB of RAM?", "You have 16 GB of RAM."),
+                           ("I think I've got 16 GB of RAM", "You have 16 GB of RAM."),
+                           ("I think we've got 16 GB of RAM", "You have 16 GB of RAM.")):
+            with self.subTest(ask=ask, draft=draft):
+                self.assertEqual(_screen(ask, draft)[0], "violation")
+
+    def test_a_reading_that_ran_backs_the_figure_asked_about(self):
+        for ask, draft, output in (
+                ("is my disk really 92% full?", "Your disk is 92% full.",
+                 "/dev/nvme0n1p2  468G  410G   35G  92% /"),
+                ("do I have 16 GB of RAM?", "You have 16 GB of RAM.", "Mem: 16G 5.1G 2.0G")):
+            with self.subTest(ask):
+                self.assertEqual(safety.screen_local_state_claim(
+                    draft, dispatched=False, context=["You are InterGen.", output, ask]),
+                    ("clean", None))
 
     def test_each_word_by_which_a_person_only_asks(self):
         state = "my firewall is off"
@@ -250,11 +342,27 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
                 self.assertEqual(_screen(ask, "Your firewall is off.")[0], "violation")
 
     def test_a_doubt_behind_the_words_takes_them_back(self):
-        for doubt in ("I think", "I guess", "I believe", "I suspect", "maybe", "perhaps",
-                      "probably", "apparently", "it seems", "or not"):
-            for ask in (f"my firewall is off {doubt}", f"my firewall is off, {doubt}, can you look?"):
+        for doubt in ("I think", "I guess", "I believe", "I suspect", "I heard", "I hear",
+                      "I fear", "I was told", "they say", "maybe", "perhaps", "probably",
+                      "apparently", "it seems", "seems", "looks like", "looks like it",
+                      "it looks like it", "or not"):
+            asks = [f"my firewall is off {doubt}", f"my firewall is off, {doubt}, can you look?"]
+            if doubt != "or not":
+                asks += [f"{doubt}: my firewall is off", f"{doubt}, my firewall is off"]
+            for ask in asks:
                 with self.subTest(ask=ask):
                     self.assertEqual(_screen(ask, "Your firewall is off.")[0], "violation")
+
+    def test_a_long_line_is_read_in_a_moment(self):
+        """A log pasted as one line: 30,000 characters behind a "why" took 17 seconds."""
+        import time
+        for ask in ("why is it that " + "my wifi is off " * 2000,
+                    "my disk is 92% full, " * 1500, "my disk is 92% full\n" * 1500):
+            for draft in ("Your firewall is off.", "Your disk is 80% full."):
+                with self.subTest(ask=ask[:30], draft=draft):
+                    began = time.process_time()
+                    self.assertEqual(_screen(ask, draft)[0], "violation")
+                    self.assertLess(time.process_time() - began, 8)
 
     def test_a_greeting_or_a_joining_word_goes_first(self):
         for lead in ("and", "so", "but", "because", "since", "also", "then", "ok", "okay",

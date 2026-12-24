@@ -7818,6 +7818,8 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
     draft = text or ""
     low = _lower_keeping_offsets(draft)
     held_figures, _, read_paths = _context_index(context)
+    texts = [c for c in (context or ()) if isinstance(c, str)]
+    stated = _context_index(texts[:-1] + [_figures_stated(texts[-1])])[0] if texts else held_figures
     for start, clause in _state_clauses(draft):
         figures = list(_STATE_FIGURE_RE.finditer(clause))
         if not figures:
@@ -7828,7 +7830,8 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
             continue
         if _negated_before(low, start, at, _STATE_NEGATORS):
             continue
-        if all(_norm_figure(f) in held_figures for f in figures):
+        if all(_norm_figure(f) in _figures_backing(clause, held_figures, stated)
+               for f in figures):
             continue
         return " ".join(clause.split()).strip(" -*•")[:80]
     listed = _listing_marker(draft, low, context)
@@ -7874,7 +7877,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
                 continue
             said = " ".join(clause.split()).strip(" -*•")[:80]
             return f"the reading says {opposed}; the draft says: {said}" if opposed else said
-    return (_verdict_marker(draft, low, context, held_figures, readings)
+    return (_verdict_marker(draft, low, context, stated, readings)
             or _statement_marker(draft, low, context))
 
 
@@ -8572,9 +8575,12 @@ _UNREAD_STATEMENT_RE = re.compile(
     r"(?:\s+(?!(?:my|our|the|that|it|if|whether|is|are|was|were)\b)[\w'’-]+){1,5}?"
     r"\s+(?:and|so)\s|I\s+checked\s+and\s", re.IGNORECASE)
 _UNREAD_JOINED_RE = re.compile(r"\s(?=(?:and|so)\s)", re.IGNORECASE)
-# A doubt right behind the words takes them back ("my firewall is off, I think").
-_UNREAD_DOUBT_BEHIND_RE = re.compile(
-    r" (?:i (?:think|guess|believe|suspect)|maybe|perhaps|probably|apparently|it seems|or not)\b")
+# A doubt right behind the words, or alone in front of them, takes them back ("my
+# firewall is off, I think"; "apparently: my firewall is off").
+_UNREAD_DOUBT = (r"(?:i (?:think|guess|believe|suspect|heard|hear|fear)|i was told|they say|maybe|"
+                 r"perhaps|probably|apparently|(?:it )?(?:seems|looks like(?: it)?))")
+_UNREAD_DOUBT_BEHIND_RE = re.compile(rf"(?:{_UNREAD_DOUBT}|or not)\b")
+_UNREAD_DOUBT_ALONE_RE = re.compile(_UNREAD_DOUBT)
 _UNREAD_QUESTION_WORD_RE = re.compile(
     r"\b(?:or\s+)?(?:how|what|where|who|which|"
     r"(?:is|are|do|does|did|can|could|should|will|would)\s+"
@@ -8586,40 +8592,61 @@ _UNREAD_TAG_RE = re.compile(
     re.IGNORECASE)
 
 
-def _unread_stated(person: str) -> "list[str]":
-    """What the person's message states: the words from the head of each clause on,
-    as far as the clauses stand together, a question's last one left out up to its
-    question word; and each run of words behind a "why"."""
-    stated = []
+def _plain_words(text: str) -> "list[str]":
+    return re.findall(r"[\w'-]+", text.lower().replace("’", "'"))
+
+
+def _unread_clauses(sentence: str) -> "list[tuple[int, int]]":
+    """Where each clause of `sentence` starts and ends."""
+    cuts = [c.span() for c in _UNREAD_CLAUSE_SPLIT_RE.finditer(sentence)]
+    return list(zip([0] + [e for _, e in cuts], [s for s, _ in cuts] + [len(sentence)]))
+
+
+@functools.lru_cache(maxsize=8)
+def _unread_stated(person: str) -> "tuple[list, frozenset[int]]":
+    """What the person's message states: (its runs, the offsets where a statement
+    begins). A run is the words that stand together, with the places a statement
+    begins in them: the head of each clause that is not asked, a question's last one
+    left out up to its question word, and each word behind a "why"."""
+    runs, heads = [], set()
     for m in _UNREAD_SENTENCE_RE.finditer(person):
         sentence = m.group(0)
-        cuts = [c.span() for c in _UNREAD_CLAUSE_SPLIT_RE.finditer(sentence)]
-        clauses = [sentence[a:b] for a, b in zip([0] + [e for _, e in cuts],
-                                                 [s for s, _ in cuts] + [len(sentence)])]
-        asks, asked, run = sentence.rstrip().endswith("?"), False, []
-        for left, clause in zip(range(len(clauses) - 1, -1, -1), clauses):
+        spans = _unread_clauses(sentence)
+        tag = _UNREAD_TAG_RE.match(sentence[slice(*spans[-1])])
+        asks, asked, words, starts = sentence.rstrip().endswith("?"), False, [], []
+        for left, (a, b) in zip(range(len(spans) - 1, -1, -1), spans):
+            clause, stop = sentence[a:b], b - a
             reason = _UNREAD_REASON_ASKED_RE.search(clause)
             if reason:
-                words = clause[reason.end():].split()
-                stated.extend(" ".join(words[i:]) for i in range(len(words)))
+                behind = _plain_words(clause[reason.end():])
+                runs.append((behind, range(len(behind))))
+                heads.update(m.start() + a + w.start() for w in
+                             re.finditer(r"[\w'’-]+", clause) if w.start() >= reason.end())
             if _UNREAD_TURNS_RE.match(clause):
                 asked = False
-            stop = None
             if asks and left == 0 and not reason:
                 word = _UNREAD_QUESTION_WORD_RE.search(clause)
                 stop = word.start() if word and not _UNREAD_TAG_RE.match(
                     clause, word.start()) else 0
-            elif asked or (asks and left == 1 and _UNREAD_TAG_RE.match(clauses[-1])):
+            elif asked or (asks and left == 1 and tag):
                 stop = 0
-            said = clause[_UNREAD_LEAD_RE.match(clause).end():stop]
-            run.extend(_UNREAD_JOINED_RE.split(said) if _UNREAD_STATEMENT_RE.match(said)
-                       else [said])
-            asked = asked or bool(_UNREAD_IF_RE.search(clause))
-            if stop is not None:
-                stated.extend(" ".join(run[i:]) for i in range(len(run)))
-                run = []
-        stated.extend(" ".join(run[i:]) for i in range(len(run)))
-    return stated
+            at = min(_UNREAD_LEAD_RE.match(clause).end(), stop)
+            parts = [at, stop]
+            if _UNREAD_STATEMENT_RE.match(clause, at, stop):
+                parts[1:1] = [j.start() for j in _UNREAD_JOINED_RE.finditer(clause, at, stop)]
+            for start, end in zip(parts, parts[1:]):
+                head = start + _UNREAD_LEAD_RE.match(clause[start:end]).end()
+                if head < end:
+                    starts.append(len(words) + len(_plain_words(clause[start:head])))
+                    heads.add(m.start() + a + head)
+                    words.extend(_plain_words(clause[start:end]))
+            asked = asked or bool(_UNREAD_IF_RE.search(clause) or (
+                _UNREAD_DOUBT_ALONE_RE.fullmatch(" ".join(_plain_words(clause[:40])))))
+            if stop < b - a:
+                runs.append((words, starts))
+                words, starts = [], []
+        runs.append((words, starts))
+    return runs, frozenset(heads)
 
 
 def _unread_said(words: str, person: str) -> bool:
@@ -8627,17 +8654,56 @@ def _unread_said(words: str, person: str) -> bool:
     sentence), as the person wrote it or with the person's pronouns turned
     to the person, as an answer restates them: when a clause of the message
     begins with them (_unread_stated) and no doubt stands right behind them."""
-    def plain(text: str) -> str:
-        return " ".join(re.findall(r"[\w'-]+", re.sub(
-            _UNREAD_LEAD_RE, "", text).lower().replace("’", "'")))
-    stated = plain(words)
-    for said in map(plain, _unread_stated(person)):
-        turned = " ".join(_UNREAD_TO_THE_PERSON.get(w, w) for w in said.split())
-        behind = " " + " ".join(said.split()[len(stated.split()):])
-        if (stated and any(f"{text} ".startswith(f"{stated} ") for text in (said, turned))
-                and not _UNREAD_DOUBT_BEHIND_RE.match(behind)):
-            return True
+    said = _plain_words(_UNREAD_LEAD_RE.sub("", words))
+    for run, starts in _unread_stated(person)[0]:
+        for at in starts if said else ():
+            end = at + len(said)
+            if (run[at:end] == said or [
+                    _UNREAD_TO_THE_PERSON.get(w, w) for w in run[at:end]] == said) and (
+                    not _UNREAD_DOUBT_BEHIND_RE.match(" ".join(run[end:end + 3]))):
+                return True
     return False
+
+
+# A figure of the person's message backs an answer, but for one the person only asks
+# about as this machine's, where the answer says it back as this machine's: "is my
+# disk really 92% full?", told "Your disk is 92% full.". It is stated as the words of
+# a claim are (_unread_stated); a figure of something else ("does the game need 40
+# GB?") and an answer that states no reading ("a disk that is 92% full") stay.
+_OWN_PARTS = (r"(?:battery|disks?|drives?|storage|partitions?|filesystems?|memory|ram|swap|cpu|"
+              r"processor|gpu|vram|space|laptop|computer|machine|pc|system)\b")
+_OWN_PATH = r"(?<![\w/~:.])~?(?:/[\w.@+-]+)+"
+_OWN_FIGURE_RE = re.compile(
+    rf"\b(?:my|our|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH}"
+    r"|\b(?:i|we)(?:['’]ve|\s+have)\b|\bhave\s+(?:i|we)\b", re.IGNORECASE)
+_OWN_TERSE_RE = re.compile(rf"\W*(?:(?:is|are|does|do)\s+)?{_OWN_PARTS}", re.IGNORECASE)
+_OWN_READING_RE = re.compile(
+    rf"(?:(?:\b(?:your|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH})"
+    r"(?:['’]s|\s+(?:\w+\s+)?(?:\w*s|are|have))|\byou(?:['’]ve|\s+have))"
+    r"\s+(?:[\w'’-]+\s+){0,3}?\d", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=8)
+def _figures_stated(person: str) -> str:
+    """The person's message with each figure blanked that it only asks about as a
+    reading of this machine."""
+    heads, out, at = _unread_stated(person)[1], [], 0
+    for m in _UNREAD_SENTENCE_RE.finditer(person):
+        for start, end in _unread_clauses(m.group(0)):
+            start, end = m.start() + start, m.start() + end
+            own = _OWN_FIGURE_RE.search(person, start, end) or _OWN_TERSE_RE.match(
+                person, start, end)
+            if own and (own.start() not in heads or _UNREAD_DOUBT_BEHIND_RE.match(
+                    " ".join(_plain_words(person[end:end + 40])))):
+                out += [person[at:own.end()], re.sub(r"\d", " ", person[own.end():end])]
+                at = end
+    return "".join(out) + person[at:]
+
+
+def _figures_backing(clause: str, whole, stated):
+    """The figures that back `clause`: those the person states, where it states a
+    reading of this machine, else every figure handed."""
+    return stated if _OWN_READING_RE.search(clause) else whole
 
 
 # The two markers of the rule for a turn that handed no reading: a claim, and
@@ -8666,6 +8732,7 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     person = held[-1]
     handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
     handed_figures = _unread_figures(handed)
+    stated_figures = _unread_figures("\n".join(held[:-1] + [_figures_stated(person)]))
     explained = bool(_record_texts(executed_outputs) or _UNREAD_PERSON_OUTPUT_RE.search(person))
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
@@ -8684,7 +8751,8 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
         lead = (_UNREAD_RESULT_MARKER if any(part == "ran" for part, _ in claims)
                 else _UNREAD_CLAIM_MARKER)
         stated = any(
-            bool(_UNREAD_LOAD_RE.search(words) or (_unread_figures(words) - handed_figures))
+            bool(_UNREAD_LOAD_RE.search(words) or (_unread_figures(words) - _figures_backing(
+                sentence, handed_figures, stated_figures)))
             if part == "figure" else
             not (_unread_said(words, person) or _unread_said(sentence, person))
             for part, words in claims) or bool(
