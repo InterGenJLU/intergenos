@@ -2,7 +2,7 @@
 
 This guide explains how InterGenOS encrypts your installed system at rest, what you choose at install time, what the boot prompt looks like, and how to recover when something goes wrong.
 
-It is written for users who want to understand the encryption model: what is being protected, what is not, and where the boundaries are. For the boot-chain signing story that runs *around* the encrypted volume, see [Secure Boot and MOK](secure-boot-and-mok.md). LUKS-at-install ships in v1.0, and the encryption-unlock initramfs is bundled into the same signed UKI as the kernel.
+It is written for users who want to understand the encryption model: what is being protected, what is not, and where the boundaries are. For the boot-chain signing story that runs *around* the encrypted volume, see [Secure Boot and MOK](secure-boot-and-mok.md). The encryption-unlock initramfs is bundled into the same signed UKI as the kernel.
 
 > **Status note (decided 2026-08-11):** the two EXPERIMENTAL unlock methods
 > described below — TPM2-sealed unlock and FIDO2-token unlock — are **not
@@ -59,7 +59,7 @@ The retained design includes TPM2- and FIDO2-backed keyslots alongside the passp
 
 If you tick **Unlock with TPM2 (EXPERIMENTAL)**, Forge seals a fresh 32-byte random key against the current measured-boot state, adds that key as an additional LUKS slot, and writes the sealed-blob triplet `{primary.ctx, secret.pub, secret.priv}` to the ESP under `/intergen/tpm2/`. The seal is bound to a PCR0 + PCR7 policy: **PCR0** tracks the firmware (BIOS/UEFI code), and **PCR7** tracks Secure Boot policy state (the db/dbx/KEK/MOK enrollment status). On normal boots the system unlocks automatically without prompting for a passphrase.
 
-This is flagged EXPERIMENTAL for v1.0 because the failure modes are subtle. A firmware update changes PCR0; an MS-signed kernel update that touches your shim/MOK state can change PCR7; a Secure Boot reconfiguration changes PCR7. Any of these invalidates the seal, and the boot falls through to the next configured method (FIDO2, if enrolled) and ultimately to the passphrase prompt. The user-experience cost of *thinking* you are TPM-unlocked and then suddenly being prompted is real, so we are holding this back from a general recommendation until it has more field validation.
+This is flagged EXPERIMENTAL because the failure modes are subtle. A firmware update changes PCR0; an MS-signed kernel update that touches your shim/MOK state can change PCR7; a Secure Boot reconfiguration changes PCR7. Any of these invalidates the seal, and the boot falls through to the next configured method (FIDO2, if enrolled) and ultimately to the passphrase prompt. The user-experience cost of *thinking* you are TPM-unlocked and then suddenly being prompted is real, so we are holding this back from a general recommendation until it has more field validation.
 
 The sealed blob written to the ESP is not a secret: without the specific TPM that performed the seal (and with the same PCR0/PCR7 state), the blob is useless. You can copy it for backup if you want, but it cannot be unsealed on any other machine. The passphrase slot remains untouched; if the TPM rejects the unseal, the boot prompt asks for the passphrase exactly as in the passphrase-only flow.
 
@@ -91,7 +91,11 @@ When an encrypted InterGenOS system boots, the path looks like this:
 ```
    Firmware (UEFI)
         │
-        │  Secure Boot signature verification on the UKI
+        │  with Secure Boot on, each stage's signature
+        │  is checked before it starts
+        ▼
+   shim → GRUB
+        │
         ▼
    Signed UKI                       (kernel + FDE initramfs + cmdline,
         │                            bundled and signed by your local MOK)
@@ -128,10 +132,16 @@ When an encrypted InterGenOS system boots, the path looks like this:
    systemd PID 1 — normal boot continues
 ```
 
-If neither TPM2 nor FIDO2 was enrolled, the chain skips straight to the passphrase prompt — the unlock path is identical to a passphrase-only install. The prompt you see in that case is plain text:
+If neither TPM2 nor FIDO2 was enrolled, the chain skips straight to the passphrase prompt — the unlock path is identical to a passphrase-only install. The prompt you see in that case:
 
 ```
   InterGenOS — encrypted root unlock
+
+#############################################
+####        ENTER LUKS PASSPHRASE        ####
+#############################################
+
+  Unlock the encrypted root to continue booting InterGenOS.
 
 Enter passphrase for /dev/<resolved-partition>:
 ```
@@ -160,9 +170,9 @@ A UKI is a single signed file that bundles the kernel, the initramfs, and the ke
 
 The practical consequences:
 
-- **Where Secure Boot enforcement is on and your MOK is enrolled**, an attacker cannot substitute a fake unlock prompt that captures your passphrase: the prompt code is inside the signed UKI, and firmware refuses to load a tampered or resigned one. This protection depends on firmware enforcement, which is optional and ships off by default on current target hardware — with enforcement off, nothing in the firmware rejects a substituted UKI, so an attacker with write access to the EFI system partition can install one that captures the passphrase. Enrolling your MOK and turning Secure Boot on is what closes that path; see [Secure Boot and MOK](secure-boot-and-mok.md).
-- A kernel upgrade rebuilds the UKI with the new kernel and a freshly generated FDE initramfs, signed with your machine's MOK. The unlock experience is intended to remain the same.
-- On an encrypted install, Forge withholds stock bare-vmlinuz entries while `/boot/initramfs.img` is only the placeholder; the MOK-signed UKI is then the only generated InterGenOS entry. Do not assume a UKI signing failure leaves a bootable fallback. Use live media to repair the installation and rebuild the UKI.
+- **Where Secure Boot enforcement is on and your MOK is enrolled**, an attacker cannot substitute a fake unlock prompt that captures your passphrase: the prompt code is inside the signed UKI, and the boot chain (firmware, shim, GRUB) refuses to start a tampered or resigned one. This protection depends on that enforcement, which is optional and off by default on a fresh install — with enforcement off, nothing rejects a substituted UKI, so an attacker with write access to the EFI system partition can install one that captures the passphrase. Enrolling your MOK and turning Secure Boot on is what closes that path; see [Secure Boot and MOK](secure-boot-and-mok.md).
+- A kernel upgrade rebuilds the UKI with the new kernel and a freshly generated FDE initramfs, signed with your machine's MOK. For that it asks for the signing key's passphrase, the one you set in the installer for that key and never your disk passphrase. Without it no new UKI is written, the package manager says that the new kernel is `NOT BOOTABLE UNTIL SIGNED`, and the menu goes on starting the kernel you have; finish with `sudo pkm reinstall linux-kernel`. The unlock experience is intended to remain the same.
+- On an encrypted install, Forge withholds stock bare-vmlinuz entries while `/boot/initramfs.img` is only the placeholder; the MOK-signed UKI is then the only generated InterGenOS entry. Do not assume a UKI signing failure leaves a bootable fallback: put right what the package manager names and run `sudo pkm reinstall linux-kernel` before you reboot. If the machine no longer starts, use live media to repair the installation and rebuild the UKI.
 
 For the full signed-boot model, see [Secure Boot and MOK](secure-boot-and-mok.md), particularly the "Composition with LUKS encryption" section there.
 
@@ -170,12 +180,12 @@ For the full signed-boot model, see [Secure Boot and MOK](secure-boot-and-mok.md
 
 **Encrypted at rest:**
 
-- The entire root filesystem, including `/home`, `/var`, `/etc`, `/root`, swap (if you put it on the encrypted volume), and any other partition you place inside the LUKS container.
+- The entire root filesystem, including `/home`, `/var`, `/etc`, `/root`, and any other partition you place inside the LUKS container. Swap never reaches the disk: InterGenOS swaps into compressed memory (zram).
 - Anything written to disk by any program once the system is running and the volume is unlocked.
 
 **Not encrypted:**
 
-- The **ESP** (the small `/boot/efi` partition). The firmware reads this before any operating system runs, so it cannot be encrypted. Its integrity is protected by Secure Boot signature verification on the UKI, not by encryption.
+- The **ESP** (the small `/boot/efi` partition). The firmware reads this before any operating system runs, so it cannot be encrypted. With Secure Boot on, the signed files on it (shim, GRUB, the UKI) are checked before they start; encryption does not cover them.
 - The **LUKS header** itself is on disk and visible. It tells an observer that the partition is LUKS-encrypted and what cipher is in use. It does not reveal anything about the payload.
 - **A running system**. Once you have entered your passphrase and the volume is unlocked, the master key lives in kernel memory and the filesystem is readable to any process with the right permissions. Encryption-at-rest does not replace the operating system's process isolation, user permissions, or AppArmor confinement.
 
