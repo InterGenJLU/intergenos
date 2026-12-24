@@ -195,7 +195,7 @@ def test_the_reach_is_the_later_beginning_or_each(machine):
     for machine.own, later in ((START - 90000, system), (START - 82800, hour)):
         assert f"which goes back to {later}: none over SSH" in _tell("were there any failed logins")
     machine.own = START - 40 * 86400
-    assert (f"which goes back to {system} for SSH, the login screen and the password dialogs and to {month} for sudo and su: none over SSH"
+    assert (f"which goes back to {system} for SSH and the login screen and to {month} for sudo, su and the password dialogs: none over SSH"
             in _tell("were there any failed logins"))
 
 

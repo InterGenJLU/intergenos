@@ -92,7 +92,7 @@ def _reach(since: dict[str, datetime]) -> str:
     each where they are more than a day apart."""
     system, own = since["system"], since.get("accounts", since["system"])
     if abs(system - own) > timedelta(days=1):
-        return f"goes back to {_at(system)} for SSH, the login screen and the password dialogs and to {_at(own)} for sudo and su"
+        return f"goes back to {_at(system)} for SSH and the login screen and to {_at(own)} for sudo, su and the password dialogs"
     return f"goes back to {_at(max(system, own))}"
 
 
