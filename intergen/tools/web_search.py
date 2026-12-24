@@ -539,17 +539,9 @@ class WebSearchTool(BaseTool):
     def _parse_ddg_html(self, html: str, num: int) -> list[tuple[str, str, str]]:
         """Parse DuckDuckGo HTML results page.
 
-        Returns list of (title, url, snippet) tuples.
+        Returns list of (title, url, snippet) tuples, the paid ones left out.
         """
         results = []
-
-        # DuckDuckGo wraps results in <a class="result__a"> tags
-        # and snippets in <a class="result__snippet"> tags
-        result_blocks = re.findall(
-            r'class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>.*?'
-            r'class="result__snippet"[^>]*>(.*?)</(?:a|span)>',
-            html, re.DOTALL,
-        )
 
         def read(field: str) -> str:
             # As a person reads it: no tags, the site's character references as
@@ -557,8 +549,24 @@ class WebSearchTool(BaseTool):
             # then reads what the model reads.
             return " ".join(unescape(re.sub(r"<[^>]+>", "", field)).split())
 
-        for url, title, snippet in result_blocks[:num]:
-            url, title, snippet = unescape(url), read(title), read(snippet)
+        # One block a result: its title and address in <a class="result__a">, its
+        # snippet, where it has one, in <a class="result__snippet">.
+        for block in re.split(r'(?=<div class="result )', html):
+            found = re.search(
+                r'class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>'
+                r'(?:.*?class="result__snippet"[^>]*>(.*?)</(?:a|span)>)?',
+                block, re.DOTALL)
+            if found is None:
+                continue
+            url, title, snippet = (
+                unescape(found[1]), read(found[2]), read(found[3] or ""))
+
+            # A PAID RESULT IS NO RESULT. The site puts them in front of its own,
+            # marks the block, and leads their address through its count of clicks
+            # to the advertiser; the first result's address is the one fetched.
+            if ("result--ad" in block.partition(">")[0]
+                    or "duckduckgo.com/y.js?" in url):
+                continue
 
             # DuckDuckGo wraps URLs in a redirect — extract the real URL
             if "uddg=" in url:
@@ -569,4 +577,4 @@ class WebSearchTool(BaseTool):
             if title and url:
                 results.append((title, url, snippet))
 
-        return results
+        return results[:num]

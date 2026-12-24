@@ -83,8 +83,10 @@ Something leaves the machine only in these cases:
   environment they go to Serper first, and to DuckDuckGo only if Serper
   fails or returns nothing. InterGen then fetches the first result's page
   from that page's own site (public addresses only, at most 128 KiB,
-  within 8 seconds and 3 redirects) and reads it. A search the model
-  decides on by itself is held and offered to you instead of being run.
+  within 8 seconds and 3 redirects) and reads it. Results DuckDuckGo
+  marks as paid are left out, and their addresses are never fetched. A
+  search the model decides on by itself is held and offered to you instead
+  of being run.
 - **A network check.** A network command such as `ping`, `dig` or
   `traceroute` reaches the host it names. It runs without asking only when
   you asked for it directly and nothing from outside was read in that

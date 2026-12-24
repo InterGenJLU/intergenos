@@ -137,7 +137,9 @@ class ASearchTheSiteDidNotAnswer(_Searches):
                       TimeoutError("timed out")):
             with self.subTest(error=type(error).__name__), mock.patch.object(
                     web_search.http_deadline, "open_url", side_effect=error):
-                self.assertNotHeard(self.search(), "did not go through")
+                result = self.search()
+                self.assertNotHeard(result, "did not go through")
+                self.assertEqual(result.content, f"Search failed: {error}")
 
     def test_the_person_reads_it_in_the_tools_words_and_no_model_is_asked(self):
         for status, page, words in ((202, ASKS_FOR_A_PERSON, "turned down"),
