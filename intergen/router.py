@@ -124,7 +124,8 @@ from intergen.safety import (
     screen_sudo_absence_claim, honest_sudo_fallback,
     honest_capability_denial_fallback,
     TurnReach, screen_claimed_reach, is_claimed_reach,
-    _NOT_KNOWN_RE, asks_for_what_is_guarded, still_answers, without_the_sentence,
+    _NOT_KNOWN_RE, asks_for_what_is_guarded, is_only_a_courtesy, still_answers,
+    without_the_sentence,
     claimed_reach_correction_note, honest_claimed_reach_fallback,
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
@@ -3291,6 +3292,17 @@ _COUNTER_ACTS = {
     "disable": {"start", "restart", "enable"},
     "status": {"stop", "disable", "restart", "remove"},
 }
+# What changes this machine, and answers no request that only asks how something is
+# checked, listed or seen ("Run `sudo systemctl enable --now sshd`." to how one checks
+# whether sshd runs), whatever it changes; beside a command that reads, it may stand.
+_CHANGING_ACTS = frozenset((
+    "install", "remove", "update", "start", "stop", "restart", "reload", "enable",
+    "disable", "mask", "unmask", "kill"))
+_READING_ASKED_RE = re.compile(
+    r"\b(?:check|list|see|show|display|inspect|status|find\s+out)\b", re.IGNORECASE)
+_CHANGE_ASKED_RE = re.compile(
+    r"\b(?:install|reinstall|uninstall|remove|delete|update|upgrade|start|stop|restart|"
+    r"reload|enable|disable|mask|unmask|kill|turn|switch|fix|set\s+up)\b", re.IGNORECASE)
 
 
 def _does_the_opposite(question: str, text: str) -> bool:
@@ -3301,13 +3313,19 @@ def _does_the_opposite(question: str, text: str) -> bool:
     parts = _request_fit_parts(question)
     if parts is None:
         return False
+    from .safety import _RUN_STATE_UNITS
     objects = {name for group in parts[0] for name in group}
+    objects |= {_RUN_STATE_UNITS[name].casefold() for name in objects & set(_RUN_STATE_UNITS)}
     asked = {word for group in parts[1] for word in group}
     asked |= {"start"} if "restart" in asked else set()
     commands = [(tool, *_request_fit_command_parts(tool, args))
                 for tool, args in _request_fit_commands(text)]
     if commands and "help" not in asked and all(act == "help" for _, act, _ in commands):
         return True
+    if (commands and "status" in asked and _READING_ASKED_RE.search(question)
+            and not _CHANGE_ASKED_RE.search(question)):
+        return all(tool in ("pkm", "systemctl") and act in _CHANGING_ACTS
+                   for tool, act, _ in commands)
     served = [(act, targets) for tool, act, targets in commands
               if tool in ("pkm", "systemctl")]
     counter = {act for word in asked for act in _COUNTER_ACTS.get(word, ())} - asked
@@ -24230,8 +24248,9 @@ class ConversationRouter(RouterInterface):
 
     def _regeneration_answers_request(self, text: str, messages: "list[Message]") -> bool:
         """Whether a draft can stand as the answer to the request: its commands do not
-        do the opposite of what was asked. A curated procedure for its own exact
-        trigger is an answer as it is."""
+        do the opposite of what was asked, and to a request for an act it says more than
+        a courtesy ("I'm here to help you with your questions."). A curated procedure for
+        its own exact trigger is an answer as it is."""
         question = next((m.content for m in reversed(messages)
                          if m.role == MessageRole.USER), "")
         normal = lambda value: " ".join(value.casefold().split()).rstrip(".?!")
@@ -24240,7 +24259,8 @@ class ConversationRouter(RouterInterface):
             if (normal(text) == normal(entry.answer)
                     and any(normal(question) == normal(trigger) for trigger in entry.triggers)):
                 return True
-        return not _does_the_opposite(question, text)
+        return not (_does_the_opposite(question, text)
+                    or is_only_a_courtesy(text) and _request_fit_parts(question))
 
     def _screen_and_correct_request_fit(self, draft: str, messages: "list[Message]", *,
                                         source: str, dispatched: bool = False,

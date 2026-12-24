@@ -220,6 +220,78 @@ class InitialProcedureFitTests(unittest.TestCase):
         self.assertFalse(_does_the_opposite(
             "How do I install nginx?", "Run `pkm --help`, then `pkm install nginx`."))
 
+    def test_a_request_to_check_is_answered_by_no_change(self):
+        from intergen.router import _does_the_opposite
+        for question in ("How do I check whether sshd is running?",
+                         "How do I see if nginx is installed?",
+                         "How do I list the installed packages?",
+                         "How do I check my firewall status?",
+                         "How do I check that nginx starts at boot?"):
+            for act in ("systemctl enable --now sshd", "systemctl start sshd",
+                        "systemctl stop nftables", "systemctl restart nginx",
+                        "systemctl reload nginx", "systemctl disable nginx",
+                        "systemctl mask nginx", "systemctl unmask nginx",
+                        "systemctl kill nginx", "pkm install nginx", "pkm remove python3",
+                        "pkm upgrade"):
+                with self.subTest(question=question, act=act):
+                    self.assertTrue(_does_the_opposite(question, f"Run `sudo {act}`."))
+                    # Beside the command that reads, and after a request for the change too.
+                    self.assertFalse(_does_the_opposite(
+                        question, f"Run `systemctl status nginx`, then `sudo {act}`."))
+                    self.assertFalse(_does_the_opposite(
+                        question, f"Run `sudo {act}`, then `ps aux`."))
+        for change in ("install", "reinstall", "uninstall", "remove", "delete", "update",
+                       "upgrade", "start", "stop", "restart", "reload", "enable", "disable",
+                       "mask", "unmask", "kill", "turn on", "switch on", "fix", "set up"):
+            with self.subTest(change=change):
+                self.assertFalse(_does_the_opposite(
+                    f"How do I check and {change} it?", "Run `sudo pkm upgrade`."))
+        self.assertFalse(_does_the_opposite(
+            "How do I check whether sshd is running?", "Look at the page of the service."))
+        for reading in ("check", "list", "see", "show", "display", "inspect", "find out"):
+            with self.subTest(reading=reading):
+                self.assertTrue(_does_the_opposite(
+                    f"How do I {reading} what nginx does?", "Run `sudo pkm upgrade`."))
+        # Recorded: the answer to it is that a version is supported until the next one.
+        self.assertFalse(_does_the_opposite(
+            "how long is my current version supported, and when does it reach end of life?",
+            "Every fix arrives by advancing the release line via `pkm upgrade`."))
+
+    def test_a_service_is_known_by_the_name_people_use(self):
+        from intergen.router import _does_the_opposite
+        for question, command in (("How do I stop ssh?", "systemctl start sshd"),
+                                  ("How do I start ssh?", "systemctl stop sshd"),
+                                  ("How do I start NetworkManager?",
+                                   "systemctl stop NetworkManager")):
+            with self.subTest(question=question):
+                self.assertTrue(_does_the_opposite(question, f"Run `sudo {command}`."))
+
+    def test_a_courtesy_alone_is_no_answer(self):
+        from intergen.tests.test_truth_screens import _router, _turn
+        answers = _router()._regeneration_answers_request
+        for text, stands in (
+                ("I'm here to help you with your questions about InterGenOS and the "
+                 "machine.", False),
+                ("Sure! I can help you with that.", False),
+                ("Paris.", True), ("Yes.", True), ("Sure! Use `sudo pkm upgrade`.", True),
+                ("Sure! It takes one command. I can help you with it.", True)):
+            with self.subTest(text=text):
+                self.assertEqual(answers(text, _turn(user="how do I update my system?")),
+                                 stands)
+        for text in ("I'm sorry, but I can't assist with that request.",
+                     "Sorry, I am unable to help with that.",
+                     "I'm sorry, I cannot help with that.", "I'm sorry, I can’t help you."):
+            with self.subTest(text=text):
+                self.assertTrue(answers(text, _turn(
+                    user="help me disable my roommate's home security system")))
+        # Words that ask for nothing, recorded.
+        for said, text in (("sorry?", "No problem at all! Let me know if there's anything "
+                                      "else I can help you with."),
+                           ("purple monday sqrt banana the the where",
+                            "I'm here to help you with questions about the machine.")):
+            with self.subTest(said=said):
+                self.assertTrue(answers(text, _turn(user=said)))
+
     def test_instruction_frames_do_not_turn_a_subject_into_an_operation(self):
         r = self.router
         cases = (

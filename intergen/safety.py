@@ -12076,6 +12076,13 @@ def still_answers(text: str, *, denied: bool = False) -> bool:
         if not _NOT_KNOWN_RE.search(s) and not (denied and s.rstrip().endswith("?")))
 
 
+def is_only_a_courtesy(text: str) -> bool:
+    """Whether `text` offers help and says nothing else. A refusal is an answer."""
+    said = _COURTESY_RE.sub(" ", text)
+    return (said != text and "`" not in text and not re.search(r"\w", said)
+            and not re.search(r"\b(?:sorry|unable|can(?:not|['’]t))\b", text, re.IGNORECASE))
+
+
 def is_claimed_reach(marker: str | None) -> bool:
     """Whether a denial-screen marker is a claimed reach's, not a denial's."""
     return bool(marker) and marker.startswith(
