@@ -1,12 +1,11 @@
 """A held package act is told by what it does on this machine.
 
-The floor holds every package act it is not asked for in so many words: the tool declares each of its calls as
-leaving the machine (ManagePackagesTool.leaves_the_machine), since its actions are not read apart. The words that
-tell a person (and the model) about the hold read the act itself: an install or an update reaches the package mirror
-(pkm sync and the package fetch), and is told so; list, search, info, verify and remove act on this machine alone
-(search and info read the package index kept here), so their words state no reach and say nothing of how the tool
-counts a call. They name the act in a person's words, give the hold's true reason and the next step, and one yes
-runs exactly the act shown (router._held_reach).
+The floor holds a package change it is not asked for in so many words (ManagePackagesTool.leaves_with). The words
+that tell a person (and the model) about the hold read the act itself: an install or an update reaches the package
+mirror (pkm sync and the package fetch), and is told so; a removal acts on this machine alone, so its words state no
+reach and say nothing of how the tool counts a call. They name the act in a person's words, give the hold's true
+reason and the next step, and one yes runs exactly the act shown (router._held_reach). The package tool's four
+readings are not held (test_a_package_reading_is_made_on_the_ask.py).
 
 Each whole exchange is graded against its request: the person's turn, the model's package call on it, the words
 handed to the model, the offer, and the yes. A typed act the floor holds names the clause that says more than the
@@ -29,14 +28,6 @@ MODEL = "the model chose it, not your words"
 NEXT_STEP = "Say yes and I will run exactly that."
 # (the action, the person's request, the model's call on it, what the act does in the person's words)
 ACTS = (
-    ("list", "which programs have I got on this computer?", {"action": "list"},
-     "lists the packages installed on this machine"),
-    ("search", "is there an editor like vim I could get?", {"action": "search", "query": "vim"},
-     "looks for \"vim\" in the package list kept on this machine"),
-    ("info", "what is the htop package exactly?", {"action": "info", "package": "htop"},
-     "shows what this machine's package records say about htop"),
-    ("verify", "are the files of htop still intact?", {"action": "verify", "package": "htop"},
-     "checks the installed files of htop on this machine"),
     ("remove", "I don't use htop anymore", {"action": "remove", "package": "htop"},
      "removes htop from this machine"),
     ("install", "I'd like a better process viewer", {"action": "install", "package": "htop"},
@@ -45,7 +36,7 @@ ACTS = (
      "refreshes the package index and upgrades eligible installed packages with newer builds, "
      "leaving held packages and linux-kernel unchanged, and " + MIRROR),
 )
-LOCAL = ("list", "search", "info", "verify", "remove")
+LOCAL = ("remove",)
 
 
 @pytest.fixture(scope="module", params=["locked", "native"])

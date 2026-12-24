@@ -4372,16 +4372,13 @@ def is_model_call_hold(result: "ToolResult | None") -> bool:
 
 
 def _package_act_in_words(arguments: "dict | None") -> "str | None":
-    """What a package act does, in a person's words: list reads installed records,
-    search and info read those records and the package index kept on this
-    machine (pkm search loads the cached index and fetches nothing), verify
-    checks installed files and remove removes a package. Install and update
-    name both their change and the package mirror they reach. None for an
-    action outside this closed list."""
+    """What a package act the floor holds does, in a person's words. Install and
+    update name both their change and the package mirror they reach. None for an
+    action outside this closed list; the package tool's four readings leave
+    nothing to hold (ManagePackagesTool.leaves_with)."""
     arguments = arguments if isinstance(arguments, dict) else {}
     action = str(arguments.get("action") or "").strip().lower()
     package = str(arguments.get("package") or "").strip()
-    query = str(arguments.get("query") or "").strip() or package
     if action == "install":
         change = f"installs {package} and the packages it needs" if package else "installs packages"
         return change + ", and reaches the package mirror, off this machine"
@@ -4393,17 +4390,6 @@ def _package_act_in_words(arguments: "dict | None") -> "str | None":
                   "packages with newer builds, leaving held packages and "
                   "linux-kernel unchanged")
         return change + ", and reaches the package mirror, off this machine"
-    if action == "list":
-        return "lists the packages installed on this machine"
-    if action == "search":
-        return (f"looks for \"{query}\" in the package list kept on this machine" if query
-                else "looks in the package list kept on this machine")
-    if action == "info":
-        return (f"shows what this machine's package records say about {package}" if package
-                else "shows this machine's package records")
-    if action == "verify":
-        return (f"checks the installed files of {package} on this machine" if package
-                else "checks the installed packages' files on this machine")
     if action == "remove":
         return f"removes {package} from this machine" if package else "removes packages from this machine"
     return None
@@ -4412,12 +4398,11 @@ def _package_act_in_words(arguments: "dict | None") -> "str | None":
 def _held_reach(tool: str, arguments: "dict | None") -> str:
     """What a call the floor held does, in the words of its offer and of the
     model's refusal (ConversationRouter._offer_the_held_call,
-    _model_call_held_by_the_floor): a package act that acts on this machine
-    alone is named and no reach is stated for it (_package_act_in_words); a
-    package install or update names its change and the package mirror it
-    reaches; any other call the floor holds sends a request off this machine. The floor holds every
-    package act alike (the tool declares each call as leaving), so these words
-    tell what the act does, not why it was held."""
+    _model_call_held_by_the_floor): a package install or update names its change
+    and the package mirror it reaches (_package_act_in_words); a removal, held
+    with them though it acts on this machine alone, is named and no reach is
+    stated for it; any other call the floor holds sends a request off this
+    machine. These words tell what the act does, not why it was held."""
     if tool == "manage_packages":
         return _package_act_in_words(arguments) or "reaches the package mirror, off this machine"
     return "sends a request off this machine"

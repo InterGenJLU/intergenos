@@ -28,7 +28,7 @@ from intergen.tool_registry import ToolRegistry, call_leaves_the_machine, declar
 # What each tool of this machine declares; a tool added to the registry must be added here, with its declaration.
 DECLARED = {
     "web_search": MachineReach.ALWAYS,
-    "manage_packages": MachineReach.ALWAYS,
+    "manage_packages": MachineReach.BY_ARGUMENTS,
     "run_command": MachineReach.BY_ARGUMENTS,
     "analyze_file": MachineReach.NEVER,
     "manage_services": MachineReach.NEVER,

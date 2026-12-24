@@ -277,11 +277,16 @@ def summarize_package_list(content: str) -> str | None:
 class ManagePackagesTool(BaseTool):
     """Manage packages via pkm (InterGenOS package manager)."""
 
-    # install and update reach the package mirror (pkm sync and the package fetch);
-    # list, search, info, verify and remove act on this machine alone (search and info
-    # read the package index kept here). The actions are not read apart here, so every
-    # call counts as leaving.
-    leaves_the_machine = MachineReach.ALWAYS
+    # Its action decides (leaves_with).
+    leaves_the_machine = MachineReach.BY_ARGUMENTS
+
+    def leaves_with(self, arguments: dict[str, Any]) -> bool:
+        """The four readings act on this machine alone: search and info read the package
+        index kept here, and none of the four refreshes it, not even an old or a missing one
+        (test_a_package_reading_is_made_on_the_ask.py records every connection each tries).
+        install and update reach the package mirror. remove changes this machine, and any
+        other action, or none, is not read here: each counts as a call that leaves."""
+        return arguments.get("action") not in AUTO_SUBCOMMANDS
 
     @property
     def name(self) -> str:
