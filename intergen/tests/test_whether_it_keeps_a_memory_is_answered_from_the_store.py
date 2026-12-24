@@ -17,16 +17,26 @@ import pytest
 from intergen.memory import MemoryManager
 from intergen.tests.test_a_request_to_forget_is_done_or_said_not_done import NOTHING, _asked, h  # noqa: F401
 
-KEEPS = "Yes. What you ask me to remember, I keep on this machine until you ask me to forget it."
+KEEPS = ("Yes. What you ask me to remember, I remember in every conversation until you ask me to forget it. "
+         "It is stored on this machine.")
 ASKED = ("do you have a memory", "Do you have a memory?", "hey, do you have a long term memory?", "can you remember things",
          "do you remember things I tell you?", "do you remember what I tell you", "will you remember what I tell you later",
          "do you keep what I tell you", "do you have any memory of me?", "is your memory persistent",
          "do you really remember everything I say between sessions?", "do you have long term memory?",
-         "do you have a good memory?", "are you able to remember things?", "do you keep a memory of what I tell you?")
+         "do you have a good memory?", "are you able to remember things?", "do you keep a memory of what I tell you?",
+         "do you remember things from last week?", "do you remember what I tell you after a restart?",
+         "do you keep what I tell you from one chat to the next?", "do you remember things between our conversations?",
+         "can you keep things after I close this window?", "do you remember what I tell you after I restart the computer?")
 OTHER_QUESTIONS = ("how much memory do you have", "do you have a memory leak", "do you have a memory stick for me",
                    "do you remember my car", "do you have memory", "what is a memory", "do you remember to save files",
                    "remember what I tell you about my car", "can you remember that my dog is rex", "do you have enough memory",
                    "do you have good memory sticks", "are you able to remember my car")
+# Whether what is said stays from somebody, and what else is recorded: a "yes" from the store answered these.
+A_SECRET_OR_A_RECORDING = (
+    "can you keep what I tell you from my boss?", "can you keep things from my kids?",
+    "can you save anything I say from being read by others?", "do you store what I say from the microphone?",
+    "can you keep what I tell you between us?", "can you keep what I tell you between you and me?",
+    "do you keep what I say from before private?", "can you keep what I tell you after I am gone?")
 
 
 @pytest.mark.parametrize("text", ASKED)
@@ -49,6 +59,6 @@ def test_without_a_store_no_keeping_is_promised(h, monkeypatch):  # noqa: F811
     assert result.source != "memory" and "I keep" not in (result.text or ""), (result.source, result.text)
 
 
-@pytest.mark.parametrize("text", OTHER_QUESTIONS)
+@pytest.mark.parametrize("text", OTHER_QUESTIONS + A_SECRET_OR_A_RECORDING)
 def test_another_question_about_a_memory_is_not_read_as_this_one(text):
     assert not MemoryManager.asks_whether_it_keeps_a_memory(text), text

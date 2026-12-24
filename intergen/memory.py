@@ -354,6 +354,17 @@ _ASKED_AS_A_QUESTION_RE = re.compile(
 # kept; "remember to ..." and "remember that ..." ask for a keeping.
 _MAY_ASK_WHAT_IS_KEPT_RE = re.compile(
     r"remember\b(?!\s+(?:to|that)\b)", re.IGNORECASE)
+# An act on what it only points at: "wipe it", "turn it off", "get rid of them",
+# "delete that". A question ("is it"), a clause ("check that nginx runs") and a
+# second remember ("note that ...") are none.
+_POINTS_AT_RE = re.compile(
+    rf"{WORDS_IN_FRONT}(?!(?:{_TRIGGER_ALT}|is|are|am|was|were|does|did|has|have|had|can|"
+    r"could|should|would|will|shall|may|might|what|how|which|when|where|who|why|if|"
+    r"that|because|but|well|so|now|then|also|and|just|oh)\b)[\w'-]+\s+"
+    r"(?:(?:up|down|off|on|out|away|for|at|to|over|into|with|rid\s+of)\s+)?"
+    r"(?P<word>it|them|(?:this|that|these|those)(?=\s*(?:$|[.!?,;])|"
+    r"\s+(?:too|now|then|please|again|for|off|on|up|down|out|away|back|to|in|into|"
+    r"from|with)\b))\b", re.IGNORECASE)
 # A question that only closes the request in front of it: "..., ok?".
 _CLOSING_TAG_RE = re.compile(
     r"\s*(?:ok(?:ay)?|alright|all\s+right|right|got\s+it|"
@@ -412,6 +423,17 @@ def _goes_on_as_a_request(
         or (_ACT_AND_OBJECT_RE.match(words)
             and (_asks_for_an_act(words)
                  or (carried is not None and carried(words)))))
+
+
+class PointsAt(str):
+    """The request beside a remember, where what stands behind the remember acts
+    on something it only points at (_POINTS_AT_RE). Asked alone it has lost what
+    that is. ``word`` is the word that points."""
+
+    def __new__(cls, request: str, word: str) -> "PointsAt":
+        made = super().__new__(cls, request)
+        made.word = word
+        return made
 
 
 def _on_one_line(message: str) -> str:
@@ -505,7 +527,16 @@ _KEEPS_A_MEMORY_RE = re.compile(
     r"|(?:remember|keep|save|store)\s+(?:things|facts|"
     r"(?:what|(?:the\s+)?things|anything|everything)\s+i\s+(?:say|tell\s+you|told\s+you)))"
     r"|is\s+your\s+memory\s+(?:long[- ]?term|persistent|permanent|lasting))"
-    r"(?:\s+(?:between|across|after|from)\s+[\w' -]+|\s+later|\s+at\s+all)?\s*[?.!]*\s*",
+    # From one conversation to the next, or later: a time or a conversation is
+    # named. "From my boss" and "between us" ask for a secret to be kept.
+    r"(?:\s+(?:between|across|after)\s+"
+    r"(?:(?:my|our|the|this|a|each|different|separate|all|two|i)\s+)*"
+    r"(?:sessions?|chats?|conversations?|days|restart(?:s|ing)?|reboot(?:s|ing)?)"
+    r"|\s+after\s+i\s+(?:close|restart|reboot|quit|exit|log\s+out|shut\s+down|turn\s+off)"
+    r"(?:\s+[\w'-]+){0,3}"
+    r"|\s+from\s+(?:one\s+(?:session|chat|conversation|day)\s+to\s+(?:the\s+next|another)"
+    r"|last\s+(?:time|week|month|session|chat|conversation)|yesterday|before|earlier)"
+    r"|\s+later|\s+at\s+all)?\s*[?.!]*\s*",
     re.IGNORECASE)
 
 # Forget patterns
@@ -1727,8 +1758,9 @@ class MemoryManager:
         holds a comma or an and ("my colours are green, blue and red") stays
         whole, because no request follows its comma or its and. ``rest`` is
         the other request: the words on both sides of the clause, joined as
-        the person joined them. None where the message holds no such clause,
-        or nothing beside it.
+        the person joined them; a PointsAt where the words behind the clause
+        act on an "it" the clause may name. None where the message holds no
+        such clause, or nothing beside it.
 
         WHAT READS AS A REQUEST OF ITS OWN is asked of the readers the product
         has: the splitter's words, this module's questions, the act reader,
@@ -1776,6 +1808,9 @@ class MemoryManager:
             return None
         if not plain and not MemoryManager.says_a_fact(clause):
             return None
+        points = _POINTS_AT_RE.match(behind)
+        if points is not None:
+            rest = PointsAt(rest, points["word"].lower())
         return clause, rest
 
     @staticmethod
@@ -2105,8 +2140,9 @@ class MemoryManager:
     def format_keeps_a_memory_response(self) -> str:
         """The answer to "do you have a memory?": what is kept and until when,
         then what is held now."""
-        return ("Yes. What you ask me to remember, I keep on this machine until "
-                "you ask me to forget it.\n\n" + self.format_transparency_response())
+        return ("Yes. What you ask me to remember, I remember in every "
+                "conversation until you ask me to forget it. It is stored on this "
+                "machine.\n\n" + self.format_transparency_response())
 
     def format_forget_response(self, subject: str) -> str:
         """Execute a forget request and return the response."""

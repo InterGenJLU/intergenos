@@ -66,7 +66,7 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, without_another_place)
-from intergen.memory import (MemoryManager, _FORGET_DECLINED, _RESET_RE,
+from intergen.memory import (MemoryManager, PointsAt, _FORGET_DECLINED, _RESET_RE,
                              _ForgetDeclined, _said_as_a_forget,
                              fact_cache_text, fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -11752,7 +11752,7 @@ class ConversationRouter(RouterInterface):
         not (the capability question, the explain entry, the ip entry)
         answered their part and dropped the remember without a word: "what's
         my ip? remember my car is a volvo" was given the address, and so was
-        "remember that my ip is 10.0.0.5", and nothing was kept. Asked here,
+        "remember that my ip is 192.0.2.5", and nothing was kept. Asked here,
         no entry below meets such a request, so none has to ask. The rest is
         routed again as a request of its own and gets the route it gets
         alone. Whether a memory is kept at all is asked here too: "do you
@@ -16954,6 +16954,10 @@ class ConversationRouter(RouterInterface):
             if forget not in (None, _FORGET_DECLINED):
                 return lapses, ("forget", _ForgetDeclined(
                     () if forget == "__ALL__" else (forget,), clause))
+            if isinstance(rest, PointsAt):
+                # "... my backup drive is /dev/sdb1 and wipe it": asked alone,
+                # "wipe it" has lost the drive. It is asked back.
+                return lapses, ("remember", clause, rest)
             return lapses, ("remember_beside", clause, rest)
 
         # Session recall: "what were we working on?" / "what did we do last time?"
@@ -17184,17 +17188,16 @@ class ConversationRouter(RouterInterface):
         if operation == "remember":
             facts = self._memory.extract_and_store(
                 reading[1] if len(reading) > 1 else user_input)
-            if facts:
-                stored = ", ".join(f"**{f.key}** = {f.value}" for f in facts)
-                return RouteResult(
-                    text=f"Got it. I'll remember: {stored}",
-                    source="memory", handled=True,
-                    answer_linkage=AnswerLinkage(
-                        kind="code", renderer="memory_template"),
-                )
+            text = ("Got it. I'll remember: " + ", ".join(
+                f"**{f.key}** = {f.value}" for f in facts) if facts else
+                "I couldn't extract a fact from that. Try: 'Remember that [something] is [value]'")
+            if len(reading) > 2:
+                rest = reading[2]
+                text += (f"\n\nI haven't done \"{rest}\" yet: I can't be sure what "
+                         f"\"{rest.word}\" means there. Which one do you mean? "
+                         "Please ask for it again and name it.")
             return RouteResult(
-                text="I couldn't extract a fact from that. Try: 'Remember that [something] is [value]'",
-                source="memory", handled=True,
+                text=text, source="memory", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="memory_template"),
             )

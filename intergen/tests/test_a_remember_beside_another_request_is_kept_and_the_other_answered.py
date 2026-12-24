@@ -270,11 +270,11 @@ def test_a_greeting_a_thanks_a_yes_or_a_no_is_no_other_request(turned, text):
 
 
 @pytest.mark.parametrize("text", (
-    "remember that my ip is 10.0.0.5", "don't forget that my ip is 10.0.0.5"))
+    "remember that my ip is 192.0.2.5", "don't forget that my ip is 192.0.2.5"))
 def test_a_remember_alone_is_no_question_about_what_it_names(turned, text):
     """The ip entry answered both with this machine's address."""
     said = turned(text)
-    assert (said.source, said.held) == ("memory", [("ip", "10.0.0.5")]), (
+    assert (said.source, said.held) == ("memory", [("ip", "192.0.2.5")]), (
         said.source, said.held, said.reply)
 
 
@@ -342,6 +342,44 @@ def test_a_remember_as_a_person_types_it_is_kept_beside_another_request(
     assert said.held == [("car", "a volvo")], (said.held, said.source, said.reply)
     assert (said.source, said.reply) == (
         by_itself.source, KEPT + "\n\n" + by_itself.reply), said.reply
+
+
+@pytest.mark.parametrize("text, held, rest, word", (
+    ("remember that my backup drive is /dev/sdb1 and wipe it",
+     ("backup drive", "/dev/sdb1"), "wipe it", "it"),
+    ("remember that my backup is on the usb stick and format it",
+     ("backup", "on the usb stick"), "format it", "it"),
+    ("Remember that my old photos are in Pictures. Delete them.",
+     ("old photos", "in Pictures"), "Delete them", "them"),
+    ("remember my car is a volvo. Can you get rid of it?",
+     ("car", "a volvo"), "Can you get rid of it?", "it"),
+    ("what time is it, remember my backup drive is /dev/sdb1 and wipe it",
+     ("backup drive", "/dev/sdb1"), "what time is it and wipe it", "it")))
+def test_a_rest_that_only_points_at_what_it_acts_on_is_asked_back(
+        turned, text, held, rest, word):
+    """Routed alone, "wipe it" reached the model without the drive's name."""
+    said = turned(text)
+    assert (said.source, said.held) == ("memory", [held]), (
+        said.source, said.held, said.reply)
+    assert said.reply == (
+        f"Got it. I'll remember: **{held[0]}** = {held[1]}\n\n"
+        f"I haven't done \"{rest}\" yet: I can't be sure what \"{word}\" means "
+        "there. Which one do you mean? Please ask for it again and name it.")
+
+
+@pytest.mark.parametrize("text, other", (
+    ("restart it and remember my car is a volvo", "restart it"),
+    ("remember my car is a volvo and check that nginx is running",
+     "check that nginx is running"),
+    ("remember my car is a volvo and install htop and run it",
+     "install htop and run it"),
+    ("remember my car is a volvo and what time is it", "what time is it")))
+def test_a_rest_that_names_what_it_acts_on_is_routed_as_before(
+        turned, text, other):
+    by_itself = turned(other)
+    said = turned(text)
+    assert (said.source, said.held) == (by_itself.source, [("car", "a volvo")])
+    assert said.reply == KEPT + "\n\n" + by_itself.reply, said.reply
 
 
 @pytest.mark.parametrize("text", (
