@@ -136,7 +136,11 @@ def test_no_route_answers_for_a_property_of_what_is_there(property_):
     "show me the files on my usb drive", "eject my usb stick", "safely remove the external drive", "my screen is flickering",
     "what size is my screen?", "what display server am i using?", "are there any updates for my graphics card?",
     "how much does a webcam cost", "how much is a second monitor", "can my laptop have a second monitor",
+    "is my phone connected to bluetooth?", "is my phone connected",
+    # of what was shown or said before
+    "is anything wrong with this?", "is something wrong with that", "is anything wrong with it",
     # the power, a network's name or address, which are not read
+    "list wifi networks", "show me the wifi networks", "which networks are there",
     "is my laptop plugged in?", "am i plugged in?", "is my charger plugged in?", "what is the name of the wifi network i'm on?",
     "which network am i connected to?", "what's my wifi network called?", "what is my lan ip address?",
     # what a thing is at all, and what the assistant has
@@ -185,6 +189,7 @@ def test_what_no_reading_holds_goes_on(typed):
     ("is firefox running", "services", "firefox is running, as a program and not as a system service."),
     ("how many services are running", "services", "3 services are running on this machine:"),
     ("is my computer ok?", "machine_state", "Nothing has failed on this machine. 3 services are running"),
+    ("is anything wrong with this computer?", "machine_state", "Nothing has failed on this machine."),
     ("are there any recent errors on this machine?", "machine_state", "One error is in this machine's log:"),
     ("How much memory do I have left?", "memory_use", "This machine has 16.0 GiB of memory; 8.0 GiB of it is available"),
     ("how much ram is firefox using", "memory_use", "firefox holds 1.0 GiB of memory."),

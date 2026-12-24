@@ -69,7 +69,7 @@ def _of(kind: str, found: list[dict]) -> str:
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     about = asked.subject(typed, _SUBJECTS)
-    if about is None:
+    if about is None or " networks " in asked.said(typed):  # which there are is not read
         return None
     if about == "dns":
         result = network.read("/")

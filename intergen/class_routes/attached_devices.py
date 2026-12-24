@@ -24,7 +24,7 @@ _SUBJECTS = (
     ("bluetooth device", ("bluetooth device", "bluetooth keyboard", "bluetooth mouse", "bluetooth headphone",
                           "bluetooth headset", "bluetooth speaker", "bluetooth connected", "over bluetooth",
                           "by bluetooth", "via bluetooth", "to bluetooth", "paired"),
-     _THERE + " wireless controller gamepad phone anything something"),
+     _THERE + " wireless controller gamepad anything something"),
     ("bluetooth", ("bluetooth",), "on off enabled disabled turned switched active available support supported "
                                   "adapter radio status state what's"),
     ("headphone", ("headphone", "headset", "earphone", "earbud"), _THERE + " wireless usb"),

@@ -34,6 +34,8 @@ _SUBJECTS = (
                                                "services", "unit") for how in ("failing", "failed", "broken")),
                 "failed service", "failing service", "failed unit"), "which what's been"),
 )
+# "Is anything wrong with this?" asks of what was shown or said before.
+_OF_ANOTHER_THING = re.compile(r" (?:with|in|about|of) (?:this|that|it|these|those|them) $")
 # The newest first: what is cut from a long log is its oldest part.
 _LOG = "journalctl -p err -n 30 -r --no-pager -o short-iso"
 _LOG_NOT_READ = " Its log was not read for this; ask me for the recent errors to see it."
@@ -106,7 +108,7 @@ def _errors(router) -> str | None:  # noqa: ANN001
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     about = asked.subject(typed, _SUBJECTS)
-    if about is None:
+    if about is None or _OF_ANOTHER_THING.search(asked.said(typed)):
         return None
     told = asked.ran_nothing(router, "the errors in this machine's log" if about == "errors"
                              else "how this machine is")
