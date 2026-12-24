@@ -224,9 +224,9 @@ _CONFIRM_COMMANDS_SINGLE = frozenset({
 _BLOCKED_COMMANDS = frozenset({
     # privilege escalation / identity change (all root-gated exec helpers that run
     # an arbitrary inner as another user -- peers of sudo. pkexec is the polkit
-    # escalation helper; runuser is su without a password and also carries a `-c`
+    # escalation helper and run0 the service manager's; runuser is su without a password and also carries a `-c`
     # command-string form. Refused as base commands, never softened by wrapping.)
-    "sudo", "su", "doas", "pkexec", "runuser",
+    "sudo", "su", "doas", "pkexec", "run0", "runuser",
     # destructive disk operations
     "dd", "mkfs", "fdisk", "parted", "gdisk", "sgdisk",
     "wipefs", "blkdiscard", "shred",
@@ -517,6 +517,22 @@ _FIND_WRITE_FORMS = frozenset({
     "-delete", "-exec", "-execdir", "-ok", "-okdir",
     "-fprint", "-fprint0", "-fprintf", "-fls",
 })
+
+
+def _find_starts(parts: list[str]) -> list[str]:
+    """The commands a `find` invocation starts (-exec, -execdir, -ok, -okdir)."""
+    argv = _argv(parts) or parts
+    commands, started = [], None
+    for word in argv[1:]:
+        if started is None:
+            started = [] if word in ("-exec", "-execdir", "-ok", "-okdir") else None
+        elif word in (";", "+"):
+            commands.append(started)
+            started = None
+        else:
+            started.append(word)
+    commands += [started] if started else []
+    return [_dequote(" ".join(words)) for words in commands if words]
 
 
 def _find_mutates(parts: list[str]) -> bool:
@@ -1421,6 +1437,7 @@ def protected_path_refusal(command: str, *, own_ask: bool) -> str | None:
     command for its pattern or its name first."""
     from intergen import zones
     from intergen.tools import write_file
+    command = _as_started(command)
     # A block the classifier makes by a pattern or by a command's own name is
     # told in the classifier's line (get_blocked_response), as before.
     if any(pattern.search(command.strip()) for pattern in _BLOCKED_PATTERNS):
@@ -2461,7 +2478,55 @@ def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
     return (base, directory) if directory else None
 
 
+#: One word of a command line as the shell reads it, quotes and backslashes in it
+#: included, and what in a word needs them there.
+_SHELL_WORD = re.compile(r"""(?:[^\s'"\\]|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+""", re.DOTALL)
+_NEEDS_ITS_QUOTES = re.compile(r"""[\s'"\\|&;<>()$`]""")
+
+
+def _as_started(command: str) -> str:
+    """``command`` with every word that is quoted without need written bare.
+
+    run_command starts the words shlex makes of the line, so '"rm" x', '\\rm x' and
+    "rm '-r' x" start what their bare forms start, while every reader here goes by
+    the word as it stands: a quote or a backslash in the program's name or an option
+    took a command past each refusal that goes by name. A word that a space, a quote
+    or a shell sign is part of keeps its quotes, and a quote left open is left as it
+    is (the executor refuses that line)."""
+    def bare(match: "re.Match[str]") -> str:
+        word = match.group(0)
+        if not any(mark in word for mark in "'\"\\"):
+            return word
+        try:
+            started = shlex.split(word)
+        except ValueError:
+            return word
+        return (started[0] if len(started) == 1 and started[0]
+                and not _NEEDS_ITS_QUOTES.search(started[0]) else word)
+    return _SHELL_WORD.sub(bare, command)
+
+
 def classify_command(command: str, _piped: bool = False,
+                     _egress: list[str] | None = None,
+                     _root: list[str] | None = None) -> SafetyTier:
+    """The safety tier of a shell command, judged as it will be started.
+
+    The line is read without the quotes it does not need (_as_started) by the one
+    strong classifier (_tier_of_command), and a command it holds for the person's
+    consent is refused where the destructive barrier holds it
+    (is_destructive_execution): what is declined in the person's own words is not
+    offered on a card when the model proposes it, whatever program carries it. A
+    command that only reads or prints such words (grep, echo) keeps its tier. The
+    arguments and the tiers are _tier_of_command's."""
+    command = _as_started(command)
+    tier = _tier_of_command(command, _piped=_piped, _egress=_egress, _root=_root)
+    if tier is SafetyTier.CONFIRM and is_destructive_execution(command):
+        logger.warning("Command blocked: it carries a destructive one: %s", command[:80])
+        return SafetyTier.BLOCKED
+    return tier
+
+
+def _tier_of_command(command: str, _piped: bool = False,
                      _egress: list[str] | None = None,
                      _root: list[str] | None = None) -> SafetyTier:
     """Classify a shell command into a safety tier.
@@ -2563,9 +2628,13 @@ def classify_command(command: str, _piped: bool = False,
     if base_cmd == "uniq" and _uniq_writes(parts):
         return SafetyTier.CONFIRM
     # find with a mutate/exec primary (-delete/-exec/-execdir/-fprint/-fprintf/-fls)
-    # is CONFIRM, not AUTO — same cannot-mutate-regardless-of-args rule. Read-only
+    # is CONFIRM, not AUTO — same cannot-mutate-regardless-of-args rule — and refused
+    # where a command its -exec starts is, as env's wrapped command is. Read-only
     # find stays AUTO.
     if base_cmd == "find" and _find_mutates(parts):
+        if any(classify_command(started) is SafetyTier.BLOCKED
+               for started in _find_starts(parts)):
+            return SafetyTier.BLOCKED
         return SafetyTier.CONFIRM
     # The set forms of timedatectl, hostnamectl, hostname, date and dmesg, and the
     # git remote subcommands that rewrite the remotes, are CONFIRM: a state change
@@ -2707,7 +2776,9 @@ _DESTRUCTIVE_EXEC = (
     # on raw NL, where bare \bmkfs\b would over-block. (The authoritative blocker
     # uses \bmkfs\b on the actual command, which is correct there.)
     re.compile(r"\bmkfs(?:\.\w+|\s+-|\s+/dev/)"),
-    re.compile(r"\bwipefs\b"),
+    # wipefs in COMMAND form only, for the same reason: "what does wipefs do?" is a
+    # question.
+    re.compile(r"\bwipefs\s+(?:-|/dev/)"),
     re.compile(r"\bshred\s+-"),
     re.compile(                                                  # recursive+force rm
         r"\brm\b"
@@ -11997,6 +12068,7 @@ def get_blocked_response(command: str, provenance: str = "") -> str:
     product's own voice. Anything else, an empty value included, gets the
     redirect without the call's content."""
     own_ask = provenance == "user_direct"
+    command = _as_started(command)
     cmd = os.path.basename(command.strip().split()[0]) if command.strip() else ""
 
     # Check for prompt injection patterns

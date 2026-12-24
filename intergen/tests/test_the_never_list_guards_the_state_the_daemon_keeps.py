@@ -442,7 +442,8 @@ class TheNamedLayersAreTheLayersThatRun(unittest.TestCase):
         wiring = {
             "gate-side (classify_command / classify_safety)": (
                 (RunCommandTool.classify_safety, "classify_command("),
-                (safety.classify_command, "_names_a_protected_path("),
+                (safety.classify_command, "_tier_of_command("),
+                (safety._tier_of_command, "_names_a_protected_path("),
                 (safety._names_a_protected_path, "_first_protected_path("),
                 (safety._first_protected_path, "write_file.never_written("),
                 (wf.never_written, "_classify_path("),
