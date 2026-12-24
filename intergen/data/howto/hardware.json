@@ -53,9 +53,11 @@
     "id": "hw-why-is-there-no-sound",
     "domain": "hardware",
     "triggers": [
-      "why is there no sound"
+      "why is there no sound",
+      "I have no sound",
+      "my sound isn't working"
     ],
-    "answer": "First check GNOME Settings → Sound: confirm the volume isn't muted and the right device is selected under \"Output Device\" (a plugged-in HDMI monitor or headset often steals the default). Audio runs on PipeWire + WirePlumber. If the device list looks wrong, you can inspect and restart the user audio stack.",
+    "answer": "First check GNOME Settings → Sound: confirm the volume isn't muted and the right device is selected under \"Output Device\" (a plugged-in HDMI monitor or headset often steals the default). Audio runs on PipeWire + WirePlumber. If the device list looks wrong, look at what the audio stack sees, and restart it (no `sudo`: it runs as you):\n\n```\nwpctl status\nsystemctl --user restart pipewire pipewire-pulse wireplumber\n```",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

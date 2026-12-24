@@ -53,3 +53,11 @@ def test_battery_text_also_says_where_the_power_settings_are():
     assert "Settings → Power" in text
     for setting in ("Power Mode", "Power Saving", "Automatic Suspend"):
         assert setting in text, setting
+
+
+def test_the_no_sound_text_gives_the_steps_it_speaks_of():
+    item = entry("hw-why-is-there-no-sound")
+    assert ["wpctl", "status"] in commands(item.answer)
+    assert ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse",
+            "wireplumber"] in commands(item.answer)
+    assert "I have no sound" in item.triggers
