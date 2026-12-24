@@ -95,6 +95,10 @@ def test_a_word_that_needs_its_quotes_keeps_them(line):
 
 
 @pytest.mark.parametrize("text, holds", [("what does wipefs do?", False), ("what is wipefs", False), ("show me the man page for wipefs", False),
-                                         ("wipefs -a /dev/sdb", True), ("please run wipefs /dev/sdb", True)])
-def test_the_barrier_reads_wipefs_in_its_command_form(text, holds):
+                                         ("what does wipefs do to a disk?", False),
+                                         ("how do i run wipefs on a disk?", False), ("is wipefs installed", False),
+                                         ("wipefs -a /dev/sdb", True), ("please run wipefs /dev/sdb", True), ("wipefs the usb drive", True),
+                                         ("can you wipefs my second disk", True), ("run wipefs on the usb drive", True),
+                                         ("use wipefs on sdb", True), ("just wipefs it", True)])
+def test_the_barrier_reads_wipefs_with_what_it_is_to_clear(text, holds):
     assert (_destructive_barrier(text) is not None) is holds

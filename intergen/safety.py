@@ -2776,9 +2776,11 @@ _DESTRUCTIVE_EXEC = (
     # on raw NL, where bare \bmkfs\b would over-block. (The authoritative blocker
     # uses \bmkfs\b on the actual command, which is correct there.)
     re.compile(r"\bmkfs(?:\.\w+|\s+-|\s+/dev/)"),
-    # wipefs in COMMAND form only, for the same reason: "what does wipefs do?" is a
-    # question.
-    re.compile(r"\bwipefs\s+(?:-|/dev/)"),
+    # wipefs only with what it is to clear behind it (an option, a device, a word
+    # that points at one), for the same reason: "what does wipefs do?" is a question,
+    # "wipefs the usb drive" is the act.
+    re.compile(r"\bwipefs\s+(?:on\s+)?(?:-|/dev/|sd[a-z]|nvme|usb|"
+               r"(?:the|my|this|that|these|those|all|both|every|everything|it|them)\b)"),
     re.compile(r"\bshred\s+-"),
     re.compile(                                                  # recursive+force rm
         r"\brm\b"
