@@ -1140,10 +1140,18 @@ def _is_question(message: str) -> bool:
 # The alternation BODIES are shared so the prefix matchers (is_affirmative/
 # is_negative, used to resolve a reply when an offer IS staged) and the BARE
 # matchers (is_bare_*, used by the no-offer guard) can never drift apart.
+#
+# "That would be great" is a yes too: the wish for what was offered, said of the
+# offer itself ("that", "it"). Read as no answer, the offer lapsed and the
+# small model told prices as if it had searched for them.
+_WISH_BODY = (
+    r"(?:that|this|it)(?:\s+would|['\u2019]?d)\s+be\s+(?:(?:really|very|just|so)\s+)?"
+    r"(?:great|good|nice|lovely|wonderful|perfect|helpful|useful|fantastic|excellent|awesome)|"
+    r"i(?:\s+would|['\u2019]?d)\s+(?:really\s+)?(?:like|love|appreciate)\s+that")
 _AFFIRMATIVE_BODY = (
     r"yes|yeah|yep|yup|sure|ok|okay|k|please|go ahead|go for it|"
     r"do it|do so|proceed|absolutely|affirmative|make it so|sounds good|"
-    r"sounds great|that works|please do|yes please|will do|let'?s do it")
+    r"sounds great|that works|please do|yes please|will do|let'?s do it|" + _WISH_BODY)
 _NEGATIVE_BODY = r"no|nope|nah|don't|do not|not now|skip|leave it|no thanks"
 _AFFIRMATIVE_RE = re.compile(r"^\s*(?:" + _AFFIRMATIVE_BODY + r")\b", re.IGNORECASE)
 _NEGATIVE_RE = re.compile(r"^\s*(?:" + _NEGATIVE_BODY + r")\b", re.IGNORECASE)
