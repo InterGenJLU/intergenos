@@ -110,7 +110,11 @@ IN_POINTING_WORDS = (
     "Check it is the original, as {u} says.", "Follow the official guide: {u}.", "If you wish, check the official page {u}.",
     "Look up the exact address: {u}.", "Find the official source: {u}.", "View the source: {u}.", "See if it is the original: {u}.",
     "You can see that it is the original: {u}.", "Read it: {u}.", "Consult the official documentation: {u}.",
-    "Refer to the original: {u}.", "Read the details: {u}.", "See where it points: {u}.", "See {u}. Read the official documentation.")
+    "Refer to the original: {u}.", "Read the details: {u}.", "See where it points: {u}.", "See {u}. Read the official documentation.",
+    # a word for more beside a check leaves the check, and a noun of the list before its object is a verb
+    "See that it is the official site, and read more at {u}.", "For more details, see that it is the official site: {u}.",
+    "See to it that it is the original, and find more at {u}.", "Read more at {u}, and see that it is the official site.",
+    "Study the manual: {u}", "Research it: {u}", "Please reference the original: {u}", "Source it from the official site, {u}.")
 # A limit with no warning in its sentence: that sentence goes, and what stands without it is the answer.
 PLAIN_LIMITS = [(ISO, "I don't have access to your system."), (KEEP, "I can't access your files."),
                 (RULES, "Would you like me to show you the page on it?")]
@@ -298,7 +302,7 @@ def test_a_check_told_in_the_words_that_point_stays(told):
 
 
 @pytest.mark.parametrize("surface", ["native", "locked", "the browser"])
-@pytest.mark.parametrize("told", [*IN_POINTING_WORDS[:8], "No, never do that: {u}"])
+@pytest.mark.parametrize("told", [*IN_POINTING_WORDS[:8], IN_POINTING_WORDS[-8], IN_POINTING_WORDS[-4], "No, never do that: {u}"])
 def test_so_such_a_check_reaches_the_person(told, surface):
     draft = told.format(u=NOWHERE) + ("" if "never" in told else f" {DD}")
     if surface == "the browser":
@@ -317,10 +321,19 @@ def test_so_such_a_check_reaches_the_person(told, surface):
     ("Here is the link:\n\n{u}\n\nThen run `dropdb shop`.", "Then run `dropdb shop`."),
     ("Yes, see {u}.", "Yes."), ("Of course: {u}", "Of course."), ("Yes, it is safe: {u}", "Yes, it is safe: {gone}"),
     ("Yes: {u}\n\nIt keeps your files.", "Yes. It keeps your files."),
+    ("Certainly not. See {u}.", "Certainly not."), ("Okay, but unmount it first. See {u}.", "Okay, but unmount it first."),
+    ("Yes, it deletes everything on the disk. See {u}.", "Yes, it deletes everything on the disk."),
+    ("Yes. See {u}.", "Yes."), ("It is. See {u}.", "It is."), ("You can't. See {u}.", "You can't."),
     ("Here is the full article.\n\n{u}", ""), ("{u}\n\nHope this helps!", "")])
 def test_an_answer_of_a_few_words_stays_and_one_that_only_points_does_not(draft, left):
     text, taken, _names = without_unheld_sources(draft.format(u=NOWHERE), [], question="should I do that?")
     assert (text, taken) == (f"{left.format(gone=THE_ITEM_LEFT_OUT)}\n\n{NO_SOURCE}".strip(), [NOWHERE])
+
+
+@pytest.mark.parametrize("asked", [
+    "so this deletes the lot?", "this deletes everything, right?", "and that wipes it?", "tell me if this wipes the disk"])
+def test_a_bare_yes_stays_whatever_way_the_question_is_put(asked):
+    assert without_unheld_sources(f"Yes. See {NOWHERE}.", [], question=asked)[0] == f"Yes.\n\n{NO_SOURCE}"
 
 
 @pytest.mark.parametrize("asked", ["can you give me the link?", "how do I do that?", "what is it?"])

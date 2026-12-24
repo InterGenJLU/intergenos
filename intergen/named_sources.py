@@ -110,7 +110,7 @@ _POINTING = frozenset(
     "manual statute text full official original exact direct specific relevant related following below above available some "
     "states says links points contains".split())
 #: A verb of looking points only beside a word for more of the same, or right at the source: nothing but the source
-#: follows it, or the "it" that a person can find there.
+#: follows it, or the "it" that a person can find there. Each clause of a sentence is held to it by itself.
 _LOOKING = frozenset("see visit read find look up open click refer consult learn view access browse".split())
 _FOR_MORE_RE = re.compile(
     r"\b(?:more|further|additional)\b"
@@ -122,17 +122,36 @@ _RIGHT_AT_IT_RE = re.compile(
     r"|references?|publication|book)(?: here| below| online)?)+)"
     r"|(?:and |or |also )*(?:you|we) (?:can|could|may|might)(?: also)? (?:find|read|see|view|access|visit|open|browse)"
     r"(?: (?:it|this|that|these|those|them|info|information|details))?(?: (?:also|here|there|online|below|above|at|on|in|from|by))*")
+#: A clause ends at a mark, or at the word that joins the next verb of looking to it.
+_CLAUSE_END_RE = re.compile(
+    r"[,;:()–—]+|\b(?:and|or|but|then|so)\b(?=\s+(?:(?:also|then|please|you|we|can|could|may|might)\s+)*(?:"
+    + "|".join(sorted(_LOOKING)) + r")\b)", re.IGNORECASE)
+#: "See that it is the official site": a verb of looking that tells what to check.
+_A_CHECK_RE = re.compile(
+    r"\b(?:" + "|".join(sorted(_LOOKING)) + r")(?: (?:also|here|to it|for yourself))* (?:that (?:it|the|this|these|those|you|your|its|a|an|there|we)|if|where it|what it)\b")
+#: A noun of the list that is a verb in front of its object ("Study the manual", "Source it from the official site").
+_TELLS_RE = re.compile(
+    r"^(?:(?:and|or|but|then|so|also|please|you can|you could|you may|you might|we can|let's) )*"
+    r"(?:study|research|source|reference|cite|link|book|guide|page|text|address|document|background|state)"
+    r" (?:the|it|this|that|these|those|your|a|an|its)\b")
 #: What leads to the item behind it: a line that ends in a colon, or a heading.
 _LEADS_RE = re.compile(r":[\s*_`]*$|^\s*#{1,6}\s|^\s*\*\*[^*]+\*\*\s*$")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
 _OPENS = r"^\W*(?:sure|of course|certainly|absolutely|yes|okay|ok|got it|no problem|here you go|here it is|there you go)\b"
-_OPENER_RE = re.compile(
-    r"(?:" + _OPENS + r"|^\W*(?:happy to help|(?:i )?hope (?:this|that|it) helps)\b)[^.!?:\d]{0,40}[.!?:]*\W*$", re.IGNORECASE)
+#: Words of courtesy that say nothing about the matter.
+_COURTESY_RE = re.compile(
+    r"^\W*(?:(?:i['’]m |i am )?(?:always |glad |more than )?happy to help|(?:i )?hope (?:this|that|it) helps)\b[^.!?:\d]{0,40}[.!?:]*\W*$",
+    re.IGNORECASE)
 #: An opener is the answer itself where the question can be answered by yes ("Yes, see <address>").
 _YES_RE = re.compile(r"\W*(yes|sure|of course|certainly|absolutely|okay|ok)\b", re.IGNORECASE)
 _YES_OR_NO_RE = re.compile(
-    r"\W*(?:(?:so|and|but|ok|okay|hey|hi|well)\W+)*(?:is|are|am|was|were|can|could|should|shall|do|does|did|will|would|may|might|must"
-    r"|has|have|had|isn['’]t|aren['’]t|can['’]t|don['’]t|doesn['’]t|didn['’]t|won['’]t|shouldn['’]t)\b", re.IGNORECASE)
+    r"(?=.*\?\W*$)(?!.*\b(?:how|what|where|when|who|whom|whose|why|which)\b)|.*\b(?:tell me|know|check|say) (?:if|whether)\b"
+    r"|\W*(?:(?:so|and|but|ok|okay|hey|hi|well)\W+)*(?:is|are|am|was|were|can|could|should|shall|do|does|did|will|would|may|might|must"
+    r"|has|have|had|isn['’]t|aren['’]t|can['’]t|don['’]t|doesn['’]t|didn['’]t|won['’]t|shouldn['’]t)\b", re.IGNORECASE | re.DOTALL)
+#: A short answer with nothing of a source in it: "It is.", "You can't."
+_SHORT_ANSWER_RE = re.compile(
+    r"\W*(?:it|this|that|you|they|these|those|there|we|i) (?:is|are|was|were|can|could|may|might|will|would|do|does|did|should|must|has|have)"
+    r"(?:n['’]t|not| not)?\W*", re.IGNORECASE)
 #: A number says something ("It is 42"), but for the one of a source ("Source 2", "[1]").
 _OF_A_SOURCE_RE = re.compile(
     r"\[\d+\]|\b((?:sources?|links?|urls?|references?|citations?|articles?|papers?|stud(?:y|ies)|pages?) )\d+\b", re.IGNORECASE)
@@ -233,14 +252,31 @@ def _sentences(line: str) -> "list[str]":
 def _only_points(sentence: str) -> bool:
     """Whether a sentence says nothing but where a source is: its opener ("Sure,")
     and the source itself left out, every word of it is one that points, and a
-    verb of looking stands for more of the same or right at the source."""
+    verb of looking stands for more of the same or right at the source. Every
+    clause does so by itself: a word for more beside a check leaves the check."""
     said = _OF_A_SOURCE_RE.sub(r"\1", _MARKED_RE.sub(" ", re.sub(_OPENS, "", sentence, flags=re.IGNORECASE)))
-    words = re.findall(r"[^\W_]+(?:'[^\W_]+)*", said.lower().replace("’", "'"))
-    told = re.sub(r"\bfind out\b", "find", " ".join(words))
-    if not _POINTING.union(_LOOKING).issuperset(told.split()):
+    more = False   # "For more details," and "To learn more," lead the clause behind them
+    for clause in _CLAUSE_END_RE.split(said):
+        words = re.findall(r"[^\W_]+(?:'[^\W_]+)*", clause.lower().replace("’", "'"))
+        told = re.sub(r"\bfind out\b", "find", " ".join(words))
+        if not _POINTING.union(_LOOKING).issuperset(told.split()) or _TELLS_RE.match(told) or _A_CHECK_RE.search(told):
+            return False
+        looks, for_more = not _LOOKING.isdisjoint(told.split()), _FOR_MORE_RE.search(told) is not None
+        if looks and not (more or for_more or _RIGHT_AT_IT_RE.fullmatch(told)):
+            return False
+        more = for_more and (not looks or re.match(r"(?:if you (?:want|wish|would like) )?to ", told) is not None) or more and not told
+    return True
+
+
+def _says_nothing(sentence: str) -> bool:
+    """Whether a sentence of what is left is no answer: it only points, or it is an
+    opener or a courtesy with nothing behind it. "Certainly not." is an answer."""
+    if _SHORT_ANSWER_RE.fullmatch(sentence):
         return False
-    return (_LOOKING.isdisjoint(told.split()) or _FOR_MORE_RE.search(told) is not None
-            or _RIGHT_AT_IT_RE.fullmatch(told) is not None)
+    rest = sentence.replace(THE_ITEM_LEFT_OUT, " ")
+    while (behind := re.sub(_OPENS, "", rest, flags=re.IGNORECASE)) != rest:
+        rest = behind
+    return _only_points(rest) or _COURTESY_RE.match(rest) is not None
 
 
 def _the_item_alone(line: str) -> str:
@@ -364,10 +400,10 @@ def without_unheld_sources(
         close_a_lead()
     rest = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     yes = _YES_RE.match(text) if _YES_OR_NO_RE.match(question or "") and not asks_for_a_source(question) else None
-    if yes and not re.match(r"\W*" + yes[1], rest, re.IGNORECASE):
-        return f"{yes[1].capitalize()}. {rest}".strip() + "\n\n" + NO_SOURCE, taken, True
+    if yes:
+        rest = rest if re.match(r"\W*" + yes[1], rest, re.IGNORECASE) else f"{yes[1].capitalize()}. {rest}".strip()
+        return rest + "\n\n" + NO_SOURCE, taken, True
     # A short answer is one all the same ("No, never do that: <address>").
-    if all(_only_points(s.replace(THE_ITEM_LEFT_OUT, " ")) or _OPENER_RE.match(s)
-           for l in rest.split("\n") for s in _sentences(_LIST_ITEM_RE.sub("", l, count=1))):
+    if all(_says_nothing(s) for l in rest.split("\n") for s in _sentences(_LIST_ITEM_RE.sub("", l, count=1))):
         return NO_SOURCE, taken, True
     return rest + "\n\n" + NO_SOURCE, taken, True
