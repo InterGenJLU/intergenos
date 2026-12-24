@@ -93,12 +93,66 @@ def _tell(typed, router=None):  # noqa: ANN001, ANN202
     ("list the files in my tax folder", "I found no folder called tax: I looked in your home folder and in the folders of it"),
     ("list the files in /home/nobody-here/x", "There is no folder `/home/nobody-here/x` here."),
     ("show me my pictures", "The folder `~/Pictures` holds 3 files and no folders:\n- `a.jpg`"),
+    ("what is in ~/Pictures", "The folder `~/Pictures` holds 3 files and no folders:\n- `a.jpg`"),
+    ("show me ~/Pictures", "The folder `~/Pictures` holds 3 files and no folders:\n- `a.jpg`"),
     ("what files do I have in ~", "Your home folder holds no files and 6 folders, beside 1 hidden one"),
     ("list the names in my same folder", None),  # "same" says which one without naming it
 ])
 def test_a_folder_is_told_by_what_it_holds(home, typed, told):
     said = _tell(typed)
     assert said is None if told is None else said.startswith(told), said
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("list the files in {}/etc", "The folder `{}/etc` holds 2 files and 2 folders:\n- `app.conf`\n- `hosts`\n- `ssh/`\n- `systemd`"),
+    ("what is in {}/etc?", "The folder `{}/etc` holds 2 files and 2 folders:"),
+    ("show me the contents of the folder {}/etc", "The folder `{}/etc` holds 2 files and 2 folders:"),
+    ("list {}/etc", "The folder `{}/etc` holds 2 files and 2 folders:"),
+    ("how many files are in {}/etc", "The folder `{}/etc` holds 2 files and 2 folders. What stands inside"),
+    ("what is in {}/etc/hosts", None),  # a file is the file tool's to read
+    ("list the files in {}/etc/.git", None),
+    ("list the files in {}/none", "There is no folder `{}/none` here."),
+])
+def test_a_folder_outside_the_home_folder_is_told_by_its_path(home, typed, told):
+    root = home.parent / "machine"
+    (root / "etc/ssh").mkdir(parents=True)
+    for name in ("app.conf", "hosts"):
+        (root / "etc" / name).write_text("x")
+    (root / "etc/systemd").symlink_to(root / "etc/ssh")  # a link to a folder is a folder
+    said = _tell(typed.format(root))
+    assert said is None if told is None else said.startswith(told.format(*[root] * told.count("{}"))), said
+
+
+@pytest.mark.parametrize("typed, told", [
+    *((typed, "The folder `~/Downloads` holds 2 files and 1 folder, beside 1 hidden one") for typed in (
+        "where are my downloads", "where is my downloads folder?", "find my downloads folder", "where do my downloads go",
+        "where are my downloads stored")),
+    ("where are my photos", "The folder `~/Pictures` holds 3 files and no folders."),
+    ("where is my home folder", "Your home folder holds no files and 6 folders"),
+    *((typed, "Your home folder holds no files and 6 folders, beside 1 hidden one, whose names begin with a dot:\n- `Documents/`") for typed in (
+        "show me my files", "list my files", "where are my files", "what files do I have?", "show me all my files and folders")),
+])
+def test_where_the_persons_own_things_are_is_told_by_the_folder(home, typed, told):
+    assert _tell(typed).startswith(told), _tell(typed)
+
+
+@pytest.mark.parametrize("typed, told", [
+    *((typed, "for names that hold `resume`, and found 2:\n- `~/Documents/My Résumé.odt`\n- `~/work/resume-2026.pdf`") for typed in (
+        "find my resume", "where is my resume?", "do I have a resume on this computer", "locate my resume please", "look for my resume file")),
+    ("find my cover letter", "for names that hold `cover letter`, and found 1:\n- `~/Documents/cover_letter.txt`"),
+    ("find my tax return", "for names that hold `tax return`, and found none. It may go by another name."),
+    ("where are my invoices", "for names that hold `invoice`, and found 1:\n- `~/work/Invoices`"),
+    ("find notes.txt", "for the name `notes.txt`, and found 1:\n- `~/Documents/Notes.txt`"),
+    ("where is the file called Notes.txt?", "for the name `Notes.txt`, and found 1:"),
+    ("find my garden file", "for names that hold `garden`, and found none."),
+    ("find my resume in my documents folder", "for names that hold `resume`, and found 1:\n- `~/Documents/My Résumé.odt`"),
+])
+def test_a_document_is_looked_for_by_its_name(home, typed, told):
+    for path in ("Documents/My Résumé.odt", "work/resume-2026.pdf", "Documents/cover_letter.txt", ".cache/resume.pdf"):
+        (home / path).write_text("x")
+    (home / "work/Invoices").mkdir()
+    said = _tell(typed)
+    assert said.startswith("I looked through ") and said.partition(", hidden folders left out, ")[2].startswith(told), said
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
@@ -244,7 +298,10 @@ def test_a_text_under_the_home_folder_is_told_in_short_by_the_file_tools_step(ho
 @pytest.mark.parametrize("typed", [
     "delete the files in my downloads folder", "how many files are in the firefox package", "find a pdf editor", "back up my files",
     "find any PDF files on my phone", "how do I list files", "where are my files and how do I browse them?",
-    "list the files in the current folder", "how many files are in this folder", "show me my files", "find my tax return",
+    "list the files in the current folder", "how many files are in this folder", "find my text file", "find my config file", "find my phone",
+    "find my wifi password", "where is my mouse", "find a recipe for pancakes", "find the recipe", "where are my keys", "find my printer",
+    "where is my package", "find my email", "where am I", "find example.com", "where do I find my downloads folder settings", "find my home",
+    "show me /etc/hosts and /etc/fstab", "list the files in ~nobody/x", "find my resume and mail it", "where is resume writing taught",
     "What's the last line of the poem?", "how many words are in a novel", "how many words are in the bible",
     "How many files are in my Downloads folder and how old are they?", "find any pdf files on my computer and delete them",
     "is my downloads folder taking up all my space?", "how much space is my home folder using", "list my packages",

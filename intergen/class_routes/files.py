@@ -1,6 +1,8 @@
-"""The route of the person's own files: what a folder holds, which files of a
-kind are there or lie unopened, how long a text is and how it begins or ends,
-and a text under "~" told in short.
+"""The route of the person's own files: what a folder holds and where it is,
+which files of a kind are there or lie unopened, a document by its name, how
+long a text is and how it begins or ends, and a text under "~" told in short.
+A folder that is given by its path may stand anywhere on this machine, and is
+told as far as the account may read it.
 
 NOTHING HIDDEN IS READ OR LOOKED THROUGH. A path that leads through a name with
 a dot in front (~/.ssh, ~/.config, "..") is none of this route's: there stand
@@ -19,6 +21,7 @@ another request, and no route answers it.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from pathlib import Path
@@ -35,7 +38,8 @@ _NAME = r"[\"'“‘]?(?P<name>\w[\w.+-]*(?: [\w.+-]+){0,3}?)[\"'”’]?"
 _THEIR = r"(?:(?:my|the|our) )?"
 _KNOWN = r"(?P<known>home|downloads?|documents?|pictures?|photos|music|videos?|desktop|templates|public)"
 _REST = (rf"{_THEIR}{_NAME} (?:folder|directory|dir)|{_THEIR}(?:folder|directory|dir) (?:called |named )?"
-         rf"{_NAME.replace('<name>', '<named>')}|(?P<path>(?:~|/home/)[^\s?*]*)(?: (?:folder|directory|dir))?")
+         rf"{_NAME.replace('<name>', '<named>')}|(?:(?:the )?(?:folder|directory|dir) )?"
+         r"(?P<path>(?:~(?=[/\s.,!?]|$)|/)[^\s?*]*)(?: (?:folder|directory|dir))?")
 _FOLDER = rf"(?:{_THEIR}{_KNOWN}(?: (?:folder|directory|dir))?|{_REST})"
 # Where no "in" stands before it, one of the person's own folders is named as
 # that: "show me my music", never "show music".
@@ -77,6 +81,23 @@ _LIST = (_form(rf"{_SHOW}(?: (?:all|the|names|files|folders|contents?|everything
          _form(rf"(?:what(?:'s|’s| is| are)?|which)(?: (?:the|files|folders|things|and|are|do i have|there))* (?:in|inside) {_FOLDER}"))
 _FIND = _form(rf"(?:find|locate|search for|look for|{_SHOW}|do i have|are there|where are|how many)(?: (?:me|any|all|of|my|the|some))* "
               rf"{_KIND}(?: (?:files?|documents?))?(?: (?:are there|are|do i have|i have|stored|saved|there))? {_WHERE}")
+# Where one of the person's folders is, which its path says, and all they have.
+_PLACE = (_form(rf"(?:where(?:'s|’s| is| are)|find|locate) (?:my|our) {_KNOWN} (?:folder|directory|dir)"),
+          _form(r"(?:where(?:'s|’s| is| are)|find|locate) (?:my|our) (?P<known>downloads|documents|pictures|photos|music|videos)"
+                r"(?: (?:files|saved|stored|kept))*"),
+          _form(r"where do (?:my |our )?(?P<known>downloads|documents|pictures|photos|videos) (?:go|get saved|get stored)"))
+_ALL = (_form(rf"(?:{_SHOW}(?: all)?(?: of)?|where are) (?P<machine>(?:my|our) (?:own )?files(?: and folders)?)"),
+        _form(r"(?P<machine>(?:what|which) files(?: and folders)? do i have)"))
+# What a person calls a document of theirs. Any other is looked for where the
+# request says "file", or gives the ending of its name.
+_PAPER = (r"(?P<paper>r[eé]sum[eé]|cv|cover letter|invoices?|receipts?|contracts?|lease|tax returns?|taxes|essay|thesis|dissertation|homework|"
+          r"assignments?|budget|recipes?|shopping list|to-?do list|certificates?|bank statements?|manuscript|transcript|agenda|notes)")
+_ENDINGS = "|".join(sorted({end for _called, ends in _KINDS.values() for end in ends.split()}, key=len, reverse=True))
+_SEEK = r"(?:find|locate|search for|look for|where(?:'s|’s| is| are))"
+_SOUGHT = _form(rf"(?:(?:{_SEEK} (?:my|our)|(?:do i have|is there|are there) (?:a|an|any|my)) (?:{_PAPER}(?: (?:file|document|pdf))?|"
+                r"(?P<own>\w[\w-]*(?: \w[\w-]*){0,2}) (?:file|document))"
+                rf"|{_SEEK} (?:(?:my|our|the|a) )?(?:(?:file|document) )?(?:(?:called|named) )?[\"'“‘]?(?P<titled>\w[^\s/\"'“”?*]*\.(?:{_ENDINGS}))[\"'”’]?)"
+                rf"(?: {_WHERE})?")
 _UNOPENED = _form(rf"(?:find|locate|{_SHOW}|are there|do i have|which|what)(?: (?:me|any|all|of|my|the))* files(?: {_WHERE})?"
                   r"(?: (?:that|which|are there|do i have))* (?:i |i've |i’ve |i have )?(?:haven't|haven’t|have not|not|never)(?: been)?"
                   r" (?:opened|used|accessed|touched)(?: (?:in|for|within|since))?(?: (?:the|over|more|than|last|past|a|an|one))*"
@@ -135,11 +156,11 @@ def _folder(found: re.Match) -> "tuple[str, list[Path]] | None":
         if _hidden(held["path"].rstrip(".,!")):
             return None
         path = Path(held["path"].rstrip(".,!")).expanduser()
-        if _leads_to_hidden(path):
+        if _leads_to_hidden(path) or (path.exists() and not path.is_dir()):  # a file is the file tool's to read
             return None
         return _shown(path), [path] if path.is_dir() else []
     if held.get("known"):
-        known = held["known"].lower()
+        known = held["known"].lower().replace("photos", "pictures")
         if known == "home":
             return "home", [home]
         name = known.removesuffix("s") if known != "music" else known
@@ -228,7 +249,8 @@ def _holds(router, found: re.Match, listing: bool) -> "str | None":  # noqa: ANN
     if unread and not names:
         return f"{_said_name(folder)} is not one your account may read, so I have not seen what it holds."
     seen = [name for name in names if not name.startswith(".")]
-    folders, hidden = sum(name.endswith("/") for name in seen), len(names) - len(seen)
+    # A link that leads to a folder is one, though ls marks it as none.
+    folders, hidden = sum(name.endswith("/") or os.path.isdir(folder / name) for name in seen), len(names) - len(seen)
     if not names:
         return f"{_said_name(folder)} is empty."
     told = (f"{_said_name(folder)} holds {'more than ' if cut else ''}{_number(len(seen) - folders, 'file')} and "
@@ -252,8 +274,9 @@ def _starts(folder: Path) -> list[Path]:
     return [folder, *(entry for to, entry in more.items() if not any(other in to.parents for other in more))]
 
 
-def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool, str] | str | None":  # noqa: ANN001
-    """The files below a folder that pass one of find's tests, where was
+def _looked(router, found: re.Match, test: str, what: str = "-type f ") -> "tuple[str, list[str], bool, str] | str | None":  # noqa: ANN001
+    """The files below a folder that pass one of find's tests, or ``what`` is
+    looked for in their place, where was
     looked, whether there are more, and the command as a person types it; or the
     sentence that says why not."""
     named = _folder(found) if found["machine"] or any(found[key] for key in ("known", "name", "named", "path")) else ("home", [Path.home()])
@@ -262,7 +285,7 @@ def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool, 
     folder, none = _of(*named)
     if folder is None:
         return none
-    tests = " -o ".join(f"-type f {each} -print" for each in test.split("|"))
+    tests = " -o ".join(f"{what}{each} -print" for each in test.split("|"))
     starts, looks = _starts(folder), f"-mindepth 1 -name '.*' -prune -o {tests}"
     read = _lines(router, f"find -H {' '.join(shlex.quote(str(start)) for start in starts)} {looks}")
     if read is None or isinstance(read, str):
@@ -284,6 +307,28 @@ def _of_a_kind(router, found: re.Match) -> "str | None":  # noqa: ANN001
                 + ("Other disks and the system's own folders I did not look through." if found["machine"] else "")).strip()
     return (f"I looked through {where}, and found {'more than ' if cut else ''}{_number(len(names), called)}:\n"
             + _some(names, 20, f"{asked.quoted(command)} in a terminal"))
+
+
+def _by_name(router, found: re.Match) -> "str | None":  # noqa: ANN001
+    """The files and the folders whose name holds what the request calls one."""
+    said = found["titled"]
+    if said:
+        names, how = [said], f"for the name {asked.quoted(said)}"
+    else:
+        said = (found["paper"] or found["own"]).lower().replace("é", "e")
+        if found["own"] and set(said.split()) & (_NAMES_NONE | set(_KINDS)):
+            return None
+        said = "tax" if said == "taxes" else re.sub(r"(?<![siu])s$", "", said)
+        names = [f"*{'*'.join(re.split(r'[ -]', each))}*" for each in dict.fromkeys((said, said.replace("resume", "résumé")))]
+        how = f"for names that hold {asked.quoted(said)}"
+    looked = _looked(router, found, "|".join(f"-iname {shlex.quote(name)}" for name in names), "")
+    if looked is None or isinstance(looked, str):
+        return looked
+    where, seen, cut, command = looked
+    told = f"I looked through {where}, {how}, and found "
+    if not seen:
+        return told + ("none. It may go by another name." if not found["titled"] else "none.")
+    return f"{told}{'more than ' if cut else ''}{len(seen)}:\n" + _some(seen, 20, f"{asked.quoted(command)} in a terminal")
 
 
 def _unopened(router, found: re.Match) -> "str | None":  # noqa: ANN001
@@ -370,14 +415,16 @@ def _an_end(router, found: re.Match) -> "str | None":  # noqa: ANN001
 
 
 _FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),
-          (_FIND, _of_a_kind), (_UNOPENED, _unopened),
-          *((form, lambda router, found: _holds(router, found, True)) for form in _LIST))
+          (_FIND, _of_a_kind), (_UNOPENED, _unopened), (_SOUGHT, _by_name),
+          *((form, lambda router, found: _holds(router, found, False)) for form in _PLACE),
+          *((form, lambda router, found: _holds(router, found, True)) for form in (*_LIST, *_ALL)))
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     text = " ".join(typed.split())
     step = next((step for form, step in _STEPS if form.match(text.rstrip("?!. "))), None)
-    if step is not None and not _hidden(text.rsplit(" ", 1)[-1]):
+    place = text.rsplit(" ", 1)[-1].rstrip("?!.")
+    if step is not None and not _hidden(place) and not Path(place).expanduser().is_dir():  # what a folder holds is told below
         result = router._try_keyword_match(turn.user_input.rstrip("?!. "), match=MatchResult(
             intent_id=step, score=1.0, layer="keyword", tool_name=step))
         return result if result.handled else None
