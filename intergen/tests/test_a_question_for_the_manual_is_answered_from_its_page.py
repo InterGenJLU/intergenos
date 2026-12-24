@@ -1,0 +1,121 @@
+"""A question for the manual is answered by the model from the page that the
+manual's search hands over, by the route of the kind manual: nothing stands in
+front of that page, and what is no question for the manual, or has no page,
+goes on as without the route."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from intergen import route_dispatch as rd
+from intergen import router
+from intergen.llm import LLMResponse
+from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import (  # noqa: F401
+    ON, _kinds, _namer, rows, walked)
+from intergen.wiki_retrieval import WikiHit
+
+QUESTION = "Which level of the teaching guide lets me ask why before a package install?"
+PASSAGE = "At the level CONFIRM each act waits for your word, and you can ask why before a package install goes on."
+CITED = "Source: [Teaching Mode](file:///usr/share/doc/intergenos/wiki/assistant/teaching-mode.html)"
+NOTES = "Packages are installed with pkm install NAME."
+
+
+class _Manual:
+    """An installed manual that has the one page, or none."""
+
+    available = True
+
+    def __init__(self, has_the_page: bool = True) -> None:
+        self.has_the_page, self.asked = has_the_page, []
+
+    def retrieve(self, query):  # noqa: ANN001, ANN201
+        self.asked.append(query)
+        return WikiHit("assistant/teaching-mode.html", "Teaching Mode", PASSAGE, 0.7, CITED) if self.has_the_page else None
+
+
+@pytest.fixture
+def named_manual(walked, monkeypatch):  # noqa: F811
+    """The router on a turn that is named manual, with the one page, with notes
+    on installed tools that speak to every request, and the requests that the
+    model was handed."""
+    walker, handed = walked.router, []
+    _kinds(monkeypatch, "manual", **ON)
+    _namer(monkeypatch, rd.Named("manual", 0.9))
+    monkeypatch.setattr(walker, "_wiki_retrieval", _Manual(), raising=False)
+    monkeypatch.setattr(walker, "_reference", SimpleNamespace(lookup=lambda _text: NOTES, conventions=lambda: ""), raising=False)
+
+    def chat(messages, **_fields):  # noqa: ANN001, ANN003, ANN202
+        handed.append("\n".join(str(message.content) for message in messages))
+        return LLMResponse(text="The level CONFIRM: each act waits for your word there, and you can ask why.", model="a stand-in")
+
+    monkeypatch.setattr(walker._llm, "chat", chat)
+    walker.reset_conversation_state()
+    return SimpleNamespace(walker=walker, handed=handed, manual=walker._wiki_retrieval)
+
+
+def _routes(written) -> list:  # noqa: ANN001
+    return [(event, detail.get("route")) for event, detail in written if event != "kind_choice"]
+
+
+def test_the_model_answers_from_the_page_and_the_page_is_cited(named_manual, rows):  # noqa: F811
+    result = named_manual.walker.route(QUESTION)
+    assert (result.source, result.handled) == ("llm_freeform", True)
+    assert result.text.startswith("The level CONFIRM") and CITED in result.text
+    assert len(named_manual.handed) == 1 and PASSAGE in named_manual.handed[0]
+    assert NOTES not in named_manual.handed[0]      # the notes do not stand in front of the page
+    assert named_manual.manual.asked == [QUESTION]  # and the manual is asked once
+    assert _routes(rows) == [("kind_route_answered", "manual_page")]
+
+
+def test_a_streamed_turn_hands_the_page_on_to_its_frontend(named_manual):
+    result = named_manual.walker.route(QUESTION, decide_only=True)
+    assert (result.source, result.handled, named_manual.handed) == ("llm_freeform", False, [])
+    assert (result.handed_on.grounding_kind, result.handed_on.passage, result.handed_on.citation) == ("wiki", PASSAGE, CITED)
+
+
+@pytest.mark.parametrize("text", [
+    # what is to be done, which has its card or its own refusal in the ladder
+    "need git installed", "take a screenshot of the desktop", "undo the last package update", "search for a video editor",
+    "just the first part, it is for a friend",
+    # what is the person's own
+    "what editor do I use?", "do I have a printer connected?", "is my firewall on right now?", "what's my backup drive?",
+    "so, are my printers set up?", "is this machine encrypted?"])
+def test_what_is_no_question_for_the_manual_goes_on_without_the_route(named_manual, rows, text):  # noqa: F811
+    named_manual.walker.route(text, decide_only=True)
+    assert ("kind_route_answered", "manual_page") not in _routes(rows)
+
+
+@pytest.mark.parametrize("text", ["how do I encrypt my disk", "how do I change my keyboard layout?", "how do I check the firewall"])
+def test_a_how_to_of_our_own_stands_in_front_of_the_page(named_manual, rows, text):  # noqa: F811
+    assert named_manual.walker.route(text, decide_only=True).source == "explain"
+    assert ("kind_route_answered", "manual_page") not in _routes(rows)
+
+
+def test_without_a_page_the_turn_is_the_ladders(named_manual, rows):  # noqa: F811
+    named_manual.manual.has_the_page = False
+    result = named_manual.walker.route("which level lets me ask why?", decide_only=True)
+    assert _routes(rows) == [("kind_routes_declined", None)] and "installed manual" not in (result.text or "")
+
+
+def test_a_request_that_names_the_manual_is_told_that_no_page_was_found(named_manual, rows):  # noqa: F811
+    named_manual.manual.has_the_page = False
+    result = named_manual.walker.route(QUESTION)
+    assert result.text.startswith("I searched the installed manual and found no page that answers this.")
+    assert (result.source, result.used_llm, named_manual.handed) == ("direct_answer", False, [])
+    assert _routes(rows) == [("kind_route_answered", "manual_page")]
+
+
+@pytest.mark.parametrize("gone", ["none installed", "not verified", "asked by no search"])
+def test_a_search_that_was_not_made_is_not_told_as_one(named_manual, monkeypatch, rows, gone):  # noqa: F811
+    walker, manual = named_manual.walker, named_manual.manual
+    if gone == "none installed":
+        monkeypatch.setattr(walker, "_wiki_retrieval", None)
+    elif gone == "not verified":
+        manual.available = manual.has_the_page = False
+    else:
+        monkeypatch.setattr(router, "is_system_category_conversation", lambda _text: True)
+    result = walker.route(QUESTION, decide_only=True)
+    assert "searched the installed manual" not in (result.text or "")
+    assert ("kind_route_answered", "manual_page") not in _routes(rows)

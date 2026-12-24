@@ -13454,15 +13454,24 @@ class ConversationRouter(RouterInterface):
         self._set_readings(turn, readings)
         self._stage("explain", "matched", since, **dict(noted),
                     answered_by="llm_freeform")
+        return self._the_models_answer(turn, **dict(won))
+
+    def _the_models_answer(self, turn: "_LadderTurn", *,
+                           page: "tuple[str, str, str] | None" = None,
+                           **won: "Any") -> "RouteResult":
+        """The turn answered by the model in its own words, with no tool, and
+        recorded: here, or for a streamed turn decided here and delivered by
+        its frontend. ``page`` is a page of the manual already found for the
+        turn (_wiki_grounding), and the answer then rests on it alone."""
         if turn.decide_only:
             glass.emit("route", "decided", detail={
                 "source": "llm_freeform", "decide_only": True, "streamed": True,
                 "query_type": self._current_query_type,
                 "semantic_score": self._last_semantic_score})
             return self._try_llm_freeform(turn.user_input, decide_only=True,
-                                          record_started_at=turn.t0)
-        result = self._try_llm_freeform(turn.user_input)
-        self._won("llm_freeform", **dict(won))
+                                          record_started_at=turn.t0, page=page)
+        result = self._try_llm_freeform(turn.user_input, page=page)
+        self._won("llm_freeform", **won)
         self._record(result, turn.t0, "llm_freeform")
         return result
 
@@ -23040,11 +23049,14 @@ class ConversationRouter(RouterInterface):
 
     def _try_llm_freeform(self, user_input: str, *,
                           decide_only: bool = False,
-                          record_started_at: float | None = None) -> RouteResult:
+                          record_started_at: float | None = None,
+                          page: "tuple[str, str, str] | None" = None) -> RouteResult:
         """P4: documentation fallback, then a free response or deferred generation.
 
         A top-level decision-only caller supplies its turn start so an immediate
         answer is recorded. A clause leaves that record to its enclosing request.
+        With a ``page`` that its caller found (_wiki_grounding) neither the
+        installed-tool facts nor the manual are asked here.
         """
         # With no curated how-to answer: a verified page of the installed wiki,
         # which is then cited, or the installed-tool facts (_grounding_of). A
@@ -23052,7 +23064,7 @@ class ConversationRouter(RouterInterface):
         # (honest no-answer), so with neither the model answers as it would
         # otherwise.
         grounding, grounding_kind, wiki_citation, wiki_passage = (
-            self._grounding_of(user_input))
+            self._grounding_of(user_input, page=page))
         if grounding is None:
             pointer = (None if _asks_what_the_assistant_does(user_input)
                        else self._system_documentation_pointer(user_input))

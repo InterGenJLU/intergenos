@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from intergen import glass
+from intergen.passage_words import PassageWords
 
 if TYPE_CHECKING:  # numpy is an embedding-path-only dep (kept out of import)
     import numpy as np
@@ -74,15 +75,23 @@ def _np():
     return np
 
 
-# A retrieval below this cosine is treated as "the wiki has no answer" — the
-# caller then answers without a wiki citation (honest no-answer) rather than
-# citing a weakly-related page. Wiki page CHUNKS are longer and noisier than the
-# howto corpus's short trigger phrasings, so nomic cosines to them run lower than
-# howto's 0.72 paraphrase floor; 0.62 keeps genuinely on-topic passages while
-# rejecting tangential ones. Conservative by design (higher = fewer weak
-# citations) and overridable per call — Phase-2 calibration tunes it against the
-# demand corpus with the judge in the loop.
-DEFAULT_THRESHOLD = 0.62
+# TWO SEARCHES, JOINED BY RANK. A passage is searched for by meaning (the cosine
+# of the embeddings) and by the request's own words (intergen/passage_words.py),
+# and the one that stands best in both is handed over: each search gives a
+# passage 1 / (_JOINED_BY_RANK + its rank), and the sums are compared, so the two
+# scores, which are on no common scale, never are.
+_JOINED_BY_RANK = 60
+# TWO FLOORS, and a passage under either is "the wiki has no answer": the caller
+# then answers without a page rather than with one that is about something else.
+# The first is on its cosine; the second is the part of the request's words, by
+# weight, that stands on its page. Measured 2026-12-23 on the 131 requests of a
+# full run that are the manual's to answer, each passage read against the
+# request (the manual holds the answer to 95): 57 got the right passage and 17 a
+# page about something else, where the cosine alone at its floor of 0.62 gave 47
+# and 21. Only the right passage helps: of the answers written with it 128 of 181
+# were right, with another passage of its page 1 of 30, with a wrong page 5 of 74.
+DEFAULT_THRESHOLD = 0.59
+LEAST_SHARE = 1 / 3
 # The keyword fallback (embedder unavailable) is a coarser signal; require a
 # stronger overlap before grounding a freeform answer off it.
 KEYWORD_THRESHOLD = 0.45
@@ -768,6 +777,7 @@ class WikiRetrieval:
         # once the index is built: the inputs the vectors are OF.
         self._material: "dict | None" = None
         self._chunks: list[WikiChunk] = []
+        self._own_words = PassageWords(())
         self._embeddings: "np.ndarray | None" = None
         # Partial embedding progress. _vectors holds one row per chunk already
         # embedded, in chunk order, so a pass that runs out of budget or meets a
@@ -822,6 +832,7 @@ class WikiRetrieval:
         elif self._citations.available:
             logger.info("wiki-retrieval: verified wiki present but no indexable "
                         "text extracted (%d page(s) excluded)", excluded)
+        self._own_words = PassageWords((c.rel_html, c.text) for c in self._chunks)
         self._material = self._cache_material(pages, left_out)
         if self._chunks and self._load_cache():
             return
@@ -1225,6 +1236,15 @@ class WikiRetrieval:
                                      "the best score is below the threshold")
             return None
         chunk = self._chunks[idx]
+        if not keyword_path:
+            share = self._own_words.share(query, chunk.rel_html)
+            if explain is not None:
+                explain.update(share=round(share, 4), least_share=round(LEAST_SHARE, 4))
+            if share < LEAST_SHARE:
+                if explain is not None:
+                    explain["reason"] = ("too few of the request's own words "
+                                         "stand on the best page")
+                return None
         # CITE-TIME re-gate: the page must STILL verify before we cite it. A page
         # that was verified at index build but tampered since yields no hit.
         citation = self._citations.cite_page(chunk.rel_html, title=chunk.title)
@@ -1252,7 +1272,8 @@ class WikiRetrieval:
 
     def _retrieve_embedding(self, query: str, explain: "dict | None" = None
                             ) -> "tuple[int | None, float, bool]":
-        """The embedding match, plus whether the score came from the KEYWORD
+        """The passage that stands best by meaning and by the request's own words
+        together, its cosine, and whether the score came from the KEYWORD
         fallback instead: the caller needs that to hold the score to the floor
         on its own scale when the question cannot be embedded."""
         vectors = self._embedder([query]) if self._embedder else None
@@ -1275,11 +1296,17 @@ class WikiRetrieval:
         np = _np()
         mat = self._embeddings
         sims = (mat @ q) / (np.linalg.norm(mat, axis=1) * np.linalg.norm(q) + 1e-8)
-        best = int(np.argmax(sims))
+        by_meaning = [int(i) for i in np.argsort(-sims, kind="stable")]
+        by_words = self._own_words.ranked(query)
+        joined = np.zeros(len(self._chunks))
+        for ranking in (by_meaning, by_words):
+            joined[ranking] += 1.0 / (_JOINED_BY_RANK + np.arange(1, len(ranking) + 1))
+        best = int(np.argmax(joined))
         if explain is not None:
-            order = np.argsort(-sims, kind="stable")[:self._EXPLAIN_TOP]
             explain["candidates"] = self._candidates(
-                [(float(sims[i]), int(i)) for i in order])
+                [(float(sims[i]), i) for i in by_meaning])
+            explain["by_words"] = self._candidates(
+                [(float(sims[i]), i) for i in by_words])
         return best, float(sims[best]), False
 
     def _retrieve_keyword(self, query: str, explain: "dict | None" = None

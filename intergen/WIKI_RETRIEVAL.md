@@ -68,22 +68,31 @@ Where it differs from howto, and why:
   though the passage carries many more words. Howto normalizes by the union
   (its trigger and query are comparable in length); a page chunk is not.
 
-## No-answer threshold
+## Two searches, joined by rank
 
-A best-match below threshold is treated as "the wiki has no answer": `retrieve`
-returns `None`. Defaults:
+A passage is searched for by meaning (the cosine of the embeddings) and by the
+request's own words (`intergen/passage_words.py`, the ordinary ranking BM25: it
+needs no model and no library). Each search gives a passage `1 / (60 + its rank)`
+and the passage with the largest sum is the best match, so two scores that are on
+no common scale are never compared. One passage is handed over, never several.
 
-- Embedding cosine `DEFAULT_THRESHOLD = 0.62`. Page chunks are longer and noisier
-  than howto's short trigger phrasings, so `nomic` cosines to them run below
-  howto's `0.72` paraphrase floor. `0.62` keeps genuinely on-topic passages while
-  rejecting tangential ones — conservative by design (higher = fewer weak
-  citations).
+## No-answer floors
+
+A best match below a floor is treated as "the wiki has no answer": `retrieve`
+returns `None`.
+
+- Embedding cosine `DEFAULT_THRESHOLD = 0.59`, overridable per call.
+- `LEAST_SHARE = 1/3`: the part of the request's words that stands on the page. A
+  word weighs more the fewer passages hold it, and most where none does, so a
+  question about something the manual does not know gets no page however near its
+  meaning is.
 - Keyword fallback `KEYWORD_THRESHOLD = 0.45` (a coarser signal wants a stronger
-  overlap before it grounds an answer).
+  overlap before it grounds an answer), where the embedder is down.
 
-Both are per-call overridable. They are seed values, not final: Phase-2 calibrates
-them against the demand corpus with the judge in the loop (the same
-measure-then-tune discipline as the rest of the quality arc).
+Measured on 131 requests that are the manual's to answer, each passage read
+against its request (the manual holds the answer to 95): 57 got the right passage
+and 17 a page about something else. By the cosine alone at a floor of 0.62 it was
+47 and 21.
 
 ## Router wiring
 
@@ -95,6 +104,11 @@ curated explain path's citation tail. The synthesis span records
 `grounding_source="wiki"` so a reconstruction shows which source shaped the
 answer. A below-threshold or unverifiable result grounds nothing and cites
 nothing; the model answers as it otherwise would.
+
+The route of the kind `manual` (`intergen/class_routes/manual_page.py`) hands the
+model the same passage where a turn is named a question for the manual, with
+nothing in front of it: no installed-tool facts, no reading of this machine, no
+tool. A curated how-to still comes first.
 
 ## Scoping surfaced for the reconcile
 
@@ -108,4 +122,5 @@ teaching path ("how do I make a secure password", "back up my files"), which
 correctly answers from general knowledge with no wiki page. Distinguishing a
 system/wiki-domain ask from a general-knowledge ask needs a domain signal on the
 free-form turn; that is a distinct piece, surfaced here for sequencing rather
-than absorbed silently.
+than absorbed silently. The route of the kind `manual` says it in one case: where
+a request names the manual itself and the search hands over no page.

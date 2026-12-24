@@ -374,7 +374,7 @@ KINDS = (
                   "machine_state", "memory_use", "packages", "account"),
           general=False, least_margin=0.4),
     # how something is done here, or what it is
-    _kind("manual", "explain", least_margin=0.5),
+    _kind("manual", "explain", routes=("manual_page",), least_margin=0.5),
     # something live, or of the world outside
     _kind("web", "current_data_offer explicit_web_search", routes=("web_offer",),
           least_margin=0.4),
