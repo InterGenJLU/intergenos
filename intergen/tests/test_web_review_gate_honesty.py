@@ -444,10 +444,12 @@ class BuilderAgainstSurfaceTests(unittest.TestCase):
         self.paths = []
 
         def _refuse(args, *a, **kw):
-            # Refused, so nothing runs. The never-list's signature check that
-            # write_file's classification makes (gpgv) is a read, not the act;
-            # refused, it leaves that classification on its interim floor.
-            if list(args)[:1] != ["gpgv"]:
+            # Refused, so nothing runs. Two signature checks (gpgv) are reads,
+            # not the act: the never-list's, that write_file's classification
+            # makes and that refused leaves it on its interim floor, and the
+            # package index's, that a package row makes on a machine that keeps
+            # an index and that refused leaves it without one.
+            if os.path.basename(str(list(args)[0])) != "gpgv":
                 self.started.append(args)
             raise OSError(f"a process start, refused by this case: {args!r}")
 

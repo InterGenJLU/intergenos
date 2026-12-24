@@ -5,6 +5,8 @@ tools it offers, and the firewall's own turn-on and inspection steps."""
 
 import re
 
+import pytest
+
 from intergen.howto import HowtoCorpus
 from intergen.tests.howto_content_helpers import DATA, answer, commands, entry
 
@@ -56,6 +58,11 @@ def test_the_firewall_answer_shows_a_rule_and_puts_it_into_force():
     assert "tcp dport 8080 accept" in text
     check, reload = "sudo nft -c -f /etc/nftables.conf", "sudo systemctl reload nftables.service"
     assert text.index("tcp dport 8080") < text.index(check) < text.index(reload)
-    # The shipped rules read that folder, or the example would do nothing.
+
+
+def test_the_shipped_rules_read_the_folder_the_answer_names():
+    # Without that line the answer's example would do nothing.
     shipped = (DATA.parents[2] / "packages/core/intergenos-firewall-defaults/nftables.conf")
+    if not shipped.is_file():
+        pytest.skip("the packaging tree is not beside an installed copy")
     assert 'include "/etc/nftables.d/*.conf"' in shipped.read_text(encoding="utf-8")

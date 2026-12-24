@@ -22,6 +22,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from intergen import request_frames
 from intergen.tests.test_a_follow_up_that_asks_for_an_action_acts_on_it import (
     TALKED_ABOUT_UPDATING, _router, capture, said)
 from intergen.tests.test_compound_howto_routing import embedding_choice, entry
@@ -127,6 +128,12 @@ def test_a_name_in_the_set_never_runs_the_staged_action(locked, word, form):
         # gate holds); where they read it as the name, the name is served.
         assert all("install" in (a.get("package"), a.get("command"), a.get("name"))
                    for _n, a in calls), (shape.format(word), calls, source, text)
+        return
+    if shape.startswith("run the command") and word in request_frames._NAMES_NOTHING:
+        # "as", "at" and "just" lead a phrase about the command ("run the command
+        # as root", "... at noon", "... just once"), so there they name none: the
+        # staged command does not run, and neither does another.
+        assert calls == [], (shape.format(word), calls, source, text)
         return
     control = "ls" if shape.startswith("run the command") else "htop"
     _c_staged, c_calls, c_source, c_text = _turn(locked, setup, shape.format(control))
