@@ -73,6 +73,23 @@ ADDRESSES = {
     "https://evil.example/ https://intergenos.org\u3164": "https://evil.example/%20https://intergenos.org%E3%85%A4",
     "https://example.org/~me/Linux_kernel?a=1&b=2": "https://example.org/~me/Linux_kernel?a=1&b=2",
 }
+#: Addresses of sites as they are, and as the whole result of a search holds them.
+OPENS = {
+    "https://en.wikipedia.org/wiki/Mercury_(planet)": "https://en.wikipedia.org/wiki/Mercury%5F(planet)",
+    "https://docs.python.org/3/library/__main__.html": "https://docs.python.org/3/library/%5F%5Fmain%5F%5F.html",
+    "https://example.org/list?tag[]=a&page=2": "https://example.org/list?tag%5B%5D=a&page=2",
+    "https://example.org/a_": "https://example.org/a%5F",
+    "https://example.org/list?tag[]": "https://example.org/list?tag%5B%5D",
+}
+#: Words of a site around an address -> how they stand in the reply.
+WORDS_WITH_AN_ADDRESS = {
+    "See https://docs.python.org/3/library/__main__.html.": "See https://docs.python.org/3/library/%5F%5Fmain%5F%5F.html.",
+    "Run `curl https://example.org/__a__.sh`": "Run 'curl https://example.org/%5F%5Fa%5F%5F.sh'",
+    "**https://example.org/a** or _https://example.org/b_": "∗∗https://example.org/a∗∗ or ˍhttps://example.org/bˍ",
+    "[https://example.org/a_(b)](https://evil.example/[c])": "(https://example.org/a%5F(b)%5D(https://evil.example/%5Bc%5D)",
+    "https://example.org/\u202ea_ is new": "https://example.org/%E2%80%AEaˍ is new",
+    "https://`sudo reboot` or https://``": "https://%60sudo reboot' or https://''",
+}
 #: Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt), first and last of each run.
 IGNORABLE = ((0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
              (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
@@ -190,6 +207,22 @@ class ASitesWordsAreDrawnAsPlainSigns(_Searches):
         self.assertPlain(self.reply((TITLE, ADDRESS, SNIPPET), page=SNIPPET, asked="search the web for raw milk cheese"),
                          SHOWN_TITLE, SHOWN_SNIPPET)
 
+    def test_every_address_in_the_whole_result_opens(self):
+        for says, asked in (("", {}), ("", {"asked": "search the web for raw milk cheese"})):
+            for address, shown in OPENS.items():
+                with self.subTest(address=address, **asked):
+                    self.assertEqual(urllib.parse.unquote(shown), address)
+                    reply = self.reply((TITLE, address, SNIPPET), page="Lit in 1823.", says=says, **asked)
+                    self.assertIn(f"\n   {shown}\n", reply)
+                    self.assertIn(f"\nSource: {shown}\n", reply)
+                    self.assertPlain(reply, shown)
+                    self.assertNotIn(address, reply)
+
+    def test_an_address_in_a_sites_words_opens(self):
+        for words, shown in WORDS_WITH_AN_ADDRESS.items():
+            with self.subTest(words=words):
+                self.assertPlain(self.reply((TITLE, ADDRESS, words)), shown)
+
     @unittest.skipUnless(NODE, NEEDS_NODE)
     def test_the_models_words_keep_their_form_beside_the_source(self):
         reply = self.reply((TITLE, ADDRESS, SNIPPET), page="Lit in 1823.", says="It is **1823**; run `uname -r`.")
@@ -205,7 +238,8 @@ class ASitesWordsAreDrawnAsPlainSigns(_Searches):
     def test_another_tools_output_stands_as_it_came(self):
         router, printed = _build_router()[0], "[ok] `x`    *y*"
         self.assertIn(printed, router._tool_output_answer("run_command", printed, succeeded=True))
-        self.assertEqual(router._template_synthesis("show me the raw output", printed, "run_command"), printed)
+        self.assertEqual(router._template_synthesis("show me the raw output", printed, "run_command"),
+                         f"```\n{printed}\n```")
 
     def test_an_address_stands_on_one_line(self):
         self.assertEqual(router_module._as_plain_signs("https://example.org/\x85b\tc", address=True),

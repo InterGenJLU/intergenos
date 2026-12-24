@@ -4788,6 +4788,10 @@ _MARKUP_SIGN_RE = re.compile(
     r"|&(?=#?\w+;)"                     # a sign by its name or number
     r"|^ {0,3}(?:#{1,6}(?=\s|$)|>)",      # a heading, a quote
     re.MULTILINE)
+#: An address among a site's words. Where the code writes one, on a line of its own
+#: and behind "Source:", it runs to the end of the line; anywhere else the marks
+#: around it ("`https://...`") are the words' own.
+_ADDRESS_RE = re.compile(r"(?:(?<=^   )|(?<=^Source: ))https?://\S+$|https?://\S*[^\s`\[\]~<>*_\\&]", re.MULTILINE)
 #: Blanks enough to indent a command.
 _INDENT_RE = re.compile(r"[ \t]{4,}|\t")
 _PLAIN_SIGN = {"`": "'", "[": "(", "]": ")", "~": "∼", "<": "‹", ">": "›", "*": "∗",
@@ -4798,7 +4802,11 @@ def _as_plain_signs(words: str, *, address: bool = False) -> str:
     """Words a site wrote, as a reply may hold them: what either renderer would
     read as markup by a sign that looks like it, no sign nobody sees, and no indent
     that makes a command. An ``address`` has each of these, and a blank,
-    percent-encoded, so that the address a person reads is the one that opens."""
+    percent-encoded, as has every address among the words, so that the address a
+    person reads is the one that opens."""
+    if not address:
+        words = _ADDRESS_RE.sub(lambda found: _as_plain_signs(found[0], address=True), words)
+
     def plain(signs: str) -> str:
         if address:
             return "".join(f"%{byte:02X}" for byte in signs.encode())
