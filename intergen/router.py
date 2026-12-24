@@ -5458,8 +5458,62 @@ def _create_refusal(path: str, reason: str, words: str) -> dict:
             "refusal": words, "reason": reason}
 
 
+# "Save <the text> into a plain text file called passwords.txt": the words the
+# file is to hold, given in the ask itself.
+_TEXT_INTO_A_FILE_RE = re.compile(
+    r"^\s*(?:(?:please|kindly|(?:can|could|would|will)\s+you)\s+)*"
+    r"(?:save|write)\s+(?P<text>\S[^\n]*?)\s+(?:in|into|to|inside)\s+"
+    r"(?:a|an|the|my|one)\s+(?:[\w-]+\s+){0,4}?file\b", re.IGNORECASE)
+_QUOTED_WHOLE_RE = re.compile(r"(?P<q>['\"])(?P<own>.+)(?P=q)|“(?P<curly>[^”]+)”",
+                              re.DOTALL)
+# What a person would not want read by whoever opens the file.
+_NAMES_A_SECRET_RE = re.compile(
+    r"\b(?:pass(?:word|code|phrase)s?|pin\s+(?:code|number)|"
+    r"(?:secret|private|recovery)\s+(?:key|code|phrase)s?|seed\s+phrase|"
+    r"api\s+(?:key|token)|credit\s+card)\b", re.IGNORECASE)
+
+
+def _text_to_save(user_input: str) -> str:
+    """The text an ask gives for the file to hold, or "". Words in quotes are
+    it, and so are words that carry a value of their own ("my banking password
+    changeme123", "the door code: 4711"). Words that only point at a text or
+    describe one ("this", "my shopping list", "the last 5 commands") are no
+    text yet: the file is offered empty, as it always was."""
+    m = _TEXT_INTO_A_FILE_RE.match(user_input or "")
+    if m is None:
+        return ""
+    said = m.group("text").strip()
+    quoted = _QUOTED_WHOLE_RE.fullmatch(said)
+    if quoted:
+        return quoted.group("own") or quoted.group("curly")
+    if re.search(r"\S:\s+\S", said):
+        return said
+    if re.match(r"(?:it|this|that|these|those|them|an?|some|the)\b", said,
+                re.IGNORECASE):
+        return ""
+    return said if any(
+        re.search(r"\d{4}", word) or re.search(r"[^\W\d]\d|\d[^\W\d]", word)
+        for word in said.split()) else ""
+
+
+def _a_secret_in_a_text_file(user_input: str) -> str:
+    """What a person is told ahead of an offer to put a password, or another
+    secret, into a plain file; "" where the ask names none. The program that
+    keeps one safely is named only where it is on this machine."""
+    named = _NAMES_A_SECRET_RE.search(user_input or "")
+    if named is None:
+        return ""
+    kind = "password" if named.group().lower().startswith("password") else "secret"
+    keeper = (f" Passwords and Keys, on this machine, keeps a {kind} encrypted."
+              if shutil.which("seahorse") else "")
+    return (f"A plain text file is not a safe place for a {kind}: every program "
+            f"you run can read it, and so can anyone who opens your account."
+            f"{keeper}")
+
+
 def _create_offer_or_refusal(path: str, name: str | None,
-                             spelled_as_directory: bool) -> dict | None:
+                             spelled_as_directory: bool,
+                             text: str = "") -> dict | None:
     """The staged create of the one new file an ask names, or its refusal.
 
     `path` is the path the ask gave; `name`, when the ask also named the file,
@@ -5468,8 +5522,10 @@ def _create_offer_or_refusal(path: str, name: str | None,
     a file would be emptied by the create's empty write — so nothing a yes could
     approve replaces anything. The staged write carries create_only, so the
     tool's own open refuses a path that appears between this check and the
-    approval. None when the name and the path disagree (a file path that is not
-    the named file): the ask is left to the model, itself gated."""
+    approval. ``text`` is what the ask gives the file to hold: the offer names
+    it, or says that it is the text given where that is a secret, which is not
+    written out again. None when the name and the path disagree (a file path
+    that is not the named file): the ask is left to the model, itself gated."""
     path = os.path.normpath(path)
     if name and os.path.basename(path) != name:
         if os.path.lexists(path) and not os.path.isdir(path):
@@ -5491,9 +5547,15 @@ def _create_offer_or_refusal(path: str, name: str | None,
             path, "exists",
             f"{path} already exists, and creating a file never replaces or "
             f"empties one. Nothing was staged.")
+    label = f"Create file {path}"
+    if text:
+        shown = text if len(text) <= 60 else text[:57].rstrip() + "..."
+        held = ("the text you gave" if _NAMES_A_SECRET_RE.search(
+            f"{text} {os.path.basename(path)}") else f"“{shown}”")
+        label = f"Put {held} into the new file {path}"
     return {"tool": "write_file",
-            "args": {"path": path, "content": "", "create_only": True},
-            "display": path, "label": f"Create file {path}"}
+            "args": {"path": path, "content": text, "create_only": True},
+            "display": path, "label": label}
 
 
 def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None,
@@ -5594,7 +5656,8 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
             else:
                 path = raw
             if os.path.isabs(path):
-                return _create_offer_or_refusal(path, name, raw.endswith("/"))
+                return _create_offer_or_refusal(path, name, raw.endswith("/"),
+                                                _text_to_save(user_input))
         # 2b) FILE create by NAME with no explicit path ("create a file called
         #     report.md in my home folder") → a gated write_file offer at a SENSIBLE
         #     DEFAULT location (home, or an explicit location tail per wave 5). The
@@ -5612,7 +5675,7 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
                 if _location_named(user_input[nmatch.end():], home) is not None
                 else user_input[:nmatch.start()], home)
             spec = _create_offer_or_refusal(os.path.join(parent, name), None,
-                                            False)
+                                            False, _text_to_save(user_input))
             if spec is not None and spec.get("tool"):
                 spec["default_applied"] = default_applied
             return spec
@@ -18157,6 +18220,8 @@ class ConversationRouter(RouterInterface):
         self._stage_single_offer(action=(
             spec["display"], spec["tool"], user_input, spec["args"]))
         line = self._file_offer_line(spec["label"])
+        if spec["tool"] == "write_file":
+            line = f"{_a_secret_in_a_text_file(user_input)} {line}".lstrip()
         glass.emit("decision", "file_lifecycle_offer", detail={
             "tool": spec["tool"], "label": spec["label"],
             "display": spec["display"],
