@@ -113,7 +113,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erased_referent, its_object_alone, removes_a_file, without_its_reason, words_named,
+    WILL_NOT_DO_IT, erased_referent, its_object_alone, removes_a_file, removes_an_own_file, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -22294,9 +22294,13 @@ class ConversationRouter(RouterInterface):
         pattern's, and the one the patterns cannot make: a request to open,
         launch, start or run an application that is here is a launch
         (_launch_claim), for only this machine's menu holds their names."""
-        user_input = read_request_frame(user_input).text
+        typed, user_input = user_input, read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
-        if match.tool_name == "manage_packages" and removes_a_file(user_input):
+        # A file's removal is no package's. One that a place elsewhere holds ("remove
+        # photo.jpg from my phone") keeps the answer that nothing was done there, and the
+        # words are the person's own, for the frame leaves out "the app" and "the package".
+        if match.tool_name == "manage_packages" and (removes_a_file(user_input) or removes_an_own_file(typed)
+                                                     and self._action_place("manage_packages", user_input) is None):
             return MatchResult(intent_id=None, score=0.0, layer=1)
         matched_text = user_input
         if match.intent_id is None and another_place_named(user_input) is not None:

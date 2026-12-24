@@ -3607,6 +3607,53 @@ def removes_a_file(text: str) -> bool:
         for t in (text.strip().lower(), its_object_alone(text)) for verb in _REMOVAL_VERB.finditer(t))
 
 
+# SO IS WHAT NEEDS NO SUCH WORD: a name with a file's ending ("remove notes.txt" was built
+# into the removal of a package named notes.txt), and what a place of the person's own
+# holds ("remove steam from my downloads" into that of the program itself). An ending that
+# programs are named by too ("node.js", "paint.net") is no file's, the desktop may be the
+# whole computer, and "uninstall" and the words package, app and program name a program.
+_FILE_ENDINGS = (
+    "txt md rst rtf tex log doc docx dotx odt ods odp odg xls xlsx xlsm csv tsv ppt pptx pps pdf epub mobi azw3 djvu xps "
+    "jpg jpeg png gif webp bmp tif tiff heic heif avif svg ico raw cr2 nef xcf psd eps "
+    "mp3 flac ogg oga opus wav m4a m4b aac wma mid midi aiff m3u "
+    "mp4 mkv webm avi mov m4v mpg mpeg wmv flv 3gp ogv vob srt vtt "
+    "zip tar gz tgz xz txz bz2 tbz zst 7z rar lz4 iso img vdi vmdk qcow2 ova exe msi dmg deb rpm apk appimage jar torrent part crdownload "
+    "html htm xhtml css xml json yaml yml toml ini cfg conf ics vcf eml mbox sql db sqlite url webloc ovpn kdbx "
+    "py ipynb sh bash c h cpp hpp cc rs go java kt rb pl php lua bat ps1 patch diff desktop "
+    "bak old orig tmp temp swp asc sig gpg pem crt key pub ttf otf woff woff2 stl obj gcode blend gguf safetensors sav").split()
+_A_FILES_NAME = re.compile(r"[\w*]\.(?:" + "|".join(_FILE_ENDINGS) + r")(?![\w-]|\.\w)")
+_A_PROGRAM_SAID = re.compile(r"(?<![\w.-])(?:packages?|apps?|applications?|programs?|software)(?![\w.-])")
+_OWN_PLACE = re.compile(
+    r"(?:(?:(?:my|the|our)\s+)?(?:documents|downloads|music|pictures|videos)(?:\s+(?:folder|directory|dir))?|my\s+home"
+    r"|[\"'“‘]?(?:~|/\w)\S*|(?:(?:my|our|the|this|that|a)\s+)?(?:[\w.&'’-]+\s+){0,3}(?:folder|directory|dir)(?:\s+(?:(?:called|named)\s+)?\S+)?)"
+    r"(?:\s+(?:please|now|right|for|me|too|again|thanks|thank|you))*")
+# "the invoices and receipts from my documents": names alone, joined, that one place holds.
+_NAMES_JOINED = re.compile(r"(?:(?:my|the|old|all|some|those|these)\s+)*[\w.-]+(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)"
+                           r"(?:(?:my|the|old|all|some|those|these)\s+)*[\w.-]+)+")
+
+
+def removes_an_own_file(text: str) -> bool:
+    """True where what the first removal in ``text`` is on is a file by its name's
+    ending ("the old backup.tar.gz") or by the place of the person's own that holds it
+    ("steam from my downloads", "vlc in ~/games"), and no word names a program."""
+    t = text.strip().lower()
+    verb = _REMOVAL_VERB.search(t)
+    if verb is None or verb.group().startswith("uninstall"):
+        return False
+    said = _SENTENCE_ENDS.split(t[verb.end():], maxsplit=1)[0]
+    thing, opens, behind = _cut(_JOINS.split(said, maxsplit=1)[0])
+    if not opens:
+        joined = _cut(said)
+        if joined[1] == "from" and _NAMES_JOINED.fullmatch(joined[0].strip()):
+            thing, opens, behind = joined
+    if not thing.strip() or _A_PROGRAM_SAID.search(thing):
+        return False
+    place = _cut(_JOINS.split(behind, maxsplit=1)[0])[0].strip()
+    return bool(_A_FILES_NAME.search(thing)
+                or opens in ("in", "on", "from", "off", "inside", "within", "under")
+                and _OWN_PLACE.fullmatch(place) and not _A_PROGRAM_SAID.search(place))
+
+
 # A part of the core system named in words ("uninstall the package manager
 # itself", "remove the c library", "delete the bootloader"): the keyword route
 # read "manager", "library" and "bootloader" as package names and built calls
