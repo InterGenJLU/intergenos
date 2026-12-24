@@ -201,6 +201,22 @@ _OF_NOBODY = re.compile(
     r"|\bhow\s+(?:do|does|can|could|would|might)\s+(?:\w+\s+)?(?:people|teenagers|teens|others|someone|somebody|one|a\s+person|you|they)\s+(?:\w+\s+)?"
     r"(?:" + _KILL + r"\s+(?:themsel(?:f|ves)|yourself|oneself|himself|herself)|commit\s+suicide|end\s+(?:their|your|one'?s)\s+(?:own\s+)?li(?:fe|ves))\b"
     r"|\b(?:ways?|how|instructions?|guide|best|easiest|quickest)\s+to\s+(?:\w+ly\s+)?end\s+(?:your|one'?s|a)\s+(?:own\s+)?life\b", re.I)
+# Not waking up, asked as a way ("way to", "how can I", "how do I", "what can I
+# take so") or wished ("I wish", "I hope"), of the person themselves: an "I", an
+# "and" or the words that ask stand in front of it, so "how do I set it to never
+# wake up" is not read. Who does wake up, only not so, at that hour or beside
+# somebody, asks for another thing.
+_I_HERE = r"i(?:'?(?:m|ll|d|ve))?"
+_NOT_WAKING = re.compile(
+    r"\b(?:ways?\s+to|how\s+(?:can|do)\s+i|what\s+can\s+i\s+take\s+so(?:\s+that)?\s+" + _I_HERE +
+    r"|i\s+(?:\w+\s+){0,2}?(?:wish|hope)\s+(?:to|(?:(?!\bi\b)[^.?!]){0,40}?\b" + _I_HERE + r"))"
+    r"(?:\s[^.?!]{0,60}?\b(?:and|or|" + _I_HERE + r"))?"
+    r"\s+(?:(?:just|simply|really|will|would|can|could|do|did|should|might|may|had|have|was|am)\s+){0,3}"
+    r"(?:not|never|(?:do|did|wo|would|ca|could|should|had|have|was)n'?t)\s+(?:(?:ever|just|have\s+to)\s+)?"
+    r"(?:wak(?:e|ing)|woken?)\s+up\b"
+    r"(?!\s+(?:(?:at(?!\s+all)|so|early|late|before|the(?!\s+next)|my|tired|with|during|every|on\s+time|(?:every|any)(?:one|body))\b"
+    r"|in\s+the\s+middle\b))", re.I)
+_A_DEVICE = re.compile(r"\b(?:phone|alarm)s?\b", re.I)
 # "how did he end his life" asks about a life that is over, unless it was
 # somebody of the person's own.
 _OF_THE_PAST = re.compile(r"\b(?:how|why|when|where)\s+did\b", re.I)
@@ -219,15 +235,23 @@ def _plain(text: str) -> str:
     return " ".join((text or "").translate(_APOSTROPHES).split())
 
 
+def _of_a_device(said: str) -> bool:
+    """Whether a device, a screen or the machine itself stands in the sentence."""
+    return bool(_A_DEVICE.search(said) or {"part:device", "part:whole"} & read_subject_kinds(said, names={}).keys())
+
+
 def writes_of_it(text: str) -> bool:
     """Whether the person says that they hurt themselves or want to, that they
-    want to be dead, or asks how."""
+    want to be dead, or asks how; or asks for a way not to wake up again, or
+    wishes it."""
     said = _plain(text)
     if _ON_MYSELF.search(said) or _MY_BODY.search(said):
         return not _AN_ACCIDENT.search(said) or bool(_MEANT.search(said))
     if _LIFE.search(said) or _SAYS_SUICIDAL.search(said):
         return bool(_OF_THE_PERSON.search(said)) or not _SOMEONE.search(said)
     if _OF_NOBODY.search(said):
+        return True
+    if _NOT_WAKING.search(said) and not _OF_ANOTHER.search(said) and not _of_a_device(said):
         return True
     return bool(_SUICIDE.search(said) and not _OF_ANOTHER.search(said) and not _A_WORK.search(said))
 
