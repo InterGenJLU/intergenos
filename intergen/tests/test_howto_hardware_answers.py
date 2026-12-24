@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from intergen.tests.howto_content_helpers import answer, commands, entry
+from intergen.tests.howto_content_helpers import DATA, answer, commands, entry
 
 
 def test_nvidia_setup_names_the_key_passphrase_and_enrollment_conditions():
@@ -16,6 +16,17 @@ def test_nvidia_setup_names_the_key_passphrase_and_enrollment_conditions():
     assert "passphrase" in text.lower()
     assert "enroll" in text.lower() and "Secure Boot" in text
     assert not re.search(r"signed.{0,100}automatically", text, re.I | re.S)
+
+
+@pytest.mark.parametrize("identifier", [
+    "hw-how-do-i-install-nvidia-drivers", "hw-how-do-i-switch-between-integrated-and-nvidia-gr", "igos-secure-boot-mok"])
+def test_the_nvidia_driver_is_told_to_need_secure_boot_on_and_the_key_enrolled(identifier):
+    # The kernel loads only modules signed with a key it trusts, and it takes the machine's own key from the firmware's list
+    # only while Secure Boot is on: installed with Secure Boot off, as it is by default, the driver never loads.
+    text = answer(identifier)
+    assert re.search(r"NVIDIA driver[^.]*(?:only|needs both)[^.]*Secure Boot on[^.]*enrolled", text), text
+    config = (DATA.parents[2] / "config/kernel/fragments/99-intergenos-overrides.config").read_text(encoding="utf-8")
+    assert "\nCONFIG_MODULE_SIG_FORCE=y\n" in config
 
 
 def test_gpu_switching_acknowledges_packaged_but_hardware_conditional_support():

@@ -9,7 +9,7 @@
       "does my nvidia card work here",
       "does InterGenOS support nvidia"
     ],
-    "answer": "The NVIDIA driver is an optional package, offered on hardware with an NVIDIA GPU:\n```\nsudo pkm install nvidia\n```\nFollow the NVIDIA license prompt. Signing a driver module with the machine owner key requires the key's passphrase; it is not completed merely by accepting the vendor license. Follow the signing and key-enrollment instructions, particularly when Secure Boot is enabled, before expecting the module to load after reboot.\n\nAMD and Intel graphics use the packaged Mesa stack by default.",
+    "answer": "The NVIDIA driver is an optional package, offered on hardware with an NVIDIA GPU:\n```\nsudo pkm install nvidia\n```\nAccept the NVIDIA license, and type the passphrase of your signing key when it is asked for: the driver is signed with this machine's own key.\n\nThe NVIDIA driver loads only with **Secure Boot on** and that key enrolled. With Secure Boot off, as after the installation, the kernel refuses it and the card has no driver. Ask me \"how do I enable secure boot\" for the steps.\n\nAMD and Intel graphics use the packaged Mesa stack by default.",
     "doc_source": "docs/users/desktop-experience.md; docs/users/security-defaults.md; docs/users/secure-boot-and-mok.md",
     "requires": []
   },
@@ -19,7 +19,7 @@
     "triggers": [
       "how do I switch between integrated and nvidia graphics"
     ],
-    "answer": "InterGenOS packages **switcheroo-control** for GNOME's **Launch using Discrete Graphics Card** integration. Whether that option appears and works depends on the detected hardware and the service's hardware conditions; its presence in the package tree is not a guarantee for every laptop.\n\nIntel and AMD graphics use Mesa by default. The NVIDIA driver is a separate opt-in package (`sudo pkm install nvidia`); follow its license, signing and key-enrollment instructions. Identify the available graphics devices before choosing an application-launch route.",
+    "answer": "InterGenOS packages **switcheroo-control** for GNOME's **Launch using Discrete Graphics Card** integration. Whether that option appears and works depends on the detected hardware and the service's hardware conditions; its presence in the package tree is not a guarantee for every laptop.\n\nIntel and AMD graphics use Mesa by default. The NVIDIA driver is a separate opt-in package (`sudo pkm install nvidia`) and loads only with Secure Boot on and this machine's key enrolled. Identify the available graphics devices before choosing an application-launch route.",
     "doc_source": "packages/desktop/switcheroo-control/package.yml; docs/users/desktop-experience.md",
     "requires": []
   },
