@@ -391,7 +391,8 @@ KINDS = (
     # something to remember or to forget
     _kind("memory", "memory forget_in_compound"),
     # the assistant itself
-    _kind("self", "capability_question identity"),
+    _kind("self", "capability_question identity", routes=("the_assistant",),
+          least_margin=0.4),
     # two requests in one
     _kind("two", "decomposed"),
     # talk, writing and general knowledge

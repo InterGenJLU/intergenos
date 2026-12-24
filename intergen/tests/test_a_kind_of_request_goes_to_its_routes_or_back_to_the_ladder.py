@@ -334,7 +334,7 @@ def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
     """A new phrase of a route's table that names no thing has to be told as one, so that behind a talk it is the talk's."""
     from intergen.request_asked import names_nothing_of_its_own
     loose, named = {}, set()
-    for route in class_routes.ROUTES:
+    for route in rd.kind_named("read").routes:  # the readings alone are held back behind a talk
         module = sys.modules[class_routes.answerer(route).__module__]
         for row, phrases, _beside in getattr(module, "_SUBJECTS", ()):
             for phrase in phrases:
