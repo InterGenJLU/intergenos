@@ -402,6 +402,12 @@ class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
                 self.assertEqual(turns.runs, [])
 
     def test_a_package_is_taught_only_under_the_name_as_typed(self):
+        # No command of the package manager and no review names a package that
+        # was not typed. The thing itself may be named: "firwall" is read as the
+        # firewall, and the how-to text about the firewall names no package.
+        not_typed = r"pkm[^\n]*\b(?:hostname|firewall)\b"
+        self.assertRegex("sudo pkm remove firewall", not_typed)
+        self.assertRegex("`pkm install hostname`", not_typed)
         for locked in (False, True):
             for ask, taught in (("how do I install hostnam?", None),
                                 ("how do I remove firwall?", None),
@@ -414,8 +420,7 @@ class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
                     turns.route("yes")
                     packages = [args.get("package") for name, args in turns.reviews
                                 if name == "manage_packages"]
-                    self.assertNotIn("hostname", said)
-                    self.assertNotIn("firewall", said)
+                    self.assertNotRegex(said, not_typed)
                     self.assertEqual(packages, [taught] if taught else [])
 
 
