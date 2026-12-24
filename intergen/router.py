@@ -75,6 +75,7 @@ from intergen.memory import (MemoryManager, PointsAt, _FORGET_DECLINED, _RESET_R
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
+from intergen.named_sources import asks_for_a_source, without_unheld_sources
 from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
@@ -9491,7 +9492,9 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
                         ) -> "tuple[list[str], list[tuple[str, str]]]":
     """The parts of the turn typed as ``typed`` that the card's pattern reads,
     and the parts its closed lists set aside, each beside the name of its list
-    ("ability", "run" or "text"), as typed. A part that holds a word of
+    ("ability", "run", "text" or "source"), as typed. A request for the source
+    of something said changes nothing: the model's route answers it, and an
+    address it makes up is left out (named_sources). A part that holds a word of
     _ACT_CARD_RUN_WORDS is set aside only where the words before its first
     such word ask for no act (_act_card_run_asked, with ``asks_for_an_act``,
     the reader the card hands); without a reader each such part is. A part
@@ -9512,6 +9515,8 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
         elif (_act_card_text_asked(part, asks_for_an_act, typed)
               or (asks_for_an_act is not None and written_content_spans(part.strip()))):
             aside.append(("text", part.strip()))
+        elif asks_for_a_source(part):
+            aside.append(("source", part.strip()))
         else:
             kept.append(part)
     return kept, aside
@@ -15520,8 +15525,9 @@ class ConversationRouter(RouterInterface):
             return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
                 ("reason", "each part that asks for an act is one the card "
                            "never claims: a question about what the assistant "
-                           "may do, a request that it run a command, or a "
-                           "request for text for the person"),
+                           "may do, a request that it run a command, a "
+                           "request for text for the person, or one for the "
+                           "source of something said"),
                 ("set_aside", [list(part) for part in aside]),
                 ("asked", asked), ("kinds", list(things))))), found)
         if not asks:
@@ -23671,6 +23677,11 @@ class ConversationRouter(RouterInterface):
             text = self._screen_and_correct_request_fit(
                 text, messages, source=source, dispatched=dispatched,
                 fallbacks=fallbacks, reach=reach)
+        # The last one reads whatever the screens before it settled on: a
+        # regeneration names a source from memory as readily as a draft.
+        if not fallbacks:
+            text = self._screen_named_source(
+                text, messages, source=source, tool_results=tool_results)
         # Recorded after the last screen: the fit screen's regeneration can
         # come back as the model client's own sentence, and that delivery is
         # the client's text in hand like any other.
@@ -23745,6 +23756,28 @@ class ConversationRouter(RouterInterface):
         glass.path_note("screens", screen="left_out", before=text, after=kept)
         glass.emit("decision", "left_out", detail={
             "verdict": "sentences_left_out", "sentences": left_out})
+        return kept
+
+    def _screen_named_source(self, text: str, messages: "list[Message]", *,
+                             source: str, tool_results=()) -> str:
+        """`text` without an address, a DOI, an ISBN or a page number that
+        nothing gave: not the person, the talk, the request's own messages, a
+        tool's result or the manual (named_sources.without_unheld_sources).
+        Where one was taken out the answer says that it has no source to give.
+        The glass row is written wherever the answer names one at all."""
+        conv = getattr(self, "_conv", None)
+        talk = [*(messages or ()), *(getattr(conv, "history", None) or ())]
+        held = [m.content or "" for m in talk]
+        held += [getattr(r, "content", "") or "" for r in tool_results or ()]
+        held += [str(o) for o in getattr(conv, "executed_outputs", None) or ()]
+        manual = getattr(self, "_wiki_citations", None)
+        kept, taken, names_one = without_unheld_sources(
+            text, held, question=question_text(messages),
+            is_page=manual.verify_page if manual is not None else None)
+        if names_one:
+            glass.emit("decision", "named_source_screen", detail={
+                "verdict": "taken_out" if taken else "clean",
+                "taken": len(taken), "source": source})
         return kept
 
     @staticmethod

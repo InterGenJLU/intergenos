@@ -4438,6 +4438,18 @@ class WebServer:
                 kept_answer_reasons.append(
                     "the answer did not address the question's requested "
                     "object and operation, so it was replaced")
+        # An address, a DOI, an ISBN or a page number that nothing gave, read
+        # last, as the route reads it (router._screen_named_source).
+        if not _code_owned:
+            _named = self._bound(
+                ctx, self._router._screen_named_source, full_response, messages,
+                source=route_result.source, tool_results=tool_results,
+                turn=route_result)
+            if _named != full_response:
+                full_response = _named
+                kept_answer_reasons.append(
+                    "a link or number that came from memory, which cannot be "
+                    "checked, was left out")
         # Recorded after the last screen, as the route records it: the fit
         # screen's regeneration can come back as the model client's own
         # sentence.
