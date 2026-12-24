@@ -40,7 +40,7 @@ from typing import Any
 ROUTES: tuple[str, ...] = ("disk_usage_probe", "attached_devices", "connection",
                            "printers", "services", "machine_state", "memory_use",
                            "processor_use", "this_system", "applications", "packages", "account", "web_offer", "manual_page", "files",
-                           "disks", "the_assistant")
+                           "disks", "the_assistant", "earlier_run")
 
 
 def _function(module: str, name: str) -> Callable[..., Any]:

@@ -121,10 +121,10 @@ def _state(router, units: dict[str, dict]) -> str | None:  # noqa: ANN001
             f"{load:.1f} on {processors} processors.{_updates()}{_up_since()}")
 
 
-def _errors(router, words: str) -> str | None:  # noqa: ANN001
+def errors_of(router, of_the_day: str, since: str) -> str | None:  # noqa: ANN001
     """The last errors of the log, the newest first, each message once with
-    how often it stands there: its first line alone, no trace of a crash."""
-    of_the_day, since = next((row[1:] for row in _DAYS if row[0] in words), ("", ""))
+    how often it stands there: its first line alone, no trace of a crash.
+    ``of_the_day`` says which part of the log, and ``since`` asks for it."""
     log = router._run_fixed_command(_LOG + since)
     if log is None:
         return None
@@ -152,7 +152,7 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     told = asked.ran_nothing(router, "the errors in this machine's log" if about == "errors"
                              else "how this machine is")
     if told is None and about == "errors":
-        told = _errors(router, asked.said(typed))
+        told = errors_of(router, *next((row[1:] for row in _DAYS if row[0] in asked.said(typed)), ("", "")))
     elif told is None:
         units = services.of_this_machine()
         told = units and (_failed(units) if about == "failed" else _state(router, units))

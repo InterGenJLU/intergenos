@@ -70,6 +70,10 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "names a person has for the network's service: network beside "
         "networking reads as a word and its -ing form"),
+    ("class_routes/earlier_run.py", "_ENDED", "-"): (
+        "D M", "stays",
+        "the words that say how a machine went off (crash beside crashed): a "
+        "set of words, no mapping of a form to its verb"),
     ("class_routes/processor_use.py", "_SLOW", "-"): (
         "M", "stays",
         "the words that call a machine slow (slow beside slowing): a set of "

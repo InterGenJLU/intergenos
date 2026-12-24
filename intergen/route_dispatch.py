@@ -391,7 +391,7 @@ KINDS = (
     _kind("read", "direct_answer ip",
           routes=("attached_devices", "connection", "printers", "services",
                   "machine_state", "memory_use", "processor_use", "this_system", "applications", "packages",
-                  "account", "disks", "the_assistant", "files"),
+                  "account", "earlier_run", "disks", "the_assistant", "files"),
           ahead=("disks",), general=False, least_margin=0.4),
     # how something is done here, or what it is
     _kind("manual", "explain", routes=("manual_page",), least_margin=0.5),
