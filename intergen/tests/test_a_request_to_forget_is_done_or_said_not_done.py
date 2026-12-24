@@ -266,6 +266,29 @@ def test_everything_about_one_thing_removes_that_thing_alone(h, monkeypatch, tmp
     _is_true_to_the_store(text, removed, result)
 
 
+@pytest.mark.parametrize("text", (
+    "forget my car then", "ok forget my car then", "forget my car, then.", "forget about my car, ok", "forget my car now",
+    "forget my car again", "forget my car completely", "forget my car for good", "forget my car as well",
+    "delete the fact about my car permanently", "forget that my car is a blue honda then", "don't remember my car anymore"))
+def test_a_closing_word_is_no_part_of_the_thing_to_forget(h, monkeypatch, tmp_path, text):
+    removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
+    assert removed == CAR, (text, removed, result.text)
+    _is_true_to_the_store(text, removed, result)
+
+
+@pytest.mark.parametrize("text", ("clear all my memories completely", "forget everything about me then"))
+def test_the_full_clear_is_still_read_by_its_courtesy_alone(text):
+    """A clear cannot be undone, so its closing words are not widened here."""
+    assert MemoryManager.is_forget_request(text) == "__DECLINED__", text
+
+
+@pytest.mark.parametrize("text, subject", (("forget ok", "ok"), ("forget my then and now album", "my then and now album"),
+                                           ("forget my alarm for noon", "my alarm for noon")))
+def test_a_word_of_the_name_stays_in_it(text, subject):
+    said = MemoryManager.is_forget_request(text)
+    assert said == subject or getattr(said, "subjects", ()) == ("my then", "now album"), (text, said)
+
+
 @pytest.mark.parametrize("text", ("forget my boat", "forget that my car is a red ford"))
 def test_a_forget_that_matches_nothing_says_so_and_names_what_is_still_held(h, monkeypatch, tmp_path, text):
     removed, result, _store = _asked(h, monkeypatch, tmp_path, text)

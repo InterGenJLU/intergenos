@@ -583,6 +583,16 @@ class _ForgetDeclined(str):
 # A subject ends where the request's closing marks and courtesy begin.
 _CLOSING_MARKS = ".!?,;:"
 _CLOSING_COURTESY = ("please", "thanks", "thank you")
+# What closes a request to forget ONE thing beside the courtesy: the words a
+# bare reply may close with (_POLITE_TAIL), and how far or how soon it is to
+# go. "forget my car then" captured "my car then", which no fact holds: nothing
+# was forgotten, and the reply denied a memory the store kept. The reset is
+# read by the courtesy alone: a clear cannot be undone.
+_CLOSES_A_FORGET = _CLOSING_COURTESY + (
+    "now", "already", "anyway", "sure", "ok", "okay", "then", "for me", "pls",
+    "plz", "thx", "for now", "right now", "immediately", "asap", "again", "too",
+    "as well", "at all", "anymore", "any more", "completely", "permanently",
+    "entirely", "totally", "altogether", "forever", "for good")
 
 # The words that name nothing on their own: articles, possessives,
 # demonstratives and personal pronouns.
@@ -711,8 +721,8 @@ _LEADING_SUBJECT_RE = re.compile(
 )
 
 
-def _closing_removed(text: str) -> str:
-    """``text`` without the closing marks and closing courtesy it ends with.
+def _closing_removed(text: str, words: tuple = _CLOSING_COURTESY) -> str:
+    """``text`` without the closing marks and closing ``words`` it ends with.
 
     Plain string tests in a loop rather than a pattern: a regular expression
     that strips a repeated tail backtracks without bound on a long run of
@@ -722,7 +732,7 @@ def _closing_removed(text: str) -> str:
         last = end
         while end and (text[end - 1].isspace() or text[end - 1] in _CLOSING_MARKS):
             end -= 1
-        for word in _CLOSING_COURTESY:
+        for word in words:
             start = end - len(word)
             if (start >= 0 and text[start:end].lower() == word
                     and (start == 0 or not _WORD_CHAR_RE.match(text[start - 1]))):
@@ -770,9 +780,15 @@ _TOLD_ABOUT_RE = re.compile(
     re.IGNORECASE)
 
 
+def _subject_alone(text: str) -> str:
+    """A forget's subject without what closes the request (_CLOSES_A_FORGET);
+    where nothing but such words stands there, without its courtesy alone."""
+    return _closing_removed(text, _CLOSES_A_FORGET) or _closing_removed(text)
+
+
 def _named_subject(text: str) -> str | None:
     """The subject a pattern captured, without the request's closing marks and
-    courtesy; None when what is left names nothing.
+    words; None when what is left names nothing.
 
     A capture that runs on past a sentence's end, or joins a second subject to
     the first, is more than the forget: the answer is then the declined verdict,
@@ -789,7 +805,7 @@ def _named_subject(text: str) -> str | None:
         return [part.strip() for part in _SUBJECT_JOINER_RE.split(words)
                 if part.strip()] or [words]
 
-    subject = _closing_removed(text.strip())
+    subject = _subject_alone(text.strip())
     told = _TOLD_ABOUT_RE.match(subject)
     if told is not None:
         subject = subject[told.end():]
@@ -818,7 +834,7 @@ def _named_subject(text: str) -> str | None:
             if ((len(word) == 1 and word.isalpha()) or word.lower() in _TITLE_WORDS
                     or _DOTTED_LETTERS_RE.fullmatch(word)):
                 continue
-        head = _closing_removed(subject[:start].strip())
+        head = _subject_alone(subject[:start].strip())
         names = head not in ("__ALL__", _FORGET_DECLINED) and not all(
             word in _NAMES_NOTHING for word in re.findall(r"\w+", head.lower()))
         return _ForgetDeclined(joined(head) if names else (), subject[behind:])
