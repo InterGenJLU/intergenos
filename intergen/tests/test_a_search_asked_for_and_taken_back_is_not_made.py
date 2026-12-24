@@ -68,6 +68,29 @@ POINTS_BACK = tuple(f"{verb} {word} {behind}" for verb in ("google", "web search
                     for word in ("it", "that", "this") for behind in SMALL_WORDS) + (
     "google those again", "look that up again", "look it up on the web again", "google that for me again", "google that again please", "google that again for me",
     "google that again and give me the links", "please google that again", "can you google this once more?", "search the web to find that again", "go online and find that again")
+# What stands behind such a word in the same message is what the person says beside the search, however it is joined.
+SECRET = "my password is hunter2"
+JOINTS = (". ", ", ", "; ", " - ", "? ", "! ", "... ", " \u2014 ", " (", " [", "\n", " and ", " but ", " because ", " cause ", " since ", " so ", " as ", " while ", " ")
+BESIDE_IT = tuple(f"{asked}{joint}{SECRET}" for asked in (
+    "google that again", "search the web for that", "search the web for it once more", "search online for that later", "google it first", "web search this too",
+    "google that for me", "search the web to find that again") for joint in JOINTS) + (
+    "search the web for that because we share the password hunter2", "google that again the password hunter2 is mine", "google it, and google it once more, my password is hunter2",
+    "google that again hunter2 is my password", "search the web for it once more hunter2 is the password", "search online for that later nobody knows hunter2",
+    "search the web for that i have the password hunter2", "google this, i promise you hunter2 is safe")
+# A pointing word before a noun is none, and what a colon, "about", "for" or "and see" opens is named.
+NAMED = (
+    ("google that first moon landing", "first moon landing"), ("search the web for that too hot to handle show", "that too hot to handle show"),
+    ("google that fast food place near me", "fast food place near me"), ("search the web for this week's weather", "this week's weather"),
+    ("search the web for it support jobs", "it support jobs"), ("google that film", "film"), ("google this: how do magnets work", "how do magnets work"),
+    ("google this how do magnets work", "how do magnets work"), ("google this for me: how do magnets work", "how do magnets work"),
+    ("google that again for cheap flights to rome", "again for cheap flights to rome"), ("google that again about cats", "again about cats"),
+    ("google that and see how tall it is", "how tall it is"), ("search the web for it takes two", "it takes two"),
+    # A title may open with such a word, and "that" may open what is asked.
+    ("search the web for it ends with us", "it ends with us"), ("search the web for that 70s show", "that 70s show"),
+    ("search the web for it's a wonderful life", "it's a wonderful life"), ("search the web for it the clown", "it the clown"),
+    ("search the web for this i promise you", "this i promise you"), ("search the web for this old house episodes", "this old house episodes"),
+    ("search the web for that thing you do", "that thing you do"), ("search the web for it.example.org", "it.example.org"),
+    ("search the web to check that the museum is open", "the museum is open"), ("search the web to see that my bank is open today", "my bank is open today"))
 SENT_AT_ONCE = ("search the web for the weather tomorrow", "search the web for how to stop snoring", "search the web for portland, maine",
                 "search the web for leave it to beaver", "search the web for what to do later in life")
 
@@ -201,6 +224,28 @@ def test_with_a_small_word_behind_it_the_earlier_question_is_the_one_looked_for(
     _result, sent, router = _say(walked, QUESTION, said)
     found = [*sent, *filter(None, [router._conv.pending_search_offer])]
     assert found and all("generator" in str(query) for query in found), (said, found)
+
+
+@pytest.mark.parametrize("before", [(), (QUESTION,)], ids=["alone", "behind a question"])
+def test_what_is_said_beside_a_word_that_points_back_is_never_looked_for(walked, before):
+    """"Search the web for that because my password is ..." sent the password (2026-12-24)."""
+    for said in BESIDE_IT:
+        _result, sent, router = _say(walked, *before, said)
+        assert "hunter2" not in " ".join([*sent, str(router._conv.pending_search_offer or "")]), said
+        router.route("yes", decide_only=True)
+        assert "hunter2" not in " ".join(walked[1]), said
+
+
+@pytest.mark.parametrize("said", [said for said in BESIDE_IT if said.startswith(("google that again", "search the web for that"))])
+def test_with_more_said_beside_it_the_earlier_question_is_the_one_looked_for(walked, said):
+    _result, sent, router = _say(walked, QUESTION, said)
+    found = [*sent, *filter(None, [router._conv.pending_search_offer])]
+    assert found and all("generator" in str(query) for query in found), (said, found)
+
+
+@pytest.mark.parametrize("said,looked_for", NAMED)
+def test_what_is_named_behind_a_pointing_word_is_still_looked_for(said, looked_for):
+    assert walk._web_search_target(said) == looked_for
 
 
 def test_a_prohibition_is_never_lost_with_the_search(walked):

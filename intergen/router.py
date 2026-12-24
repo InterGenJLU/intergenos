@@ -4202,6 +4202,25 @@ _WEB_SEARCH_EXPLANATION_TAIL_RE = re.compile(
 _NOW_OR_AGAIN = r"(?:\s+(?:again|once\s+more|too|instead|first|today|now|right\s+now|quickly|fast))*"
 _ONLY_POINTS_BACK_RE = re.compile(
     r"(?:it|that|this|them|those|these)(?:\s+(?:for\s+me|please))*(?:" + _NOW_OR_AGAIN + r"|(?:\s+(?:later|tomorrow|tonight|soon))*)", re.IGNORECASE)
+# WHAT STANDS BEHIND SUCH A WORD IS NO SUBJECT EITHER (2026-12-24). "Google that again. my
+# password is ..." offered the password as the search, and "search the web for that because
+# my password is ..." sent it. The word points back where a mark, a joining word or a clause
+# of the person's own follows, and where anything follows a small word that stands in no
+# name; before a noun it is none ("that film", "that first moon landing"). What is named
+# behind a colon, "about", "for" or "and see" stays named.
+_POINTING_WORD_RE = re.compile(
+    r"\s*(?:it|that|this|them|those|these)(?:\s+(?:for\s+me|please|too|first|today|now|fast"
+    r"|(?P<small>again|once\s+more|instead|right\s+now|quickly|later|tomorrow|tonight|soon))(?![\w'\u2019-]))*", re.IGNORECASE)
+_NAMED_BEHIND_IT_RE = re.compile(
+    r"\s*:|\s+(?:but\s+)?(?:about|for|on|regarding)\b|\s+and\s+(?:see|find|tell\s+me|show\s+me|check)\b", re.IGNORECASE)
+_SAID_BESIDE_IT_RE = re.compile(
+    r"\s*(?:[.,;?!\u2026]+(?=\s|$)|[(\[\u2013\u2014]|\n)|\s+-+\s|\s+(?:and|but|because|cause|cuz|since|so|as|while)(?![\w'\u2019-])", re.IGNORECASE)
+# With nothing between, the words are the subject, for a title may open so ("It Ends With
+# Us", "This Is Us"), but for a clause of the person's own ("that my password is ...").
+_A_CLAUSE_OF_THEIR_OWN_RE = re.compile(
+    r"\s+(?:(?:i(?!\s+(?:promise|believe|would|love|know)\b)|i['\u2019]\w+|my|we|we['\u2019]\w+|our|he|she|they|his|her|their)(?![\w'\u2019-])"
+    r"|(?<!\bit\s)(?<!\bthem\s)(?:the|an?)\b)", re.IGNORECASE)
+_IN_FRONT_OF_THE_WORD_RE = re.compile(r"^\s*(?:for|(?:to|and)\s+find)\b", re.IGNORECASE)
 _WEB_SEARCH_REFERENCE_RE = re.compile(
     r"(?:look\s+(?:it|that|this)\s+up(?:\s+on\s+(?:the\s+)?(?:web|internet))?"
     r"|google\s+(?:it|that|this)"
@@ -4995,11 +5014,35 @@ def _web_request_clauses(text: str) -> list[str]:
     return [text[:-len(parts[-1])].rstrip(" .!?"), parts[-1]]
 
 
-def _only_points_back(asked_for: str) -> bool:
+def _only_points_back(asked_for: str, *, a_clause_is_beside: bool = True) -> bool:
     """Whether what a search is asked for is a word that points back and nothing
-    more, the small words behind it and the tails aside (_ONLY_POINTS_BACK_RE)."""
+    more, the small words behind it and the tails aside (_ONLY_POINTS_BACK_RE):
+    what else the message says behind it is no subject (_SAID_BESIDE_IT_RE).
+    ``a_clause_is_beside`` is False behind "to see" and its like, where "that"
+    opens what is looked for ("to check that the museum is open")."""
     said = _WEB_SEARCH_TAIL_RE.sub("", _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", asked_for))
-    return _ONLY_POINTS_BACK_RE.fullmatch(said.strip(" .,;:!?")) is not None
+    if _ONLY_POINTS_BACK_RE.fullmatch(said.strip(" .,;:!?")):
+        return True
+    word = _POINTING_WORD_RE.match(asked_for)
+    if word is None or _NAMED_BEHIND_IT_RE.match(asked_for, word.end()):
+        return False
+    return bool(_SAID_BESIDE_IT_RE.match(asked_for, word.end())
+                or word["small"] and re.match(r"\s+\S", asked_for[word.end():])
+                or a_clause_is_beside and _A_CLAUSE_OF_THEIR_OWN_RE.match(asked_for, word.end()))
+
+
+def _only_points_back_behind(asked_for: str) -> bool:
+    """The same of all that stands behind a search's verb, its "for" or "to find" too."""
+    front = _IN_FRONT_OF_THE_WORD_RE.match(asked_for)
+    return _only_points_back(asked_for[front.end():] if front else asked_for, a_clause_is_beside=not front or "find" not in front.group().lower())
+
+
+def _asks_for_what_was_said(normalized: str) -> bool:
+    """Whether a search asks for what a word points back to, whatever else the
+    message says behind it (_only_points_back)."""
+    text = _web_request_text(normalized or "")
+    verb = _WEB_SEARCH_VERB_RE.match(text)
+    return verb is not None and _only_points_back_behind(text[verb.end():])
 
 
 def _web_search_target(normalized: str, *, for_query: bool = False
@@ -5029,12 +5072,13 @@ def _web_search_target(normalized: str, *, for_query: bool = False
         return None
     text = text[verb.end():]
     # Peel the connectives one at a time — "and see how much …" is two of them.
-    joiner = _WEB_SEARCH_JOINER_RE
+    joiner, asks_that = _WEB_SEARCH_JOINER_RE, False
     while True:
         # Read before its word is peeled off: what is left of "that again" is "again".
-        if _only_points_back(text):
+        if _only_points_back(text, a_clause_is_beside=not asks_that):
             return None
         filler = joiner.match(text)
+        asks_that = bool(filler and re.search(r"\b(?:see|check|find|out|get|me)\b", filler.group(), re.IGNORECASE))
         stripped = text[filler.end():] if filler else text
         if filler and joiner is _WEB_SEARCH_JOINER_RE and filler["own"]:
             joiner = _WEB_SEARCH_AFTER_FOR_RE
@@ -5079,7 +5123,7 @@ def _goes_on_after_a_search_word(normalized: str) -> bool:
     and no search either unless a closed form names one (_web_search_target)."""
     text = _web_request_text(normalized or "")
     word = _SEARCH_WORD_AT_START_RE.match(text)
-    if not word or _only_points_back(re.sub(r"^\s*for\b", "", text[word.end():])):
+    if not word or _only_points_back_behind(text[word.end():]):
         return False
     rest = _WEB_SEARCH_TAIL_RE.sub("", text[word.end():])
     return any(w and w not in _WEB_SEARCH_EMPTY_WORDS
@@ -17112,7 +17156,7 @@ class ConversationRouter(RouterInterface):
                 "", _web_request_text(normalized))
             if _CHECKS_AN_EARLIER_CLAIM_RE.fullmatch(request):
                 return self._the_claim_told_before(), True, own
-            reference = _WEB_SEARCH_REFERENCE_RE.fullmatch(request)
+            reference = _WEB_SEARCH_REFERENCE_RE.fullmatch(request) or _asks_for_what_was_said(normalized)
             if reference or (target and re.search(
                     r"\b(?:it|that|this|them|those|these)\b", request, re.IGNORECASE)):
                 previous = self._previous_web_query(target or "")
