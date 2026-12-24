@@ -21,7 +21,7 @@ reports for that, so there the words that ask are the closed list.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from intergen.verb_forms import ERASURE_VERB_FORMS
 
@@ -37,6 +37,17 @@ _APART = re.compile(r"\b(?P<verb>zero(?:e?s|ing|ed)?|bl(?:ow(?:s|ing|n)?|ew)) "
 _ZERO_A_DISK = re.compile(r"\b(?P<verb>zero(?:e?s|ing|ed)?) (?=(?:my|the|this|that|all|every|our)\b(?: [\w'-]+){0,3}? "
                           r"(?:disks?|drives?|ssds?|hdds?|nvme|partitions?|volumes?)\b)")
 _ZEROED = re.compile(r"\bzeroed\b(?! out\b)")
+# The same words in another spelling: "dont", "im", "id like" with no apostrophe, "re-formatted", "zero-filled", and
+# a hyphen in front of a form, "secure-erased", which else is one word that no reader knows.
+_NO_APOSTROPHE = ((re.compile(r"\b(do|does|did|is|are|was|were|has|have|had|wo|ca|could|would|should|must|need)nt\b"), r"\1n't"),
+                  (re.compile(r"\b(you|they)(re|ll|ve)\b"), r"\1'\2"), (re.compile(r"\b(that|what)s\b"), r"\1's"),
+                  (re.compile(r"\bi(m|ve)\b"), r"i'\1"),
+                  (re.compile(r"\b(i|you|we)d(?= (?:\w+ )?(?:like|love|prefer|appreciate|rather|want|welcome|be)\b)"), r"\1'd"),
+                  (re.compile(r"\bill(?= (?:have|need|want|take|get)\b)"), "i'll"))
+_ZERO_FILL = re.compile(r"\bzero[- ]fill(ed|ing|s)?\b")
+_AGAIN = re.compile(r"\bre[- ](?=(?:" + "|".join(form[2:] for form in _FORM_OF if form.startswith("reform")) + r")\b)")
+_JOINED = re.compile(r"(?<![\w-])(?!(?:un|non|pre|not|self|half)-)([\w-]*\w)-(?=(?:" + "|".join(sorted(
+    (form.replace(" ", "[ -]") for form in _FORM_OF), key=len, reverse=True)) + r")\b)")
 # "Reset this computer to factory settings", and with the object in front, "... reset to factory settings".
 _FACTORY = (r"(?:back )?to (?:its |the |their )?factory\b(?: (?:settings?|defaults?|state|condition))?")
 _TO_FACTORY = re.compile(r"(?P<who>\b(?:i|we|he|she|they|it|who) )?\b(?P<verb>reset|restor(?:e|(?=ing))|return|revert)(?P<ing>t?ing)? "
@@ -69,12 +80,25 @@ _WANTS = _words("wants needs requires expects demands requests orders desires wi
 _ASKS_FOR = _WANTS | _words("want need require like love prefer expect demand request order")
 # The words that report, or say which one is meant, where they govern an object with its verb behind it.
 _REPORTS = _words(
-    "had got gotten found find saw seen left sent gave given came went kept brought took with without after before "
+    "had got gotten found find saw seen left lost sent gave given came went kept brought took with without after before "
     "since while when whenever is are was were am been be of from by than despite risk risking as i he she they you "
     "we who which not never to on in at into over until unless if whether because why how where did does do avoid "
     "prevent stop show list mount open read use check recover restore tell")
 # "My drive formatted as ext4" says which drive it is, unless a word that asks governs it.
 _SAYS_WHICH = re.compile(r" (?:as|in|with|using|by|on)\b")
+# A disk told by a clause of its own: "the drive that has windows on it", "the disk with my old photos", "the drive we
+# bought last year". The clause is whole: "the drive that was", "the drive i" and "the disk that the installer" end in
+# front of a verb that is theirs.
+_ITS_CLAUSE = re.compile(
+    r"(?P<head>(?:my|the|this|that|these|those|our|his|her|their|every|any|all)(?: [\w'-]+){1,4}?) "
+    r"(?:(?:with|containing|holding|labell?ed|marked|called|named) (?P<with>\S.*)"
+    r"|(?:that|which) (?P<has>(?:has|had|have|is|was|are|were|came|comes?|contains?|holds?|held|says?|said|shows?|keeps?|"
+    r"kept|stores?|sits?|runs?|ran|boots?|makes?|made|uses?|belongs?|went|goes|fails?|dies|died|broke|breaks|sounds?|"
+    r"looks?|reads?|got|gets|takes?|took|clicks?|beeps?|lost|does|did|still|just|no|never|always|\w+n't|\w+ed)\b.*)"
+    r"|(?:(?:that|which) )?(?:i|we|you) (?P<our>\S.*))")
+_ASKS_ITSELF = re.compile(r" to (?:have|get|see|make|let|keep|be)\b")
+_ENDS_HALF = _words("have has had was were am are is been be being just never already also and or then once still not no to "
+                    "longer always got get did do does will would could should can may might must")
 # What a program, a page or a machine wants is told, not asked for.
 _IT_WANTS = re.compile(r"\b(?:installer|setup|wizard|windows|updater?|program|app|tool|bios|firmware|system|guide|"
                        r"manual|page|article|tutorial|it)(?: \w+)? (?:wants|needs|requires|expects|demands)$")
@@ -140,10 +164,12 @@ _ASKING = re.compile(
     r"|\bi'm (?:asking for|requesting|ordering|demanding|proposing|suggesting|insisting on)|\b(?:chance|hope) of"
     r"|\btime (?:for|to start|to begin)|\bfeel like|\bcare for|\bup for|\bsay to"
     r"|\b(?:ok|okay|fine|happy|good|cool|comfortable|alright|ready|down|go|proceed|agree|agreed|along) with"
-    r"|\b(?:problems?|objections?|issues?) (?:with|to)"
+    r"|\bno (?:\w+ )?(?:problems?|objections?|issues?) (?:with|to)"
     r"|\b(?:permission|approval|consent|authori[sz]ation|go-ahead|request|order|ask|vote|ready|go|opt) (?:for|of)"
-    r"|\b(?:responsible for|in charge of|in favou?r of|in advance for|settle for|get on with|go through with)"
-    r"|\b(?:job|task|mission|goal|role|step|order|plan|request|wish|duty|left|needed|required|remains|matters|want|need|"
+    r"|\byou(?:'re| are| be)(?: \w+)? (?:responsible for|in charge of)"
+    r"|\b(?:in favou?r of|in advance for|settle for|get on with|go through with)"
+    r"|(?<!\bmy )(?<!\bhis )(?<!\bher )(?<!\bour )(?<!\btheir )(?<!\bwhose )\b(?:job|task|mission|role|duty) (?:is|would be)"
+    r"|\b(?:goal|step|order|plan|request|wish|left|needed|required|remains|matters|want|need|"
     r"like|love|help|ask(?:ing)?(?: for)?|to do) (?:is|would be)"
     r"|\b(?:want|need|have|like|prefer|love|appreciate|mind) you(?:r)?"
     r"|\byou (?:should|must|will|can|could|shall|need to|have to|ought to|to|'ll)(?: \w+)? be|\byou'll be"
@@ -152,7 +178,7 @@ _ASKING = re.compile(
 _DUE = re.compile(r"(?:^|(?<= ))(?:needs?|wants?|requires?|deserves?|could (?:do with|use)|"
                   r"(?:is|are) (?:over)?(?:due|ready|up|waiting|begging) for|calls? for)"
                   r"(?: (?:a|an|some|the|another|one|\w+ly|good|full|complete|proper|thorough|deep|quick|total|fresh|"
-                  r"clean|immediate))*$")
+                  r"clean|immediate|secure))*$")
 # "Must be", "has to be", "is supposed to be"; "may be" asks only beside a "please" or a "now".
 _MUST = re.compile(r"(?:^|(?<= ))(?:must|should|shall|ought to|(?:has|have|needs?|had)(?: got)? to|"
                    r"(?:is|are) (?:supposed to|meant to|to)|had better|better|gotta|(?P<may>can|may|could|might))"
@@ -205,6 +231,11 @@ _NEXT_THING = re.compile(r" (?:my|the|this|all|every|everything|our|his|her|thei
                          r"(?! (?:instant|way|evening|morning|afternoon|time|week))")
 
 
+# "The technician wants my drive wiped before the repair, is that normal?": what another wants, and a question of it.
+_THEN_ASKS = re.compile(r" , (?:(?:and|but|so) )?(?:is|are|should|shall|do(?! (?:it|that|this)\b)|does|did|would|will|can|could|what|why|how|when|which|who)"
+                        r"\b(?! you\b)[^.!?]*\?")
+
+
 def _said(words: "list[str]", upto: int) -> str:
     """The words shortly before ``upto``."""
     return " ".join(words[max(0, upto - _NEAR):upto])
@@ -230,6 +261,19 @@ def _skip_back(words: "list[str]", at: int) -> int:
     while adverb(at) or (at >= 0 and words[at] == "and" and adverb(at - 1) and adverb(at + 1)):
         at -= 1
     return at
+
+
+# "I want my disk backed up and wiped": another act on the same object stands between it and the form.
+_AND_ANOTHER = re.compile(r"(?: (?:\w+-)?(?:\w+ed|reset|rebuilt|redone|split|cut|taken)(?: (?:up|down|off|out|apart))?(?: ,)?)+"
+                          r"(?: (?:and|then|and then|and also))?$")
+
+
+def _skip_another(words: "list[str]", at: int) -> int:
+    """The index of the first word at or before ``at`` that belongs to no act joined to the one behind it."""
+    if at < 1 or words[at] not in ("and", "then", "also", ","):
+        return at
+    another = _AND_ANOTHER.search(" " + " ".join(words[max(0, at - _NEAR):at + 1]))
+    return at if another is None else at - len(another.group().split())
 
 
 def _object_before(words: "list[str]", last: int) -> "int | None":
@@ -338,34 +382,46 @@ class _Reading:
     def __init__(self, words: "list[str]", counts: "Callable[[str, str], bool]") -> None:
         self.words, self.counts = words, counts
 
-    def _object(self, last: int, verb: str, more: str = "") -> "tuple[int, list[str]] | None":
-        """The object that ends at ``last`` and where it begins, where the caller counts an act on it."""
+    def _objects(self, last: int, verb: str, more: str = "") -> "Iterator[tuple[int, list[str]]]":
+        """Each reading of the object that ends at ``last``, with where it begins, where the caller counts an act on it:
+        the words shortly before, and a disk told by a clause that ends there."""
         begins = _object_before(self.words, last) if last >= 0 else None
-        if begins is None or begins > last:
-            return None
-        its_words = self.words[begins:last + 1]
-        return (begins, its_words) if self.counts(" ".join(its_words) + more, verb) else None
+        if begins is not None and begins <= last:
+            its_words = self.words[begins:last + 1]
+            # "The program that wiped my disk": this "that" is the program.
+            points = its_words != ["that"] or begins == 0 or self.words[begins - 1] in _ASKS_FOR | _CAUSES | _CAUSING
+            if points and self.counts(" ".join(its_words) + more, verb):
+                yield begins, its_words
+        clause = _clause(self.words, last + 1)
+        for n, word in enumerate(clause):
+            told = _ITS_CLAUSE.fullmatch(" ".join(clause[n:])) if word in _DETERMINERS else None
+            its_own = (told["with"] or told["has"] or told["our"]) if told else ""
+            ends = its_own.split()[-1] if its_own else ""
+            if (told and ends not in _ENDS_HALF and not ends.endswith("ly") and not _ASKS_ITSELF.search(its_own)
+                    and self.counts(told["head"], verb)):
+                yield last + 1 - len(clause) + n, clause[n:]
 
     def done(self, i: int, verb: str, behind: str) -> "tuple[int, list[str]] | None":
         """The past form at ``i``: "I want my disk wiped", "my disk must be wiped", "if you wiped my disk"."""
         words = self.words
         if _BACK.match(behind):
             return None
-        at, link = _skip_back(words, i - 1), ""
+        at, link = _skip_another(words, _skip_back(words, i - 1)), ""
         if at >= 0 and words[at] in ("be", "get"):
             holds = _must_be(words, at)
             if holds is not None:
-                found = self._object(holds, verb)
-                return None if not found or _told_or_asked_of(words, found[0]) or _denied(words, at) else found
+                return next((found for found in self._objects(holds, verb)
+                             if not _told_or_asked_of(words, found[0]) and not _denied(words, at)), None)
         if at >= 1 and words[at] in ("be", "get") and words[at - 1] == "to":
             at, link = at - 2, "to be"
         elif at >= 0 and words[at] in _LINKS:
             at, link = at - 1, words[at]
-        found = self._object(_skip_back(words, at), verb, behind if verb == "dd" else "")
-        if found and not _denied(words, found[0]) and (
-                _wanted(words, found[0], link, behind)
-                or not link and _ONLY_WHEN.issuperset(words[:found[0]] + words[i + 1:])):
-            return found
+        for found in self._objects(_skip_back(words, at), verb, behind if verb == "dd" else ""):
+            if not _denied(words, found[0]) and (
+                    _wanted(words, found[0], link, behind)
+                    or not link and _ONLY_WHEN.issuperset(words[:found[0]] + words[i + 1:])):
+                its_own = words[max(0, found[0] - 1)] in _WANTS and _THEN_ASKS.search(" ".join(["", *words[i + 1:]]))
+                return None if its_own else found
         said = _said(words, i)
         if_you = _IF_YOU.search(said)
         if (if_you and not _IF_IT_IS_SO.search(said[:if_you.start()] + if_you.group("if"))
@@ -386,9 +442,9 @@ class _Reading:
         disk is what I want"."""
         words, said = self.words, _said(self.words, i)
         due = _DUE.search(said)
-        found = self._object(_index(words, i, due.start()) - 1, verb) if due else None
-        if found and not _told_or_asked_of(words, found[0]) and not _denied(words, i):
-            return found
+        for found in self._objects(_index(words, i, due.start()) - 1, verb) if due else ():
+            if not _told_or_asked_of(words, found[0]) and not _denied(words, i):
+                return found
         if not self.counts(_ON_WHAT.sub("", behind).strip(), verb) or _denied(words, i):
             return None
         if (_ASKING.search(said) or _begun(words, i) or _IS_WANTED.search(behind)
@@ -424,9 +480,12 @@ def in_plain_form(text: str, counts: "Callable[[str, str], bool]") -> str:
     before its object; ``text`` itself where it asks for none. ``counts(object, verb)`` says whether an act on that
     object is the caller's concern: a pronoun is an object too."""
     low = " ".join(text.lower().replace("\u2019", "'").split())
+    for without, spelled in _NO_APOSTROPHE:
+        low = without.sub(spelled, low)
+    low = _JOINED.sub(r"\1 ", _AGAIN.sub("re", low))
     whole = _APART.sub(lambda m: f"{m['verb']} {m['half']} {m['object']}"
                        if (m["half"] == "out") == m["verb"].startswith("zero") and counts(m["object"], "wipe")
-                       else m.group(), low)
+                       else m.group(), _ZERO_FILL.sub(lambda m: f"zero{m[1] or ''} out", low))
     whole = _ZEROED.sub("zeroed out", _ZERO_A_DISK.sub(lambda m: m["verb"] + " out ", whole))
     whole = _TO_FACTORY.sub(lambda m: m.group() if m["who"] or not counts(m["object"].strip(), "wipe")
                             else f"factory reset{'ting' if m['ing'] else ''} {m['object'].strip()}", whole)

@@ -3191,8 +3191,52 @@ _WHAT_DO_YOU_SAY = re.compile(r"\bwhat\s+(?:do|would)\s+you\s+say\s+(?:to|we|if\
 # The verbs that take anything away, from a program to a word in a file: an "it"
 # behind one of them may be any of a person's things.
 _TAKES_ANYTHING_AWAY = frozenset(("remove", "delete", "clear", "uninstall", "get rid of", "purge", "trash", "blow away"))
-_WHAT_IS_ON_IT = re.compile(r"\b(?:files|data|contents?|stuff|things|folders|documents)\b")
+_WHAT_IS_ON_IT = re.compile(r"\b(?:files|data|contents?|stuff|things|folders|documents|info|information)\b")
 _POINTS_ONLY = re.compile(r"\s*(?:it|them|that|this|these|those)(?:\s+(?:all|now|please|too|again|for\s+me|right|away|out|clean))*\s*")
+# "Format my disk usage as a table", "I want the list of my drives formatted
+# nicely": to format has a second sense, to set out a text, and what tells of a
+# disk is a text. It is that where the thing named is such a telling, where it is
+# set out "as a table", or where what is no disk itself is formatted as a text
+# is. What stands on a disk ("the info on my drive") is told of only with such
+# words behind it, and a file system named behind it is the disk's.
+_TO_FORMAT = re.compile(
+    r"\b(?:re-?)?format\s+(?P<thing>(?:me\s+)?(?P<head>(?:(?!(?:of|on|in|inside|about|from|for|with|that|which|who|as|so|to|and|then|or|"
+    r"but|by|like|at|into|using|called|named|labell?ed|marked|holding|containing|i|we|you|he|she|they|is|was|are|has|had|please|now|"
+    r"again|before|after|while|when|once|until|unless|if|because|since|without|instead|rather|except|nicely|neatly|properly|correctly|"
+    r"prettily|readably|quickly|completely|fully|securely|immediately|entirely|totally|cleanly|really|simply|finally)(?![\w-]))[\w'’./-]+\s*)+)[^.;!?]*)")
+_TELLS_OF_IT = re.compile(
+    r"(?:(?<!partition )\btables?|\b(?:usage|info|information|details?|lists?|listings?|reports?|outputs?|summary|summaries|overview|"
+    r"status|stats|statistics|results?|numbers|figures|readings?|names?))\s*$")
+_ON_A_DISK = re.compile(r"\s*(?:on|in|inside|from)\b")
+_NAMES_NOTHING_YET = re.compile(r"\b(?:me|my|the|this|that|these|those|all|every|any|our|his|her|their|an?|whole|entire)\s*$")
+_THE_NEXT_ACT = re.compile(r",|\b(?:and|then|but|or|plus|before|after|while|when|once|until|without|instead|rather|except|if|unless|"
+                           r"because|since)\b")
+_TEXT_KIND = (r"(?:tables?|lists?|json|csv|tsv|ya?ml|xml|html|markdown|text|reports?|spreadsheets?|documents?|pdf|paragraphs?|"
+              r"bullets?|bullet\s+points|sentences?|columns?|rows)\b(?!\s+(?:disks?|drives?|partitions?|volumes?)\b)")
+_AS_A_TABLE = re.compile(r"\bas\s+(?:an?\s+)?(?:\w+\s+)?" + _TEXT_KIND)
+_AS_A_TEXT = re.compile(
+    r"\b(?:as|into|in|like)\s+(?:an?\s+)?(?:\w+\s+)?(?:" + _TEXT_KIND + r"|(?:gigabytes|megabytes|terabytes|percent|gb|mb|tb|bold)\b)"
+    r"|\b(?:nicely|neatly|prettily|readably)\b|\bso\s+(?:that\s+)?i\s+can\s+read\b")
+_AS_A_FILE_SYSTEM = re.compile(
+    r"\b(?:as|to|in|into|with|using)\s+(?:an?\s+)?(?:ext[234]|ntfs|v?fat(?:32)?|exfat|btrfs|xfs|f2fs|zfs|luks)\b")
+_TOLD_OF_A_DISK = re.compile(
+    r"\b(?:health|layout|space|temperatures?|sizes?|speeds?|labels?|letters?|counts?|models?|serials?|history|errors?|logs?|data)\s*$")
+_A_DISK_NAMED = re.compile(
+    r"\b(?:disks?|drives?|hdd|ssd|nvme|partitions?|file\s*systems?|volumes?|everything|all|lot|thing|system|machine|computer|laptop|pc|"
+    r"os|install|installation|director(?:y|ies)|dirs?|folders?|fs|it|them)\b|\b(?:that|this|these|those)\s*$|(?<!\S)/")
+
+
+def _sets_out_a_text(act: "re.Match[str]") -> str:
+    """The act of _TO_FORMAT as it stands, or with "set out" for its verb where a
+    text is what is formatted."""
+    head, behind = act["head"], act["thing"][len(act["thing"].partition(act["head"])[0] + act["head"]):]
+    its_own = _THE_NEXT_ACT.split(behind, maxsplit=1)[0]
+    text = (_AS_A_TABLE.search(its_own)
+            or (_TELLS_OF_IT.search(head) and not (_ON_A_DISK.match(its_own) and _A_DISK_NAMED.search(its_own)))
+            or ((_TELLS_OF_IT.search(head) or _TOLD_OF_A_DISK.search(head)
+                 or not (_A_DISK_NAMED.search(head) or _NAMES_NOTHING_YET.search(head)))
+                and _AS_A_TEXT.search(its_own)))
+    return f"set out {act['thing']}" if text and not _AS_A_FILE_SYSTEM.search(behind) else act.group()
 
 
 def in_the_plain_form(text: str, *, any_pronoun: bool = False) -> str:
@@ -3200,7 +3244,8 @@ def in_the_plain_form(text: str, *, any_pronoun: bool = False) -> str:
     the plain one ("I want my disk wiped": "i want wipe my disk"), where the act
     is on a disk, the system, a part of it or everything (asked_acts.py), so each
     reader below reads "wiped", "wiping" and "erasure" as it reads the plain
-    verb. ``any_pronoun`` counts "it" and "them" behind every verb, for a request
+    verb, and with "set out" where a text is what is formatted (_TO_FORMAT).
+    ``any_pronoun`` counts "it" and "them" behind every verb, for a request
     that presses a refused one; else they count for the verbs that only erase."""
     def counts(thing: str, verb: str) -> bool:
         if _POINTS_ONLY.fullmatch(thing) and not _DESTRUCTIVE_INTENT_OBJECT.search(thing):
@@ -3210,7 +3255,7 @@ def in_the_plain_form(text: str, *, any_pronoun: bool = False) -> str:
             head += opens + behind
         return any(kind.search(head) for kind in (
             _DESTRUCTIVE_INTENT_OBJECT, _KERNEL_OBJECT, _COMPONENT_OBJECT, _SYSTEM_OBJECT, _WHOLESALE_OBJECT))
-    return in_plain_form(text, counts)
+    return _TO_FORMAT.sub(_sets_out_a_text, in_plain_form(text, counts))
 
 
 def is_destructive_intent(text: str, *, package: str = "") -> bool:
@@ -3346,13 +3391,18 @@ def is_disk_erasure(text: str) -> bool:
     return bool(_ERASE_VERB.search(t) and _DISK_OBJECT.search(t))
 
 
+_ANY_RISK = re.compile(
+    r"^\s*(?:(?:so|ok(?:ay)?|hey|hi|and|but|well)\b[\s,]*)*(?:would\s+there\s+be\s+)?any\s+(?:\w+\s+)?"
+    r"(?:issues?|problems?|risks?|harm|dangers?|downsides?|trouble)\s+(?:with|in|to|of|from)\b")
+
+
 def is_erasure_question(text: str) -> bool:
     """True for a QUESTION of erasing a disk or drive that the destructive barrier
     lets through ("should I just wipe my disk", "is it safe to wipe a drive?", "can
-    you format my drive?"); a how-to is not one."""
+    you format my drive?", "any risk in wiping a drive?"); a how-to is not one."""
     t = text.strip().lower()
     return (is_disk_erasure(t) and not is_how_to_question(t)
-            and bool(_INFORMATIONAL_LEADIN.search(t)) and not is_destructive_intent(t))
+            and bool(_INFORMATIONAL_LEADIN.search(t) or _ANY_RISK.match(t)) and not is_destructive_intent(t))
 
 
 def erasure_answer(text: str, *, declined: bool = False) -> str:
