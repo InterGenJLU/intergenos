@@ -12152,10 +12152,14 @@ class ConversationRouter(RouterInterface):
         not. What the routes said is a row of its own
         (_dispatch_act_kind_route).
 
+        WHILE THE TEXT FOR A PERSON AT RISK STANDS it is not asked: what may
+        answer such a turn is a closed list of the ladder's acts
+        (_answers_something_else), and the text is said in the place of any other.
+
         THE CLOSED SIDE: a namer or a reading that raises names no kind, with
         the failure in the log, on the decision path and in that row; the
         walk goes on as it stands."""
-        if (dispatch.kind_asked or route_dispatch.NAMER is None
+        if (dispatch.kind_asked or route_dispatch.NAMER is None or turn.at_risk is not None
                 or self._keeps_its_turns(claim)
                 or getattr(turn, "decomposition", None) is None):
             return
