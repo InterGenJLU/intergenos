@@ -146,6 +146,11 @@ class DispatchDecision:
     this conversation before it (tool_registry.read_before_sentence), its names
     already cleaned, cut and quoted; "" when nothing was, and on every other
     card. It is said, never weighed: no gate reads it.
+
+    yes_is_kept is True only on the card of a held call whose yes for the
+    conversation the registry keeps (ToolRegistry.execute). A surface offers
+    that answer there and nowhere else: a change is asked about every time,
+    whatever the answer was, and a button that says otherwise is not true.
     """
     action: str
     effective_provenance: "Provenance"
@@ -155,6 +160,7 @@ class DispatchDecision:
     risk_tier: "ToolRiskTier | None" = None
     held_before_run: bool = False
     read_before: str = ""
+    yes_is_kept: bool = False
 
 
 @dataclass
@@ -334,9 +340,10 @@ class ConversationTrustState:
     RFC §10 v1.x item 3 pulled into v1.0 per D-008 amendment 2026-05-19T21:47:58Z.
 
     Records user decisions (allow-once-conversation OR deny-once-conversation)
-    keyed by (tool_name, source_attribution). Symmetric: both allow and deny
-    persist within the conversation; reset at conversation end via .reset()
-    called by router.py at conversation-end boundary.
+    keyed by (what, source_attribution): for a deny the tool's name, for an
+    allow the very call, its arguments in the key (intergen.provenance builds
+    both). Both persist within the conversation; reset at conversation end via
+    .reset() called by router.py at conversation-end boundary.
     """
 
     _VALID_DECISIONS = ("allow", "deny")

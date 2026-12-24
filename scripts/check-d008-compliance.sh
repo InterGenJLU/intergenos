@@ -142,8 +142,10 @@ else
                   "D-008 v1.0 minimum requires the 3-button review-modal surface."
         GATE_C_VIOLATIONS=$((GATE_C_VIOLATIONS + 1))
     fi
-    if ! grep -q "Allow for this conversation" intergen/review_modal.py; then
-        violation "'Allow for this conversation' button label missing in review_modal.py" \
+    # The third answer's words have one home, which this dialog and the window read.
+    if ! grep -q "yes_for_the_session(" intergen/review_modal.py \
+            || ! grep -q "Allow this {what} for the session" intergen/consent_dialog_sanitize.py; then
+        violation "the answer for the session ('Allow this command for the session') missing in review_modal.py" \
                   "D-008 v1.0 minimum requires the 3-button review-modal surface."
         GATE_C_VIOLATIONS=$((GATE_C_VIOLATIONS + 1))
     fi

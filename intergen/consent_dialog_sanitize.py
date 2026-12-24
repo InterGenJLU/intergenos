@@ -270,6 +270,15 @@ def review_risk_copy(provenance: object, risk_tier: object,
 # bytes, so the renderer sanitises it for display like any content field.
 
 
+def yes_for_the_session(tool: object) -> tuple[str, str]:
+    """The answer that lasts, on the card of a call whose yes is kept
+    (DispatchDecision.yes_is_kept): its button, and what it does. The window and
+    the plain dialog both take their words from here."""
+    what = "command" if tool == "run_command" else "request"
+    return (f"Allow this {what} for the session",
+            f"stops asking for exactly this {what} until the session ends")
+
+
 def describe_gate_action(tool: object, arguments: object) -> str | None:
     """The registry's one plain-language description of a review-gate action,
     or None when there is none (caller falls closed to the verbatim form).

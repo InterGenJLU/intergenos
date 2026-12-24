@@ -536,9 +536,18 @@ class ConsoleShell:
     # cannot drift apart again.
     _GATE_KEYS: "dict[str, tuple[str, str]]" = {
         "a": ("allow", "allow"),
-        "y": ("allow_conversation", "allow conversation"),
+        "y": ("allow", "allow"),
         "n": ("deny", "deny"),
     }
+
+    @classmethod
+    def _offered_keys(cls) -> str:
+        """The keys as the card names them, each decision once: 'a' or 'y' to
+        allow. An answer given here covers the one call on the card."""
+        keys: dict[str, list[str]] = {}
+        for key, (_decision, spoken) in cls._GATE_KEYS.items():
+            keys.setdefault(spoken, []).append(f"'{key}'")
+        return ", ".join(f"{' or '.join(k)} to {spoken}" for spoken, k in keys.items())
 
     async def _on_user_input(self, text: str) -> None:
         # A card is on screen and the person typed exactly one of the keys it
@@ -896,8 +905,7 @@ class ConsoleShell:
 
             # Rendered from the same table the input path decides from, so the
             # card can only ever name keys the console acts on.
-            offered = ", ".join(
-                f"'{key}' to {spoken}" for key, (_d, spoken) in self._GATE_KEYS.items())
+            offered = self._offered_keys()
             gate_text = f"⚠️  Gate: {tool} wants to: {action}\n"
             if command and command != what:
                 gate_text += f"    Command: {command}\n"

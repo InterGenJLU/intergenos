@@ -91,7 +91,9 @@ Something leaves the machine only in these cases:
   conversation: a web page, a search result, a file, a picture, an outside
   tool's answer, or what an earlier check brought back. Otherwise InterGen
   shows you the command and asks first, so a second check in the same
-  conversation asks. A conversation you open again is judged by
+  conversation asks. In the approval window you can allow that one command
+  for the session; it then runs again without asking, and any other command
+  still asks. A conversation you open again is judged by
   what was read in it before; one that an earlier version saved kept no
   record of that, so InterGen asks first there. Your IP address is looked up only when
   you ask for it, by one DNS query to Cloudflare's public resolver for your

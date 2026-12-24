@@ -58,6 +58,7 @@ COMPLIANCE_READS = (
     "intergen/provenance.py",
     "intergen/tool_registry.py",
     "intergen/review_modal.py",
+    "intergen/consent_dialog_sanitize.py",
     "intergen/audit_log.py",
     "intergen/data/intergen-privileged-runner",
     "intergen/data/org.intergenos.intergen.policy",
@@ -186,6 +187,17 @@ def test_the_compliance_gate_passes_the_tree_and_refuses_a_planted_keep(tmp_path
     assert keep.returncode == 1, keep.stdout + keep.stderr
     assert ("VIOLATION: the PolicyKit policy does not require one administrator "
             "authentication per privileged call") in keep.stdout
+
+
+def test_the_compliance_gate_refuses_a_review_dialog_without_one_of_its_answers(tmp_path):
+    for n, (name, words) in enumerate((("review_modal.py", "Allow once"), ("review_modal.py", "Deny"),
+                                       ("review_modal.py", "yes_for_the_session("),
+                                       ("consent_dialog_sanitize.py", "Allow this {what} for the session"))):
+        tree = _compliance_tree(tmp_path / str(n), POLICY.read_text())
+        source = tree / "intergen" / name
+        source.write_text(source.read_text().replace(words, "gone"))
+        refused = _run_compliance(tree)
+        assert refused.returncode == 1 and "missing in review_modal.py" in refused.stdout, (words, refused.stdout)
 
 
 def test_the_runtime_gate_passes_the_tree_and_refuses_a_planted_keep(tmp_path):

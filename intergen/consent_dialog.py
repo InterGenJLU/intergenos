@@ -478,6 +478,7 @@ def run_review_dialog(
             proto.K_EXCERPT: (excerpt or "").strip()[:400],
             proto.K_REASONING: (reasoning or "").strip()[:400],
             proto.K_READ_BEFORE: str(getattr(decision, "read_before", "") or ""),
+            proto.K_YES_IS_KEPT: getattr(decision, "yes_is_kept", False) is True,
         }
         if written is not None:
             spec[proto.K_TEXT_HEADING], spec[proto.K_TEXT] = written

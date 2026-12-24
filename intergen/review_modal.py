@@ -4,13 +4,14 @@
 
 When the dispatcher gate holds a tool call for review, the user must
 decide whether the action proceeds. RFC §7 specifies the modal contents
-and the three button outcomes:
+and the button outcomes:
 
   - Allow once             → execute this specific action only
-  - Allow for conversation → record approval in per-conv trust state
-                             (RFC §7.2 symmetric trust state); subsequent
-                             dispatches of this tool + source within this
-                             conversation are auto-allowed
+  - Allow for the session  → offered where the registry keeps it
+                             (DispatchDecision.yes_is_kept): record approval
+                             of this very call in per-conv trust state; the
+                             same call, and no other, runs again in this
+                             conversation without a card
   - Deny                   → refuse; report back to the LLM as a tool
                              error so it can adjust
 
@@ -45,8 +46,8 @@ review_failed when it could not be shown or answered. "deny" is only ever the
 person's Deny (the button, Esc, or closing the dialog): the registry records it
 as theirs, so a timeout or a missing tool must never borrow it. Nothing runs on
 any answer but an approval.
-The v1.0 zenity modal exposes 3 buttons (Allow once / Allow for this
-conversation / Deny) per RFC §7 wireframe; "deny_conversation" is
+The zenity modal exposes Allow once, Deny and, where a yes is kept, the
+answer for the session (yes_for_the_session); "deny_conversation" is
 reachable only via the dispatcher's record_user_decision path (not the
 modal), and is preserved here as a valid return shape for callers that
 build their own UX.
@@ -63,7 +64,7 @@ from typing import Callable
 
 from intergen import consent_dialog
 from intergen.consent_dialog_sanitize import (sanitize_as_block, sanitize_on_one_line,
-                                              tier_effect_sentence)
+                                              tier_effect_sentence, yes_for_the_session)
 from intergen.interfaces.provenance import DispatchDecision
 from intergen.interfaces.types import ToolCall
 from intergen.tool_registry import (REVIEW_ENDED, REVIEW_FAILED, REVIEW_TIMED_OUT,
@@ -76,10 +77,9 @@ FALLBACK_TIMEOUT_SECONDS = 3600
 
 # THE INGRESS-FLAG CARD OFFERS ALLOW ONCE AND DENY ONLY (2026-10-22). A card
 # raised after a call ran, because the scan flagged what it returned, admits that
-# one result: the registry honours "Allow for this conversation" there as Allow
-# once and records nothing for the conversation. Offering it promised the person
-# something nothing does, so this card offers the two answers the web card
-# offers. The registry builds the card's decision with this reason, read here.
+# one result: the registry keeps no yes for the conversation there, and says so
+# on the card's decision (yes_is_kept). It is asked on the plain dialog; the
+# registry builds the card's decision with this reason, read here.
 INGRESS_FLAG_REASON_PREFIX = "Sentinel ingress scan flagged the returned content"
 
 
@@ -314,7 +314,8 @@ def _prompt_review_zenity(
 
     Button mapping:
       - --ok-label "Allow once"             → exit 0, empty stdout
-      - --extra-button "Allow for this..."  → exit 1, button text on stdout
+      - --extra-button, the answer for the session, only where a yes is kept
+        (decision.yes_is_kept)              → exit 1, button text on stdout
       - --cancel-label "Deny" / Esc / close → exit 1, empty stdout
       - display failure → exit 1 with GTK diagnostic, review_failed
       - --timeout expiry (unanswered)       → exit 5, review_timed_out
@@ -350,8 +351,10 @@ def _prompt_review_zenity(
         "--ok-label=Allow once",
         "--cancel-label=Deny",
     ]
-    if not is_ingress_flag_card(decision):
-        argv.append("--extra-button=Allow for this conversation")
+    lasting = yes_for_the_session(call.name)[0]
+    kept = getattr(decision, "yes_is_kept", False) is True
+    if kept:
+        argv.append(f"--extra-button={lasting}")
     # Keep the identity that belongs to this card before the blocking wait.
     identity = {"tool": call.name, "tool_call_id": getattr(call, "call_id", None)}
     card_id = consent_dialog.new_card_id()
@@ -406,9 +409,7 @@ def _prompt_review_zenity(
         return no_answer(REVIEW_FAILED, "unknown", "process_error")
     else:
         stdout = result.stdout.strip()
-        choice = ("allow_conversation" if
-                  "Allow for this conversation" in stdout
-                  and not is_ingress_flag_card(decision) else "deny")
+        choice = "allow_conversation" if kept and lasting in stdout else "deny"
     # zenity has no render marker. A clean response is the evidence that this
     # card was shown; other diagnostic responses stay unproved here.
     if not (result.stderr or "").strip():
@@ -540,20 +541,19 @@ def prompt_review(
         return REVIEW_ENDED
     if _session_active():
         # Log the path BEFORE the (synchronous, blocking) modal: a held action's
-        # 3-button dialog blocks waiting for a click, so an after-the-fact log would
+        # dialog blocks waiting for a click, so an after-the-fact log would
         # never fire without interaction. Logging here puts the "session active →
         # render" proof in the journal immediately — which is how the cold-boot
         # consent validation reads it over SSH (no one at the framebuffer to click).
         logger.info(
-            "consent: session active — rendering the branded GTK 3-button review "
+            "consent: session active — rendering the branded GTK review "
             "dialog (zenity fallback ready; boot-daemon DISPLAY self-heal OK)")
         # Primary: the branded GTK binary (subprocess-isolated, scrubbed env). A
         # real rendered decision — INCLUDING deny — is returned as-is; we only fall
         # through to zenity when the binary could not render at all (return None),
         # never re-prompting after the user already decided.
-        # The branded dialog's review mode always offers the conversation
-        # answer, so an ingress-flag card goes to the modal below, which offers
-        # Allow once and Deny only (see INGRESS_FLAG_REASON_PREFIX).
+        # An ingress-flag card goes to the modal below, with Allow once and Deny
+        # (see INGRESS_FLAG_REASON_PREFIX).
         gtk_result = None
         if not is_ingress_flag_card(decision):
             gtk_result = consent_dialog.run_review_dialog(

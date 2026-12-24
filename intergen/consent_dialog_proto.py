@@ -37,7 +37,7 @@ The design follows the branded-consent-dialog security red-team
 from __future__ import annotations
 
 # ── Modes ────────────────────────────────────────────────────────────────────
-MODE_REVIEW = "review"    # tool-call review gate (Allow once / Allow conversation / Deny)
+MODE_REVIEW = "review"    # tool-call review gate (Allow once / Allow for the session, where kept / Deny)
 MODE_CONSENT = "consent"  # phone-a-friend show-before-send egress (Send / Cancel)
 
 # ── Decision channel: exit codes (§F / invariant 11) ─────────────────────────
@@ -46,7 +46,7 @@ MODE_CONSENT = "consent"  # phone-a-friend show-before-send egress (Send / Cance
 # unmapped code can never be mistaken for consent — fail-closed by construction.
 EXIT_DENY = 1                       # the default; also any non-affirmative outcome
 EXIT_REVIEW_ALLOW_ONCE = 10         # review mode: "Allow once"
-EXIT_REVIEW_ALLOW_CONVERSATION = 11  # review mode: "Allow this conversation"
+EXIT_REVIEW_ALLOW_CONVERSATION = 11  # review mode: "Allow this command for the session"
 EXIT_CONSENT_SEND = 10              # consent mode: "Send"
 # Reserved: the binary uses os._exit(EXIT_RENDER_FAILED) if it cannot even
 # initialise GTK / parse its input — i.e. it never showed the user anything, so
@@ -132,6 +132,8 @@ K_TEXT = "text"                  # review: CONTENT — that text, whole, never c
 K_READ_BEFORE = "read_before"    # review: what was read from outside before a
                                  # write, in the registry's words, each name in
                                  # it cleaned, cut with its count and quoted
+K_YES_IS_KEPT = "yes_is_kept"    # review: trusted bool → the answer for the
+                                 # session is offered; absent, it is not
 K_EXCERPT = "excerpt"            # review: CONTENT (ingress-derived)
 K_REASONING = "reasoning"        # review: CONTENT (LLM-emitted)
 K_PAYLOAD = "payload"            # consent: CONTENT — the verbatim outbound bytes

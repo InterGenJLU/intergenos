@@ -551,8 +551,6 @@ body {
 }
 .gate-btn.allow { border-color: var(--success); color: var(--success); }
 .gate-btn.allow:hover { background: rgba(16,185,129,0.1); }
-.gate-btn.allow-conv { border-color: var(--accent); color: var(--accent); }
-.gate-btn.allow-conv:hover { background: var(--accent-glow); }
 .gate-btn.deny { border-color: var(--destructive); color: var(--destructive); }
 .gate-btn.deny:hover { background: rgba(239,68,68,0.1); }
 

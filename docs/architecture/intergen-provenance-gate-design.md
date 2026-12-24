@@ -186,11 +186,11 @@ InterGen wants to run a system action you did not directly request.
 
   [Show the LLM's reasoning]   [Show full source]
 
-  [Allow once]   [Allow for this conversation]   [Deny]
+  [Allow once]   [Allow this command for the session]   [Deny]
 ```
 
 - **Allow once** — execute this specific action; do not change policy.
-- **Allow for this conversation** — remember the user's approval; do not re-prompt for this tool + this source within this conversation. Reset at conversation end.
+- **Allow this command for the session** — remember the user's approval of this very call, every argument of it; the same call runs again in this conversation without a card, and any other call asks. Reset at conversation end. Offered only where the approval is kept: on a call that leaves the machine and on a picture of the screen or the camera. A change to files, packages or services is asked about every time, so its card has no such button (`DispatchDecision.yes_is_kept`); nor has a card on the page or in the console, where every answer covers one call.
 - **Deny** — refuse; report back to the LLM as a tool error so it can adjust.
 
 Privileged actions then route through pkexec for authentication. The provenance prompt and the pkexec prompt are TWO separate user-interaction points.

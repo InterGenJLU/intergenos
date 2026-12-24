@@ -3,18 +3,15 @@
 """The desktop's ingress-flag card offers Allow once and Deny only.
 
 THE DEFECT. When the scan flags what a call returned, the registry asks the
-review whether to admit that one result. It honours "Allow for this
-conversation" there as Allow once and records nothing for the conversation, yet
-the desktop card offered that answer: the branded dialog's review mode offers
-it on every card, and so did the zenity modal. The card promised what nothing
-does. The web card offers Allow once and Deny on every card.
+review whether to admit that one result, and keeps no yes for the conversation,
+yet the desktop card offered that answer. The card promised what nothing does.
 
-THE RULE PINNED HERE. review_modal recognises the ingress-flag card by the
-reason the registry builds it with (pinned against the registry's own flag path,
-so a change to that reason fails here rather than silently restoring the third
-answer); that card goes to the modal with two buttons, never to the branded
-dialog, whose review mode cannot leave the third out. Every other card is
-unchanged: the branded dialog first, then the three-button modal.
+THE RULE PINNED HERE. The registry's own decision for that card says that no yes
+is kept (DispatchDecision.yes_is_kept), so the dialog offers two buttons.
+review_modal recognises the card by the reason the registry builds it with
+(pinned against the registry's own flag path) and asks it on the plain dialog.
+A call held before it runs is asked on the branded dialog first, and its plain
+dialog offers the answer for the session where the registry keeps it.
 """
 
 from __future__ import annotations
@@ -30,10 +27,8 @@ from intergen.interfaces.provenance import (
     ConversationTrustState,
     IngressTracker,
     Provenance,
-    ToolRiskTier,
 )
 from intergen.interfaces.types import ToolCall, ToolResult
-from intergen.provenance import verify_tool_call
 from intergen.scanner.policy import ScannerPolicy
 from intergen.tool_registry import ToolRegistry
 
@@ -75,10 +70,15 @@ def _persons_word() -> dict:
 
 
 def _hold_card():
-    call = ToolCall(name="run_command", arguments={"command": "rm x"},
-                    source_of_request=Provenance.INGRESS_DERIVED)
-    return verify_tool_call(call, IngressTracker(), ConversationTrustState(),
-                            ToolRiskTier.PRIVILEGED_STATE_CHANGING)
+    """The decision the registry hands the review over a network command."""
+    registry, seen = ToolRegistry(), []
+    registry.discover_tools()
+    registry.execute(
+        ToolCall(name="run_command", arguments={"command": "dig example.org"}, call_id="c",
+                 source_of_request=Provenance.INGRESS_DERIVED),
+        ingress_tracker=IngressTracker(), trust_state=ConversationTrustState(),
+        review_callback=lambda call, decision: seen.append(decision) or "deny")
+    return seen[0]
 
 
 CALL = ToolCall(name="web_search", arguments={"query": "check my network"}, call_id="c",
@@ -116,14 +116,14 @@ class TheModalOffersTwoAnswersOnTheFlagCard(unittest.TestCase):
 
     def test_the_flag_card_never_answers_for_the_conversation(self):
         answer, _argv = self.zenity(
-            _flag_card(), subprocess.CompletedProcess([], 1, "Allow for this conversation\n", ""))
+            _flag_card(), subprocess.CompletedProcess([], 1, "Allow this request for the session\n", ""))
         self.assertEqual(answer, "deny")
 
-    def test_any_other_card_keeps_its_three_answers(self):
+    def test_a_card_whose_yes_is_kept_has_its_three_answers(self):
         answer, argv = self.zenity(
-            _hold_card(), subprocess.CompletedProcess([], 1, "Allow for this conversation\n", ""))
+            _hold_card(), subprocess.CompletedProcess([], 1, "Allow this request for the session\n", ""))
         self.assertEqual(answer, "allow_conversation")
-        self.assertIn("--extra-button=Allow for this conversation", argv)
+        self.assertIn("--extra-button=Allow this request for the session", argv)
 
 
 class TheFlagCardDoesNotGoToTheBrandedDialog(unittest.TestCase):

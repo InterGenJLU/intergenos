@@ -928,7 +928,6 @@
     html += `<div class="content"><p>InterGen would like to <strong>${escapeHTML(what)}</strong>. This needs administrator rights — allow it?</p>`;
     html += `<div class="gate-actions">
       <button class="gate-btn allow" data-tcid="${tcId}" data-decision="allow">Allow once</button>
-      <button class="gate-btn allow-conv" data-tcid="${tcId}" data-decision="allow_conversation">Allow this session</button>
       <button class="gate-btn deny" data-tcid="${tcId}" data-decision="deny">Not now</button>
     </div></div>`;
     return html;

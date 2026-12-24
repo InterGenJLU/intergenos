@@ -52,6 +52,7 @@ from intergen.consent_dialog_sanitize import (
     provenance_badge_class,
     review_risk_copy,
     sanitize_for_display,
+    yes_for_the_session,
     sanitize_with_ranges,
 )
 
@@ -535,21 +536,25 @@ class _DialogApp(Gtk.Application):
             box.append(self._payload_view(str(reasoning), False, min_height=44, expand=False))
 
         # What each choice carries — so the decision is informed, not a guess.
-        box.append(_badge(
-            "Allow once runs only this action  ·  Allow this session stops asking "
-            "for ones like it until the session ends  ·  Not now refuses it.",
-            ["igc-choices"]))
+        kept = s.get(proto.K_YES_IS_KEPT) is True
+        lasting, does = yes_for_the_session(s.get(proto.K_TOOL))
+        choices = ["Allow once runs only this action", f"{lasting} {does}",
+                   "Not now refuses it."]
+        box.append(_badge("  ·  ".join(choices if kept else choices[::2]),
+                          ["igc-choices"]))
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
         actions.append(self._button(
             "Allow once", "igc-allow", proto.EXIT_REVIEW_ALLOW_ONCE))
-        # Emphasize the broad-grant button ONLY when provenance is trusted. On a
-        # risky action a filled accent would nudge toward over-granting, so there
-        # it is a plain outline — nothing is pushed, the safe action holds focus.
-        allowconv_css = "igc-allowconv" if severity == "ok" else "igc-allowconv-muted"
-        actions.append(self._button(
-            "Allow this session", allowconv_css,
-            proto.EXIT_REVIEW_ALLOW_CONVERSATION))
+        # The answer that lasts stands only where the registry keeps it. Emphasize
+        # it ONLY when provenance is trusted. On a risky action a filled accent
+        # would nudge toward over-granting, so there it is a plain outline —
+        # nothing is pushed, the safe action holds focus.
+        if kept:
+            actions.append(self._button(
+                lasting,
+                "igc-allowconv" if severity == "ok" else "igc-allowconv-muted",
+                proto.EXIT_REVIEW_ALLOW_CONVERSATION))
         deny_btn = self._button("Not now", "igc-deny", proto.EXIT_DENY)
         self._safe_widget = deny_btn  # initial focus rests here (fail-safe)
         actions.append(deny_btn)

@@ -49,7 +49,7 @@ The server dispatches on `type` via a handler map in
 | Type | Fields | Purpose |
 |---|---|---|
 | `message` | `{content: str}` | Send a chat message to InterGen |
-| `gate_decision` | `{tool_call_id: str, decision: "allow"\|"allow_conversation"\|"deny"}` | Respond to a provenance gate prompt |
+| `gate_decision` | `{tool_call_id: str, decision: "allow"\|"allow_conversation"\|"deny"}` | Respond to a provenance gate prompt. An approval covers the one call on the card: `allow_conversation`, which earlier clients send, is read as `allow` |
 | `switch_model` | `{tier: "small"\|"medium"\|"large"}` | Request a model tier preference change |
 | `slash_command` | `{command: str}` | Execute a slash command (see §12) |
 | `frontier_escalate` | `{content: str}` | Phone-a-friend: send content to the configured frontier model, with a show-before-send consent modal on the server side |

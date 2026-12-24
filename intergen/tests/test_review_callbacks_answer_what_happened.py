@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import subprocess
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from intergen import consent_dialog, eval_consent, review_modal
@@ -67,7 +68,7 @@ def _which(**present):
 
 
 def _zenity(*, returncode: int = 0, stdout: str = "", stderr: str = "",
-            raises=None) -> str:
+            raises=None, yes_is_kept: bool = False) -> str:
     """Run review_modal's zenity prompt with zenity's result chosen here."""
     def _run(argv, *a, **k):
         if raises is not None:
@@ -77,7 +78,8 @@ def _zenity(*, returncode: int = 0, stdout: str = "", stderr: str = "",
     with mock.patch.object(review_modal.shutil, "which",
                            _which(zenity="/usr/bin/zenity")), \
             mock.patch.object(review_modal.consent_dialog, "run_bounded", _run):
-        return review_modal._prompt_review_zenity(_call(), _decision(),
+        return review_modal._prompt_review_zenity(
+            _call(), replace(_decision(), yes_is_kept=yes_is_kept),
                                                   "", "", "")
 
 
@@ -153,7 +155,8 @@ class TheDesktopReviewAnswersWhatHappened(unittest.TestCase):
     def test_control_the_persons_approvals_are_approvals(self):
         self.assertEqual(_zenity(returncode=0), "allow_once")
         self.assertEqual(
-            _zenity(returncode=1, stdout="Allow for this conversation\n"),
+            _zenity(returncode=1, stdout="Allow this request for the session\n",
+                    yes_is_kept=True),
             "allow_conversation")
 
 

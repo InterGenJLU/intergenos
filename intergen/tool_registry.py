@@ -2777,10 +2777,15 @@ class ToolRegistry:
             # held_before_run marks this card as the one shown before the call
             # runs; the ingress-flag card below, shown after a call ran, is
             # built from the gate's own decision and leaves it False.
+            # A yes for the conversation is kept where the gate alone holds the
+            # call. A change is asked about every time, and so is a call whose
+            # outbound words the scan flagged: it would be flagged again.
             review_decision = replace(decision, reason=_held_reason(
                 decision, tool_name, privileged=privileged, held_in_person=held_in_person,
                 egress_flag_reason=egress_flag_reason), held_before_run=True,
-                read_before=read_before_sentence(tool_name, ingress_tracker))
+                read_before=read_before_sentence(tool_name, ingress_tracker),
+                yes_is_kept=not (privileged or held_in_person
+                                 or egress_flag_reason is not None))
             if review_callback is None:
                 # Per RFC §7.2: no review UI implies implicit refusal rather
                 # than silent execute. The gate's job is intent verification;
@@ -2928,10 +2933,8 @@ class ToolRegistry:
                         outcome=DISPATCH_TOKEN_FAILED,
                         effective_provenance=decision.effective_provenance.value,
                     )
-            elif held_in_person:
-                # Honoured once and never recorded, as for the privileged tier.
-                user_outcome = "allowed_once"
-            elif user_choice == "allow_conversation":
+            elif (user_choice == "allow_conversation"
+                    and review_decision.yes_is_kept):
                 record_user_decision(
                     UserDecision.now_utc(user_choice),
                     call, trust_state, source_attribution,

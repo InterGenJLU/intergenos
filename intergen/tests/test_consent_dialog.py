@@ -451,13 +451,16 @@ class ReviewUxSourceTests(unittest.TestCase):
         self.assertIn("igc-allowconv-muted", src)
         self.assertIn('severity == "ok"', src)
 
-    def test_session_wording_consistent_across_acceptance_modals(self):
-        gtk = self._src("consent_dialog_gtk.py")
-        self.assertIn('"Allow this session"', gtk)
-        self.assertNotIn('"Allow this conversation"', gtk)
+    def test_the_answer_for_the_session_has_one_wording(self):
+        # The window and the plain dialog read it from one place; the page
+        # offers no such answer, since every answer there covers one call.
+        for name in ("consent_dialog_gtk.py", "review_modal.py"):
+            src = self._src(name)
+            self.assertIn("yes_for_the_session(", src)
+            self.assertNotIn("Allow this session", src)
+            self.assertNotIn("Allow for this conversation", src)
         web = (_REPO / "intergen" / "web" / "app.js").read_text()
-        self.assertIn(">Allow this session<", web)
-        self.assertNotIn(">Allow this conversation<", web)
+        self.assertNotIn("Allow this session", web)
 
 
 if __name__ == "__main__":

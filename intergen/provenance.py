@@ -51,6 +51,7 @@ Composes with:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Iterable
 
@@ -111,13 +112,21 @@ _BEHAVIOR_MATRIX: dict[
 
 
 def _build_pair_key(call: ToolCall, source_attribution: str) -> tuple[str, str]:
-    """Key into ConversationTrustState. (tool_name, source) — source is
-    the attribution string surfaced in the review modal; same string used
-    to remember user's allow/deny-conversation decision so the next call
-    of the same (tool, source) pair gets the prior decision without a
-    re-prompt.
+    """The key of a NO for the conversation: (tool_name, source), source being
+    the attribution string surfaced in the review modal. It covers every later
+    call of the tool, whatever its arguments.
     """
     return (call.name, source_attribution)
+
+
+def _build_call_key(call: ToolCall, source_attribution: str) -> tuple[str, str]:
+    """The key of a YES for the conversation: the very call its card showed,
+    every argument of it, and the source. A yes kept by the tool's name ran
+    every later call of that tool unasked: a yes to one name lookup sent
+    whatever a web page asked for to a host the page named.
+    """
+    arguments = json.dumps(call.arguments or {}, sort_keys=True, default=repr)
+    return (f"{call.name} {arguments}", source_attribution)
 
 
 def verify_tool_call(
@@ -175,26 +184,11 @@ def verify_tool_call(
 
     needs_pkexec = tool_risk_tier == ToolRiskTier.PRIVILEGED_STATE_CHANGING
 
-    # ConversationTrustState check — if the user previously made an
-    # allow-conversation or deny-conversation decision for this exact
-    # (tool, source) pair within the current conversation, honor it.
-    # Symmetric per Q7 (concurred 2026-05-19T22:12:16Z): both allow
-    # AND deny persist within the conversation.
-    pair_key = _build_pair_key(call, source_attribution)
-    prior = trust_state.check(*pair_key)
-    if prior == "allow":
-        return DispatchDecision(
-            action="execute",
-            effective_provenance=effective,
-            needs_pkexec=needs_pkexec,
-            reason=(
-                f"Prior allow-conversation decision for ({call.name}, "
-                f"{source_attribution}); honoring within this conversation."
-            ),
-            trust_state_consulted=True,
-            risk_tier=tool_risk_tier,
-        )
-    if prior == "deny":
+    # ConversationTrustState check — both answers persist within the
+    # conversation (Q7, concurred 2026-05-19T22:12:16Z). A no covers the tool; a
+    # yes covers the very call its card showed and no other. The no is read
+    # first, so it ends an earlier yes as well.
+    if trust_state.check(*_build_pair_key(call, source_attribution)) == "deny":
         return DispatchDecision(
             action="reject",
             effective_provenance=effective,
@@ -202,6 +196,18 @@ def verify_tool_call(
             reason=(
                 f"Prior deny-conversation decision for ({call.name}, "
                 f"{source_attribution}); refusing within this conversation."
+            ),
+            trust_state_consulted=True,
+            risk_tier=tool_risk_tier,
+        )
+    if trust_state.check(*_build_call_key(call, source_attribution)) == "allow":
+        return DispatchDecision(
+            action="execute",
+            effective_provenance=effective,
+            needs_pkexec=needs_pkexec,
+            reason=(
+                f"Prior allow-conversation decision for this very call of "
+                f"{call.name}; honoring within this conversation."
             ),
             trust_state_consulted=True,
             risk_tier=tool_risk_tier,
@@ -265,13 +271,14 @@ def record_user_decision(
 
     Only "allow_conversation" and "deny_conversation" update the trust
     state — "allow_once" + "deny_one_time" are one-shot and do not change
-    policy. Symmetric per Q7 concurrence.
+    policy. A yes is kept for the very call, a no for the tool.
     """
-    pair_key = _build_pair_key(call, source_attribution)
     if user_decision.decision == "allow_conversation":
-        trust_state.remember_decision(*pair_key, "allow")
+        trust_state.remember_decision(
+            *_build_call_key(call, source_attribution), "allow")
     elif user_decision.decision == "deny_conversation":
-        trust_state.remember_decision(*pair_key, "deny")
+        trust_state.remember_decision(
+            *_build_pair_key(call, source_attribution), "deny")
     # "allow_once" and "deny_one_time" are intentionally not persisted.
 
 
@@ -295,8 +302,8 @@ def build_audit_record(
                                call (a privileged call approved for the
                                conversation is recorded as this, and the
                                approval is not kept for later calls)
-      "allowed_conversation" — the person reviewed and approved this
-                               (tool, source) pair for the conversation
+      "allowed_conversation" — the person reviewed and approved this very
+                               call for the conversation
       "denied"               — the call did not run: the gate refused it, the
                                person pressed Deny, or the registry refused it
                                before the gate (an unknown tool, invalid
