@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen import turn_work
+from intergen import glass, turn_work
 from intergen.dbus_daemon import InterGenDaemon
 from intergen.interfaces.types import RouteResult
 from intergen.llm import TurnStopped, bound_turn_stop
@@ -51,6 +51,10 @@ class _Route:
 
 def _daemon(route, budget=BUDGET):
     daemon = InterGenDaemon()
+    # The daemon builds the trace's logger at its start, before any turn. Built by a
+    # first turn here, it would spend most of the reduced budget: it hashes every
+    # file of the package.
+    glass.get_glass()
     daemon._llm = SimpleNamespace(_turn_budget_seconds=budget)
     daemon._router = route
     daemon._review_callback_override = lambda *args, **kwargs: 'deny'
