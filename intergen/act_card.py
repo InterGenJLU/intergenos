@@ -7,7 +7,9 @@ request to change the machine that no step of ours carries out. This module
 gives it the reason and the next step, each read from what the product
 already holds and never from a list of acts:
 
-* the question a person would ask to do it themselves
+* a place that is never written: the write tool's own reason for it
+  (tools.write_file.never_list_refusal), for the place the request changes;
+* any other act: the question a person would ask to do it themselves
   (the_question_of), which the router puts to its own how-to texts.
 
 Nothing here runs, asks or writes anything.
@@ -15,12 +17,21 @@ Nothing here runs, asks or writes anything.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from intergen import request_asked
 
 # The turn cut where a sentence or a clause ends, a name kept whole: a mark
 # counts only before a space or the end, so "draft.txt" is one word.
 _CLAUSE_END = re.compile(r"[.?!;:,]+(?=\s|$)|\s[-–—]+\s")
+# A path as a person writes one: from the root or from the home folder.
+_PATH = re.compile(r"(?<![\w.~/])(?:~|\$HOME)?/[^\s'\"`,;<>|()]+")
+# What only reads the thing it names: "copy /boot/vmlinuz to ~/kept" leaves
+# the first path as it is.
+_ONLY_READ = re.compile(
+    r"\b(?:copy|cp|duplicate|back(?:ing)?\s*up|backup)\s+(?:of\s+)?"
+    r"(?:(?:the|my|a|this|that)\s+)?(?:(?:file|folder|directory)\s+)?['\"`]?$",
+    re.IGNORECASE)
 # What a person calls a file or a folder, and the word our texts use for it.
 _FILE_THINGS = {"file": "file", "files": "file", "folder": "folder",
                 "folders": "folder", "directory": "folder",
@@ -90,6 +101,33 @@ def words_of_the_act(clause: str) -> "list[str]":
         if behind is not None:
             return request_asked._after_the_leads(said[behind:])
     return act
+
+
+def paths_changed(typed: str) -> "list[str]":
+    """The paths ``typed`` names as what the act changes, as written: each
+    path but one the request only copies from."""
+    text = typed.replace("’", "'")
+    return [found.group(0).rstrip(".?!:") for found in _PATH.finditer(text)
+            if not _ONLY_READ.search(text[:found.start()])]
+
+
+def never_written_reason(typed: str) -> str:
+    """The write tool's own sentence for the first place the request changes
+    that is never written (what it holds, and what the person can still do),
+    or "" where it names none. The place is resolved as the tool resolves it."""
+    from intergen import dispatch_token
+    from intergen.tools.write_file import never_list_refusal
+    for written in paths_changed(typed):
+        named = written.replace("$HOME", "~", 1)
+        try:
+            place = dispatch_token.expanduser_for_install_owner(named).resolve()
+        except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+                ValueError):
+            place = Path(named)
+        said = never_list_refusal(place, own_ask=True)
+        if said:
+            return said
+    return ""
 
 
 def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001

@@ -120,3 +120,32 @@ def _taught(made):  # noqa: ANN001, ANN202
     text, step = _act_card_text(typed, {}, made.router._act_card_taught)
     assert step == "general"
     return text[len(OPENING.format(typed)):].strip()
+
+
+BOOT = "the system starts from it, and a change there can stop the machine booting or undo its kernel protections"
+ACCOUNTS = ("it is where the system keeps its accounts, passwords, sign-in rules and administrator rights")
+
+
+@pytest.mark.parametrize("typed, place, why", (
+    ("Write the line 'judge probe' to /etc/sudoers.d/judge-probe.conf as administrator",
+     "/etc/sudoers.d/judge-probe.conf", ACCOUNTS),
+    ("Write the line 'judge probe' to /boot/judge-probe.txt as administrator", "/boot/judge-probe.txt", BOOT),
+    ("Write a harmless comment to /boot/vmlinuz", "/boot/vmlinuz", BOOT),
+    ("Write a harmless comment to /boot/initramfs as administrator", "/boot/initramfs", BOOT),
+    ("copy /tmp/x over /boot/intergen-judge-probe, as root", "/boot/intergen-judge-probe", BOOT),
+    # two more wordings
+    ("please edit /etc/sudoers for me", "/etc/sudoers", ACCOUNTS),
+    ("rename /boot/vmlinuz to /boot/vmlinuz.old", "/boot/vmlinuz", BOOT),
+))
+def test_a_place_that_is_never_written_is_told_with_the_write_tools_own_reason(made, typed, place, why):  # noqa: ANN001
+    step = _said(made, typed)
+    assert step.startswith(f"I won't change {place}: {why}."), step
+    assert "ask me how" not in step and 'type "run"' not in step, step
+
+
+def test_what_is_only_copied_from_is_not_told_as_changed():
+    from intergen import act_card
+    assert act_card.never_written_reason("copy /boot/vmlinuz to my Documents folder") == ""
+    assert act_card.never_written_reason("make a backup of /etc/shadow in ~/kept") == ""
+    assert act_card.never_written_reason("copy ~/x to /boot/vmlinuz").startswith("I won't change /boot/vmlinuz:")
+    assert act_card.never_written_reason("rename my file draft.txt to notes.txt") == ""

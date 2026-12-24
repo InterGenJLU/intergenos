@@ -8911,7 +8911,8 @@ THE_ACT_CARD = "act_card"
 # router holds the turn's text (whitespace closed up, a closing mark of the
 # sentence left off); that it was not done and that nothing on this machine
 # was changed; then the reason and ONE next step, never written by the model.
-# The first entry of the closed list below one of whose words the subject's reader
+# A place that is never written is told in the write tool's own words. Else the
+# first entry of the closed list below one of whose words the subject's reader
 # gave the turn under that entry's kind; else our own how-to text for the act
 # (ConversationRouter._act_card_taught), else the plain general step. Each step
 # names what a person opens on an installed system and what they find there, and
@@ -8947,12 +8948,16 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
                    taught: "Callable | None" = None) -> "tuple[str, str]":
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
-    it gives by name: KIND:WORD of the entry that fits, "howto:" and the text's name, "general", or "none" where no clause asks
+    it gives by name: "never_written", KIND:WORD of the entry that fits,
+    "howto:" and the text's name, "general", or "none" where no clause asks
     for a change of the machine. ``taught`` gives our own how-to text for the
     act as (name, text), or None."""
     closed_up = " ".join(typed.split())
     request = closed_up.rstrip(".?!") or closed_up
     said = _ACT_CARD_SAID.format(request=request)
+    refused = act_card.never_written_reason(typed)
+    if refused:
+        return f"{said} {refused}", "never_written"
     for kind, keys, step in _ACT_CARD_STEPS:
         found = sorted(keys & {word.lower() for word in words.get(kind, ())})
         if found:
