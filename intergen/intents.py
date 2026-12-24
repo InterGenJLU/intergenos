@@ -1524,11 +1524,24 @@ def _register_service_status(matcher: SemanticMatcher) -> None:
     )
 
 
+# "Google" opens a request for a search, or a sentence about a thing of Google's
+# ("google chrome is slow, why"). It is the sentence where a finite verb follows the
+# one to three words of the thing's name. A word that opens a question right after it
+# ("google why the sky is blue", "google does python have generics") opens what to
+# look for.
+_GOOGLE_AS_A_VERB = (
+    r"google\s+(?!(?:(?!(?:how|what|why|who|whose|when|where|which|whether|if"
+    r"|is|are|was|were|does|do|did|can|could|will|would|should|has|have)\b)[\w'\u2019-]+\s+){1,3}?"
+    r"(?:is|are|was|were|has|have|had|does|do|will|can|cannot|keeps?|stopped|"
+    r"(?:is|are|was|were|has|does|do|did|wo|ca|could)n['\u2019]?t|"
+    r"crash(?:es|ed)|freezes|froze|fails|failed|hangs|hung)\b)")
+
+
 def _register_web_search(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "web_search",
         [
-            r"^(?:search|google|look up|find online)\s+",
+            r"^(?:(?:search|look up|find online)\s+|" + _GOOGLE_AS_A_VERB + r")",
             r"^what is the latest\s+",
             # WD-1: tolerate a leading courtesy/show-me prefix before the explicit
             # web-search dispatch (the clean unprefixed form still matches — the lead
