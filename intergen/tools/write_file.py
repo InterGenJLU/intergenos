@@ -357,6 +357,23 @@ def never_list_refusal(path: Path, *, own_ask: bool,
     return f"{sentence} {_remedy(path)}" if own_ask else sentence
 
 
+#: A relative path's refusal where the call may not be named to the person.
+NO_FOLDER_WORDS = ("The file was named without the folder it belongs in, and I only write where a "
+                   "card can show the whole path, so nothing was written. Say which folder it goes "
+                   "in, Documents for example.")
+
+
+def _names_no_folder(path_text: Any) -> bool:
+    """Whether a path is a relative one. False for one that is missing or that names an
+    account nobody has: those have a refusal of their own."""
+    if not isinstance(path_text, str) or not path_text:
+        return False
+    try:
+        return not dispatch_token.expanduser_for_install_owner(path_text).is_absolute()
+    except dispatch_token.InstallOwnerUnresolved:
+        return False
+
+
 def _classify_path(path: Path) -> SafetyTier:
     """Shared write_file path policy over a RESOLVED absolute path.
 
@@ -1290,13 +1307,7 @@ class WriteFileTool(BaseTool):
         if error:
             return error
         path_text = arguments.get("path", "")
-        if not isinstance(path_text, str) or not path_text:
-            return None
-        try:
-            named = dispatch_token.expanduser_for_install_owner(path_text)
-        except dispatch_token.InstallOwnerUnresolved:
-            return None  # classify_safety and execute refuse this one
-        if named.is_absolute():
+        if not _names_no_folder(path_text):
             return None
         return (f"the path {path_text!r} is relative, and a relative path is "
                 f"resolved against a working directory no card can show; "

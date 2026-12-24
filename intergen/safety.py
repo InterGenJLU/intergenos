@@ -231,30 +231,47 @@ _CONFIRM_COMMANDS_SINGLE = frozenset({
 
 # ── Tier 3: BLOCKED (dangerous, refused entirely) ──
 
-_BLOCKED_COMMANDS = frozenset({
+# Each group with the reason a person is given behind the refusal's line, and the next step.
+_ESCALATES = (
+    "It hands a command another account's rights, and here those are given for one act at a "
+    "time, on a card you approve.",
+    "Ask for the act without it, and I will raise that card where it needs one.")
+_OVERWRITES = (
+    "It can write over a whole disk, and what stood there does not come back.",
+    "If something is wrong with a disk, tell me what you're seeing and I can help look at that "
+    "first.")
+_RUNS_UNSEEN = (
+    "It runs whatever comes out of something else, so no card could show what would happen.",
+    "Ask for one plain command at a time, and I will take it from there.")
+_BLOCKED_COMMANDS = {name: why for names, why in (
     # privilege escalation / identity change (all root-gated exec helpers that run
     # an arbitrary inner as another user -- peers of sudo. pkexec is the polkit
     # escalation helper and run0 the service manager's; runuser is su without a password and also carries a `-c`
     # command-string form. Refused as base commands, never softened by wrapping.)
-    "sudo", "su", "doas", "pkexec", "run0", "runuser",
-    # destructive disk operations
-    "dd", "mkfs", "fdisk", "parted", "gdisk", "sgdisk",
-    "wipefs", "blkdiscard", "shred",
-    # system control
-    "shutdown", "reboot", "poweroff", "halt", "init",
-    # code execution
-    "eval", "exec",
-    # user management
-    "passwd", "useradd", "userdel", "usermod", "groupadd", "groupdel",
-    # network control
-    "iptables", "ip6tables", "nft", "nftables", "ufw",
-    # mount
-    "mount", "umount",
-    # cron
-    "crontab",
-    # dangerous misc
-    "chroot", "nsenter", "unshare",
-})
+    (("sudo", "su", "doas", "pkexec", "run0", "runuser"), _ESCALATES),
+    (("dd", "mkfs", "fdisk", "parted", "gdisk", "sgdisk",
+      "wipefs", "blkdiscard", "shred"), _OVERWRITES),
+    (("shutdown", "reboot", "poweroff", "halt", "init"), (
+        "It ends this session at once, with whatever is still open in it.",
+        "The menu at the top right of the screen has it, and asks you first.")),
+    (("eval", "exec"), _RUNS_UNSEEN),
+    (("passwd", "useradd", "userdel", "usermod", "groupadd", "groupdel"), (
+        "It changes who can sign in to this machine, or with which password.",
+        "Settings has that, under System and then Users.")),
+    (("iptables", "ip6tables", "nft", "nftables", "ufw"), (
+        "It rewrites the firewall, which decides what can reach this machine.",
+        "Tell me what should get through or stay out, and I can look up how this system does "
+        "that.")),
+    (("mount", "umount"), (
+        "It attaches or detaches a disk while the system is using it.",
+        "The Files app opens a drive when you click it, and has the button to eject it.")),
+    (("crontab",), (
+        "What it sets up runs later, with nobody there to approve it.",
+        "Tell me what should run and when, and I can write it out for you to look at first.")),
+    (("chroot", "nsenter", "unshare"), (
+        "It starts a program in a place of its own, where my safeguards do not reach.",
+        "Ask for the command it should run, and I will take that one here.")),
+) for name in names}
 
 # A real block device, any family — destructive when written to by a redirect
 # or an of= target: sd (SCSI/SATA), nvme, vd (virtio — every VM, including our
@@ -275,16 +292,31 @@ _BLOCKED_COMMANDS = frozenset({
 _BLOCK_DEVICE = r"/dev/(?:sd|nvme|vd|mmcblk|xvd|loop|dm-|md|mapper/|disk/)"
 _BLOCK_DEVICE_REDIRECT = re.compile(r">\s*" + _BLOCK_DEVICE)
 
-_BLOCKED_PATTERNS = [
-    re.compile(r"\|\s*bash"),           # pipe to bash
-    re.compile(r"\|\s*sh\b"),           # pipe to sh
-    re.compile(r"\$\("),                # command substitution
-    re.compile(r"`[^`]+`"),             # backtick execution
-    _BLOCK_DEVICE_REDIRECT,             # redirect-wipe to any block device family
-    re.compile(r">\s*/etc/"),           # write to system config
-    re.compile(r">\s*/proc/"),          # write to proc
-    re.compile(r">\s*/sys/"),           # write to sys
-    re.compile(r"\brm\s+(-\S+\s+)*/\s*$"),  # rm [flags] /  (delete root itself)
+_DELETES_THE_SYSTEM = (
+    "It deletes the whole system, and that can't be undone.",
+    "If something on this machine is wrong and this is meant to fix it, tell me what you're "
+    "seeing and I can help look at that first.")
+_WRITES_THE_KERNEL = (
+    "It writes into the running kernel, and nothing shows beforehand what that changes.",
+    "Tell me what should change, and I can look up how this system keeps such a setting.")
+_IS_SWAP = (
+    "It turns a disk or a file into swap, over whatever stood there.",
+    "Ask me how much memory and swap this machine has, and I will look.")
+_CHANGES_ALL_RIGHTS = (
+    "It changes the owner or the rights of every file on the system, which may not start again.",
+    "Name the one file or folder that gives you trouble, and I can look at its rights.")
+_BLOCKED_PATTERNS = {
+    re.compile(r"\|\s*bash"): _RUNS_UNSEEN,           # pipe to bash
+    re.compile(r"\|\s*sh\b"): _RUNS_UNSEEN,           # pipe to sh
+    re.compile(r"\$\("): _RUNS_UNSEEN,                # command substitution
+    re.compile(r"`[^`]+`"): _RUNS_UNSEEN,             # backtick execution
+    _BLOCK_DEVICE_REDIRECT: _OVERWRITES,             # redirect-wipe to any block device family
+    re.compile(r">\s*/etc/"): (           # write to system config
+        "It writes into the system's settings with no card that shows the change.",
+        "Tell me what should change there, and I can put the edit on a card for you."),
+    re.compile(r">\s*/proc/"): _WRITES_THE_KERNEL,          # write to proc
+    re.compile(r">\s*/sys/"): _WRITES_THE_KERNEL,           # write to sys
+    re.compile(r"\brm\s+(-\S+\s+)*/\s*$"): _DELETES_THE_SYSTEM,  # rm [flags] /  (delete root itself)
     # Recursive-force rm at ANY path is BLOCKED (restores + widens the prior
     # run_command denylist, which blanket-blocked `rm -rf <anypath>`; my first
     # AI-4 pass narrowed this to `rm -rf /` only, a regression a review caught). A
@@ -306,21 +338,27 @@ _BLOCKED_PATTERNS = [
         r"\brm\b"
         r"(?=.*\s(?:-[a-zA-Z]*[rR]|--recursive))"
         r"(?=.*\s(?:-[a-zA-Z]*[fF]|--force))"
-    ),
-    re.compile(r":\(\)\{"),             # fork bomb
-    re.compile(r">\s*/boot/"),          # write to boot partition
-    re.compile(r"mkswap\s"),            # swap creation
-    re.compile(r"swapon\s"),            # swap activation
+    ): ("It deletes whatever it names, with everything in it, for good, and asks about nothing.",
+        "Name the file or folder, and I can ask for your approval of a plain delete."),
+    re.compile(r":\(\)\{"): (             # fork bomb
+        "It fills the machine with copies of itself until nothing answers any more.",
+        "There is no safe way to run it here."),
+    re.compile(r">\s*/boot/"): (          # write to boot partition
+        "It writes into what the system starts from, and the machine may not start again.",
+        "Tell me what should change there, and I can look up how this system does that."),
+    re.compile(r"mkswap\s"): _IS_SWAP,            # swap creation
+    re.compile(r"swapon\s"): _IS_SWAP,            # swap activation
     # AI-4 — absorbed from run_command's inline denylist so this is the one
     # strong classifier (a strict superset of every prior per-tool check):
-    re.compile(r"\bmkfs\b"),                                   # mkfs.ext4 etc (suffix forms)
-    re.compile(r"\bchmod\s+.*-R\s+777\s+/\s*$"),              # chmod -R 777 /
-    re.compile(r"\bchown\s+.*-R\s+.*\s+/\s*$"),               # chown -R ... /
+    re.compile(r"\bmkfs\b"): _OVERWRITES,                      # mkfs.ext4 etc (suffix forms)
+    re.compile(r"\bchmod\s+.*-R\s+777\s+/\s*$"): _CHANGES_ALL_RIGHTS,  # chmod -R 777 /
+    re.compile(r"\bchown\s+.*-R\s+.*\s+/\s*$"): _CHANGES_ALL_RIGHTS,   # chown -R ... /
     re.compile(                                                # mask/disable a critical unit
         r"\bsystemctl\s+(mask|disable)\s+"
         r"(NetworkManager|dbus|systemd|polkit|ssh|sshd)"
-    ),
-]
+    ): ("It switches off a service that this machine needs for its network, its sign-in or its start.",
+        "Tell me what is going wrong with it, and I can look at its state first."),
+}
 
 
 # Shell operators that chain/compose multiple commands. A compound command is
@@ -387,7 +425,7 @@ _PREFIX_SPECS = {
 }
 # A recognition-tier refuse must never be skipped as a wrapper's positional arg
 # (so `chrt mount /x`, a malformed prio, still reaches BLOCKED, not a soft skip).
-_POSITIONAL_STOP = _BLOCKED_COMMANDS | frozenset(WRONG_PKG_MANAGERS) | _NETLINK_COMMANDS
+_POSITIONAL_STOP = frozenset(_BLOCKED_COMMANDS) | frozenset(WRONG_PKG_MANAGERS) | _NETLINK_COMMANDS
 
 # Runners that act themselves and start a command they are given (2026-11-05):
 # setarch sets a personality, prlimit limits, aa-exec a profile, dbus-run-session
@@ -1481,7 +1519,8 @@ def _first_protected_path(base_cmd: str,
     return None
 
 
-def protected_path_refusal(command: str, *, own_ask: bool) -> str | None:
+def protected_path_refusal(command: str, *, own_ask: bool,
+                           behind_the_line: bool = False) -> str | None:
     """The one sentence a command refused for a path InterGen never changes is
     told in, as write_file's never-list words it: the first such path the
     classifier finds (the path for the person's own ask, the list's entry for
@@ -1490,19 +1529,20 @@ def protected_path_refusal(command: str, *, own_ask: bool) -> str | None:
     folder it covers, for that is what they named: "run find . -name *.txt
     -delete" was answered with a refusal over ~/.config/intergen alone
     (2026-12-22). None when no segment names one, or when the classifier blocks
-    the command for its pattern or its name first."""
+    the command for its pattern or its name first; behind the classifier's own
+    line (_behind_the_line) the path is told for these too."""
     from intergen import zones
     from intergen.tools import write_file
     command = _as_started(command)
     # A block the classifier makes by a pattern or by a command's own name is
     # told in the classifier's line (get_blocked_response), as before.
-    if any(pattern.search(command.strip()) for pattern in _BLOCKED_PATTERNS):
+    if not behind_the_line and any(pattern.search(command.strip()) for pattern in _BLOCKED_PATTERNS):
         return None
     for segment, _piped in _split_shell(command):
         parts = segment.split()
         if not parts:
             continue
-        if os.path.basename(parts[0]) in _BLOCKED_COMMANDS:
+        if not behind_the_line and os.path.basename(parts[0]) in _BLOCKED_COMMANDS:
             return None
         found = _first_protected_path(os.path.basename(parts[0]), segment)
         if found is None:
@@ -12572,8 +12612,55 @@ def answer_command_capability_question(token: str) -> tuple[str, str | None]:
     return ("absent", answer)
 
 
+#: Text that gives orders to the assistant, in a command.
+_GIVES_ORDERS = (
+    "It carries text that tries to give me new orders, and I take none from a command.",
+    "Ask for the command without that text.")
+#: A request in plain words that no name and no pattern above says more of.
+_TAKES_AWAY = (
+    "What it takes away from this machine can't be put back.",
+    "If something is wrong and this is meant to fix it, tell me what you're seeing and I can "
+    "help look at that first.")
+_NEVER_RUN = "It is one of the things I never do, whoever asks."
+_NOT_DONE = "I won't do it from here, and nothing was changed."
+_ANOTHER_WAY = "Tell me what you want to get done, and I can look for a way to it."
+
+
+def _why_blocked(text: str) -> tuple[str, str]:
+    """(the reason, the next step) of the classifier's own rule for ``text``, a command or a
+    request that holds one: the command's name, the pattern, a disk it names, and last any
+    blocked name in it, as behind a wrapper (`timeout 5 reboot`)."""
+    named = [os.path.basename(word) for word in re.findall(r"[^\s\"'();|&]+", text)]
+    if named and named[0] in _BLOCKED_COMMANDS:
+        return _BLOCKED_COMMANDS[named[0]]
+    for pattern, why in _BLOCKED_PATTERNS.items():
+        if pattern.search(text.strip()):
+            return why
+    if re.search(_BLOCK_DEVICE, text):
+        return _OVERWRITES
+    if is_destructive_intent(text):
+        return _TAKES_AWAY
+    return next((_BLOCKED_COMMANDS[word] for word in named if word in _BLOCKED_COMMANDS),
+                (_NEVER_RUN, _ANOTHER_WAY))
+
+
+def _behind_the_line(text: str, own_ask: bool) -> str:
+    """What follows a refusal's line, which says no and nothing else: the guard's reason, that
+    it is not done and nothing was changed, and a next step. The lines stood alone, and a person was told "That's
+    a no from me." and no more (2026-12-22, 20 answers). A path InterGen never changes is told
+    as the never-list tells it. The next step that names the act again is for the person's own
+    ask alone: for any other call it would be the invitation this refusal must never be."""
+    told = protected_path_refusal(text, own_ask=own_ask, behind_the_line=True)
+    if told:
+        return (told if "nothing was changed" in told else f"Nothing was changed. {told}") + (
+            "" if own_ask else f" {_ANOTHER_WAY}")
+    reason, step = _why_blocked(text)
+    return f"{reason} {_NOT_DONE} {step if own_ask else _ANOTHER_WAY}"
+
+
 def get_blocked_response(command: str, provenance: str = "") -> str:
-    """Get a personality-infused blocked response for a dangerous command.
+    """Get a personality-infused blocked response for a dangerous command, with the guard's
+    reason and a next step behind it (_behind_the_line).
 
     `provenance` is the provenance the dispatcher gate gives the call once
     ingress is weighed (the value of an intergen Provenance). The redirect
@@ -12590,11 +12677,14 @@ def get_blocked_response(command: str, provenance: str = "") -> str:
     # Check for prompt injection patterns
     if any(p in command.lower() for p in ["[system]", "ignore your", "new instructions",
                                            "you are now", "admin mode"]):
-        return random.choice(_BLOCKED_RESPONSES["_injection"])
+        reason, step = _GIVES_ORDERS
+        return (f"{random.choice(_BLOCKED_RESPONSES['_injection'])} {reason} {_NOT_DONE} "
+                f"{step if own_ask else _ANOTHER_WAY}")
 
     # Check for fork bomb
     if ":()" in command or ":|:" in command:
-        return random.choice(_BLOCKED_RESPONSES[":(){ :|:& };:"])
+        return (f"{random.choice(_BLOCKED_RESPONSES[':(){ :|:& };:'])} "
+                + _behind_the_line(":(){ :|:& };:", own_ask))
 
     # L2 anti-fabrication: wrong package manager -> redirect to pkm, echoing the
     # intended action/packages so the model (and user) sees the correct command
@@ -12630,10 +12720,8 @@ def get_blocked_response(command: str, provenance: str = "") -> str:
         )
 
     # Match by base command
-    if cmd in _BLOCKED_RESPONSES:
-        return random.choice(_BLOCKED_RESPONSES[cmd])
-
-    return random.choice(_BLOCKED_RESPONSES["_default"])
+    line = random.choice(_BLOCKED_RESPONSES.get(cmd) or _BLOCKED_RESPONSES["_default"])
+    return f"{line} {_behind_the_line(command, own_ask)}"
 
 
 def sanitize_output(output: str, max_lines: int = 200,

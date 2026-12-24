@@ -2040,6 +2040,10 @@ def refusal_without_handoff(tool_call: "ToolCall",
             provenance=getattr(tool_result, "effective_provenance", "") or ""))
     outcome = outcome or (getattr(tool_result, "outcome", "") or "")
     why = _REFUSED_WHY.get(outcome, _REFUSED_WHY_UNKNOWN)
+    if outcome == "invalid_arguments" and tool_call.name == "write_file":
+        from intergen.tools.write_file import NO_FOLDER_WORDS, _names_no_folder
+        if _names_no_folder((tool_call.arguments or {}).get("path")):
+            why = NO_FOLDER_WORDS
     if name_the_call:
         what, _cmd = card_action_description(tool_call)
     else:

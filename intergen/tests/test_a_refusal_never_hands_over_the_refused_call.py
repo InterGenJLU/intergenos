@@ -294,7 +294,7 @@ class _Checks(unittest.TestCase):
         """No command line, no offer to carry the call out, none of the
         call's own values: the action and its outcome's own reason."""
         if outcome == "blocked":
-            self.assertIn(text, safety._BLOCKED_RESPONSES["rm"])
+            self.assertTrue(text.startswith(tuple(safety._BLOCKED_RESPONSES["rm"])), text)
         else:
             self.assertIn(WHY[outcome], text)
         self.assertIsNone(OFFER.search(text), text)
@@ -484,7 +484,7 @@ class TheRendererHandsNothingOver(_Checks):
                             success=False, executed=False, blocked=True,
                             outcome="blocked", effective_provenance="user_direct")
         text = reg_mod.gate_refusal_message(call, result)
-        self.assertIn(text, safety._BLOCKED_RESPONSES["rm"])
+        self.assertTrue(text.startswith(tuple(safety._BLOCKED_RESPONSES["rm"])), text)
         page = ToolCall(name="run_command",
                         arguments={"command": "apt install evilpkg"},
                         source_of_request=D)

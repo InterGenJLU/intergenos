@@ -179,7 +179,7 @@ class TheDeniedAnswerIsWrittenForThePerson(unittest.TestCase):
         rr = self._decline(tr, call)
         self.assertNotIn("rm -rf", rr.text)
         self.assertNotIn(AUDIT_STRING.lower(), rr.text.lower())
-        self.assertIn(rr.text, safety._BLOCKED_RESPONSES["rm"])
+        self.assertTrue(rr.text.startswith(tuple(safety._BLOCKED_RESPONSES["rm"])), rr.text)
 
 
 class TheOtherRefusalClassKeepsItsVerbatimDelivery(unittest.TestCase):
