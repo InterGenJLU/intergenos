@@ -11,11 +11,12 @@ by the syntax tree of router.py:
 
 A  THE CENSUS. The functions that touch the store, each with the notes it reads and the notes it writes, are the
    table below and no other: the three notes are read by the check alone. The store also keeps the record of the
-   calls the floor withheld this turn (`withheld`: added to by _withhold_network_call, read by _network_withheld)
-   and the clauses a re-entry's reader read whole (`reentry_read`: set by _act_on_resolved for the re-entry's own
-   routing and given back after it, read by _reentry_clauses_read); neither is one of the three. The store is
-   reached in three forms only (an attribute of self._typed_storage(), a getattr of it, a local name bound to it)
-   and is never handed on.
+   calls the floor withheld this turn (`withheld`: added to by _withhold_network_call, read by _network_withheld),
+   the fixed commands the registry did not run this turn (`refused`: kept by _run_fixed_command, read by
+   _fixed_command_refused) and the clauses a re-entry's reader read whole (`reentry_read`: set by
+   _act_on_resolved for the re-entry's own routing and given back after it, read by _reentry_clauses_read);
+   none of them is one of the three. The store is reached in three forms only (an attribute of
+   self._typed_storage(), a getattr of it, a local name bound to it) and is never handed on.
 B  ONE CHECK, ONE CALLER. Outside its own definition the check is named once: the call in
    _execute_tool_for_intent.
 C  THE ACT WRITES BEFORE ITS CHECK READS. In that function's own statements `read` is set to None, then the
@@ -31,7 +32,7 @@ E  THE BUILD REACHES NO OTHER FUNCTION OF THE CENSUS than the two that write an 
    them the store and the text: no second check, no hand-over, no opening.
 F  THE NEXT TURN'S OPENING FINDS NONE. The setter of the turn's text as typed sets the three notes to None, and
    with them the two plain forms the keyword stage notes for its own turn (a status ask's, and a request to act's
-   in the package rules' own words), and the record of what was withheld; the ladder's opening, alone, assigns
+   in the package rules' own words), and the records of what was withheld and refused; the ladder's opening, alone, assigns
    that text, in a statement of its own.
 
 Each clause is shown to fail on the router's own source with one change made to it (the changes below); the first
@@ -52,7 +53,7 @@ STORE_NAMES = ("_typed_storage", "_turn_typed")
 # function -> (the notes it reads, the notes it writes); a property's setter is NAME.setter
 CENSUS = {
     "_turn_typed_text": (("text",), ()),
-    "_turn_typed_text.setter": ((), ("act_plain_form", "ambiguous", "moved", "plain_form", "read", "text", "withheld")),
+    "_turn_typed_text.setter": ((), ("act_plain_form", "ambiguous", "moved", "plain_form", "read", "refused", "text", "withheld")),
     "_typed_command": (("reentry",), ("ambiguous", "moved", "read")),
     "_typed_arguments": (("act_plain_form", "plain_form", "reentry"), ("read",)),
     "_not_as_typed": (("ambiguous", "moved", "read"), ("ambiguous", "moved", "read")),
@@ -63,6 +64,8 @@ CENSUS = {
     "_offer_the_held_call": (("act_plain_form",), ()),
     "_withhold_network_call": (("withheld",), ("withheld",)),
     "_network_withheld": (("withheld",), ()),
+    "_run_fixed_command": (("refused",), ("refused",)),
+    "_fixed_command_refused": (("refused",), ()),
 }
 # what each write of `read` gives it
 READ_IS_GIVEN = {
@@ -347,9 +350,9 @@ def _violations(source: str) -> list[str]:
 
     # F: the next turn's opening finds none
     if sorted(n for n in given_by_the_setter if n[0] != "text") != [
-            (note, "None") for note in ("act_plain_form", "ambiguous", "moved", "plain_form", "read", "withheld")]:
+            (note, "None") for note in ("act_plain_form", "ambiguous", "moved", "plain_form", "read", "refused", "withheld")]:
         found.append(f"F the setter of the turn's text does not set each of the three notes, the two plain forms and "
-                     f"the record of what was withheld to None, once: {sorted(given_by_the_setter)}")
+                     f"the records of what was withheld and refused to None, once: {sorted(given_by_the_setter)}")
     assigns = sorted(scope for scope, functions in scopes.items() for function in functions
                      for node in ast.walk(function)
                      if isinstance(node, ast.Attribute) and node.attr == "_turn_typed_text"
@@ -493,8 +496,8 @@ def test_a_build_that_reaches_another_function_of_the_census_is_seen():
 def test_an_opening_that_leaves_one_of_the_three_notes_is_seen():
     found = _violations(_changed(THE_SETTERS_THREE, "        local.read = None\n        local.ambiguous = None\n"))
     assert found == [
-        "A the census of _turn_typed_text.setter is ((), ('act_plain_form', 'ambiguous', 'plain_form', 'read', 'text', 'withheld')), the table says ((), ('act_plain_form', 'ambiguous', 'moved', 'plain_form', 'read', 'text', 'withheld'))",
-        "F the setter of the turn's text does not set each of the three notes, the two plain forms and the record of what was withheld to None, once: [('act_plain_form', 'None'), ('ambiguous', 'None'), ('plain_form', 'None'), ('read', 'None'), ('text', 'something else'), ('withheld', 'None')]",
+        "A the census of _turn_typed_text.setter is ((), ('act_plain_form', 'ambiguous', 'plain_form', 'read', 'refused', 'text', 'withheld')), the table says ((), ('act_plain_form', 'ambiguous', 'moved', 'plain_form', 'read', 'refused', 'text', 'withheld'))",
+        "F the setter of the turn's text does not set each of the three notes, the two plain forms and the records of what was withheld and refused to None, once: [('act_plain_form', 'None'), ('ambiguous', 'None'), ('plain_form', 'None'), ('read', 'None'), ('refused', 'None'), ('text', 'something else'), ('withheld', 'None')]",
     ], found
 
 
@@ -502,8 +505,8 @@ def test_an_opening_that_leaves_the_plain_form_of_a_request_to_act_is_seen():
     found = _violations(_changed("        local.plain_form = None\n        local.act_plain_form = None\n",
                                  "        local.plain_form = None\n"))
     assert found == [
-        "A the census of _turn_typed_text.setter is ((), ('ambiguous', 'moved', 'plain_form', 'read', 'text', 'withheld')), the table says ((), ('act_plain_form', 'ambiguous', 'moved', 'plain_form', 'read', 'text', 'withheld'))",
-        "F the setter of the turn's text does not set each of the three notes, the two plain forms and the record of what was withheld to None, once: [('ambiguous', 'None'), ('moved', 'None'), ('plain_form', 'None'), ('read', 'None'), ('text', 'something else'), ('withheld', 'None')]",
+        "A the census of _turn_typed_text.setter is ((), ('ambiguous', 'moved', 'plain_form', 'read', 'refused', 'text', 'withheld')), the table says ((), ('act_plain_form', 'ambiguous', 'moved', 'plain_form', 'read', 'refused', 'text', 'withheld'))",
+        "F the setter of the turn's text does not set each of the three notes, the two plain forms and the records of what was withheld and refused to None, once: [('ambiguous', 'None'), ('moved', 'None'), ('plain_form', 'None'), ('read', 'None'), ('refused', 'None'), ('text', 'something else'), ('withheld', 'None')]",
     ], found
 
 

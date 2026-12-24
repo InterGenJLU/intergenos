@@ -2008,6 +2008,13 @@ _ACTION_KIND = {
 }
 
 
+def why_it_did_not_run(tool_result: "ToolResult | None", outcome: str = "") -> str:
+    """The reason a person is given for a call that ran nothing: the sentence of
+    `outcome`, or of the outcome the registry recorded on `tool_result`."""
+    return _REFUSED_WHY.get(outcome or (getattr(tool_result, "outcome", "") or ""),
+                            _REFUSED_WHY_UNKNOWN)
+
+
 def refusal_without_handoff(tool_call: "ToolCall",
                             tool_result: "ToolResult | None" = None,
                             outcome: str = "", *,
@@ -2039,7 +2046,7 @@ def refusal_without_handoff(tool_call: "ToolCall",
             str(arguments.get("command", str(arguments))),
             provenance=getattr(tool_result, "effective_provenance", "") or ""))
     outcome = outcome or (getattr(tool_result, "outcome", "") or "")
-    why = _REFUSED_WHY.get(outcome, _REFUSED_WHY_UNKNOWN)
+    why = why_it_did_not_run(tool_result, outcome)
     if outcome == "invalid_arguments" and tool_call.name == "write_file":
         from intergen.tools.write_file import NO_FOLDER_WORDS, _names_no_folder
         if _names_no_folder((tool_call.arguments or {}).get("path")):

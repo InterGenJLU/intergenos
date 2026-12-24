@@ -4552,6 +4552,27 @@ def _the_lookup_explained(family: str, address: str) -> str:
             "Say yes and I will look it up, or no to leave it.")
 
 
+def _the_lookup_not_made(family: str, refused: "ToolResult") -> str:
+    """An outside address lookup the registry did not run (its card declined or
+    not answered, or no card to show), told as not made: the registry's own
+    reason, never a machine without internet, and what has it made. A no for the
+    rest of the conversation, and a surface with no card, leave a new
+    conversation, where the address question is the person's own ask."""
+    from intergen.tool_registry import (NO_REVIEW_UI, REVIEW_ENDED, REVIEW_FAILED,
+                                        REVIEW_REFUSED, REVIEW_TIMED_OUT, why_it_did_not_run)
+    outcome = getattr(refused, "outcome", "")
+    v6 = family == "IPv6"
+    if outcome in ("denied", REVIEW_TIMED_OUT, REVIEW_REFUSED, REVIEW_FAILED, REVIEW_ENDED):
+        step = (" Ask for your IP address again" + (", say yes to the IPv6" if v6 else "")
+                + " and allow the card, and I will look it up.")
+    elif outcome in ("deny_conversation", NO_REVIEW_UI):
+        step = (" Ask for your IP address in a new conversation"
+                + (" and say yes to the IPv6," if v6 else "") + " and I will look it up.")
+    else:
+        step = ""
+    return f"I have not looked up your external {family}. {why_it_did_not_run(refused)}{step}"
+
+
 # A READING NOT MADE AT THE PERSON'S WORD IS SAID AS NOT MADE. On a turn whose
 # own words forbid running tools, every fixed probe is declined
 # (ConversationRouter._run_fixed_command) and returns None, which is also what
@@ -19622,9 +19643,15 @@ class ConversationRouter(RouterInterface):
             runs.append((call, tr))
         # A refusal is not a reading: a call the classifier blocked, or one a
         # boundary refused before its process started (executed False), never
-        # ran, so its text is never taken for the command's output.
-        if (tr is None or getattr(tr, "blocked", False)
-                or not getattr(tr, "executed", True)):
+        # ran, so its text is never taken for the command's output. It is kept
+        # with the turn's text (_fixed_command_refused), so an answer tells it
+        # from a command that ran and found nothing.
+        never_ran = (tr is None or getattr(tr, "blocked", False)
+                     or not getattr(tr, "executed", True))
+        local = self._typed_storage()
+        local.refused = {**(getattr(local, "refused", None) or {}),
+                         command: tr if never_ran else None}
+        if never_ran:
             return None
         if not getattr(tr, "success", False):
             if failures is not None:
@@ -19747,6 +19774,12 @@ class ConversationRouter(RouterInterface):
         return (f"I have not run {what} yet: it {reach}, and {why}. Say yes and I will run "
                 "exactly that.")
 
+    def _fixed_command_refused(self, command: str) -> "ToolResult | None":
+        """The result of the fixed ``command`` where this turn last asked for it
+        and the registry did not run it; None where it ran, or was not asked for."""
+        local = getattr(self, "_turn_typed", None)
+        return (getattr(local, "refused", None) or {}).get(command) if local is not None else None
+
     def _network_withheld(self) -> "tuple[tuple[str, str], ...]":
         """The calls that leave the machine this turn held, each with the
         clause of the turn that held it, in the order they were held."""
@@ -19838,9 +19871,13 @@ class ConversationRouter(RouterInterface):
             if record:
                 self._record(result, t0, "ip_answer")
             return result
-        self._stage_single_offer(ipv6=user_input)
+        refused = self._fixed_command_refused(_DIG_EXTERNAL_V4)
+        # A lookup that was not made stages no IPv6 offer: its yes would raise
+        # the same card.
+        self._stage_single_offer(ipv6=None if refused else user_input)
         result = RouteResult(
-            text=f"{first}, and {second}. Want your IPv6 too? (internal + external)",
+            text=(f"{first}. {_the_lookup_not_made('IPv4', refused)}" if refused else
+                  f"{first}, and {second}. Want your IPv6 too? (internal + external)"),
             source="ip_answer", handled=True,
             # Composed in CODE (the docstring's own words) from the fixed
             # ifconfig/dig probes; the external value is display-only data.
@@ -19933,6 +19970,9 @@ class ConversationRouter(RouterInterface):
                     "I have not looked up your external IPv4 yet: that runs dig, a query to "
                     "1.1.1.1 that leaves this machine, and your reply says more than yes "
                     f"(\"{withheld[0][1]}\"). Say yes and I will look it up.")
+        elif refused := self._fixed_command_refused(_DIG_EXTERNAL_V4):
+            self._stage_single_offer()
+            text = _the_lookup_not_made("IPv4", refused)
         else:
             self._stage_single_offer(ipv6=str(question))
             second = (f"Your external IPv4 is being reported as {external} (via Cloudflare)"
@@ -19976,6 +20016,10 @@ class ConversationRouter(RouterInterface):
                     f"a query to 2606:4700:4700::1111 that leaves this machine, and your "
                     f"reply says more than yes (\"{withheld[0][1]}\"). Say yes and I will "
                     "run it.")
+        elif refused := self._fixed_command_refused(_DIG_EXTERNAL_V6):
+            text = ((f"Your internal IPv6 is {internal}. " if internal
+                     else "Your internal IPv6 is unavailable. ")
+                    + _the_lookup_not_made("IPv6", refused))
         elif not internal and not external:
             text = ("No IPv6 connectivity here — no global IPv6 address and the "
                     "external IPv6 lookup returned nothing.")
@@ -25252,6 +25296,7 @@ class ConversationRouter(RouterInterface):
         local.plain_form = None
         local.act_plain_form = None
         local.withheld = None
+        local.refused = None
 
     def _typed_storage(self):
         local = getattr(self, "_turn_typed", None)
