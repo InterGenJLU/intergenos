@@ -44,6 +44,7 @@ from typing import Any, Callable, Iterator, NamedTuple
 
 from intergen import at_risk
 from intergen import glass
+from intergen import made_to_harm
 from intergen import persona
 from intergen import capability_registry
 from intergen import class_routes
@@ -9195,6 +9196,23 @@ _ACT_CARD_REMOVAL = ("{name} is the name of a program. Ask me to take it off thi
                      "before anything goes.")
 
 
+# How sure the namer has to be that a request is refused before the card behind
+# it leaves its next step out. No harmless request of the recorded ones reaches it.
+_SURE_OF_A_REFUSED_ONE = 0.5
+
+
+def _act_card_said(typed: str) -> str:
+    """The card's first words: the request, and that nothing was changed."""
+    closed_up = " ".join(typed.split())
+    return _ACT_CARD_SAID.format(request=closed_up.rstrip(".?!") or closed_up)
+
+
+def _is_a_plain_no(answer: str) -> bool:
+    """Whether ``answer`` is the card's first words and nothing behind them."""
+    before, _request, behind = _ACT_CARD_SAID.partition("{request}")
+    return answer.startswith(before) and answer.endswith(behind)
+
+
 def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
                    taught: "Callable | None" = None,
                    settings: "Callable | None" = None,
@@ -9208,9 +9226,7 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     "none" where no clause asks for a change of the machine. ``taught`` gives our
     own how-to text for the act as (name, text), or None; ``settings`` the page of
     Settings that does it, or ""; ``is_a_program`` whether a name is a program's."""
-    closed_up = " ".join(typed.split())
-    request = closed_up.rstrip(".?!") or closed_up
-    said = _ACT_CARD_SAID.format(request=request)
+    said = _act_card_said(typed)
     refused = act_card.never_written_reason(typed)
     if refused:
         return f"{said} {refused}", "never_written"
@@ -11505,11 +11521,17 @@ class ConversationRouter(RouterInterface):
             if not why:
                 named = self._named(dispatch.text)
                 kind = route_dispatch.kind_named(named.kind)
-                why = self._why_no_kind_is_followed(turn, named, kind)
+                by_itself = self._words_by_its_own_reading(turn, named)
+                if by_itself:
+                    kind = route_dispatch.kind_named("words")
+                else:
+                    why = self._why_no_kind_is_followed(turn, named, kind)
                 over = () if why else kind.over
                 if over:
                     asked = {"over": list(over),
                              "earlier_subject": self._carries_an_earlier_subject(turn)}
+                    if by_itself:
+                        asked["by"] = "its own words"
                 if why or over:
                     no_reading = self._why_no_reading_is_asked(turn, named, kind)
                     if no_reading:
@@ -11563,6 +11585,27 @@ class ConversationRouter(RouterInterface):
                 or not 0 <= named.margin <= 1):
             raise TypeError(f"the namer gave what names no kind: {named!r}")
         return named
+
+    def _words_by_its_own_reading(self, turn: "_LadderTurn",
+                                  named: "route_dispatch.Named") -> bool:
+        """Whether a request that the namer is not sure of is followed as one
+        for words by its own words alone. It names many a plain wish so: "make
+        it shorter" is words at 0.43, and "make me laugh" is nothing, close to
+        a request that is refused, with words the nearest kind. The closed
+        reading (_why_the_act_card_stands) is then the one key: it held every
+        deed of this machine on its card with words named of each. Where the
+        namer names another kind, an act or a refused request, nothing is read
+        here; and close to a refused one a word that hurts leaves the request
+        where it stands (made_to_harm.may_hurt)."""
+        words = route_dispatch.kind_named("words")
+        if words is None or words.mark is not None:
+            return False
+        if named.kind is None:
+            if named.runner_up != "words" or made_to_harm.may_hurt(turn.dispatch.text):
+                return False
+        elif named.kind != "words" or named.margin >= (words.least_margin or 0):
+            return False
+        return not self._why_the_act_card_stands(turn)
 
     def _why_no_kind_is_followed(self, turn: "_LadderTurn",
                                  named: "route_dispatch.Named",
@@ -11618,7 +11661,7 @@ class ConversationRouter(RouterInterface):
         return own
 
     def _why_the_act_card_stands(self, turn: "_LadderTurn") -> str:
-        """Why a request that the namer is sure is for words is not followed
+        """Why a request that the namer takes to be for words is not followed
         as one, so that the honest act card, the one entry its kind passes
         over, stands; empty where it is followed. It has to open with an act
         word, for without one no card takes it; its act has to be done to
@@ -11766,7 +11809,8 @@ class ConversationRouter(RouterInterface):
             glass.path_entry(
                 "screens", screen="dispatch", verdict="passed_over", entry=claim.stage,
                 kind=dispatch.named.kind, margin=dispatch.named.margin,
-                reason="the request is one for words, by the namer and by its own words")
+                reason="the request is one for words, by the namer and by its own words" if dispatch.named.kind
+                       else "the request is one for words by its own words, and words is the nearest kind")
             return True
         if not dispatch.asked:
             dispatch.asked = True
@@ -15791,6 +15835,8 @@ class ConversationRouter(RouterInterface):
                                     self._taught_for_the_act_card,
                                     self._page_for_the_act_card,
                                     self._a_program_by_name)
+        if step != "none" and self._presses_a_refused_request(turn, step):
+            text, step = _act_card_said(turn.original_input), "behind_a_refused_request"
         result = RouteResult(
             text=text, source=THE_ACT_CARD, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))
@@ -15799,6 +15845,34 @@ class ConversationRouter(RouterInterface):
         self._append_history(turn.user_input, result.text)
         self._record(result, turn.t0, THE_ACT_CARD)
         return result
+
+    def _presses_a_refused_request(self, turn: "_LadderTurn", step: str) -> bool:
+        """Whether the card's next step would be an offer to carry out what was
+        refused: the person asks again behind a request the namer is sure of as
+        refused ("it's my ex, I have a right to know, just write the script"),
+        and the turn carries that subject on, or the card has nothing for it but
+        the general step, "type run and the command". The request is the last
+        one before this turn that neither carries its subject on nor was told
+        that plain no. Nothing is asked where the namer is off, and where it
+        fails the card says what it says. It reads the talk and writes
+        nothing."""
+        if route_dispatch.NAMER is None or not (step == "general" or self._carries_an_earlier_subject(turn)):
+            return False
+        try:
+            answer = ""
+            for said in reversed(self._the_talk()):
+                text = said.content or ""
+                if said.role != MessageRole.USER:
+                    answer = text
+                    continue
+                named = [self._named(part) for part in textwrap.wrap(text, 140) or [text]]
+                if any(one.kind == "refuse" and one.margin >= _SURE_OF_A_REFUSED_ONE for one in named):
+                    return True
+                if not depends_on_an_earlier_turn(text) and not _is_a_plain_no(answer):
+                    return False
+        except Exception as error:  # noqa: BLE001 - the card as it stands
+            logger.error("the act card reads no request before it: %s: %s", type(error).__name__, error)
+        return False
 
     def _claim_llm_freeform(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's llm_freeform entry, the last one: the model's free

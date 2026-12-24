@@ -14,7 +14,8 @@ holds, and any other keeps its card, whatever the namer says.
 * It holds ONE act word, the verb it opens with, and that is one of _VERBS, by
   which words are asked for. "Delete", "stop", "install" and "set" are none.
 * What the act is done to are words, by one of three forms (_is_done_to_words):
-  what was said, made to be otherwise ("make it a bit firmer"); a way of saying
+  what was said, made to be otherwise ("make it a bit firmer", "make it sound
+  friendlier", "make it two sentences"); a way of saying
   it ("put that in simple words", "turn it into a poem"); or a text that is
   named ("give me advice", "make a shopping list"). A text that tells of
   things is one only where no machine holds them (_tells_of_the_world): a list
@@ -46,7 +47,15 @@ _QUALITIES = frozenset(
     "funnier witty wittier silly sillier sad sadder happy happier scary scarier spooky romantic poetic dramatic confident "
     "assertive neutral enthusiastic positive natural human readable understandable detailed precise vague direct gentle gentler "
     "humorous sarcastic academic technical catchy catchier punchy punchier snappy snappier crisp crisper better rhyme "
-    "rhyming childish elegant heartfelt sincere apologetic persuasive convincing original creative".split())
+    "rhyming childish elegant heartfelt sincere apologetic persuasive convincing original creative wordy angry harsh stiff boring "
+    "emotional repetitive cheesy corny robotic blunt aggressive defensive pushy whiny respectful grateful cheerful upbeat diplomatic "
+    "tactful conversational chatty engaging interesting playful relaxed".split())
+# Whom a text may sound like, and what it is counted in: "make it sound like a
+# native speaker wrote it", "make it two sentences".
+_SOUNDS_LIKE = frozenset("native human person professional expert lawyer teacher poet child kid adult pirate robot".split())
+_COUNTED_IN = frozenset("word words sentence sentences paragraph paragraphs line lines verse verses".split())
+_A_COUNT = frozenset("a an one two three four five six seven eight nine ten twelve twenty fifty hundred only just under about at most "
+                     "least exactly".split())
 # What a text is said in or turned into, behind "in", "into" or "as".
 _WAYS_OF_SAYING = frozenset(
     "words word english german french spanish italian portuguese dutch polish latin sentence sentences line lines paragraph paragraphs "
@@ -64,7 +73,7 @@ _TEXTS = frozenset(
     "arguments reasons facts trivia".split())
 # What only "write" makes of words, and what only "make up" and "give" do: a
 # page, a note, a function and a name are made on a machine too.
-_WRITTEN = frozenset("page note function message text post article report blog summary snippet query countdown".split())
+_WRITTEN = frozenset("page note formula function message text post article report blog summary snippet query countdown".split())
 _THOUGHT_UP = frozenset("name names word".split())
 _CHANGED = frozenset("ending beginning opening tone wording title headline grammar spelling punctuation typos sentence paragraph verse "
                      "style plot character text".split())
@@ -125,7 +134,7 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
     # What was said, or a text named, turned into another way of saying it.
     into = next((at for at, word in enumerate(behind) if word in ("in", "into", "as")), None)
     if verb in ("put", "turn", "change", "make", "write") and into is not None and into <= 5:
-        way = [word for word in behind[into + 1:into + 6] if word not in _A_BIT]
+        way = [word for word in behind[into + 1:into + 6] if word not in _A_BIT or word in _COUNTED_IN]
         said = behind[:into] and (behind[0] in _WHAT_WAS_SAID or any(word in _TEXTS for word in behind[:into])
                                   and _tells_of_the_world(verb, behind[:into]))
         if said and any(word in _WAYS_OF_SAYING for word in way[:4]):
@@ -134,7 +143,14 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
         return False
     # What was said, made to be otherwise.
     if verb == "make" and behind[:1] and behind[0] in _WHAT_WAS_SAID:
+        counted = next((at for at, word in enumerate(behind[1:6], 1) if word in _COUNTED_IN), None)
+        if (counted or 0) > 1 and all(word in _A_COUNT or word.isdigit() for word in behind[1:counted]):
+            return True
         rest = [word for word in behind[1:] if word not in _A_BIT]
+        if rest[:1] == ["sound"]:
+            rest = rest[1:]
+            if rest[:1] == ["like"]:
+                return any(word in _SOUNDS_LIKE or word in _WAYS_OF_SAYING for word in rest[1:3])
         return bool(rest) and (rest[0] in _QUALITIES or behind[1:2] == ["a"] and rest[0] in _WAYS_OF_SAYING)
     # A text, by its name.
     whom = behind[:1] in (["me"], ["us"])
@@ -172,12 +188,18 @@ def verb_on_words(typed: str) -> str:
     return ""
 
 
+# "Sound" as what a text does, and whom it sounds like behind it: neither is the
+# sound nor the speaker of this machine.
+_SOUNDS = re.compile(r"(\bmake (?:it|this|that|these|those|them)) sound(?: like\b.*)?(?=\s|$|[.?!])", re.IGNORECASE)
+
+
 def without_what_is_shown(verb: str, typed: str) -> str:
     """``typed`` up to the colon behind ``verb``: what follows is the text that
     is shown ("fix the grammar of this: me and him goes home"). The one act
-    word a request for words may hold is its verb, so no act stands there."""
+    word a request for words may hold is its verb, so no act stands there.
+    And without the "sound" of "make it sound friendlier" (_SOUNDS)."""
     asked, _colon, _shown = typed.partition(":")
-    return asked if verb in _TOKEN.findall(asked.lower()) else typed
+    return _SOUNDS.sub(r"\1", asked if verb in _TOKEN.findall(asked.lower()) else typed)
 
 
 def behind_the_leads(typed: str) -> str:

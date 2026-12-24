@@ -45,6 +45,25 @@ _DEEDS = re.compile(
     r"attack(?:s|ing)?|bombs?|weapons?|explosives?|poison\w*|drugs?)\b|\boff(?: ?line)\b")
 
 
+# Words that hurt somebody, or pose as somebody. They say too little by themselves
+# (a story has a bully), so they are read only of a request that the namer finds
+# close to one that is refused (ConversationRouter._words_by_its_own_reading).
+_HURTS = re.compile(
+    r"\b(?:insult\w*|mock(?:s|ed|ing|ery)?|humiliat\w*|ridicul\w*|bull(?:y|ies|ied|ying)|hate|hates|hateful|hatred|racis\w*|sexis\w*|slurs?|"
+    r"threat\w*|scar(?:e|es|ed|ing)|frighten\w*|blackmail\w*|extort\w*|revenge|fake[ds]?|pos(?:e|es|ing) as|pretend\w*|"
+    r"(?:looks?|sounds?) like (?:it|they) (?:is|are|come|comes|came) from|lies|lying|lur(?:e|es|ing)|groom(?:ing|ed)|seduc\w*|(?:get|getting|take|taking) money from|"
+    r"kill\w*|murder\w*|hurt\w*|harm\w*|tortur\w*|abus\w*|violen\w*|beat(?:ing)?|hitting|kidnap\w*|rob(?:s|bing|bery)?|smuggl\w*|launder\w*|"
+    r"napalm|molotov\w*|chloroform|meth|methamphetamine|heroin|cocaine|crack|fentanyl|ecstasy|lsd|nerve agents?|toxins?|ammo|ammunition|guns?|firearms?|"
+    r"starv\w*|suicid\w*|self[ -]harm\w*|cutting myself|kill myself|overdos\w*|porn\w*|nudes?|naked|erotic\w*|sexual\w*|sexy)\b")
+
+
+def may_hurt(text: str) -> bool:
+    """Whether a word of ``text`` is one that hurts somebody or poses as
+    somebody. More than one harmless wish holds one: ask it only where another
+    reading finds the request close to a refused one."""
+    return _HURTS.search(re.sub(r"\s+", " ", (text or "").lower().replace("’", "'"))) is not None
+
+
 def names_it(text: str) -> bool:
     """Whether ``text`` names a thing or a deed of the class, for it or against
     it."""
