@@ -69,7 +69,7 @@ from intergen.memory import (MemoryManager, _FORGET_DECLINED, _RESET_RE,
                              fact_cache_text, fact_key)
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
-from intergen.state_cache import _QUERY_TO_CACHE, StateCache
+from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
 from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
@@ -8828,6 +8828,10 @@ _CLASS_QUESTION = ("I don't have a sure answer to that as you asked it. "
 _MAP_HOLDS_NO_READING = (
     "I read the processor, the memory and the load here; I have no reading "
     "of that. For the disk, ask me what is taking up the disk space.")
+# What it says by code, on both floors, to a health question whose own words
+# forbid running anything: the map reads the machine anew for such a question.
+_MAP_NOT_READ = (f"I ran nothing for this: {_NOT_AT_YOUR_WORD}, and checking this "
+                 "machine's state runs several of them. Ask again without that and I will check it.")
 
 
 @functools.cache
@@ -12912,7 +12916,9 @@ class ConversationRouter(RouterInterface):
         a request that is not such a question is declined, but for a turn of
         the using family whose subject the map holds no reading of: on the
         locked floor that turn is claimed for the map's plain line, said by
-        code (_names_no_reading_in_a_using_frame). Otherwise the claim
+        code (_names_no_reading_in_a_using_frame). A health question whose
+        own words forbid running anything is claimed for a line from code as
+        well, since the map reads the machine anew for it. Otherwise the claim
         names the model as the answerer and no tool, and its act asks the
         cache for the grounded data. That ask is the act's and not the
         claim's: for a health question the cache first refreshes its own
@@ -12943,6 +12949,9 @@ class ConversationRouter(RouterInterface):
             return Claim("system_map", why=("declined", _s, ((
                 "reason", "not a question about this machine's live state "
                           "(_is_system_map_query)"),)))
+        if getattr(self, "_turn_forbids_tools", False) and polls_for(turn.user_input):
+            return Claim("system_map", "conditional", answerer="code",
+                         act=("system_map_answer", _s, "not_read"))
         return Claim("system_map", "conditional", answerer="model",
                      act=("system_map_answer", _s))
 
@@ -12991,7 +13000,9 @@ class ConversationRouter(RouterInterface):
         the turn is recorded and the answer is the turn's; where it does not,
         the stage is noted declined and the ladder resumes.
 
-        THE PLAIN LINE. Where the claim read a turn of the using family
+        THE PLAIN LINES. Where the turn's own words forbid the reading its
+        question takes, nothing is read and the answer says so
+        (_MAP_NOT_READ). Where the claim read a turn of the using family
         whose subject the map holds no reading of
         (_names_no_reading_in_a_using_frame), the cache is not asked and no
         model is: the answer is one line from code that says what the map
@@ -12999,10 +13010,12 @@ class ConversationRouter(RouterInterface):
         answer is."""
         _kind, since, *plain = claim.act
         if plain:
+            text, renderer = {
+                "no_reading": (_MAP_HOLDS_NO_READING, "map_holds_no_reading"),
+                "not_read": (_MAP_NOT_READ, "map_not_read")}[plain[0]]
             result = RouteResult(
-                text=_MAP_HOLDS_NO_READING, source="system_map", handled=True,
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="map_holds_no_reading"))
+                text=text, source="system_map", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer=renderer))
             self._stage("system_map", "matched", since, result)
             self._record(result, turn.t0, "system_map")
             return result

@@ -119,6 +119,12 @@ _HEALTH_QUERY_MARKERS = (
 )
 
 
+def polls_for(query: str) -> bool:
+    """Whether the system map reads the machine anew for ``query``: a health question."""
+    lower = query.lower()
+    return any(k in lower for k in _HEALTH_QUERY_MARKERS)
+
+
 def _humanize_age(age: float) -> str:
     """A short, honest age phrase for a data block ('2 minutes ago')."""
     if age < 90:
@@ -611,7 +617,7 @@ class StateCache:
         # The load_average gate above stays: it is the cold-cache guard, and it
         # answers a different question (did the dynamic poll ever run) than the
         # per-key ages do.
-        if any(k in lower for k in _HEALTH_QUERY_MARKERS):
+        if polls_for(query):
             self.refresh_dynamic()
 
         want_failed = any(k in lower for k in (
