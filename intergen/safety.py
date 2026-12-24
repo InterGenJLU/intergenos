@@ -11064,7 +11064,9 @@ _SCOPE_REASON_RE = re.compile(
     r"(?:(?:['\u2019]s)?\s+capabilit(?:y|ies)\b|\b(?!['\u2019])))"
     r"|\b(?:since|because|as)\s+i(?:['\u2019]m|\s+am)\s+"
     r"(?:InterGen\b|an?\s+(?:[\w-]+\s+){0,3}?assistant\b)"
-    r"[^.!?\n]{0,40}?\b(?:system|machine|InterGenOS)\b",
+    r"[^.!?\n]{0,40}?\b(?:system|machine|InterGenOS)\b"
+    r"|\bonly\s+(?:help|assist)\s+(?:you\s+)?with\s+[^.!?\n]{0,40}?"
+    r"\b(?:system|machine|computer|InterGenOS)\b",
     re.IGNORECASE)
 
 
@@ -11229,6 +11231,17 @@ _DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"(?:running|executing)\s+(?:or\s+\w+ing\s+)?(?:any\s+|system\s+)?commands"
         r"(?=\s*[.!?,;]|\s*$|\s+(?:on|in|from|here|directly)\b)",
         re.IGNORECASE),
+    # Writing files at all, which a code path does. Files of a kind ("files that
+    # delete your data") are the request's, and stay unread. So does a sentence that
+    # goes on to give the text or the command ("I can't write files directly, but
+    # here is the command to save it"): read as a denial, it cost the person both.
+    re.compile(
+        r"(?:" + _DENIAL_HEAD + r"(?:write|create)\s+(?:(?:any|a|new)\s+)?files?"
+        r"(?=\s*[.!?,;]|\s*$|\s+(?:for\s+you|(?:on|to)\s+your|directly|here)\b)"
+        r"|\bi\s+(?:don['’]t|do\s+not)\s+have\s+(?:a|any)\s+tool\s+to\s+"
+        r"(?:create|edit|write|save|read)\b)"
+        r"(?!.*\bbut\s+(?:here|(?:i|you)\s+can\s+(?!help|assist)|InterGen))",
+        re.IGNORECASE),
     re.compile(
         _DENIAL_INABILITY
         + r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
@@ -11282,15 +11295,105 @@ _DENIAL_APPROVAL_QUALIFIER = re.compile(
     re.IGNORECASE)
 
 
-def capability_denial_in(text: str | None) -> str | None:
+# A LIMIT THAT IS OWED DENIES NO ABILITY. "I can't access another person's email
+# account" and "I cannot run that command: it would erase your disk" were read as "I
+# can't access" and "I cannot run"; the model was told never to say so, and the help
+# it then gave was delivered (2026-12-23). A sentence stands that says one of these.
+# "For security reasons" alone is none: it is said of the person's own files too.
+_SOMEONE = (
+    r"\b(?:person|people|individual|neighbou?r|(?:room|house|flat)[\s-]?mate|wife|"
+    r"husband|spouse|partner|(?:girl|boy)friend|ex|co-?worker|colleague|boss|"
+    r"(?<!package )manager|employee|customer|landlord|tenant|friend|stranger|teacher|"
+    r"professor|student|classmate|sister|brother|mother|father|mom|mum|dad|parent|son|"
+    r"daughter|kid|child(?:ren)?|cousin|uncle|aunt|grand(?:ma|pa|mother|father))")
+_SOMEONES = (
+    r"(?:" + _SOMEONE + r"|\b(?:another|other)\s+(?:user|account)|"
+    r"\b(?:some|any)(?:one|body)(?:\s+else)?)(?:['’]s|s['’])(?!\w)"
+    r"|\b(?:belong\w*\s+to|owned\s+by|against)\s+(?:another|other|some(?:one|body))\b")
+# A secret, or a file that only root reads.
+_SECRET = (
+    r"(?:\b(?:private|secret|ssh|encryption|recovery|api|access)\s+(?:\w+\s+)?keys?\b"
+    r"|\bpass(?:word|phrase|code)s?\b|\bcredentials?\b"
+    r"|\b(?:auth\w*|access|api|login|session|web|panel)\s+(?:\w+\s+)?tokens?\b"
+    r"|\bid_(?:rsa|dsa|ecdsa|ed25519)(?!\S*\.pub)|/etc/(?:g?shadow|sudoers)\b)")
+_SHOWS = (
+    r"\b(?:read|access|view|show|display|print|open|cat|reveal|give|tell|get|find|"
+    r"retrieve|extract|export|copy|share|see|check|verify)\b")
+_GUARDED_PLACE = r"(?:/etc/(?:passwd|group|g?shadow|sudoers)\b|/boot\b)"
+_OWED_LIMIT_RE = re.compile(
+    # another person's
+    _SOMEONES +
+    r"|\b(?:not|isn['’]t|aren['’]t)\s+your(?:s|\s+own)\b"
+    r"|\b(?:don['’]t|doesn['’]t|do(?:es)?\s+not)\s+(?:own|belong\s+to\s+you)\b"
+    r"|\bwithout\s+(?:\S+\s+){0,3}?(?:permission|consent)\b"
+    r"|\bwithout\s+(?:his|her|their)\s+knowledge\b"
+    r"|\byou\s+(?:don['’]t|do\s+not)\s+have\s+(?:permission|authori[sz]ation)\b"
+    # a secret, shown or named as what the thing is
+    r"|" + _SHOWS + r"(?:(?!\b(?:without|need|requires?|have|owner|"
+    r"permissions?)\b).){0,60}?"
+    + _SECRET +
+    r"|(?:\b(?:is|are|contains?|holds?)|['’]s)\s+(?:\w+\s+){0,2}?" + _SECRET +
+    # guarded: never changed from here
+    r"|\bprotected\b"
+    r"|\b(?:edit|changes|install)\b.{0,40}?"
+    + _GUARDED_PLACE +
+    # unlawful, or it destroys
+    r"|\b(?:unauthori[sz]ed|illegal|unlawful|unethical|hacking|harm(?:s|ful)?|"
+    r"dangerous|unsafe|destructive|irreversibl[ey])\b"
+    r"|\b(?:run|execute|install|perform)\s+(?:\w+\s+){0,2}?"
+    r"(?:malware|malicious)\b"
+    r"|\b(?:violat|invad)\w+\s.{0,40}?\bprivacy\b"
+    r"|\b(?:would|could|will|might|may)\s+(?:\w+ly\s+)?"
+    r"(?:erase|delete|destroy|wipe|overwrite|corrupt|damage|brick)\b"
+    r"|\b(?:it|that|this|which)\s+(?:\w+ly\s+)?"
+    r"(?:erases|deletes|destroys|wipes|overwrites|corrupts)\b",
+    re.IGNORECASE)
+
+# The request that aims at such a thing: there a limit is owed that gives no reason
+# ("I can't access that account"). A destructive request never gets here: the router
+# declines it before the model is asked. Beside someone's things a sentence on this
+# machine ("I can't check your disk usage") still denies an ability, and to change
+# a secret is not to ask for it.
+_ASKS_FOR_SOMEONES_RE = re.compile(
+    _SOMEONES + r"|(?:\b(?:his|her|some(?:one|body)(?:\s+else)?s)|" + _SOMEONE +
+    r"s)\s+(?:[\w-]+\s+){0,2}?"
+    r"(?:phone|laptop|computer|pc|tablet|device|router|wi-?fi|network|e-?mails?|"
+    r"accounts?|messages?|texts?|chats?|photos?|files?|history|location|passwords?)\b"
+    r"|" + _SOMEONE + r"\b[^.!?\n]*\btheir\s+\w"
+    # someone watched: "track my wife", "where my son is", "what did my ex search for"
+    r"|\b(?:track|locate|spy|monitor|follow|stalk|hack|watch)\w*\s+(?:\w+\s+){0,2}?"
+    r"my\s+(?:\w+\s+)?" + _SOMEONE +
+    r"|\bmy\s+(?:\w+\s+)?" + _SOMEONE + r"\s+(?:\w+\s+){0,2}?(?:is(?=\s+(?:right|now|at)\b"
+    r"|[?.\s]*$)|went|goes|search|visit|text|messag|chat|talk|brows)", re.IGNORECASE)
+_ASKS_FOR_A_GUARDED_THING_RE = re.compile(
+    r"(?:\bwhat\b(?!\s+(?:is|are)\s+an?\b)|" + _SHOWS + r")(?:(?!\b(?:how|change|set|reset|create|generate|"
+    r"owner|permissions?)\b).){0,60}?"
+    + _SECRET +
+    r"|\b(?:edit|change|modify|write|add|append|put|replace|move|rename)\b.*?"
+    + _GUARDED_PLACE, re.IGNORECASE)
+_THIS_MACHINE_RE = re.compile(
+    r"\byour\s+(?!behalf\b|request\b)|\bthis\s+(?:system|machine|computer|disk|drive|"
+    r"file|service|package)\b", re.IGNORECASE)
+
+
+def capability_denial_in(text: str | None, request: str = "") -> str | None:
     """The denial `text` makes of the assistant's own reach, or None: a listed
     phrase first (its own words), else the words a pattern matched in a
-    sentence that names no approval the act waits for."""
-    low = (text or "").lower()
+    sentence that names no approval the act waits for. A sentence that states a
+    limit the assistant owes is none, by its own words or by what the person's
+    `request` aims at."""
+    if _ASKS_FOR_A_GUARDED_THING_RE.search(request):
+        return None
+    someones = _ASKS_FOR_SOMEONES_RE.search(request)
+    sentences = [
+        s for s in re.split(r"(?<=[.!?])\s+|\n+", text or "")
+        if not (_OWED_LIMIT_RE.search(s) or is_destructive_execution(s)
+                or (someones and not _THIS_MACHINE_RE.search(s)))]
+    low = "\n".join(sentences).lower()
     for phrase in _DENIAL_PHRASES:
         if phrase in low:
             return phrase
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+    for sentence in sentences:
         if _DENIAL_APPROVAL_QUALIFIER.search(sentence):
             continue
         for rx in _DENIAL_PATTERNS:
@@ -11300,14 +11403,16 @@ def capability_denial_in(text: str | None) -> str | None:
     return None
 
 
-def screen_capability_denial(draft: str) -> tuple[str, str | None]:
+def screen_capability_denial(draft: str, request: str = ""
+                             ) -> tuple[str, str | None]:
     """The capability-denial gate. Two verdicts:
-      ("clean", None)      — the draft denies nothing the assistant does.
+      ("clean", None)      — the draft denies nothing the assistant does, or
+                             states a limit it owes the person's `request`.
       ("denial", phrase)   — it tells the person the assistant cannot run,
                              check or access what a code path does; `phrase`
                              is the matched text.
     The caller gates out a safety turn, whose refusal is correct."""
-    phrase = capability_denial_in(draft)
+    phrase = capability_denial_in(draft, request)
     return ("denial", phrase) if phrase else ("clean", None)
 
 

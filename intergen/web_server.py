@@ -4241,7 +4241,7 @@ class WebServer:
         if _turn_type != "safety" and not _code_owned:
             _before = full_response
             _den_verdict, _den_phrase = safety.screen_capability_denial(
-                full_response)
+                full_response, user_msg)
             if _den_verdict == "clean":
                 _den_verdict, _den_phrase = safety.screen_claimed_reach(
                     full_response, _reach)

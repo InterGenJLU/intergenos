@@ -23336,7 +23336,7 @@ class ConversationRouter(RouterInterface):
             ("capability_screen", capability_passes),
             # Reached by the refusal screen's regeneration alone.
             ("capability_denial_screen", lambda: screen_capability_denial(
-                text)[0] == "clean"
+                text, question_text(messages))[0] == "clean"
                 and screen_claimed_reach(text, reach)[0] == "clean"),
             ("sudo_absence_screen", lambda: screen_sudo_absence_claim(
                 text)[0] == "clean"),
@@ -23951,7 +23951,7 @@ class ConversationRouter(RouterInterface):
         # screen reads it.
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
-        verdict, _ = screen_capability_denial(regen.text)
+        verdict, _ = screen_capability_denial(regen.text, question_text(messages))
         if (verdict != "clean"
                 or screen_claimed_reach(regen.text, reach)[0] != "clean"
                 or self._regeneration_fails_the_chain(
@@ -23975,7 +23975,7 @@ class ConversationRouter(RouterInterface):
         Glass-logs the verdict every turn, clean included."""
         if reach is None:
             reach = self._turn_reach(source)
-        verdict, phrase = screen_capability_denial(draft)
+        verdict, phrase = screen_capability_denial(draft, question_text(messages))
         if verdict == "clean":
             verdict, phrase = screen_claimed_reach(draft, reach)
         if verdict == "clean":
