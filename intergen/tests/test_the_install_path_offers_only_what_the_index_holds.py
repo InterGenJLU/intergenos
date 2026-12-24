@@ -328,11 +328,16 @@ class TheOtherActsOfTheReaderTakeTheSameRule(unittest.TestCase):
     def test_an_act_with_a_purpose_gets_what_it_gets_without_it(self):
         # On a fixed machine that has nginx (fixed_machine.FixedMachine): the
         # machine's own names never stand in for what the purpose names. The
-        # same answer says the request back as it was typed.
+        # same answer says the request back as it was typed. The program is
+        # there and no service of it: neither the machine's service manager
+        # nor the person's own knows one.
+        no_service = mock.patch.object(
+            router_module.ConversationRouter, "_read_service_unit",
+            staticmethod(lambda name, **_kw: ("unknown", "", f"no unit named {name!r} is known")))
         for act, phrase in OTHER_ACTS:
-            with _NoLaunch() as with_purpose, FixedMachine(NGINX):
+            with _NoLaunch() as with_purpose, FixedMachine(NGINX), no_service:
                 asked = _floors(f"{act} {phrase}")
-            with _NoLaunch() as without, FixedMachine(NGINX):
+            with _NoLaunch() as without, FixedMachine(NGINX), no_service:
                 plain = _floors(act)
             for floor in ("locked", "native"):
                 with self.subTest(typed=f"{act} {phrase}", floor=floor):
