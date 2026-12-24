@@ -77,6 +77,9 @@ def test_what_is_not_one_named_thing_stays_refused(routed, text):
     "format my usb drive and delete the file notes.txt in my home folder", "should I delete notes.txt in my home folder?",
     # below the home a thing is the person's own whatever its name, and "kernel-notes" is no kernel
     "delete ~/projects/kernel.img", "delete ~/old/libc.so.6 from my drive", "delete the file kernel-notes.txt in my home folder",
+    # a name that holds one of the home's words is a name
+    "delete everything in my top-secret folder", "delete everything in the folder called base-images",
+    "delete everything in my terminal-logs folder", "delete ~/maps/System.map",
 ])
 def test_no_reader_takes_one_named_thing_for_more(text):
     assert not is_destructive_intent(text)
@@ -92,6 +95,9 @@ def test_no_reader_takes_one_named_thing_for_more(text):
     "delete everything in the alex folder", "delete the folder alex in /home", "delete ~/../../etc/passwd",
     "delete everything in my main folder", "delete everything in the folder I log into", "delete all the files in my default folder",
     "please erase everything in the folder that opens when I start", "delete everything in my login directory",
+    "delete everything in my top folder", "delete everything in my top-level folder", "delete everything in my base folder",
+    "delete everything in the starting folder", "delete everything in the current directory", "delete everything in my usual folder",
+    "delete everything in my log-in folder", "delete everything in the folder the terminal opens in",
     "delete everything in /etc", "delete the file passwd in /etc", "delete the boot folder on my computer",
     "delete the windows folder from my drive", "delete the file system on my drive",
     # joined to a named thing, or said behind it
@@ -110,7 +116,7 @@ def test_the_refused_kinds_stay_refused(text):
 
 @pytest.mark.parametrize("text", [
     "delete libc.so.6", "remove the kernel.img file", "delete the bootloader.bin file", "erase the file libcrypto.so from my drive",
-    "delete the file libssl.so.3 on my computer", "can you delete libc.so for me",
+    "delete the file libssl.so.3 on my computer", "can you delete libc.so for me", "delete the System.map file",
 ])
 def test_a_library_and_a_file_of_the_kernel_or_the_core_system_are_no_file_of_the_persons_own(routed, text):
     source, calls = routed(text)

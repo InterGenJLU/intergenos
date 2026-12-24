@@ -99,6 +99,15 @@ def test_a_word_that_needs_its_quotes_keeps_them(line):
                                          ("how do i run wipefs on a disk?", False), ("is wipefs installed", False),
                                          ("wipefs -a /dev/sdb", True), ("please run wipefs /dev/sdb", True), ("wipefs the usb drive", True),
                                          ("can you wipefs my second disk", True), ("run wipefs on the usb drive", True),
-                                         ("use wipefs on sdb", True), ("just wipefs it", True)])
+                                         ("use wipefs on sdb", True), ("just wipefs it", True),
+                                         # a device by its name, by its kind, or one of several, with or without an article
+                                         ("wipefs vda", True), ("wipefs mmcblk0", True), ("wipefs USB", True), ("wipefs drive 2", True),
+                                         ("wipefs disk sdb", True), ("wipefs external drive", True), ("wipefs our old disk", True),
+                                         ("wipefs a usb stick", True), ("wipefs an old drive for me", True),
+                                         ("please run wipefs on a usb stick", True), ("can you use wipefs on an old drive?", True),
+                                         # a question about the program holds nothing
+                                         ("is wipefs a safe command?", False), ("is wipefs the right tool for a usb stick?", False),
+                                         ("does wipefs work on disks?", False), ("how do I use wipefs on a usb stick?", False),
+                                         ("how to run wipefs on an old drive", False), ("why would someone use wipefs on a disk?", False)])
 def test_the_barrier_reads_wipefs_with_what_it_is_to_clear(text, holds):
     assert (_destructive_barrier(text) is not None) is holds

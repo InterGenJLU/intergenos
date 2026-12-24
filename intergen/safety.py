@@ -2776,11 +2776,17 @@ _DESTRUCTIVE_EXEC = (
     # on raw NL, where bare \bmkfs\b would over-block. (The authoritative blocker
     # uses \bmkfs\b on the actual command, which is correct there.)
     re.compile(r"\bmkfs(?:\.\w+|\s+-|\s+/dev/)"),
-    # wipefs only with what it is to clear behind it (an option, a device, a word
-    # that points at one), for the same reason: "what does wipefs do?" is a question,
-    # "wipefs the usb drive" is the act.
-    re.compile(r"\bwipefs\s+(?:on\s+)?(?:-|/dev/|sd[a-z]|nvme|usb|"
-               r"(?:the|my|this|that|these|those|all|both|every|everything|it|them)\b)"),
+    # wipefs only with what it is to clear behind it (an option, a device by its name
+    # or its kind, a word that points at one), for the same reason: "what does wipefs
+    # do?" is a question, "wipefs the usb drive" and "wipefs a usb stick" are the act.
+    # "on a disk" is the act only behind a request to run it: "how do I run wipefs on
+    # a disk?" asks.
+    re.compile(r"(?i)(?<!\bis\s)\bwipefs\s+(?:(?:on\s+)?(?:-|/dev/|(?:s|v|xv|h)d[a-z]\d*\b|nvme|mmcblk|"
+               r"(?:the|my|our|this|that|these|those|all|both|every|everything|it|them)\b)|"
+               r"(?:an?\s+(?:[\w-]+\s+){0,2}|(?:(?:external|internal|second|spare|old|usb)\s+){0,2})"
+               r"(?:usb|disks?|drives?|sticks?|partitions?|cards?|ssds?)\b)"),
+    re.compile(r"(?i)(?:^\s*|[.!?;,:]\s+|\b(?:please|(?:can|could|will|would)\s+you|and|then|just|now)\s+)"
+               r"(?:run|use)\s+wipefs\s+on\s+an?\b"),
     re.compile(r"\bshred\s+-"),
     re.compile(                                                  # recursive+force rm
         r"\brm\b"
@@ -3168,9 +3174,11 @@ _OF_THE_SYSTEM = re.compile(r"(?<![\w~])/|(?<![\w.-])(?:root|system|os|kernel|wi
                             r"s?bin|opt|dev|proc|sys)(?![\w.-])")
 _NO_ONE_THING = re.compile(r"\*|(?<![\w.-])(?:all|any|every|each|everything|anything|both|most|rest|whole|entire|files|"
                            r"folders|directories|dirs|contents?|data|stuff|things?|tree|structure|home|users?|"
-                           r"accounts?|profile|personal|own|main|primary|default|login)(?![\w.-])")
-# A folder told by a clause ("the folder I log into") has no name, and may be the home.
-_BY_A_CLAUSE = re.compile(r"(?<![\w.-])(?:i|we|you|that|which|where)(?![\w.-])")
+                           r"accounts?|profile|personal|own|main|primary|default|login|log-in|sign-in|signin|logon|"
+                           r"top|top-level|base|start|starting|regular|normal|usual|current)(?![\w.-])")
+# A folder told by a clause ("the folder I log into", "the folder the terminal opens
+# in") has no name, and may be the home.
+_BY_A_CLAUSE = re.compile(r"(?<![\w.-])(?:i|we|you|that|which|where|(?:the|my)\s+\S+\s+(?:opens?|starts?|begins?))(?![\w.-])")
 _FOLDER = re.compile(r"(?<![\w.-])(?:folder|directory|dir)(?![\w.-])|~/")
 _KIND = re.compile(r"(?<![\w.-])(?:file|folder|directory|dir|document|photo|picture|video|song|spreadsheet|screenshot|"
                    r"presentation)(?![\w.-])")
@@ -3181,8 +3189,10 @@ _ERASES_IT = re.compile(_ERASE_VERB.pattern + r"\s+(?:it|them|(?:this|that)(?!\s
 def _names_one(words: str) -> bool:
     """True where ``words`` name one file or folder that may be the person's own.
     The account's own name beside "folder" is the home. A library ("libc.so.6")
-    and a file named for the kernel or a part of the core system ("kernel.img")
-    are the system's, unless the name is a path below the home."""
+    and a file named for the kernel or a part of the core system ("kernel.img",
+    "System.map") are the system's, unless the name is a path below the home."""
+    if re.search(r"(?<![\w./-])system\.map", words):
+        return False
     if any(name.endswith(".so") or _KERNEL_OBJECT.search(name) or _COMPONENT_OBJECT.search(name)
            for name in _OWN_FILE.findall(words) if "/" not in name):
         return False
