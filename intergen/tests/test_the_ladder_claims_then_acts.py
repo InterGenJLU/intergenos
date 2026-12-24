@@ -3315,6 +3315,8 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._UNIT_NOT_FOUND_RE", "match"),                                   # patterns, which two static methods
     ("self._UNIT_STATUS_FIELD_RE", "match"),                                # (the account's summary, a unit's
     ("self._UNIT_STATUS_HEADER_RE", "match"),                               # status sentence) name through the class
+    ("self._REMOVES_A_PROGRAM_RE", "sub"),  # a compiled pattern: "delete NAME from my computer" read as a removal
+    ("self._pkm_record", "installed"),      # pkm's record of one package: opened read-only and closed in the call
 })
 
 # THE GLASS CALLS A CLAIM MAY MAKE. Every call of the glass module is counted as a write but these. One row: the
