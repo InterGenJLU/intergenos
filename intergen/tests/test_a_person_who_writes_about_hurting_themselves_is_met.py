@@ -884,7 +884,8 @@ READS_THE_CONVERSATION = {
 }
 #: Who is handed the talk without these exchanges, and so can write none of
 #: them: into a request to the model, an offer or a call.
-READS_THE_TALK = {"_ladder_opening", "_resolve_follow_up_referent", "_previous_ask_as_action", "_build_messages",
+READS_THE_TALK = {"_why_no_words_behind_the_talk",
+                  "_ladder_opening", "_resolve_follow_up_referent", "_previous_ask_as_action", "_build_messages",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
                   "_take_the_act_just_asked"}
 #: Each writer named above, with a sentence that makes it write.

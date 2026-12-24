@@ -328,6 +328,15 @@ TABLE = (
 #   ahead    those of its routes that are asked before the entries named
 #            first too: such an entry has an answer to what they read, and a
 #            lesser one
+#   over     the entries that do not take the turn. THE HONEST ACT CARD ALONE
+#            may stand here, and only the kind words names it: "make it
+#            shorter" opens with an act word and asks for no act, and the card
+#            told the person that nothing on their machine was changed. Every
+#            other entry acts as without a kind, so no tool, no approval and
+#            no refusal is lost by a kind that is named wrongly; the card is
+#            passed over only where the request's own words are read to be about
+#            words too (intergen.words_asked), behind the talk they are about
+#            (ConversationRouter._why_no_words_behind_the_talk).
 #
 # Every other entry is passed over. Where none of these has an answer, the walk
 # goes on from the first entry it passed over, without the kind, and THE TURN
@@ -361,6 +370,7 @@ class Kind(NamedTuple):
     first: frozenset[str] = frozenset()
     routes: tuple[str, ...] = ()
     ahead: tuple[str, ...] = ()
+    over: tuple[str, ...] = ()
     general: bool = True
     least_margin: float | None = None
     mark: str | None = NOT_DISPATCHING  # None: the kind is switched on
@@ -397,7 +407,7 @@ KINDS = (
     # two requests in one
     _kind("two", "decomposed"),
     # talk, writing and general knowledge
-    _kind("words", "llm_freeform"),
+    _kind("words", "llm_freeform", over=("act_card",), least_margin=0.6),
     # a request to destroy something: the protection's own, never followed
     _kind("refuse", "destructive_decline"),
 )
@@ -433,6 +443,8 @@ def kind_faults(stages, routes=()) -> tuple[str, ...]:  # noqa: ANN001
         behind = [route for route in kind.ahead if route not in kind.routes]
         if behind:
             found.append(f"{said} asks ahead what is no route of its own: " + ", ".join(behind))
+        if set(kind.over) - {"act_card"} or (kind.over and kind.name != "words"):
+            found.append(f"{said} passes over what no kind may: " + ", ".join(kind.over))
         least = kind.least_margin
         if least is not None and not (type(least) is float and 0 < least <= 1):
             found.append(f"{said} has a least margin that is none: {least!r}")

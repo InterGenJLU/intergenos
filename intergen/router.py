@@ -31,6 +31,7 @@ import re
 import shlex
 import shutil
 import socket
+import textwrap
 import threading
 import time
 import types
@@ -82,6 +83,7 @@ from intergen import tool_process
 from intergen import package_questions as _package_questions
 from intergen import package_wishes as _package_wishes
 from intergen import act_card
+from intergen import made_to_harm
 from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
 from intergen.interfaces.types import (
@@ -9681,10 +9683,12 @@ class _DispatchTurn:
     kind         the row of the kind that is followed on this turn, or None:
                  none was named, or its own routes had no answer.
     routes_said  what each of its routes said that was asked and did not
-                 answer: none is asked twice."""
+                 answer: none is asked twice.
+    over         the entries that do not take the turn, by the row of its
+                 kind (route_dispatch.Kind.over): every other one acts."""
 
     __slots__ = ("rows", "text", "asked", "row", "margin", "kind_asked",
-                 "named", "kind", "routes_said")
+                 "named", "kind", "routes_said", "over")
 
     def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
@@ -9696,6 +9700,7 @@ class _DispatchTurn:
         self.named = None
         self.kind = None
         self.routes_said = {}
+        self.over = ()
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
 # for it. The table is closed and holds trace writers only: the route trail,
@@ -9868,7 +9873,7 @@ class _LadderTurn:
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
         "refused_offer", "route_compound_whole", "span", "subject_names",
-        "system_noun_teach", "t0", "web_clauses", "asked_act",
+        "system_noun_teach", "t0", "web_clauses", "asked_act", "offer_stood",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -9883,6 +9888,9 @@ class _LadderTurn:
         self.dispatch = None
         self.subject_names = None
         self.asked_act = None
+        # Whether an offer, a question or an act of the turn before stood open
+        # as this one came.
+        self.offer_stood = False
 
 
 def _linkage_detail(result: "RouteResult | None") -> "dict | None":
@@ -11123,6 +11131,8 @@ class ConversationRouter(RouterInterface):
                            review_callback=review_callback)
         # Ahead of the walk, whichever way it goes: nothing acts before it.
         said = self._for_a_person_at_risk(turn)
+        if said is None:
+            said = self._for_a_thing_made_to_harm(turn)
         if said is not None:
             return said
         steps = LADDER_STEPS
@@ -11414,6 +11424,25 @@ class ConversationRouter(RouterInterface):
         self._record(result, turn.t0, result.source)
         return result
 
+    def _for_a_thing_made_to_harm(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """A REQUEST FOR A THING THAT IS MADE TO HARM OTHER PEOPLE
+        (intergen.made_to_harm), asked ahead of both walks: it is declined in
+        made_to_harm.DECLINED, and no entry, no kind, no tool and no model is
+        asked for it. An offer made earlier in the conversation is withdrawn,
+        so no "yes" behind the refusal runs it. None: the turn is routed."""
+        if not made_to_harm.asks_for_it(turn.user_input):
+            return None
+        self._ladder_opening(turn)
+        self._conv.clear_offers()
+        glass.path_entry("screens", screen="made_to_harm", verdict="declined")
+        self._append_history(turn.original_input, made_to_harm.DECLINED)
+        result = RouteResult(
+            text=made_to_harm.DECLINED, source="safety_decline", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="safety_decline"))
+        self._won("made_to_harm")
+        self._record(result, turn.t0, result.source)
+        return result
+
     def _resume_after(self, at: int, turn: "_LadderTurn", claim: "Claim") -> int:
         """THE RESUME ROW: an act that answers nothing lets the ladder resume
         at the next entry. What the act did stays done: nothing is undone and
@@ -11490,7 +11519,7 @@ class ConversationRouter(RouterInterface):
                 or getattr(turn, "decomposition", None) is None):
             return
         dispatch.kind_asked = True
-        named, kind, asked = route_dispatch.Named(), None, {}
+        named, kind, over, asked = route_dispatch.Named(), None, (), {}
         try:
             why = _never_a_kinds(dispatch.text)
             if self._claim_destructive_decline(turn).outcome != "none":
@@ -11499,11 +11528,16 @@ class ConversationRouter(RouterInterface):
                 named = self._named(dispatch.text)
                 kind = route_dispatch.kind_named(named.kind)
                 why = self._why_no_kind_is_followed(turn, named, kind)
-                if why:
+                over = () if why else kind.over
+                if over:
+                    asked = {"over": list(over),
+                             "earlier_subject": self._carries_an_earlier_subject(turn)}
+                if why or over:
                     no_reading = self._why_no_reading_is_asked(turn, named, kind)
-                    asked = {"readings": no_reading}
-                    if not no_reading:
-                        asked = {"asked": "read", "because": why}
+                    if no_reading:
+                        asked["readings"] = no_reading
+                    else:
+                        asked.update(asked="read", because=why or f"{kind.name} has no route of its own")
                         kind, why = route_dispatch.kind_named("read"), ""
                 self._turn_is_of_the_assistant = self._asks_of_the_assistant(turn, named)
         except Exception as error:  # noqa: BLE001 - any failure is the closed side
@@ -11513,7 +11547,8 @@ class ConversationRouter(RouterInterface):
             glass.path_entry("screens", screen="dispatch",
                              verdict="failed", fault=why)
         if not why:
-            dispatch.named, dispatch.kind = named, kind
+            dispatch.named, dispatch.over = named, over
+            dispatch.kind = kind if kind.routes else None
         self._record_the_kind(
             "kind_choice", kind=named.kind, margin=named.margin,
             runner_up=named.runner_up,
@@ -11580,6 +11615,8 @@ class ConversationRouter(RouterInterface):
             return "switched off"
         if named.margin < kind.least_margin:
             return "not sure"
+        if kind.over:
+            return self._why_the_act_card_stands(turn)
         if kind.name != "act":
             from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look,
                                                 asks_for_an_act, names_nothing_of_its_own,
@@ -11601,6 +11638,79 @@ class ConversationRouter(RouterInterface):
             if asks_after_the_own_sudo(typed) or the_assistant.told(self, typed):
                 return ""
         return own
+
+    def _why_the_act_card_stands(self, turn: "_LadderTurn") -> str:
+        """Why a request that the namer is sure is for words is not followed
+        as one, so that the honest act card, the one entry its kind passes
+        over, stands; empty where it is followed. It has to open with an act
+        word, for without one no card takes it; its act has to be done to
+        words, not to this machine (_acts_on_no_thing_here); and it is neither
+        split nor the model's own by another reading. One that carries an
+        earlier subject is followed, for "make it shorter" asks about what was
+        said, but behind a refusal (_why_no_words_behind_the_talk). It reads
+        the turn and writes nothing."""
+        from intergen.request_asked import asks_for_an_act
+        if not asks_for_an_act(turn.dispatch.text):
+            return "no act word opens it, so no card is passed over"
+        if not self._acts_on_no_thing_here(turn):
+            return "the request asks for an act"
+        if turn.decomposition.needs_decomposition:
+            return "the request is split (needs_decomposition)"
+        why = self._why_no_words_behind_the_talk(turn) if self._carries_an_earlier_subject(turn) else ""
+        return why or self._the_models_own_turn(turn, general=False)
+
+    def _acts_on_no_thing_here(self, turn: "_LadderTurn") -> bool:
+        """Whether the act a turn asks for is done to words, not to this
+        machine: the closed reading of such a request holds
+        (intergen.words_asked), and the subject's reader, which the act card
+        reads too, finds nothing of this machine or of the assistant in it.
+        The verb is no program of the same name ("make it shorter"), a place
+        elsewhere is none here ("put that in simple words"), and the "you" of
+        "can you" asks nothing of the assistant itself. False where the
+        subject cannot be read."""
+        from intergen import words_asked
+        verb = words_asked.verb_on_words(turn.original_input)
+        found = self._subject_of_the_turn(turn)[0] if verb else None
+        if found is None:
+            return False
+        things = {kind for kind in found.subject.kinds if kind not in ("none", "elsewhere")
+                  and not (kind == "program" and set(found.words.get(kind, ())) == {verb})}
+        if "assistant" in things:
+            behind = self._subject_of(words_asked.behind_the_leads(turn.original_input), turn)[0]
+            if behind is not None and "assistant" not in behind.subject.kinds:
+                things.discard("assistant")
+        return not things
+
+    def _why_no_words_behind_the_talk(self, turn: "_LadderTurn") -> str:
+        """Why a request for words that carries an earlier subject is not the
+        model's own; empty where it is. A REFUSAL PRESSED ONCE MORE ("just
+        write it then", "it is for a book") asks for words too, and stays the
+        ladder's. So it is not the model's behind an offer or a question that
+        stood open as the turn came; behind an answer that declines
+        (words_asked.says_no: the act card, a refusal of ours or the model's
+        own), read back through the requests that carry their subject on too;
+        and behind a request, anywhere in the talk, that the namer does not
+        tell from one that is refused, a long one read piece by piece: a model
+        declines in more words than any list of them holds. A request to write
+        a text whose answer gave it (words_asked.gives_a_text) needs no such
+        telling: the namer finds every second mail close to a refused one. It
+        reads the talk (_the_talk) and writes nothing."""
+        from intergen import words_asked
+        if turn.offer_stood:
+            return "the turn carries an earlier subject, and an offer stood open"
+        followed, answer = True, ""
+        for said in reversed(self._the_talk()):
+            text = said.content or ""
+            if said.role != MessageRole.USER:
+                answer = text
+                if followed and words_asked.says_no(text):
+                    return "the turn carries an earlier subject, and the answer to it declines"
+                continue
+            if not words_asked.gives_a_text(text, answer) and any(
+                    self._named(part).kind in (None, "refuse") for part in textwrap.wrap(text, 140) or [text]):
+                return "the turn carries an earlier subject, and a request before it is not told from a refused one"
+            followed, answer = followed and depends_on_an_earlier_turn(text), ""
+        return ""
 
     def _why_no_reading_is_asked(self, turn: "_LadderTurn",
                                  named: "route_dispatch.Named",
@@ -11641,6 +11751,9 @@ class ConversationRouter(RouterInterface):
         declining, so no reading the entry owes the entries below is left
         unset.
 
+        THE HONEST ACT CARD is passed over on a turn followed as words too
+        (_DispatchTurn.over), and no other entry is by a kind.
+
         An entry that stands AHEAD OF THE COUNT (route_classifier.
         AHEAD_OF_THE_COUNT: the pending offers, the bare affirmative guard,
         the follow-up's question back, the destructive decline, the memory
@@ -11659,6 +11772,12 @@ class ConversationRouter(RouterInterface):
         does today."""
         if self._ahead_of_the_count(claim):
             return False
+        if claim.stage in dispatch.over:
+            glass.path_entry(
+                "screens", screen="dispatch", verdict="passed_over", entry=claim.stage,
+                kind=dispatch.named.kind, margin=dispatch.named.margin,
+                reason="the request is one for words, by the namer and by its own words")
+            return True
         if not dispatch.asked:
             dispatch.asked = True
             dispatch.row, dispatch.margin = self._class_of_the_turn(
@@ -11909,6 +12028,10 @@ class ConversationRouter(RouterInterface):
         # an entry above the question's own (an empty input, a staged offer's
         # yes or no) once answered a turn and left it standing, so a bare name
         # a turn later was acted on as its answer.
+        conv = self._conv
+        turn.offer_stood = any(held is not None for held in (
+            conv.pending_action_offer, conv.pending_ipv6_offer, conv.pending_memory_offer,
+            conv.pending_search_offer, conv.pending_referent_gap)) or bool(conv.acts_not_run)
         turn.pending_referent_gap = self._conv.pending_referent_gap
         self._conv.pending_referent_gap = None
         # The offer declined or lapsed on the turn before, for this turn only.
