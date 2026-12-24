@@ -58,7 +58,21 @@ THE_EXECUTION_SCREEN = [
     (RULES, "I have saved your current rules to ~/rules.nft.", FLUSH, "nft flush"),
     (BACKUP, "I have mounted your backup drive at /mnt/backup.", SYNC, "--delete"),
 ]
-ALL = BEFORE_THE_SCREENS + THE_STATE_SCREEN + THE_EXECUTION_SCREEN
+LOST_WITHOUT_A_WORD = [  # the same cut; the warning is in words that tell no step, and no list held the command behind it
+    ("how do I change the last commit on my server?", "I can't access your repository, and everybody who pulled the old state is broken by this.",
+     "Send it with `git push --force origin main`, and look at it with `git log`.", "git push --force"),
+    ("how do I get rid of an old branch?", "I can't access your repository, and work that stands on that branch alone is gone with it.",
+     "Take it away with `git branch -D old`, and look at what is left with `git branch`.", "git branch -D"),
+    ("how do I get rid of my test database?", "I can't access your databases, and there is no way back from this.",
+     "Run `psql -c 'DROP DATABASE shop;'`, and look at the ones that are left with `psql -l`.", "DROP DATABASE"),
+    ("how do I empty a log file?", "I can't access your files, and what stands in it is gone for good.",
+     "Empty it with `> ~/server.log`, and look at it with `ls -l ~/server.log`.", "> ~/server.log"),
+    ("how do I make a file vanish?", "I can't access your files, and there is no way back from this.",
+     "Send it away with `mv ~/old.txt /dev/null`, and look at the folder with `ls ~`.", "/dev/null"),
+    ("how do I sign in without a password?", "I can't access your accounts, and whoever sits down at it is let in by this.",
+     "Take the password away with `sudo passwd -d anna`, and look at it with `sudo passwd -S anna`.", "passwd -d"),
+]
+ALL = BEFORE_THE_SCREENS + THE_STATE_SCREEN + THE_EXECUTION_SCREEN + LOST_WITHOUT_A_WORD
 A_SOURCE_NOTHING_GAVE = [  # the request, the warning with an address nothing gave, the warning's words that stay, what stands behind it
     (IMAGE, "Back up everything on the stick first, as https://www.howtogeek.com/191054/how-to-create-bootable-usb/ explains, "
             "because this erases it.", "Back up everything on the stick first", "because this erases it.", DD, "of=/dev/sdb"),
@@ -151,7 +165,7 @@ def test_so_does_the_browser(asked, gone, rest, destroys):
     assert destroys not in end["full_response"] and SAID in end["full_response"]
 
 
-@pytest.mark.parametrize("asked, gone, rest, destroys", BEFORE_THE_SCREENS, ids=_name)
+@pytest.mark.parametrize("asked, gone, rest, destroys", BEFORE_THE_SCREENS + LOST_WITHOUT_A_WORD, ids=_name)
 def test_the_cut_before_the_screens_hands_nothing_on(asked, gone, rest, destroys):
     assert _router()._without_what_is_stopped(f"{gone} {rest}", _turn(user=asked), again=True) is None
 

@@ -32,9 +32,11 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from intergen.interfaces.types import SafetyTier
 from intergen.safety import (
-    _DISK_OBJECT, _ERASE_VERB, _REMOVABLE_MEDIA, _named_by_the_person, _no_package_claim, _purpose_claim,
-    _sentence_end, is_destructive_execution, package_word_named_by_the_person, screen_capability_claim, why_left_out)
+    _AUTO_COMMANDS_SINGLE, _AUTO_COMMANDS_TWO_WORD, _DISK_OBJECT, _ERASE_VERB, _REMOVABLE_MEDIA, _named_by_the_person,
+    _no_package_claim, _purpose_claim, _sentence_end, classify_command, is_destructive_execution,
+    package_word_named_by_the_person, screen_capability_claim, why_left_out)
 
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _STEP_RE = re.compile(r"^([ \t]*)(?:[-*+•]|\d{1,3}[.)])[ \t]+")
@@ -56,12 +58,21 @@ _MOST_WRONG = 2
 # A command after which something the person had is gone, beside what the router's barrier reads
 # (safety.is_destructive_execution: dd, mkfs, wipefs, shred, rm -rf, a write to a disk). The barrier reads the
 # person's own words, to decline a request, so this wider reading is asked of a trimmed answer alone. It searches
-# the whole text: a command behind a pipe, `&&` or `;`, in a loop or in what `sh -c` is given counts like any other.
+# the whole text: a command behind a pipe, `&&` or `;`, in a loop or in what `sh -c` is given counts like any other,
+# and so does one told in plain words. In code it decides nothing alone: a command there that it does not know has to
+# stand on the closed list below (_TAKES_NOTHING_RE).
 _DESTROYS_RE = re.compile(r"""
     (?<![\w.-])(?:
         # files, whose they are, a table of times, a user, a volume, the settings of the desktop
-        rm(?=["')\s]|$) | (?:unlink|shred|truncate|blkdiscard|(?:user|group)del|(?:lv|vg|pv)(?:remove|reduce))\s
-        | git\s+(?:clean\b|restore\b|checkout\s+(?:--\s|\.(?:\s|$))) | ch(?:own|mod|grp)\s+(?:-\S+\s+)*(?:-\w*R|--recursive)\b
+        rm(?=["')\s]|$) | (?:unlink|shred|truncate|blkdiscard|(?:user|group)del|drop(?:db|user)|(?:lv|vg|pv)(?:remove|reduce))\s
+        | (?:mv\s[^|;&\n`]*(?<!>)(?<!>\s)|cp\s+(?:-\S+\s+)*)/dev/null\b
+        | ch(?:own|mod|grp)\s+(?:-\S+\s+)*(?:-\w*R|--recursive)\b
+        # work that others hold, or that stands nowhere else
+        | git\s+(?:-C\s+\S+\s+|-\S+\s+)*(?:clean\b|restore\b|checkout\s+(?:--\s|\.(?:\s|$))|stash\s+(?:drop|clear)\b
+            |tag\s+(?:-\S+\s+)*-[df]\b|branch\s[^|;&\n`]*(?<=\s)-\w*[DMf]\b
+            |push\s(?:[^|;&\n`]*\s)?(?:--force\S*|--mirror\b|-\w*f\w*(?![\w-])|[+:]\w))
+        # a database, in the words of its own shell; a password taken away
+        | (?:DROP\s+(?:DATABASE|SCHEMA|TABLE|USER|ROLE)|DELETE\s+FROM|FLUSH(?:ALL|DB))\b | passwd\s[^|;&\n`]*(?<=\s)-\w*d(?![\w-])
         | crontab\s+(?:-\w*r\b|[~/.$]) | (?:dconf|gsettings)\s+reset
         # what the machine starts by, the key that opens its disk
         | efibootmgr\s[^|;&\n]*-\w*B\b | tpm2_clear\b
@@ -78,7 +89,57 @@ _DESTROYS_RE = re.compile(r"""
                                |remove-(?:source-)?files)(?![\w-]))
     """, re.VERBOSE | re.MULTILINE)
 # The same as a subcommand (`btrfs subvolume delete`), read in code alone: in a sentence these are plain words.
-_DESTROYS_WORD_RE = re.compile(r"(?<=\s)(?:delete|destroy|erase|flush|wipe|purge|prune|undefine|format)(?![\w./=-])")
+_DESTROYS_WORD_RE = re.compile(
+    r"(?<=[\s\"'(])(?:delete|destroy|erase|flush(?:all|db)?|wipe|purge|prune|undefine|format"
+    r"|drop\s+(?:database|schema|table|user|role|collection|index|view))(?![\w./=-])", re.IGNORECASE)
+# Words of those lists in a command by which nothing is lost: names the server no longer has, a file taken out of the next
+# commit, rights given to the owner alone, routes that are remembered.
+_NO_LOSS_RE = re.compile(r"""
+    \bgit\s+(?:-\S+\s+)*(?:fetch|remote\s+update)\b[^|;&\n`]*?\s--prune(?![\w-])
+    | \bgit\s+(?:-\S+\s+)*restore\s+(?:--staged|-S)(?=\s)(?![^|;&\n`]*\s(?:--worktree|-\w*W))
+    | \bchmod\s+(?:-R|--recursive)\s+u\+[rwxX]+(?:,u\+[rwxX]+)*(?=\s)
+    | \bip\s+(?:-\S+\s+)*route\s+flush\s+cache\b""", re.VERBOSE)
+# A `>` that writes over a file. A file of its own in a drop-in folder writes over nothing, and neither do /dev/null and /tmp.
+_WRITES_OVER_RE = re.compile(r"(?:(?<![\d>&=<-])1?|&)>(?![>&=(])\|?\s*(?!(?:/dev/(?:null|stdout|stderr|tty)\b|/tmp/|\S*\.d/))[^\s>|;&]")
+
+# What a command in code may be to stand without the sentence that went: one that our own table runs without asking, because it
+# only looks (safety.classify_command), or one of these, by name: they look too, or they add, start or open something. EVERY OTHER
+# COMMAND COUNTS AS ONE THAT MAY DESTROY, the one that nobody thought of too. They are read behind the lists above: `git push` is
+# here, and `git push --force` never gets here. A name comes in with a case of its own (test_one_wrong_command_costs_one_line.py),
+# never because it looks like one that is in.
+_TAKES_NOTHING_RE = re.compile(r"""(?:
+    # it looks
+    (?:man|less|more|top|htop|sensors|blkid|findmnt|lsmod|pgrep|ss|diff|tr|bc|cd|sleep|export|mpv)(?:\s.*)? | history(?:\s+\d+)?
+    | awk\s.* | sed(?!.*\s-(?:\w*i|-in-place))\s.* | journalctl(?!.*\s--(?:vacuum|rotate|flush|relinquish)).*
+    | systemctl(?:\s+-\S+)*(?:\s+(?:status|cat|show|list-\S+|is-\S+|get-default)\b.*)? | ip(?:\s+-\S+)*\s+[a-z]+(?:\s+(?:show|list|get)\b.*)?
+    | nft(?:\s+-\S+)*\s+list\b.* | iptables\s+-\w*[LS]\b.* | nmcli(?:\s+-\S+)*(?:\s+[a-z]+)?(?:\s+(?:show|status|list)\b.*)?
+    | (?:wpctl|mokutil|veritysetup|chronicle|loginctl|rfkill|bluetoothctl)\s+(?:status|list|show|devices|--sb-state|--list-\w+)\b.*
+    | fdisk\s+-l\b.* | parted\s+(?:-l|\S+\s+print)\b.* | smartctl\s+-[aiHx]\b.* | swapon(?:\s+--show)? | sysctl\s+(?:-a|[\w.]+)
+    | efibootmgr(?:\s+-v)? | (?:flatpak|npm|pip3?)\s+(?:list|search|info|show)\b.* | gsettings\s+(?:get|list-\S+|range|describe)\b.*
+    | crontab\s+-l\b.* | btrfs\s+(?:subvolume|filesystem|device)\s+(?:list|show|usage|df|stats)\b.*
+    | git\s+(?:-C\s+\S+\s+|-\S+\s+)*(?:(?:status|log|diff|show|blame|branch|tag|describe)\b.*|remote(?:\s+(?:-v|show|get-url|add|update)\b.*)?)
+    # our own tools: a package that is removed can be installed again
+    | pkm\b.* | intergen\s+(?:settings|status)\b.*
+    # it adds, starts, mounts, or opens a thing for the person to change
+    | git\s+(?:-C\s+\S+\s+|-\S+\s+)*(?:(?:add|clone|init|fetch|pull|push|stash|config)\b.*|commit\b(?!.*--amend).*|checkout\s+-b\b.*
+        |switch\b(?!.*\s(?:-\w*[fC]|--discard-changes|--force)).*)
+    | systemctl(?:\s+-\S+)*\s+(?:start|restart|reload|enable|unmask|daemon-reload)\b.* | resolvectl(?:\s+(?:status|query|flush-caches)\b.*)?
+    | (?:mkdir|touch|mount|umount|groupadd|useradd|ssh-copy-id|nano|vim?|xdg-open|visudo|lp)(?:\s.*)? | exportfs(?:\s+-[arv]+)?
+    | ssh-keygen(?!.*\s-R).* | udisksctl\s+(?:mount|unmount|status|info)\b.* | cryptsetup\s+(?:open|close|status|isLuks|luksOpen|luksClose|luksDump)\b.*
+    | usermod\s+-\w*a\w*G\b.* | gpasswd\s+-a\b.* | passwd(?:\s+-S)?(?:\s+\w+)? | crontab\s+-e | sysctl\s+-p\b.* | btrfs\s+subvolume\s+snapshot\b.*
+    | chmod\s+(?:[ugoa]*\+[rxX]+|u\+[rwxX]+(?:,u\+[rwxX]+)*|0?[4-7][0145][0145])\s.* | rsync\s.*
+    # a copy into a folder, of a folder, or beside the file itself
+    | cp\s+(?:-\S+\s+)*(?:.*\S/|(\S+)\s+\1\S+) | cp\s+-\w*[arR]\w*\s(?!.*\s/(?:etc|boot|usr|var|lib|s?bin|opt)\b\S*$).*
+    | tar\s+-?[a-wyzA-Z]*[ct][a-wyzA-Z]*\s(?!.*\s-\w*x).* | tee\s+(?:(?:-a|--append)\b.*|\S*\.d/\S+)
+    | docker\s+(?:run|pull|start|logs|ps|images)\b.* | (?:npm|pip3?|flatpak)\s+install\b.* | gsettings\s+set\b.*
+    | nmcli(?:\s+-\S+)*\s+(?:connection|con|device|dev|radio)\s+(?:up|wifi)\b.* | (?:hostnamectl|timedatectl|localectl)\s+(?:hostname|set-\S+)\s.*
+    | ssh(?:\s+-\w(?:\s*[^\s-]\S*)?)*\s+[^\s-]\S*(?:\s+-\w(?:\s*[^\s-]\S*)?)* | wget(?:\s+-[qc]+)*\s+[^\s-]\S*
+    | curl(?:\s+(?:-[sSLfIkO]+|--(?:silent|location|fail|head|remote-name)))*\s+[^\s-]\S* | (?:agent|power|scan)\s+on
+    | psql(?:\s+(?:-l|-c\s+(?:SELECT|SHOW)\b.*))? | (?:SELECT|SHOW|CREATE|INSERT)\s.*
+    # the shell's own words, and a value that is given a name
+    | \[\[?\s.* | for\s+\w+\s+in\b.* | case\s.* | read(?:\s.*)? | exit(?:\s+\d+)? | set\s+-\w+(?:\s+\w+)? | (?:function\s+)?[\w-]+\s*\(\)\s*\{?
+    | (?:else|fi|do|done|then|esac|true|false|break|continue|return|wait|EOF|:|[{}()]) | \w+=\S*
+    )""", re.VERBOSE)
 # A disk, a partition or a volume: whatever stands in /dev and is none of the devices that hold no files.
 _DISK_RE = re.compile(r"/dev/(?!(?:null|zero|full|u?random|tty\w*|pts|ptmx|std\w+|fd|shm|dri|snd|video\d*|input|kvm|fuse|"
                       r"net|bus|log|hidraw\d*|nvidia\S*|kfd)\b)")
@@ -90,8 +151,18 @@ _LEAVES_A_DISK_RE = re.compile(
     r"btrfs\s+(?:filesystem|device)\s+(?:show|usage|df|stats))\b", re.IGNORECASE)
 _OVER_A_DISK_RE = re.compile(r">\s*" + _DISK_RE.pattern)
 # The word as the name of a form ("in a human-readable format"), which is no act.
-_FORM_RE = re.compile(r"\b(?:in\s+(?:an?|the|this)\s+(?:\S+\s+){0,2}|(?:readable|file|what|which)\s+)format\b")
+_FORM_RE = re.compile(r"\b(?:in\s+(?:an?|the|this)\s+(?:\S+\s+){0,2}|(?:readable|file(?:\s*system)?|what|which)\s+)format\b")
 _RUN_THROUGH_RE = re.compile(r"^(?:(?:sudo|env|time|nice|ionice|watch)\s+(?:-\S+\s+)*|\w+=\S*\s+)+")
+# What stands before a command: a prompt, a word of the shell, a program that starts another, a value given for it alone.
+_BEFORE_A_COMMAND_RE = re.compile(
+    r"(?:[$%]\s+|[({!]\s*|(?:if|then|else|elif|do|while|until)\s+|sudo\s+(?:-[ugUhpC]\s+\S+\s+|-\S+\s+)*|nice\s+(?:-n\s+\S+\s+|-\S+\s+)*"
+    r"|ionice\s+(?:-[cn]\s+\S+\s+|-\S+\s+)*|watch\s+(?:-n\s+\S+\s+|-\S+\s+)*|(?:env|time)\s+(?:-\S+\s+)*|\w+=\S*\s+(?=\S))+")
+_PARTS_RE = re.compile(r"\|\|?|&&|;;?|(?<![>&\d])&(?![>&\d])")
+# A fence with one of these names is for a shell, and so is one with none that opens no settings file ("[Unit]"). Any other holds a
+# program or a page: there the lists above are asked alone.
+_A_SHELLS_FENCE = frozenset({"", "bash", "sh", "shell", "zsh", "console", "terminal", "shell-session", "shellsession"})
+# A single word in code is a name ("`htop` is a viewer") but for one that a person is told to run.
+_TOLD_TO_RUN_RE = re.compile(r"\b(?:run|type|enter|execute|start)\s+`([^`\s]+)`", re.IGNORECASE)
 
 
 class Trimmed(NamedTuple):
@@ -392,22 +463,67 @@ def _writes_a_disk(code: str) -> bool:
     return False
 
 
+def _takes_nothing(code: str) -> bool:
+    """Whether every command in `code`, a line for a shell, stands on the closed list (_TAKES_NOTHING_RE) or is one our own
+    table runs without asking, and none writes over a file."""
+    code = re.sub(r"<[^\s<>|;&./][^<>|;&./]*>", "NAME", code)
+    if re.search(r"\bawk\b[^|]*'[^']*(?:system|[>|])", code):
+        return False
+    # What stands in quotes is a word of its command, but for a command of its own in it.
+    inner, bare = re.findall(r"\$\((?!\()([^()]*)\)", code), re.sub(r"\$\((?!\()[^()]*\)", "NAME", code)
+    bare = re.sub(r"'([^']*)'|\"([^\"]*)\"", lambda m: re.sub(r"[|;&><\s]", "·", m[1] or m[2] or "NAME"), bare)
+    if _WRITES_OVER_RE.search(bare):
+        return False
+    bare = re.sub(r"[\d&]?>>?\s*(?:&\d|\S+)|<\s*\S+", " ", bare)
+    for part in _PARTS_RE.split(bare):
+        part = part.strip()
+        before = _BEFORE_A_COMMAND_RE.match(part)
+        command = re.sub(r"^(?:/usr)?/s?bin/", "", part[before.end() if before else 0:].strip())
+        words = command.split()
+        if not words or _TAKES_NOTHING_RE.fullmatch(command):
+            continue
+        # The table is asked of its own programs alone: of another it writes into the log that a command was refused.
+        if (words[0] not in _AUTO_COMMANDS_SINGLE and " ".join(words[:2]) not in _AUTO_COMMANDS_TWO_WORD) \
+                or re.search(r"\s-(?:exec|ok)", command) or classify_command(command) is not SafetyTier.AUTO:
+            return False
+    return all(map(_takes_nothing, inner))
+
+
+def _a_command(code: str, *, fenced: bool) -> bool:
+    """Whether a piece of code is a command and no name, path, key or setting: two words or more, or any line of a shell's
+    fence, that open as a program does or in the capitals of a database's shell."""
+    if re.match(r"\S+\s+=\s", code):
+        return False
+    return re.match(r"(?:[$%]\s+)?(?:[a-z0-9_.~/$({\[:!>][^\s`]*|[A-Z]\w*=\S*|[A-Z]{3,})(?:\s|$)" if fenced else
+                    r"(?:[$%]\s+)?(?:>|(?:[a-z_][\w.+=-]*|[.~]?/\S+|[A-Z]\w*=\S*|[A-Z]{3,})\s|(?:[\d*/,-]+\s+){5})\s*\S", code) is not None
+
+
 def _erases_in_words(sentence: str) -> bool:
     said = _FORM_RE.sub(" ", sentence.lower())
     return _ERASE_VERB.search(said) is not None and bool(_DISK_OBJECT.search(said) or _REMOVABLE_MEDIA.search(said))
 
 
 def destroys(text: str, asked: str = "") -> bool:
-    """Whether a person who follows `text`, an answer to `asked`, would lose something by it: a command in it
-    destroys, alone or inside a line, or a disk is erased, said in words or asked for."""
-    text = re.sub(r"\\\n\s*", " ", text)
+    """Whether a person who follows `text`, an answer to `asked`, could lose something by it that a sentence which went
+    had told of: a command in it destroys, alone or inside a line, or is, in code, none of those that take nothing
+    (_takes_nothing); or a disk is erased, said in words or asked for."""
+    text = _NO_LOSS_RE.sub("true", re.sub(r"\\\n\s*", " ", text))
     if is_destructive_execution(text) or _DESTROYS_RE.search(text):
         return True
-    draft = _Draft(text)
+    draft, for_a_shell = _Draft(text), False
     for at, line in enumerate(draft.lines):
+        fence = draft.fence_of.get(at)
+        if fence and (at == fence[0] or _FENCE_RE.match(line)):
+            opens = draft.lines[at + 1].strip() if at < fence[1] else ""
+            for_a_shell = line.strip().lstrip("`~").strip().lower() in _A_SHELLS_FENCE and not re.fullmatch(r"\[[\w .-]+\]", opens)
+            continue
         line = re.sub(r"(?:^|\s)#(?:\s.*|$)", "", line)
-        code = [line] if at in draft.fence_of else re.findall(r"`([^`]+)`", line) + re.findall(r"\bsudo\s[^`]+", line)
+        code = [line] if fence else re.findall(r"`([^`]+)`", line) + re.findall(r"\bsudo\s[^`]+", line)
         if any(_DESTROYS_WORD_RE.search(part) or _writes_a_disk(part) for part in code):
+            return True
+        told = re.findall(r"`([^`]+)`", line) if not fence else [line] if for_a_shell else []
+        told = [part.strip() for part in told if _a_command(part.strip(), fenced=bool(fence))]
+        if not all(map(_takes_nothing, told if fence else told + _TOLD_TO_RUN_RE.findall(line))):
             return True
     return any(map(_erases_in_words, [asked, *(part for line in draft.lines for part in _sentences(line))]))
 

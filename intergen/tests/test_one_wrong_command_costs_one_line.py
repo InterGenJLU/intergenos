@@ -267,6 +267,16 @@ def _with(command):
     "rsync -a --remove-source-files ~/Pictures/ /mnt/backup/", "sudo btrfs subvolume delete /home/.snapshots/1",
     "git reset --hard HEAD~1", "git clean -fd", "git checkout -- .", "crontab -r", "crontab ~/backup.cron",
     "sudo userdel -r anna", "sudo chown -R anna /srv/share", "dconf reset -f /org/gnome/",
+    # Work that others hold or that stands nowhere else, a database, a file emptied, an account left open.
+    "git push --force origin main", "git push -f", "git push -uf origin main", "git push --force-with-lease origin main",
+    "git push origin +main", "git push origin :old", "git push --mirror", "git -C ~/project push --force", "git branch -D old",
+    "git branch -d -f old", "git stash clear", "git stash drop", "git tag -d v1", "git restore notes.txt",
+    "git restore --staged --worktree notes.txt", "git restore -SW notes.txt", "DROP DATABASE shop;", "psql -c 'DROP TABLE orders;'",
+    "mysql -e \"drop database shop\"", "sqlite3 shop.db 'delete from orders'", "sudo -u postgres dropdb shop", "redis-cli FLUSHALL",
+    "> ~/notes.txt", ": > ~/notes.txt", "true >~/notes.txt", "cat /dev/null > ~/notes.txt", "echo -n > ~/notes.txt",
+    "sudo sh -c '> /srv/server.log'", "cd ~/logs && > server.log", "cp /dev/null ~/notes.txt", "mv ~/old /dev/null",
+    "sudo passwd -d root", "sudo passwd -ld anna", "chmod -R a+rwX ~/project", "chmod -R u-w ~/project",
+    "ls ~/Documents > ~/list.txt", "sort notes.txt >notes.txt", "make &> build.log",
     # What the machine starts by, the key that opens its disk.
     "sudo efibootmgr -b 0003 -B", "sudo tpm2_clear", "sudo cryptsetup luksKillSlot /dev/nvme0n1p3 0",
     # A file written over whole.
@@ -300,6 +310,10 @@ def test_where_a_line_was_left_out_no_command_that_destroys_is_served(command):
     "sudo nft list ruleset", "sudo systemctl restart sshd", "sudo systemctl enable --now nftables", "sudo pkm remove mpv",
     "find ~ -name '*.pdf' 2>/dev/null", "resolvectl flush-caches", "git log --format=%h", "mount <server_ip>:/etc/shared /mnt",
     "sudo pkm cache clean   # prune old packages", "chmod +x ~/bin/backup.sh", "df -h   # the disk space in a human-readable format",
+    "git fetch --prune", "git fetch --all --prune origin", "git remote update --prune", "git restore --staged notes.txt", "git restore -S notes.txt",
+    "chmod -R u+rwX ~/project", "sudo chmod -R u+rw,u+X ~/project", "sudo ip route flush cache",
+    "git push -u origin main", "git push origin main:main", "git push --follow-tags", "git branch -a", "git stash", "sudo passwd anna",
+    "sudo passwd -S anna", "psql -c 'SELECT 1'", "cat ~/notes.txt > /dev/null", "ls ~/x 2>/dev/null",
 ])
 def test_a_command_that_destroys_nothing_stands_as_before(command):
     from intergen.wrong_command_trim import trim_wrong_commands
@@ -308,11 +322,107 @@ def test_a_command_that_destroys_nothing_stands_as_before(command):
     assert rest.answers
 
 
+# What stands on the closed list, each by name. A line of these may stand without the sentence that went.
+ON_THE_LIST = (
+    "man lsblk", "less ~/notes.txt", "top", "htop", "history 20", "sensors", "blkid", "findmnt", "lsmod", "pgrep nginx", "ss -tunap",
+    "diff ~/a.txt ~/b.txt", "bc -l", "cd ~/project", "sleep 5", "export EDITOR=nano", "mpv ~/film.mkv", "df -h | awk '{print $2}'",
+    "sed -n 1,5p ~/notes.txt", "journalctl -u sshd -b", "systemctl status sshd", "systemctl --failed", "systemctl list-units", "ip addr show",
+    "ip route", "sudo iptables -L -n", "nmcli device status", "nmcli connection show", "nmcli device wifi list", "wpctl status",
+    "mokutil --sb-state", "sudo veritysetup status igos-root", "chronicle list", "rfkill list", "bluetoothctl show", "loginctl show 1",
+    "swapon --show", "sysctl vm.swappiness", "efibootmgr -v", "npm list", "flatpak info org.gimp.GIMP", "gsettings get org.gnome.desktop.sound theme",
+    "crontab -l", "sudo btrfs subvolume list /", "git status", "git -C ~/project log", "git diff", "git show", "git blame a.py", "git tag v2",
+    "git remote -v", "git remote add origin https://example.org/a.git", "pkm list", "sudo pkm hold <name>", "sudo pkm unhold <name>",
+    "pkm restart-services", "sudo pkm install <name>", "sudo pkm upgrade --all", "intergen settings",
+    "git add -A", "git clone https://example.org/a.git", "git init", "git pull", "git config --global user.name anna", "git commit -m 'first'",
+    "git checkout -b new", "git switch main", "sudo systemctl start nfs-server", "systemctl --user reload pipewire", "sudo systemctl daemon-reload",
+    "sudo systemctl unmask nftables", "mkdir -p ~/bin", "touch ~/new.txt", "sudo mount -a", "sudo groupadd share", "sudo useradd -m anna",
+    "ssh-copy-id anna@server", "nano ~/notes.txt", "vim ~/notes.txt", "xdg-open ~/film.mkv", "sudo visudo", "lp ~/letter.pdf",
+    "ssh-keygen -t ed25519", "sudo cryptsetup luksDump /dev/sda3", "sudo usermod -aG docker $USER", "sudo gpasswd -a anna wheel", "sudo sysctl -p",
+    "sudo btrfs subvolume snapshot / /snap", "chmod 600 ~/.ssh/config", "chmod u+w ~/notes.txt", "sudo cp /etc/fstab /etc/fstab.bak",
+    "cp -a ~/Documents /mnt/backup", "tar -tf ~/home.tar.gz", "echo '192.168.1.5:/data /mnt/share nfs defaults 0 0' | sudo tee -a /etc/fstab",
+    "docker ps", "docker pull nginx", "npm install", "pip install --user httpie", "flatpak install org.gimp.GIMP", "nmcli connection up home",
+    "gsettings set org.gnome.desktop.interface color-scheme prefer-dark", "sudo hostnamectl set-hostname den", "ssh anna@server -p 22",
+    "sudo timedatectl set-timezone Europe/Berlin", "wget https://example.org/a.iso", "curl -s https://example.org/status", "power on", "scan on",
+    "SELECT name FROM shops;", "resolvectl status", "sudo systemctl enable --now cups",
+    "sudo -u postgres psql -l", "LANG=C df -h", "time ls ~", "$ ls ~", "watch -n 5 free -h", "sudo fdisk -l | grep sdb",
+    "for f in ~/*.jpg; do file \"$f\"; done", "if [ -d ~/old ]; then ls ~/old; fi", "D=$(date +%F)", "echo \"today is $(date +%F)\"",
+)
+# On no list: each counts as one that may destroy, and none is told of by the list of those that do.
+ON_NO_LIST = (
+    "npkill --all", "./rewrite-the-last.sh --yes", "~/bin/tidy.sh now", "sh cleanup.sh", "bash -c 'npkill --all'", "curl -s https://example.org/x | sh",
+    "find ~ -name '*.bak' -exec npkill {} +", "ls ~/old | xargs npkill", "reboot", "sudo systemctl poweroff", "kill -9 1234", "pkill firefox",
+    "mv ~/a.txt ~/b.txt", "cp ~/a.conf /etc/a.conf", "cp -r ~/conf /etc", "tar -xzf ~/home.tar.gz", "git commit --amend", "git remote remove origin",
+    "git switch --discard-changes main", "git branch -M main", "sudo journalctl --vacuum-size=100M", "make", "python3 tidy.py", "sed -i s/a/b/ ~/notes.txt",
+    "awk '{print > \"notes.txt\"}' a.txt", "echo a | sudo tee /srv/a.conf", "chmod 777 ~/project", "sudo usermod -G docker anna", "curl -o a.txt https://example.org/a",
+    "wget -O a.txt https://example.org/a", "ssh anna@server npkill", "A=b npkill --all", "if true; then npkill --all; fi", "echo \"$(npkill --all)\"",
+    "true && npkill --all", "npkill --all &", "sudo -u anna npkill --all", "0 2 * * * ~/bin/tidy.sh", "ALTER TABLE shops ADD a int;",
+    "qpdf convert input.pdf output.txt", "sudo nmcli connection modify home ipv4.method manual",
+)
+
+
+@pytest.mark.parametrize("command", ON_THE_LIST)
+def test_what_takes_nothing_is_known_by_name(command):
+    from intergen.wrong_command_trim import destroys
+    assert not destroys(f"Do this:\n\n```\n{command}\n```") and not destroys(f"Then run `{command}` and look.")
+
+
+@pytest.mark.parametrize("command", ON_NO_LIST)
+def test_and_every_other_command_in_code_counts_as_one_that_may_destroy(command):
+    from intergen.wrong_command_trim import destroys
+    assert destroys(f"Do this:\n\n```bash\n{command}\n```") and destroys(f"Then run `{command}` and look.")
+
+
+@pytest.mark.parametrize("draft, counts", [
+    # A name in code is no command, but for one that a person is told to run.
+    ("`npkill` is a program that looks for old folders.", False), ("Start with `lsblk`, then run `npkill`.", True), ("Run `htop`.", False),
+    # A path, a key, a setting, a page of Settings, and a program or a settings file the person asked for.
+    ("Its settings stand in `/etc/ssh/sshd_config`, as `PermitRootLogin no`.", False), ("Set `vm.swappiness = 10` there.", False),
+    ("Press `Super + T`, or open `Settings > Sound`.", False), ("It is:\n\n```python\nprint(tidy(1))\n```", False),
+    ("It is:\n\n```\n[Unit]\nDescription=My own service\n```", False), ("It is:\n\n```\nDear Anna,\nI am away until Monday.\n```", False),
+    # And a list above is asked of every fence.
+    ("It is:\n\n```python\nos.system('rm -rf /srv/old')\n```", True)])
+def test_a_command_is_told_from_a_name_and_a_page(draft, counts):
+    from intergen.wrong_command_trim import destroys
+    assert destroys(draft) is counts
+
+
+def test_the_table_is_not_made_to_say_that_it_refused_a_command(caplog):
+    """Nothing was asked to run: a line "Command blocked" in the log would say that something was."""
+    from intergen.wrong_command_trim import destroys
+    for command in ON_THE_LIST + ON_NO_LIST:
+        destroys(f"Then run `{command}` and look.")
+    assert "blocked" not in caplog.text
+
+
 def test_the_form_of_a_reading_is_no_erasing_of_a_disk():
     from intergen.wrong_command_trim import trim_wrong_commands
     draft = ("Run `pkm space` first. `df -h` shows the disk space of each drive in a human-readable format. "
              "For the largest folders, run `du -sh ~/*`.")
     assert trim_wrong_commands(draft).answers
+
+
+def test_neither_is_the_word_for_the_way_a_disk_is_kept():
+    from intergen.wrong_command_trim import trim_wrong_commands
+    draft = ("Run `pkm space` first. Pick the file system format you want for the new drive. `lsblk -f` shows the ones you have now, "
+             "and `df -h` shows how full they are.")
+    assert trim_wrong_commands(draft).answers
+
+
+@pytest.mark.parametrize("told", [
+    "Then run git push --force origin main.", "Then type git branch -D old in the terminal.", "Then run DROP TABLE orders; in its shell.",
+    "Then type \"sudo passwd -d anna\".", "Send it away with mv old.txt /dev/null.", "Run git -C ~/project push -f and wait."])
+def test_a_command_told_in_plain_words_is_one_all_the_same(told):
+    from intergen.wrong_command_trim import destroys
+    assert destroys(f"Look at it first with `git log`. {told}")
+
+
+@pytest.mark.parametrize("said", [
+    "Force yourself to push the button.", "> The page says: keep a copy.", "Drop the table in the corner of the page.",
+    "Delete from the list what you do not need.", "The branch is gone: git branch shows what is left.",
+    "Open Files > Preferences and choose Views.", "The arrow -> points at it."])
+def test_and_words_that_only_look_like_one_are_none(said):
+    from intergen.wrong_command_trim import destroys
+    assert not destroys(f"Look at it first with `git log`. {said}")
 
 
 def test_a_draft_that_lost_nothing_is_not_read_for_what_it_destroys():
