@@ -13,5 +13,17 @@
     "answer": "Press **Print Screen** (PrtSc) to open the screenshot tool, then choose an area, a window, or the whole screen and capture — images save to **Pictures/Screenshots**. You can also launch the **Screenshot** app from the Activities overview, and start a screen recording from the same tool. (InterGenOS uses GNOME on Wayland.)",
     "doc_source": "docs/getting-started.md",
     "requires": []
+  },
+  {
+    "id": "desktop-power-off",
+    "domain": "desktop",
+    "triggers": [
+      "how do I turn off my computer",
+      "how do I shut down my computer",
+      "how do I restart my computer"
+    ],
+    "answer": "You do this yourself, so save your work first: open the menu at the top right of the screen, click the power button in it and choose **Power Off…**, or **Restart…** to start it again. In a terminal `systemctl poweroff` turns the computer off at once, and `systemctl reboot` restarts it.",
+    "doc_source": "GNOME Shell 49, the system menu; systemctl(1)",
+    "requires": []
   }
 ]

@@ -177,10 +177,21 @@ def test_what_do_i_type_to_asks_how(served, question):
     ("how do I turn on the SSH service", "svc-start-stop-restart"),
     ("how do I enable remote login", "svc-start-stop-restart"),
     ("how do I remove unused packages", "pkm-remove"),
+    ("how do I turn off my computer", "desktop-power-off"),
+    ("how do I shut down my computer", "desktop-power-off"),
+    ("how do I restart my computer", "desktop-power-off"),
 ])
 def test_an_everyday_way_to_ask_reaches_its_own_text(question, entry):
     found, _score = HowtoCorpus(data_dir=DATA).retrieve(question)
     assert found is not None and found.id == entry
+
+
+def test_the_text_on_turning_the_computer_off_says_who_does_it():
+    # "turn off my computer" lies as near to its questions as they do to each
+    # other, so the text must not read as the act done.
+    (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == "desktop-power-off"]
+    assert text.startswith("You do this yourself, so save your work first:")
+    assert "**Power Off…**" in text and "`systemctl poweroff`" in text and "`systemctl reboot`" in text
 
 
 def test_a_farther_text_that_knows_the_thing_is_served_instead(served):
