@@ -202,9 +202,10 @@ HYPHENATED = (
     ("find a note-taking app",
      {"action": "search", "query": "note-taking app"}),
     # WRT-do-for-me-02's own first clause: an adjective AND a hyphen, which puts
-    # the filler group at its cap of two tokens ("good", "note-taking").
+    # the filler group at its cap of two tokens ("good", "note-taking"). The
+    # search is for the kind of program, so the praise ahead of it is left out.
     ("find a good note-taking app",
-     {"action": "search", "query": "good note-taking app"}),
+     {"action": "search", "query": "note-taking app"}),
     ("find me a note-taking app",
      {"action": "search", "query": "note-taking app"}),
     ("find a screen-recording tool",
