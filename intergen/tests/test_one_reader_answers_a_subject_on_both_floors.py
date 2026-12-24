@@ -220,7 +220,6 @@ NOT_ITS_READING = (
     ("wifi", "what is my wifi speed?", (False,)),
     ("wifi", "who is connected to my wifi?", (True, False)),
     ("wifi", "who is on my wifi?", (True, False)),
-    ("wifi", "what is my wifi password?", (True, False)),
     ("bluetooth", "what is my bluetooth called?", (True, False)),
     ("bluetooth", "what is the name of my bluetooth?", (True, False)),
     ("bluetooth", "how fast is my bluetooth?", (False,)),
@@ -249,6 +248,15 @@ class AReadingAnswersOnlyWhatItsReaderReads(unittest.TestCase):
                                            f"{UNREAD} In a terminal, this command shows them: "
                                            f"`{command}`")
                     self.assertNotIn(read.split(":", 1)[0], text)
+
+    def test_the_wifi_password_gets_its_steps_and_not_the_reading(self):
+        for locked in (True, False):
+            with self.subTest(floor="locked" if locked else "native"):
+                with FixedMachine(*EVERY_PART):
+                    text = _gets("what is my wifi password?", NAMED_DRAFTS["wifi"], locked=locked)
+                self.assertTrue(text.startswith("Open **Settings → Wi-Fi**"), text)
+                self.assertNotIn(WIFI_READ.split(":", 1)[0], text)
+                self.assertNotIn("HomeNet", text)
 
     def test_a_hotspot_is_no_wifi_reading(self):
         for locked in (True, False):
