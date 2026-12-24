@@ -117,7 +117,8 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erased_referent, its_object_alone, removes_a_file, removes_an_own_file, without_its_reason, words_named,
+    WILL_NOT_DO_IT, erased_referent, is_a_programs_own, its_object_alone, removes_a_file, removes_an_own_file,
+    says_a_package_is_meant, things_removed, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -166,7 +167,7 @@ from intergen.tool_registry import (
 # unit the tool would act on; and the tool's own reader of the service manager,
 # which the tool also asks before a state-changing call reaches the review gate.
 from intergen.tools.manage_services import _SERVICE_ALIASES, read_service_unit
-from intergen.tools.open_application import OpenApplicationTool, also_called, kind_called
+from intergen.tools.open_application import IN_MORE_WORDS, OpenApplicationTool, also_called, kind_called
 from intergen.voice import FillerPicker
 from intergen.tool_registry import one_more_try, refused_as_written
 
@@ -17663,8 +17664,12 @@ class ConversationRouter(RouterInterface):
         found, why = self._subject_of_the_turn(turn)
         if found is None:
             return Claim("act_card", why=("declined", _s, (("reason", why),)))
-        asked = found.subject.asked
+        asked, words = found.subject.asked, found.words
         things = tuple(sorted(set(found.subject.kinds) - {"assistant", "none"}))
+        if (not things and (removes_a_file(turn.original_input) or removes_an_own_file(turn.original_input))
+                and self._action_place("run_command", turn.original_input) is None):
+            # "delete notes.txt from my documents" is on a file, as "delete the file notes.txt" is.
+            things, words = ("part:storage",), {**words, "part:storage": frozenset({"file"})}
         if "A" not in asked or not things:
             return self._sharing_the_names(Claim("act_card", why=("declined", _s, (
                 ("reason", "the subject's reader names no change asked of a "
@@ -17704,7 +17709,7 @@ class ConversationRouter(RouterInterface):
                 ("asked", asked), ("kinds", list(things))))), found)
         return self._sharing_the_names(Claim(
             "act_card", "firm", answerer="code",
-            act=("act_card_answer", _s, asked, things, found.words)), found)
+            act=("act_card_answer", _s, asked, things, words)), found)
 
     def _taught_for_the_act_card(self, typed: str, words) -> "tuple[str, str] | None":  # noqa: ANN001
         """Our own how-to text for the act the turn asks for, as (name, text),
@@ -23707,11 +23712,12 @@ class ConversationRouter(RouterInterface):
                                                  "matched_input": user_input})
         typed, user_input = user_input, read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
-        # A file's removal is no package's. One that a place elsewhere holds ("remove
-        # photo.jpg from my phone") keeps the answer that nothing was done there, and the
+        # A file's removal is no package's, nor is one of what no package has the name of. One that a place elsewhere
+        # holds ("remove photo.jpg from my phone") keeps the answer that nothing was done there, and the
         # words are the person's own, for the frame leaves out "the app" and "the package".
-        if match.tool_name == "manage_packages" and (removes_a_file(user_input) or removes_an_own_file(typed)
-                                                     and self._action_place("manage_packages", user_input) is None):
+        if match.tool_name == "manage_packages" and (
+                removes_a_file(user_input) or self._action_place("manage_packages", user_input) is None
+                and (removes_an_own_file(typed) or self._removes_no_package(typed))):
             return MatchResult(intent_id=None, score=0.0, layer=1)
         matched_text = user_input
         if match.intent_id is None and another_place_named(user_input) is not None:
@@ -23859,13 +23865,61 @@ class ConversationRouter(RouterInterface):
         r"\s+(?:completely\s+|entirely\s+)?(?:from|off|on)\s+(?:of\s+)?"
         r"(?:my|the|this)\s+(?:system|machine|computer|laptop|pc)\b)", re.IGNORECASE)
 
+    def _package_it_removes(self, text: str) -> "tuple[str, str] | None":
+        """What the first removal in ``text`` is on, by pkm's index and record: (package, "") for the first thing that a
+        package has the name of, by as many of its first words as name one ("google chrome", "node.js"; never by the name of
+        a part, as clang is of llvm); ("", program) where that thing is the program's own ("the firefox bookmark"); ("", "")
+        where no package has any of the names. None where nothing is named, a word points back, or either cannot be read."""
+        from intergen.class_routes import packages
+        things, index = things_removed(text), _indexed_packages()
+        others = {**packages._ALSO_CALLED, **dict.fromkeys(("gnome", "cargo", "rustc", "clang"), ""), **dict(IN_MORE_WORDS)}
+        if not things or index is None or _is_referential_argument(things[0][0]):
+            return None
+        owner = ""
+        try:
+            for words in things:
+                for upto in range(min(len(words), 3), 0, -1):
+                    said = " ".join(words[:upto])
+                    name = others.get(said) or (said if upto == 1 else next(
+                        (one for one in ("-".join(words[:upto]), "".join(words[:upto])) if one in index), ""))
+                    if name and (name in index or self._pkm_record.installed(name) is not None):
+                        if not is_a_programs_own(words[upto:]):
+                            return name, ""
+                        owner = owner or name
+                        break
+        except _package_questions.RecordUnreadable:
+            return None
+        return "", owner
+
+    def _removes_no_package(self, text: str) -> bool:
+        """Whether what ``text`` asks to have removed is no package's: no package has the name and no word says that one is
+        meant, or it is a program's own thing. What describes a program that is here ("the file manager") is that program's."""
+        read = self._package_it_removes(text)
+        return (read is not None and not read[0] and bool(read[1] or not says_a_package_is_meant(text))
+                and not self._installed_for_a_removals_wish(text))
+
+    def _takes_what_was_not_named(self, package: str, text: str) -> bool:
+        """Whether the removal of ``package`` that the model built for ``text`` is on nothing the person named: a package
+        that pkm has not, or the program whose own thing they named."""
+        read = self._package_it_removes(text)
+        if read is None or read[0]:
+            return False
+        return package in ("", read[1]) if read[1] else not (says_a_package_is_meant(text) or package and self._a_program_by_name(package))
+
+    def _told_by_the_act_card(self, typed: str) -> str:
+        """The act card's words for ``typed`` (_act_card_text): nothing was changed, and where the person can do it."""
+        found, _why = self._subject_of(typed)
+        return _act_card_text(typed, found.words if found is not None else {}, self._taught_for_the_act_card,
+                              self._page_for_the_act_card, self._a_program_by_name)[0]
+
     def _package_the_removal_names(self, user_input: str) -> str:
         """The package a removal request names, or "": the keyword route's own
         reading of the request (_extract_arguments), when it reads a removal
-        and the package index holds the package it names (_package_in_index)."""
+        and the package index holds the package it names (_package_in_index),
+        and not a thing of that program's own (_package_it_removes)."""
         args = self._extract_arguments("manage_packages", user_input) or {}
         name = str(args.get("package", "") or "")
-        if args.get("action") != "remove" or not name:
+        if args.get("action") != "remove" or not name or (self._package_it_removes(user_input) or ("", ""))[1]:
             return ""
         return name if self._package_in_index(name) else ""
 
@@ -23965,7 +24019,9 @@ class ConversationRouter(RouterInterface):
         action: the model chose the act, and the person named its object. A
         call the tool accepts as it is, a call to another tool, and a call
         whose action the tool does not have are returned unchanged, and the
-        registry decides them as before.
+        registry decides them as before. A removal of what no package has the
+        name of, or of a program for a thing of its own ("the firefox bookmark"),
+        is not made: the act card's words tell so (_takes_what_was_not_named).
 
         A write of a file the person asked to add to is grounded here too, on
         both paths: one that would leave out what the file holds becomes the
@@ -23982,6 +24038,10 @@ class ConversationRouter(RouterInterface):
         tool = tools.get_tool("manage_packages") if tools is not None else None
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         action = str(arguments.get("action", "") or "")
+        package = str(arguments.get("package", "") or "").strip().lower()
+        if tool is not None and action == "remove" and self._takes_what_was_not_named(package, user_input or ""):
+            glass.emit("decision", "package_call_names_no_package", detail={"action": action, "package": package})
+            return self._told_by_the_act_card(user_input)
         if (tool is None or action not in _PACKAGE_CALL_ASK
                 or tool.validate_arguments(arguments) is None):
             return call
@@ -24979,6 +25039,9 @@ class ConversationRouter(RouterInterface):
             elsewhere = self._another_place_read(user_input, match.tool_name, "semantic")
             if elsewhere is not None:
                 return elsewhere
+            if match.tool_name == "manage_packages" and (removes_a_file(user_input) or removes_an_own_file(user_input)
+                                                         or self._removes_no_package(user_input)):
+                return RouteResult(handled=False)   # as the keyword stage leaves it (_keyword_claim)
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, user_input
             )
@@ -29988,6 +30051,9 @@ class ConversationRouter(RouterInterface):
                     return None
                 if fitting:
                     return {"action": "remove", "package": fitting[0].name}
+                named = self._package_it_removes(user_input)
+                if named is not None and named[0]:
+                    return {"action": "remove", "package": named[0]}
                 if not pkg or _is_referential_argument(pkg):
                     resolved = self._resolved_referent()
                     if not resolved:

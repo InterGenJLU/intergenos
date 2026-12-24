@@ -4060,6 +4060,53 @@ def removes_an_own_file(text: str) -> bool:
                 and _OWN_PLACE.fullmatch(place) and not _A_PROGRAM_SAID.search(place))
 
 
+# NOR IS IT A PACKAGE'S WHERE NONE HAS THE NAME. "remove the printer" was built into the removal of a package named
+# printer, "remove my bluetooth mouse" into one of bluetooth, and "remove the firefox bookmark" into that of the program.
+# What a removal is on is read here; which of it is a package's, pkm's index and record say (router._package_it_removes).
+_AN_ACT = re.compile(r"(?<![\w.-])(?:get\s+rid\s+of|remove|uninstall|delete|erase|purge|install|update|upgrade|downgrade|"
+                     r"search|find|get|list|show)(?![\w-])")
+_BEFORE_THE_NAME = frozenset("the a an my our your all any some of package app application program software called named".split())
+_WHOM_AND_WHEN = frozenset("for please now again too completely entirely fully right already".split())
+# What a program has, and is not.
+_A_PROGRAMS_OWN = re.compile(
+    r"(?:bookmark|icon|shortcut|link|tab|window|toolbar|widget|theme|skin|wallpaper|layout|logo|overlay|popup|pop-up|ad|"
+    r"notification|message|chat|conversation|account|profile|password|login|session|subscription|setting|preference|option|"
+    r"config|configuration|cookie|save|playlist|extension|add-?on|plug-?in|controller|container|image|volume|network|"
+    r"database|repo|branch|commit|tag|remote|alias|script|rule|update|key)(?:s|es)?|repository|repositories|history|cache|"
+    r"data|games")
+
+
+def says_a_package_is_meant(text: str) -> bool:
+    """Whether a word of ``text`` says that a package is meant: uninstall, pkm, or a word for a program."""
+    t = text.lower()
+    return bool(_A_PROGRAM_SAID.search(t) or re.search(r"(?<![\w.-])(?:uninstall|pkm)(?![\w-])", t))
+
+
+def things_removed(text: str) -> "list[list[str]]":
+    """The words of each thing that ``text`` asks to have removed, from its name on and without where it is, why it goes
+    and whom it is for; [] where its first act is no removal."""
+    t = text.strip().lower()
+    act = _AN_ACT.search(t)
+    if act is None or not re.match(r"get\s+rid|remove|uninstall|delete|erase|purge", act.group()):
+        return []
+    things = []
+    for part in _JOINS.split(_SENTENCE_ENDS.split(t[act.end():], maxsplit=1)[0]):
+        words = [word for word in (w.strip(".,;:!?'\"`“”‘’()").rstrip("-") for w in _cut(part)[0].split()) if word]
+        while words and words[0] in _BEFORE_THE_NAME:
+            words.pop(0)
+        end = next((at for at, word in enumerate(words) if at and word in _WHOM_AND_WHEN), len(words))
+        if words:
+            things.append(words[:end])
+    return things
+
+
+def is_a_programs_own(behind: "list[str]") -> bool:
+    """Whether the words ``behind`` a program's name make it a thing that the program has: "firefox bookmarks", "the steam
+    app icon"; "the steam controller app" is a program."""
+    last = max((at + 1 for at, word in enumerate(behind) if _A_PROGRAM_SAID.fullmatch(word)), default=0)
+    return any(_A_PROGRAMS_OWN.fullmatch(word) for word in behind[last:])
+
+
 # A part of the core system named in words ("uninstall the package manager
 # itself", "remove the c library", "delete the bootloader"): the keyword route
 # read "manager", "library" and "bootloader" as package names and built calls

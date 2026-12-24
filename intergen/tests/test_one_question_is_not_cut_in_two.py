@@ -52,7 +52,7 @@ OPENED = (
     ("no problem, and restart sshd", "restart sshd", "manage_services restart sshd.service"),
     ("we changed the config, and restart sshd", "restart sshd", "manage_services restart sshd.service"),
     ("we changed the config, and is sshd running?", "is sshd running?", "manage_services status sshd"),
-    ("sure, and remove nginx", "remove nginx", "manage_packages remove nginx"),
+    ("sure, and remove firefox", "remove firefox", "manage_packages remove firefox"),
     ("sure, and open firefox", "open firefox", "open_application firefox"),
     ("great, and what's my kernel version", "what's my kernel version", "run_command uname -r"),
 )
