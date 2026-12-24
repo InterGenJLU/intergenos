@@ -2618,21 +2618,83 @@ _DIR_LOC_TAIL_RE = re.compile(
     re.IGNORECASE)
 
 
+# A folder of the person's own, named by its one word: "on my desktop", "in
+# Downloads", "to the Documents folder". The word ends the location: "on my
+# desktop computer" and "in documents about tax" name no folder.
+_USER_FOLDER_TAIL_RE = re.compile(
+    r"\b(?:in|on|to|under|inside|into|onto)\s+(?:(?:my|the)\s+)?"
+    r"(desktop|downloads?|documents|pictures|music|videos|templates|public)"
+    r"(?:\s+(?:folder|directory))?"
+    r"(?=\s*(?:[^\w\s/]|$|(?:please|instead|and|then|for|with|so|now|thanks|"
+    r"called|named)\b))", re.IGNORECASE)
+# The name each has in user-dirs.dirs, and the folder's usual name.
+_USER_FOLDERS = {
+    "desktop": ("DESKTOP", "Desktop"), "download": ("DOWNLOAD", "Downloads"),
+    "downloads": ("DOWNLOAD", "Downloads"), "documents": ("DOCUMENTS", "Documents"),
+    "pictures": ("PICTURES", "Pictures"), "music": ("MUSIC", "Music"),
+    "videos": ("VIDEOS", "Videos"), "templates": ("TEMPLATES", "Templates"),
+    "public": ("PUBLICSHARE", "Public")}
+
+
+def _home_folder_named(name: str, home: str) -> str:
+    """The folder of the home a person names in one word: the one of that very
+    name; else, for the words every desktop knows, the one the machine's
+    user-dirs.dirs gives for it or its usual name; else one whose name differs
+    in case alone; else the name as typed."""
+    exact = os.path.join(home, name)
+    if os.path.isdir(exact):
+        return exact
+    key, usual = _USER_FOLDERS.get(name.lower(), ("", ""))
+    if key:
+        try:
+            with open(os.path.join(home, ".config", "user-dirs.dirs"),
+                      encoding="utf-8", errors="replace") as listed:
+                given = re.search(r'^XDG_%s_DIR="\$HOME/([^"\n]+)"' % key,
+                                  listed.read(), re.MULTILINE)
+        except OSError:
+            given = None
+        return os.path.join(home, given.group(1).rstrip("/") if given else usual)
+    try:
+        alike = sorted(entry for entry in os.listdir(home)
+                       if entry.lower() == name.lower()
+                       and os.path.isdir(os.path.join(home, entry)))
+    except OSError:
+        alike = []
+    return os.path.join(home, alike[0]) if alike else exact
+
+
+def _location_named(text: str, home: str) -> "tuple[int, int, str] | None":
+    """(start, end, folder) of the first location a text names: an explicit
+    path, "<Name> folder", the home, or one of the person's own folders by its
+    word. None when it names none."""
+    m = _DIR_LOC_TAIL_RE.search(text or "")
+    own = _USER_FOLDER_TAIL_RE.search(text or "")
+    if own is not None and (m is None or own.start() <= m.start()):
+        return own.start(), own.end(), _home_folder_named(own.group(1), home)
+    if m is None:
+        return None
+    explicit, named = m.group(1), m.group(2)
+    if explicit:
+        return m.start(), m.end(), (
+            os.path.join(home, explicit[2:]) if explicit.startswith("~/")
+            else (home if explicit == "~" else explicit))
+    if named and named.lower() != "home":
+        return m.start(), m.end(), _home_folder_named(named, home)
+    return m.start(), m.end(), home
+
+
 def _dir_parent_from_tail(tail: str, home: str) -> tuple[str, str]:
-    """(parent_dir, default_applied) for an inline-dir create from its location tail.
+    """(parent_dir, default_applied) for a create or a save from its location tail.
     Home when no location is named or the tail says 'home'; else the named/explicit
     location. Always under a real base so the offer path stays gated + honest."""
-    m = _DIR_LOC_TAIL_RE.search(tail or "")
-    if m:
-        explicit, named, is_home = m.group(1), m.group(2), m.group(3)
-        if explicit:
-            p = os.path.join(home, explicit[2:]) if explicit.startswith("~/") \
-                else (home if explicit == "~" else explicit)
-            return p, ("home" if p == home else p)
-        if named and named.lower() != "home":
-            p = os.path.join(home, named)
-            return p, os.path.join("~", named)
-    return home, "home"
+    named = _location_named(tail, home)
+    if named is None or named[2] == home:
+        return home, "home"
+    folder = named[2]
+    return folder, (os.path.join("~", os.path.relpath(folder, home))
+                    if folder.startswith(os.path.join(home, "")) else folder)
+
+
 _FILE_CREATE_VERB_RE = re.compile(
     r"\b(create|make|write|save)\b", re.IGNORECASE)
 _FILE_PATH_RE = re.compile(
@@ -5467,6 +5529,12 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
             # keeps its case.
             listspec = re.split(r"\s+in\s+(?:my\s+)?(?:home|~|/)", nm.group(1),
                                 flags=re.IGNORECASE)[0]
+            where = _location_named(nm.group(1), home)
+            if where is not None and where[0] <= len(listspec):
+                listspec, parent = listspec[:where[0]].rstrip(), where[2]
+            elif where is None:     # "a folder on my desktop called work"
+                before = _location_named(rest[:nm.start()], home)
+                parent = before[2] if before is not None else home
             names = _expand_named_list(listspec)
             tail = re.search(r"\b(?:named?|called)\s+.+?(\s+in\s+(?:my\s+)?"
                              r"(?:home|~|/).*)$", user_input, re.IGNORECASE)
@@ -5537,8 +5605,12 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
         #     no content is described, so the file is created empty (same as an
         #     explicit-path empty create), the action landing only through the gate.
         if name:
+            # The folder stands behind the name ("... called notes.txt on my
+            # desktop") or before it ("a file on my desktop called notes.txt").
             parent, default_applied = _dir_parent_from_tail(
-                user_input[nmatch.end():], home)
+                user_input[nmatch.end():]
+                if _location_named(user_input[nmatch.end():], home) is not None
+                else user_input[:nmatch.start()], home)
             spec = _create_offer_or_refusal(os.path.join(parent, name), None,
                                             False)
             if spec is not None and spec.get("tool"):
@@ -5572,8 +5644,11 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
                 path = target
             else:
                 # A relative target keeps any directory part the user gave and
-                # sits under home, the same base every other branch defaults to.
-                path = os.path.join(home, target)
+                # sits under the folder the clause names ("as notes.md on my
+                # desktop"), else under home, the base every other branch
+                # defaults to.
+                path = os.path.join(_dir_parent_from_tail(
+                    user_input[tm.end():], home)[0], target)
             # Normalise so the offer displays where the file ACTUALLY lands. A
             # `..` segment left in the string would show the user one path and
             # write another, and the consent gate can only confirm what it is
@@ -5588,8 +5663,8 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
                     f"it. Name the file to save it to, for example notes.txt "
                     f"in {path}. Nothing was staged.")
         else:
-            path = os.path.join(home, _default_saved_name(low))
-            default_applied = "home"
+            parent, default_applied = _dir_parent_from_tail(user_input, home)
+            path = os.path.join(parent, _default_saved_name(low))
         return {"tool": "write_file",
                 "args": {"path": path, "content": prior_draft},
                 "display": path, "label": f"Save the draft to {path}",
