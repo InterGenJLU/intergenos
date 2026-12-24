@@ -41,6 +41,7 @@ from intergen import dispatch_token, eval_consent, glass, package_record, privat
 from intergen.config import panel_address as _panel_address, panel_netloc
 from intergen.interfaces.dbus import InterGenDBusInterface
 from intergen.llm import TurnStop, bind_turn_stop, bound_turn_stop, unbind_turn_stop
+from intergen.spotlighting import for_the_person
 from intergen.interfaces.types import (
     AnswerLinkage,
     HardwareTierLevel,
@@ -760,6 +761,9 @@ class InterGenDaemon(InterGenDBusInterface):
                         glass.emit("delivery", "history_write_failed", detail={
                             "error": f"{type(exc).__name__}: {exc}",
                             "source": result.source})
+                # The conversation keeps the marks around outside text, for the model;
+                # the person and the record of what they were given do not have them.
+                response_text = for_the_person(response_text)
                 glass.emit("delivery", "final", detail={
                     "text": response_text, "source": result.source,
                     "handled": result.handled, "used_llm": result.used_llm,
@@ -776,7 +780,7 @@ class InterGenDaemon(InterGenDBusInterface):
                     # output). Carried so the CLI can offer `intergen last --raw`
                     # — the summariser is never the only witness of the ground
                     # truth. Empty when there is no richer raw than the answer.
-                    "full_output": result.full_output,
+                    "full_output": for_the_person(result.full_output),
                     "source": result.source,
                     "handled": result.handled,
                     "tool_calls": [
@@ -793,7 +797,7 @@ class InterGenDaemon(InterGenDBusInterface):
                     "tool_results": [
                         {"call_id": tr.call_id, "name": tr.name,
                          "success": tr.success, "executed": tr.executed,
-                         "blocked": tr.blocked, "content": tr.content}
+                         "blocked": tr.blocked, "content": for_the_person(tr.content)}
                         for tr in result.tool_results
                     ],
                     "answer_linkage": (_link.as_detail() if _link is not None

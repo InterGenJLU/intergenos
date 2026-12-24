@@ -36,6 +36,7 @@ import time
 import types
 import dataclasses
 import unicodedata
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -4603,6 +4604,26 @@ def _web_page_details(output: str) -> tuple[str, str] | None:
             or not isinstance(evidence.get("page"), str)):
         return None
     return evidence["source"], evidence["page"]
+
+
+#: What web_search's result says, and all it says, where the search found nothing.
+_SEARCH_FOUND_NOTHING = "No results found for: "
+
+
+def _empty_search_told(output: str) -> str | None:
+    """The answer to a web search that found nothing: what was asked, that nothing came
+    back, and where the same search opens in the person's own browser. None for a search
+    that found something. Handed to a model to put into words, "No results found" came
+    back with prices of its own, and the person read the tool's raw line (2026-12-22)."""
+    from intergen.consent_dialog_sanitize import sanitize_for_display
+    from intergen.spotlighting import for_the_person
+    line = for_the_person(output).strip()
+    if not line.startswith(_SEARCH_FOUND_NOTHING):
+        return None
+    query = line.removeprefix(_SEARCH_FOUND_NOTHING)
+    return (f"I searched the web for \"{sanitize_for_display(query)}\", and nothing came back. "
+            "You can open the same search in your own browser: https://duckduckgo.com/?"
+            + urllib.parse.urlencode({"q": query}))
 
 
 def _web_search_snippets(output: str) -> str:
@@ -26825,7 +26846,8 @@ class ConversationRouter(RouterInterface):
 
     @staticmethod
     def _content_result_answer(result: ToolResult | None) -> str | None:
-        """Answer withheld content and empty-page snippets from their own data."""
+        """Answer withheld content, a web search that found nothing and empty-page
+        snippets from their own data."""
         if result is None:
             return None
         if (getattr(result, "blocked", False) is True
@@ -26842,6 +26864,9 @@ class ConversationRouter(RouterInterface):
             return f"{failed}The returned content was withheld. {reason}"
         if (getattr(result, "name", "") == "web_search"
                 and getattr(result, "success", False) is True):
+            told = _empty_search_told(result.content)
+            if told is not None:
+                return told
             page = _web_page_details(result.content)
             snippets = _web_search_snippets(result.content)
             if page is not None and not page[1] and snippets:

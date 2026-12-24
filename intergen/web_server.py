@@ -67,6 +67,7 @@ from intergen.router import (
     unexpanded_pattern_note, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
+from intergen.spotlighting import for_the_person
 from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
@@ -472,6 +473,27 @@ def _make_error(code: str, message: str, detail: dict | None = None) -> dict[str
     if detail:
         msg["detail"] = detail
     return msg
+
+
+def _for_the_page(value: Any) -> Any:
+    """A frame with no mark of the model's view of outside text in any of its texts."""
+    if isinstance(value, str):
+        return for_the_person(value)
+    if isinstance(value, dict):
+        return {key: _for_the_page(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_for_the_page(item) for item in value]
+    return value
+
+
+class _PageSocket(web.WebSocketResponse):
+    """The page's socket: every frame goes out through here, so none can forget it. The card
+    that asks for an approval goes out as it stands: it shows the very call that would run."""
+
+    async def send_json(self, data: Any, *args: Any, **kwargs: Any) -> None:
+        if data.get("type") != "gate_prompt":
+            data = _for_the_page(data)
+        await super().send_json(data, *args, **kwargs)
 
 
 def _history_wire_format(history: "list[Message]") -> list[dict[str, str]]:
@@ -1349,7 +1371,7 @@ class WebServer:
         # loop blocks on a read that never returns — the G3-17 "thinking hangs
         # forever" zombie. The autoping reaps dead clients and fires the peer's
         # onclose so it reconnects.
-        ws = web.WebSocketResponse(protocols=["intergen"], heartbeat=30.0)
+        ws = _PageSocket(protocols=["intergen"], heartbeat=30.0)
         await ws.prepare(request)
 
         client_id = f"{source_interface}_{uuid.uuid4().hex[:12]}"
@@ -1637,7 +1659,7 @@ class WebServer:
             await ctx.ws.send_json({
                 "type": "tool_executed", "tool_name": result.name,
                 "success": result.success, "executed": result.executed,
-                "summary": result.model_summary or result.content[:256],
+                "summary": result.model_summary or for_the_person(result.content)[:256],
                 "full_output": result.content,
             })
         glass.emit("delivery", reason, detail={
@@ -2268,7 +2290,7 @@ class WebServer:
             if result.tool_results:
                 msg["tool_calls"] = [
                     {"name": tr.name, "success": tr.success,
-                     "summary": tr.content[:200]}
+                     "summary": for_the_person(tr.content)[:200]}
                     for tr in result.tool_results
                 ]
             await ctx.ws.send_json(msg)
@@ -2280,7 +2302,8 @@ class WebServer:
             if not isinstance(_link, AnswerLinkage):
                 _link = None  # see the dbus surface: only a real linkage speaks
             glass.emit("delivery", "final", detail={
-                "iface": "web", "text": _delivered, "source": result.source,
+                "iface": "web", "text": for_the_person(_delivered),
+                "source": result.source,
                 "handled": result.handled, "fast_path": True,
                 "tool_count": len(result.tool_results),
                 "answer_linkage": (_link.as_detail() if _link is not None
@@ -2370,7 +2393,8 @@ class WebServer:
         if not isinstance(_fb_link, AnswerLinkage):
             _fb_link = None  # only a genuine linkage may speak for an answer
         glass.emit("delivery", "final", detail={
-            "iface": "web", "text": _delivered, "source": result.source,
+            "iface": "web", "text": for_the_person(_delivered),
+            "source": result.source,
             "handled": result.handled, "fast_path": False,
             "tool_count": len(result.tool_results),
             "answer_linkage": (_fb_link.as_detail() if _fb_link is not None
@@ -2967,7 +2991,8 @@ class WebServer:
         Deny, a block that no review can override, a failure to dispatch)
         are.
         """
-        summary = tr.model_summary or (tr.content or "")[:256]
+        shown = for_the_person(tr.content or "")
+        summary = tr.model_summary or shown[:256]
         payload: dict[str, Any] = {
             "type": "tool_executed",
             "tool_name": tr.name,
@@ -2975,8 +3000,8 @@ class WebServer:
             "summary": summary,
         }
         full = tr.content or ""
-        if tr.model_summary is not None or len(full) > len(summary):
-            payload["full_output"] = full
+        if tr.model_summary is not None or len(shown) > len(summary):
+            payload["full_output"] = shown
         await ctx.ws.send_json(payload)
 
         if tr.success and full:
@@ -4496,7 +4521,8 @@ class WebServer:
         # offer a "show full output" expander. `content` ALWAYS stays the
         # complete tool output (D-2).
         for tr in tool_results:
-            summary = tr.model_summary or tr.content[:256]
+            full = for_the_person(tr.content or "")
+            summary = tr.model_summary or full[:256]
             payload = {
                 "type": "tool_executed",
                 "tool_name": tr.name,
@@ -4506,7 +4532,6 @@ class WebServer:
             # Offer the expander only when the full output adds something
             # beyond the summary line — a structured summary was set, or the
             # content head was truncated. Otherwise the line already shows it.
-            full = tr.content or ""
             if tr.model_summary is not None or len(full) > len(summary):
                 payload["full_output"] = full
             await ctx.ws.send_json(payload)
@@ -4586,7 +4611,8 @@ class WebServer:
         # client-facing `stats.tokens` on stream_end above is a separate field with
         # real consumers and keeps its name.
         glass.emit("delivery", "final", detail={
-            "iface": "web", "text": full_response, "source": route_result.source,
+            "iface": "web", "text": for_the_person(full_response),
+            "source": route_result.source,
             "streamed": True, "stream_chunks": len(collected_tokens),
             "tool_calls": len(tool_calls_made),
             "answer_linkage": _stream_link.as_detail()},

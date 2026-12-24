@@ -20,7 +20,8 @@ diverge. Source attribution is derived centrally from the tool name + arguments
 
 The wrapped markers are for the LLM's context window. User-facing surfaces
 (review modal, `intergen tool-log`) extract excerpt + source attribution
-from the marker structure for human display.
+from the marker structure for human display, and the two that deliver a turn
+(the bus's reply, the panel's socket) hand it over without them (for_the_person).
 
 Composes with the dispatcher gate per RFC §4: when the LLM tries to act
 on instructions found inside <UNTRUSTED-INGRESS>...</UNTRUSTED-INGRESS>
@@ -99,6 +100,19 @@ def wrap_ingress_content(
         source_type=_escape_attribute(source_type),
     )
     return f"{open_marker}\n{safe_content}\n{_CLOSE_MARKER}"
+
+
+#: The opening marker as wrap_ingress_content writes it, its attributes escaped.
+_OPEN_MARKER = re.compile(r'<UNTRUSTED-INGRESS source="[^"<>]*" source_type="[^"<>]*">\n?')
+
+
+def for_the_person(text: str) -> str:
+    """`text` without the markers, what stands between them left as it is: they tell the
+    model where outside text begins and ends, and a person nothing. For the delivery of a
+    turn alone; what the model reads keeps them."""
+    if not text or "<UNTRUSTED-INGRESS " not in text:
+        return text
+    return _OPEN_MARKER.sub("", text).replace(f"\n{_CLOSE_MARKER}", "")
 
 
 def is_wrapped(content: str) -> bool:
