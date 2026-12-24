@@ -10,7 +10,7 @@ It is written for users who want to understand the boot-chain security model: wh
 - **On the current target hardware, UEFI Secure Boot is left disabled by default, and no Machine Owner Key (MOK) is enrolled.** The signatures are present and verifiable, but firmware does not enforce them on a default install today. Secure Boot is *opportunistic*: the chain is ready for hardware where you choose to turn it on.
 - The boot chain is: Microsoft CA → Fedora's Microsoft-signed shim → InterGenOS GRUB → InterGenOS kernel (or Unified Kernel Image).
 - With Secure Boot enabled, the verified path accepts only images trusted through shim and the enrolled MOK. With Secure Boot disabled, firmware does not reject an unsigned kernel selected manually.
-- The **release signing key never leaves our hardware**. We sign the live ISO and the install-mode images on our offline workstation; that key never touches your machine.
+- The **release signing key never leaves our hardware**. We sign the live ISO and the install-mode images with a key held on a hardware token; that key never touches your machine.
 - When you install InterGenOS to disk, the Forge installer generates a per-machine **Machine Owner Key (MOK)** that lives only on your machine.
 - Every kernel you install after the original ISO is rebuilt into a Unified Kernel Image and signed with your own MOK. The InterGenOS release key is never asked to sign anything you produce locally.
 - If UKI generation or signing fails, a previous UKI may remain, but a bootable fallback is not guaranteed. Encrypted installs whose `/boot/initramfs.img` is only the placeholder suppress the stock bare-kernel entries.
@@ -24,7 +24,7 @@ Security is not first. It is only — and "only" includes being honest about the
 
 On a default install on currently supported hardware, the chain is signed but **not** firmware-enforced, because Secure Boot is disabled and no MOK is enrolled. What that gives you today:
 
-- **Verifiable install media.** The live ISO and install images are signed offline; you can verify them before you ever install.
+- **Verifiable install media.** The live ISO and install images are signed; you can verify them before you ever install.
 - **A block-verified live image.** dm-verity checks squashfs blocks against the root hash embedded in the UKI. This detects corruption in every mode; it authenticates the medium against tampering only when Secure Boot enforces the UKI signature.
 - **A signing path that is ready to enforce.** Because every installed kernel is already built into a signed UKI, enabling Secure Boot on capable hardware (and enrolling the MOK) turns the existing signatures into enforced ones without re-architecting anything.
 
@@ -57,7 +57,7 @@ What it does **not** give you on a default install is a hardware-rooted guarante
 
 A Unified Kernel Image (UKI) is a single signed file that bundles the kernel, the initramfs, and the kernel command-line. Signing the UKI envelope signs all three at once; nothing inside can be swapped without breaking the signature. The chain above is enforced from the firmware downward only when Secure Boot is enabled; with it disabled (the default), the same artifacts are present but the firmware does not gate on them.
 
-The live ISO and install media use UKIs signed by our release subkey (held on a hardware token at our offline signing workstation). Once you install to disk, every kernel you install or upgrade is rebuilt into a UKI on your machine and signed with your machine's MOK.
+The live ISO and install media use UKIs signed by our release key (held on a hardware token, never on your machine). Once you install to disk, every kernel you install or upgrade is rebuilt into a UKI on your machine and signed with your machine's MOK.
 
 ## What is a MOK?
 
@@ -65,7 +65,7 @@ A Machine Owner Key is a per-machine signing key generated on your machine. MokM
 
 It exists for two reasons:
 
-1. **Your machine signs the kernels you install.** Whenever pkm installs, reinstalls, or upgrades the `linux-kernel` package, InterGenOS rebuilds the UKI and signs it with your MOK. The InterGenOS release key never sees the kernels you install; it only signs the live ISO and install media that ship from us.
+1. **Your machine signs the kernels you install.** Whenever pkm installs, reinstalls, or upgrades a kernel package (`linux-kernel-pass2`, which brings the new kernel with `sudo pkm upgrade --all`, or `linux-kernel`), InterGenOS rebuilds the UKI and signs it with your MOK. The InterGenOS release key never sees the kernels you install; it only signs the live ISO and install media that ship from us.
 2. **You can trust your own third-party drivers.** If you build out-of-tree modules (e.g., a proprietary GPU driver through its package's hook), they can be signed by your MOK and load on a Secure Boot system without disabling enforcement.
 
 The MOK is yours. It lives at `/var/lib/intergen/mok/` on the installed system. If you reinstall, Forge generates a fresh MOK; if you migrate to a new machine, you generate a new MOK there.
@@ -80,7 +80,7 @@ Removing them is the only way that list gets shorter, and it is deliberately a d
 
 ## The Forge install flow
 
-**Install with Secure Boot turned OFF.** The installed system's boot chain is signed with a MOK your firmware does not trust yet, so the supported order is: disable Secure Boot in UEFI setup before installing, set the enrollment password in Forge, then re-enable Secure Boot on the first reboot — that re-enable is what triggers enrollment. The three steps in full are in the [MOK enrollment runbook](../mok-enrollment.md).
+**Install with Secure Boot turned OFF.** The installed system's boot chain is signed with a MOK your firmware does not trust yet, so the supported order is: disable Secure Boot in UEFI setup before installing, set the enrollment password in Forge, then re-enable Secure Boot on the first reboot. At the first start after the install a blue screen asks for the enrollment password, with Secure Boot on or off. Press a key within ten seconds; if it passes, the request is gone. The three steps in full are in the [MOK enrollment runbook](../mok-enrollment.md).
 
 Forge asks you for two things on this subject — the enrollment password and the signing key's passphrase, which the signing key section below explains; when keys from earlier installs are trusted, it also offers to retire them, as described above (the text installer asks once an enrollment password is set, because the firmware asks for that password to confirm a removal). With those in hand, the install does the following without asking you any further questions:
 
@@ -97,19 +97,19 @@ If you forget the password before enrolling, you can re-stage enrollment with a 
 
 ### Before you reboot
 
-When you re-enable Secure Boot, expect **MokManager**, the blue screen that enrolls your machine's signing key before InterGenOS starts. It waits about **10 seconds** for a key press, and that window can pass while your monitor wakes up. **If the screen stays black, press Esc to bring up the menu.**
+At the first start after the install, with Secure Boot on or off, expect **MokManager**, the blue screen that enrolls your machine's signing key before InterGenOS starts. It waits **10 seconds** for a key press, and that window can pass while your monitor wakes up. **If the screen stays black, press Esc to bring up the menu.**
 
-If you missed the enrollment window, choose **Enroll key from disk** from the **Verification failed** menu, open the boot partition, then **EFI → InterGenOS → mok.der**. This is the certificate the installer staged for your machine. Choose **Continue**, answer **Yes**, then **Reboot**; this path needs no enrollment password. If MokManager appears again on the next boot after enrollment, choose **Continue boot**.
+If you miss it, the request is gone. With Secure Boot off, the system then starts as usual; with Secure Boot on, at this start or a later one, it stops at the **Verification failed** menu. Choose **Enroll key from disk** there, open the boot partition, then **EFI → InterGenOS → mok.der**. This is the certificate the installer staged for your machine. Choose **Continue**, answer **Yes**, then **Reboot**; this path needs no enrollment password. If MokManager appears again on the next boot after enrollment, choose **Continue boot**.
 
 ## First-boot MOK enrollment
 
-MOK enrollment only matters when you intend to run with Secure Boot **enabled**. If you leave Secure Boot off, the firmware never gates on the MOK and the MokManager step never runs — the enrollment simply stays queued, which is not a failure.
+MOK enrollment only matters when you intend to run with Secure Boot **enabled**. If you leave Secure Boot off, the firmware never gates on the MOK. MokManager still asks once, at the first start after the install; if you let it pass, nothing breaks, and the key can be enrolled from the disk on the day you turn Secure Boot on.
 
-**Turning Secure Boot back on is what triggers enrollment.** After Forge finishes, enter UEFI firmware setup on that first reboot and re-enable Secure Boot (the setting you turned off before installing), then save and boot. Only with Secure Boot on does the firmware load shim, and MokManager is part of shim.
+**Turn Secure Boot back on at the first reboot.** After Forge finishes, enter UEFI firmware setup on that first reboot and re-enable Secure Boot (the setting you turned off before installing), then save and boot. MokManager comes with shim, which the firmware loads with Secure Boot on or off, so be at the screen for that start.
 
 On that boot, shim notices the pending MOK enrollment request and runs **MokManager** before continuing. MokManager is a small light-text-on-blue-background utility that walks you through four screens (captured below from a real enrollment):
 
-1. **"Perform MOK management"** — press any key to start, then choose **Enroll MOK**. **MokManager waits about 10 seconds for that key press**, and the prompt can pass unseen while a monitor is still waking up. If it does, the queued request is gone and the boot stops at a "Verification failed" menu — see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt) below; it is recoverable from that menu without another machine.
+1. **"Perform MOK management"** — press any key to start, then choose **Enroll MOK**. **MokManager waits 10 seconds for that key press**, and the prompt can pass unseen while a monitor is still waking up. If it does, the queued request is gone and, with Secure Boot on, the boot stops at a "Verification failed" menu — see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt) below; it is recoverable from that menu without another machine.
 
    ![MokManager "Perform MOK management" menu with Enroll MOK highlighted](images/mok-1-enroll-panel.png)
 
@@ -131,16 +131,16 @@ If Secure Boot is enabled and you skip the pending enrollment, shim cannot valid
 
 ## Kernel install and upgrade
 
-When pkm installs, reinstalls, or upgrades `linux-kernel` (for example, `sudo pkm reinstall linux-kernel` to rerun the current package), its `post_install` hook does the following on your machine, with no key material from the InterGenOS release infrastructure:
+When pkm installs, reinstalls, or upgrades a kernel package (`linux-kernel-pass2`, which brings the new kernel with `sudo pkm upgrade --all`, or `linux-kernel`; `sudo pkm reinstall linux-kernel` reruns the current one), its `post_install` hook does the following on your machine, with no key material from the InterGenOS release infrastructure:
 
 1. Reads the kernel, the standard initramfs (and an additional FDE initramfs if your system is LUKS-encrypted — see below), and the canonical command-line for your system.
 2. Runs `ukify` to bundle them into a single UKI in the systemd-stub envelope.
 3. Signs that UKI with your machine's MOK. `ukify` does the signing itself, in the same invocation, from `/var/lib/intergen/mok/mok.key` and the PEM certificate `/var/lib/intergen/mok/mok.crt`; the `.der` form generated alongside is for MokManager enrollment only, never for signing. If no MOK key pair is present, the hook refuses when Secure Boot is on, because an unsigned image could not boot there; with Secure Boot off it builds the UKI unsigned and says so in its log.
 4. Writes the signed UKI to `/boot/efi/EFI/Linux/intergenos-<kernel-version>.efi`.
-5. Updates the GRUB menu so the new kernel is the default boot entry.
-6. Runs a keep-two retention helper. An older UKI is exposed as a fallback only while its matching module tree remains usable; otherwise it is quarantined.
+5. Updates the GRUB menu: every entry in it now starts the new kernel.
+6. Runs a keep-two retention helper. The previous UKI stays on the boot partition, without an entry of its own in the menu, while its matching module tree remains usable; otherwise it is quarantined.
 
-The InterGenOS PIV slot 9c key, used for release signing on our offline workstation, is never asked. It physically does not exist on your machine.
+The InterGenOS PIV slot 9c key, which signs our releases from a hardware token, is never asked. It physically does not exist on your machine.
 
 If UKI generation or signing fails, the hook records the failure and may leave the previous UKI selected. Plain installs may retain a usable bare-kernel entry; encrypted installs with only the placeholder initramfs do not. The failure does not prove that the next boot is usable.
 
@@ -164,7 +164,7 @@ Two things worth knowing before you rely on a parameter:
 
 ## ESP sizing
 
-Because every kernel you install becomes a signed UKI in `/boot/efi`, the ESP needs enough headroom for several generations of kernel. A typical UKI is 80–150 MB depending on the initramfs payload. Forge creates a fixed **1 GiB** EFI System Partition during partitioning, which leaves room for several kernel generations plus their fallbacks.
+Because every kernel you install becomes a signed UKI in `/boot/efi`, the ESP needs enough headroom for several generations of kernel. A UKI is about 30 MB, or about 40 MB on an encrypted install. Forge creates a fixed **1 GiB** EFI System Partition during partitioning, which leaves room for several kernel generations plus their fallbacks.
 
 If your ESP fills up, kernel install will fail. There is no version-suffixed kernel package to remove. The installed keep-two helper normally prunes superseded files; after verified old artifacts are safely removed, run `sudo pkm reinstall linux-kernel` and inspect `/var/log/intergen-kernel-postinstall.log`.
 
@@ -219,7 +219,7 @@ Most of the time you will never think about any of this. When something goes wro
 
 ### "I missed the MokManager prompt"
 
-The MokManager window is short (about 10 seconds), and on some machines the firmware's display is not awake yet when it appears. **If the screen stays black, press Esc to bring up the menu.** When the window passes unseen, shim drops the queued request and stops at a menu titled **"Verification failed"** that offers *Continue boot*, *Enroll key from disk* and *Enroll hash from disk*. Recovery needs no enrollment password:
+The MokManager window is short (10 seconds), and on some machines the firmware's display is not awake yet when it appears. **If the screen stays black, press Esc to bring up the menu.** When the window passes unseen, shim drops the queued request. With Secure Boot off, the system then starts as usual. With Secure Boot on, at this start or a later one, it stops at a menu titled **"Verification failed"** that offers *Continue boot*, *Enroll key from disk* and *Enroll hash from disk*. Recovery needs no enrollment password:
 
 1. Choose **Enroll key from disk**.
 2. Pick the boot partition (the small FAT volume, usually the only one offered).
@@ -240,11 +240,11 @@ The MOK material lives under `/var/lib/intergen/mok/`. There is no separate reco
 
 ### "MokManager rejected my password"
 
-You may have mistyped a character — firmware text prompts are often US-QWERTY regardless of the layout you chose at install. MokManager allows three attempts, then reboots. You can try again, or reinstall to get a fresh MOK and set a new password as described above.
+You may have mistyped a character — firmware text prompts are often US-QWERTY regardless of the layout you chose at install. After three wrong entries MokManager says "Failed to enroll keys" and returns to its menu: choose **Enroll MOK** there and try again. If you do not have the password, choose **Enroll key from disk** instead, which asks for none (see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt)). Once you leave the menu, the request is gone.
 
 ### "Secure Boot is refusing my new kernel"
 
-This applies only with Secure Boot enabled. It usually means the MOK was not enrolled (or was un-enrolled) but the kernel post-install hook signed a UKI with it. Re-enter MokManager and enroll the current MOK. Do not rely on a bare-vmlinuz recovery entry on an encrypted install; it may be intentionally absent.
+This applies only with Secure Boot enabled. It usually means the MOK was not enrolled (or was un-enrolled) but the kernel post-install hook signed a UKI with it. Enroll the current MOK from the disk, as [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt) shows. Do not rely on a bare-vmlinuz recovery entry on an encrypted install; it may be intentionally absent.
 
 ### "I want to run an unsigned kernel for testing"
 
@@ -254,7 +254,7 @@ On a default install (Secure Boot off) nothing stops you, but the supported path
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Boot stops at MokManager every time | MOK enrollment never completed; firmware re-prompts each boot | Complete enrollment; see [First-boot MOK enrollment](#first-boot-mok-enrollment) above. |
+| The blue screen (MokManager) did not come back | It asks once, for ten seconds; then the request is gone | Enroll the key from the disk; see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt). |
 | Boot stops at "Verification failed" with no *Enroll MOK* entry | The MokManager window passed unseen and the queued request was dropped | *Enroll key from disk* → EFI → InterGenOS → mok.der; see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt). |
 | A new UKI will not boot under Secure Boot | The UKI is signed with a MOK shim does not trust | Enroll the current MOK, or rebuild the UKI after enrollment. |
 | GRUB shows no usable InterGenOS UKI entry | UKI generation or signing failed | Inspect `/var/log/intergen-kernel-postinstall.log`. ESP-full and missing MOK material are two causes; do not assume a bare entry can unlock an encrypted root. |
