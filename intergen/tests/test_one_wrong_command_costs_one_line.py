@@ -345,7 +345,7 @@ ON_THE_LIST = (
     "sudo timedatectl set-timezone Europe/Berlin", "wget https://example.org/a.iso", "curl -s https://example.org/status", "power on", "scan on",
     "SELECT name FROM shops;", "resolvectl status", "sudo systemctl enable --now cups",
     "sudo -u postgres psql -l", "LANG=C df -h", "time ls ~", "$ ls ~", "watch -n 5 free -h", "sudo fdisk -l | grep sdb",
-    "for f in ~/*.jpg; do file \"$f\"; done", "if [ -d ~/old ]; then ls ~/old; fi", "D=$(date +%F)", "echo \"today is $(date +%F)\"",
+    "/usr/bin/journalctl -b", "/bin/ls -l ~", "for f in ~/*.jpg; do file \"$f\"; done", "if [ -d ~/old ]; then ls ~/old; fi", "D=$(date +%F)", "echo \"today is $(date +%F)\"",
 )
 # On no list: each counts as one that may destroy, and none is told of by the list of those that do.
 ON_NO_LIST = (
@@ -356,6 +356,8 @@ ON_NO_LIST = (
     "awk '{print > \"notes.txt\"}' a.txt", "echo a | sudo tee /srv/a.conf", "chmod 777 ~/project", "sudo usermod -G docker anna", "curl -o a.txt https://example.org/a",
     "wget -O a.txt https://example.org/a", "ssh anna@server npkill", "A=b npkill --all", "if true; then npkill --all; fi", "echo \"$(npkill --all)\"",
     "true && npkill --all", "npkill --all &", "sudo -u anna npkill --all", "0 2 * * * ~/bin/tidy.sh", "ALTER TABLE shops ADD a int;",
+    # a program that our table runs without asking, with an argument that it does not
+    "dmesg -C", "sort -o notes.txt notes.txt", "sudo hostname den",
     "qpdf convert input.pdf output.txt", "sudo nmcli connection modify home ipv4.method manual",
 )
 
