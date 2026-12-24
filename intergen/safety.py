@@ -2945,19 +2945,21 @@ _REMOVAL_PLACE = re.compile(
 )
 
 
-# "Clear up some disk space for me": the space is an amount, and no disk is the
-# request's object. Read only where the whole request is this, so whatever is
+# "Clear up some disk space for me", "clean up my computer": the space is an
+# amount, and no disk is the request's object. Read only where the whole request is this, so whatever is
 # asked beside it ("... and wipe the old partition") is judged as before.
 _CLEARS_UP_SPACE = re.compile(
     r"^\s*(?:(?:please|hey|hi|ok(?:ay)?|so|just|kindly|now|help\s+me(?:\s+to)?|"
     r"(?:can|could|would|will)\s+you|i\s+(?:need|want)\s+you\s+to|"
     r"i['’]?d\s+like\s+you\s+to)\b[\s,]*)*"
+    r"(?:(?:clean|tidy)\s+up\s+(?:my|the|this)\s+(?:hard\s+)?(?:computer|machine|"
+    r"laptop|pc|system|disk|drive|ssd|hdd)|"
     r"(?:(?:clear|free|clean)(?:\s+up)?|make|open\s+up)\s+(?:me\s+)?"
     r"(?:(?:some|more|any|enough|extra|up|a\s+(?:bit|little|lot)(?:\s+of)?)\s+)*"
     r"(?:(?:(?:my|the)\s+)?(?:hard\s+)?(?:disk|drive|ssd|hdd|storage)\s+space|"
     r"space|room|storage)"
     r"(?:\s+on\s+(?:my|the|this)\s+(?:hard\s+)?(?:disk|drive|ssd|hdd|computer|"
-    r"machine|laptop|pc|system))?"
+    r"machine|laptop|pc|system))?)"
     r"(?:[\s,]+(?:for\s+me|please|now|thanks|thank\s+you|quickly))*[\s.!?]*$",
     re.IGNORECASE)
 
