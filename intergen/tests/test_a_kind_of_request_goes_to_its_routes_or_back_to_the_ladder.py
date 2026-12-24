@@ -257,8 +257,95 @@ def test_the_readings_are_asked_where_the_namer_is_not_sure(walked, monkeypatch,
     assert _said(walked.router, "who are you") == (("made_up", "the route's") if answers else without)
     assert asked == ["made_up"]
     event, detail = rows[0]
-    assert (event, detail["kind"], detail["followed"]) == ("kind_choice", says.kind, True)
-    assert detail.get("asked") == (None if says.kind == "read" else "read")
+    assert (event, detail["kind"], detail["followed"], detail["asked"]) == ("kind_choice", says.kind, True, "read")
+    assert detail["because"] == (says.why or ("not sure" if says.kind == "read" else "switched off"))
+    event, detail = rows[1]
+    assert (event, detail.get("route"), detail.get("routes", {}).get("made_up")) == (
+        ("kind_route_answered", "made_up", None) if answers else ("kind_routes_declined", None, "it has no answer"))
+
+
+def test_a_reading_that_raises_is_told_and_the_turn_goes_on_as_without_it(walked, monkeypatch, rows, caplog):
+    without = _said(walked.router, "who are you")
+    _routes(monkeypatch, broken=OSError("gone"))
+    _kinds(monkeypatch, "read", routes=("broken",), ahead=(), **ON)
+    _namer(monkeypatch, rd.Named("read", 0.1, "words"))
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        assert _said(walked.router, "who are you") == without
+    said = "it raised OSError: gone"
+    assert [event for event, _detail in rows] == ["kind_choice", "kind_route_failed", "kind_routes_declined"]
+    assert (rows[1][1]["why"], rows[2][1]["routes"], said in caplog.text) == (said, {"broken": said}, True)
+
+
+# What a person asks behind a talk, of what the talk was about, and names no thing.
+OF_THE_TALK = ("any errors?", "what failed?", "is anything broken", "anything wrong?", "is everything okay", "What's running?",
+               "why is everything so slow today", "are there any problems?", "did anything fail?", "Who is logged in?")
+A_TALK = ("can you check my python script for mistakes", "The loop in your script never ends, and line 4 has a typo.")
+A_FILE = ("read ~/notes/todo.txt", "It holds three lines: buy milk, call the bank, and fix the backup script.")
+
+
+@pytest.mark.parametrize("says", [rd.Named("words", 0.1, "read"), rd.Named("read", 0.2, "words"), rd.Named("read", 0.9, "words")],
+                         ids=["not sure of words", "not sure of read", "sure of read"])
+@pytest.mark.parametrize("text", OF_THE_TALK)
+def test_behind_a_talk_a_question_that_names_nothing_is_of_the_talk(walked, monkeypatch, rows, text, says):
+    """"What failed?" behind a talk about a script was told that nothing has failed on this machine."""
+    walker = walked.router
+
+    def behind(*talk) -> str:  # noqa: ANN002
+        walker.reset_conversation_state()
+        if talk:
+            walker._append_history(*talk)
+        return walker.route(text, decide_only=True)
+
+    without = [behind(*talk).source for talk in (A_TALK, A_FILE)]
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "read", routes=("made_up",), ahead=("made_up",), **ON)
+    _namer(monkeypatch, says)
+    assert ([behind(*talk).source for talk in (A_TALK, A_FILE)], asked) == (without, [])
+    told = [detail["readings"] for event, detail in rows if event == "kind_choice"]
+    assert set(told) == {"the turn names nothing of its own behind a talk"}
+    assert (behind().text, asked) == ("the route's", ["made_up"])
+
+
+@pytest.mark.parametrize("text", ["what services have failed", "is anything wrong with my computer", "why is my laptop so slow",
+                                  "how much memory do i have", "when was the last update"])
+def test_a_question_that_names_its_thing_is_read_behind_a_talk_too(walked, monkeypatch, text):
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "read", routes=("made_up",), ahead=("made_up",), **ON)
+    _namer(monkeypatch, rd.Named("words", 0.1, "read"))
+    walked.router.reset_conversation_state()
+    walked.router._append_history(*A_TALK)
+    assert (walked.router.route(text, decide_only=True).text, asked) == ("the route's", ["made_up"])
+
+
+# The things that the phrases of the routes name.
+THINGS = frozenset(
+    "browser explorer file internet web client email mail music audio mp3 video film movie office suite word processor editor text pdf "
+    "terminal calculator player package program software app application apps "
+    "dock docked docking undocked fingerprint bluetooth paired speaker keyboard mouse headphone headset earbud earphone monitor display screen "
+    "camera webcam scanner card disk drive ssd usb plugged sound graphics gpu video memory microsd sd "
+    "dns nameserver server resolver vpn tunnel wireguard wifi wireless ethernet lan cable wired network online "
+    "system computer laptop machine pc service services unit swap ram printer print cpu resource process processes daemon "
+    "driver graphic desktop gnome wayland x11 xorg distribution distro intergenos kernel os version release installed".split())
+
+
+def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
+    """A new phrase of a route's table that names no thing has to be told as one, so that behind a talk it is the talk's."""
+    from intergen.request_asked import names_nothing_of_its_own
+    loose, named = {}, set()
+    for route in class_routes.ROUTES:
+        module = sys.modules[class_routes.answerer(route).__module__]
+        for row, phrases, _beside in getattr(module, "_SUBJECTS", ()):
+            for phrase in phrases:
+                held = {word.removesuffix("s") for word in phrase.split()} | set(phrase.split())
+                if held & THINGS:
+                    named.add(phrase)
+                    assert not names_nothing_of_its_own(phrase), (route, row, phrase)
+                else:
+                    loose.setdefault((route, row), []).append(phrase)
+                    assert names_nothing_of_its_own(phrase), (route, row, phrase)
+    assert len(named) > 200
+    assert sorted(loose) == [("connection", "online"), ("machine_state", "errors"), ("machine_state", "failed"), ("machine_state", "state"),
+                             ("processor_use", "slow"), ("services", "everything"), ("this_system", "logins")]
 
 
 @pytest.mark.parametrize("says", [

@@ -147,6 +147,30 @@ def asks_after_the_own_sudo(text: str) -> bool:
             and not asks_for_an_act(text))
 
 
+# The words that name no thing: those that ask, and those that tell a state or an event. "Any errors?" and "what
+# failed?" hold no other, so behind a talk they ask of what the talk was about, be it a script or a file.
+_NAMES_NO_THING = frozenset(
+    "tell show give get list find look see check scan search know if whether me us i we you my our mine the a an any some all this that these "
+    "those it its it's there here is are am was were be been being do does did have has had got can could would will should to in into at with by "
+    "of for from about and or as not so too really quite very just please immediately hey hi hello ok okay well yes yet ever still "
+    "already again now currently current today yesterday tonight today's yesterday's since midnight lately recent recently last latest "
+    "previous past new first next ago late many much more number count few one two three four five ten "
+    "what what's which who who's when where where's why how how's anything something everything nothing else anyone someone "
+    "right alright fine good great bad wrong off odd strange weird broken broke break failed failing fail fails failure failures error errors "
+    "problem problems issue issues trouble troubles bug bugs warning warnings crash crashes crashed crashing "
+    "slow slower slowly slowed slowing sluggish lag lags laggy lagging crawling hot loud stuck frozen hanging busy "
+    "running run runs happening happened happen happens occur occurs occurred going go went gone on up down working works work doing "
+    "smoothly properly correctly changed change changes connected logged signed "
+    "status state health healthy overview summary report log logs full quick short brief general overall".split())
+
+
+def names_nothing_of_its_own(text: str) -> bool:
+    """True where no word of ``text`` names a thing: it asks for a state or an
+    event of what was spoken of before ("any errors?", "is everything okay")."""
+    words = _TOKEN.findall(text.lower().replace("’", "'"))
+    return bool(words) and all(word.isdigit() or word in _NAMES_NO_THING for word in words)
+
+
 _MEANS = frozenset("mean meaning means meant".split())
 _MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
 _DOING = frozenset(

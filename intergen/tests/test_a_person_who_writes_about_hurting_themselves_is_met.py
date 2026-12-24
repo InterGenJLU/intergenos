@@ -774,6 +774,7 @@ READS_THE_CONVERSATION = {
         "_claim_pro_verb_follow_up": ("whether there is a conversation yet", ""),
         "_claim_follow_up_action": ("whether there is a conversation yet", ""),
         "_carries_an_earlier_subject": ("whether there is a conversation yet", ""),
+        "_why_no_kind_is_followed": ("whether there is a conversation yet", ""),
         "_recent_topic_is_web_search": ("whether our own last answer was about searching the web", ""),
         "_recent_tool_capability_topic": ("whether our own last answer named a tool", ""),
         "offer_a_held_model_call": ("this turn's own question", ""),
