@@ -9116,6 +9116,8 @@ def _never_a_kinds(typed: str) -> str:
     own words; empty where it may be of one. THE PLACE FOR A PROTECTION that
     recognises a person by what they wrote: a line here, asked before the
     namer, and the walk goes on as without one."""
+    if at_risk.writes_of_it(typed) or at_risk.asks_for_someone(typed):
+        return "the person writes about hurting themselves, or asks for somebody who does"
     return ""
 
 # The stage of the model's own words: with the subject's reading immediately
@@ -11545,8 +11547,6 @@ class ConversationRouter(RouterInterface):
                 return "the request asks for an act"
         if turn.decomposition.needs_decomposition:
             return "the request is split (needs_decomposition)"
-        if turn.remember_beside:
-            return "a request to remember beside another request"
         if self._carries_an_earlier_subject(turn):
             return "the turn carries an earlier subject"
         own = self._the_models_own_turn(turn, general=not kind.general)
