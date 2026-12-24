@@ -68,11 +68,11 @@ The Prime Directive and the security-only alignment above are complementary: a m
 - **Custom build system** (`igos-build`) — Python orchestrator with YAML templates, dependency resolution, and full build logging
 - **BLFS package database** — 1,000+ packages with 3,900+ dependencies queryable via SQL, plus a meson feature database for auditing build options across packages
 - **5-distro kernel convergence** — kernel config derived from Ubuntu, Fedora, Arch, Debian, and openSUSE consensus (9,000+ options: drivers by union across Ubuntu, Fedora and openSUSE, policy where at least 4 of the 5 agree)
-- **GNOME desktop** — Wayland-native with dark theme and InterGenOS branding
+- **GNOME desktop** — Wayland-native with dark theme and InterGenOS branding; it starts with a top bar and a dock, and the Welcome app offers two other layouts
 - **Transparent boot** — no Plymouth splash. You watch the kernel hand off to systemd and every service start with `[OK]`/`[FAILED]`; if a mount breaks or a module misbehaves you see it the moment it happens. Spotting odd boot output is a real practice for catching compromise or hardware change — we give you that surface rather than hide it behind a logo. See [docs/users/desktop-experience.md](docs/users/desktop-experience.md).
 - **Forge Secure Boot chain** — signed shim → MOK-signed GRUB → MOK-signed kernel → `MODULE_SIG_FORCE=y` modules. The user's own MOK key is the trust anchor; the installer generates it per machine. See [SECURITY.md](SECURITY.md).
-- **Test harness** — over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification; Phase A scaffold for GRUB `check_signatures=enforce` empirical validation. A further over 6,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
-- **Extra tier** — 190+ packages spanning install-helpers for software its vendors build (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, Signal, Spotify, Steam, VS Code, Zoom) plus open-source applications (Firefox, LibreOffice, Audacity, GIMP, Inkscape, Thunderbird, MPV, Rhythmbox, Transmission), the Rust CLI suite (eza, hyperfine, just, starship, zoxide, and more; ripgrep, bat and fd are among the base CLI utilities), and container runtimes (podman, crun, conmon, netavark). Each of these helpers fetches its vendor's own build through pkm when you install it.
+- **Test harness** — over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification; Phase A scaffold for GRUB `check_signatures=enforce` empirical validation. A further over 7,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more), and over 11,500 for the assistant under `intergen/`.
+- **Extra tier** — 190+ packages spanning install-helpers for software its vendors build (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, Signal, Spotify, Steam, VS Code, Zoom, and GE-Proton for Windows games) plus open-source applications (Firefox, LibreOffice, Audacity, GIMP, Inkscape, Thunderbird, MPV, Rhythmbox, Transmission), the Rust CLI suite (eza, hyperfine, just, starship, zoxide, and more; ripgrep, bat and fd are among the base CLI utilities), and container runtimes (podman, crun, conmon, netavark). Each of these helpers fetches its vendor's own build through pkm when you install it. Every installation carries Firefox, Thunderbird, Celluloid, MPV and command-line tools such as bottom, dust, eza, lazygit, starship, tealdeer and zoxide; the rest comes with the installer's Extras group or from the mirror.
 - **InterGen** — tiered local AI assistant with permission-gated tool calling, D-Bus activation, and a local LLM stack (llama.cpp). Hardware-detected, fully offline, and **multimodal on every tier** — each pinned model ships a paired vision projector, and a tier whose projector is not pinned in the signed manifest is refused fail-closed rather than served without vision.
 - **InterGen Sentinel** — Security-scanner layer. `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (a local classifier, InternVL3.5-2B by default, reviewing what comes in) attaches when its configured model is present and verified — fully offline. Audit logging and sandbox enforcement are local plumbing — they apply regardless of which scanner is active.
 
@@ -247,6 +247,7 @@ intergenos/
 ├── igos-build/          # Build system (Python — parser, graph, builder, tracker)
 ├── pkm/                 # Package manager (Python — install, remove, query, verify)
 ├── installer/           # Forge installer (Python — GUI + TUI + backend)
+├── intergen/            # InterGen, the local AI assistant (Python — daemon, CLI, panel)
 ├── packages/            # 1,100+ package templates (YAML + build.sh)
 │   ├── toolchain/       # LFS Ch. 5-7 cross-toolchain
 │   ├── core/            # LFS Ch. 8 + TLS/PAM/SSH + Forge SB primitives
@@ -259,6 +260,7 @@ intergenos/
 ├── data/                # Curated metadata (meson option-to-dep mappings)
 ├── config/              # Kernel config, systemd units, gsettings overrides
 ├── build/               # Patches (committed), plus sources, logs and archives (not committed)
+├── tests/               # Repo-level test suites
 └── docs/                # Project documentation, governance, security policy, and research
 ```
 
@@ -280,7 +282,7 @@ R001.x is the first public release line; the project is in active development. T
 
 **Mirror and signing.** The public binary mirror is live at `repo.intergenos.org`, serving package archives whose SHA-256 values are covered by a signed `InterGenOS.db` index; the archives are not individually signed. That is by design: the index signature covers every archive's SHA-256, `pkm` refuses any archive whose hash is not in the signed index, and the installation image carries its own signed archive manifest, so every archive is authenticated through one signature. The signing-key ceremony is complete (RSA-4096 master with hardware-token signing subkeys).
 
-**Test harness.** over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification, plus over 6,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
+**Test harness.** over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification, plus over 7,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more) and over 11,500 for the assistant under `intergen/`.
 
 **External reviews:** Full codebase reviewed by four external LLMs (ChatGPT, DeepSeek, Gemini, Grok) across build system, installer, orchestration, and package management. Initial audit findings have all been remediated, and hardening continues as new edge cases surface.
 
