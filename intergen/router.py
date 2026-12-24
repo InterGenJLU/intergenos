@@ -95,8 +95,9 @@ from intergen.interfaces.provenance import (
     escalate_provenance,
 )
 from intergen.llm import (
-    ContextMessage, LLMRouter, ModelBusy, TurnStop, TurnStopped,
-    bound_turn_stop, question_text, system_prompt_char_budget)
+    ContextMessage, LAST_EXCHANGE_LEAD, LastExchangeMessage, LLMRouter, ModelBusy,
+    TurnStop, TurnStopped, bound_turn_stop,
+    question_text, system_prompt_char_budget)
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
@@ -23510,11 +23511,14 @@ class ConversationRouter(RouterInterface):
         """The instructions the code gave the model on this request: each
         guard whole, and each grounding block's instruction alone, its first
         paragraph (the passage or the facts after it are the answer's
-        material)."""
+        material). The line that opens the quoted last exchange is one; the
+        exchange itself is not, for an answer may say it again."""
         guards = (persona.FREEFORM_STATE_GUARD, persona.SYSTEM_CAPABILITY_GUARD)
         texts = [m.content if m.content in guards
                  else m.content.split("\n\n", 1)[0]
                  for m in messages if isinstance(m, ContextMessage)]
+        if any(isinstance(m, LastExchangeMessage) for m in messages):
+            texts.append(LAST_EXCHANGE_LEAD)
         return texts
 
     def _screen_instruction_echo(self, draft: str, messages: "list[Message]", *,
@@ -24414,9 +24418,9 @@ class ConversationRouter(RouterInterface):
         With tools it is asked as the turn's own tool request was: the turn's
         system message, and the corrective (`with_tools`, the note for a reply
         that can run something, else `corrective`) as a context message. A
-        tool request carries the system message, the context messages and the
-        question, and leaves every other message out
-        (llm.tool_request_messages), so a corrective sent as a plain message
+        tool request carries the system message, the context messages, the last
+        exchange as a quotation and the question, and leaves every other message
+        out (llm.tool_request_messages), so a corrective sent as a plain message
         would never reach the model. A tool call is handed back to the surface
         (RegenerationCalledATool). A text reply is chat()'s first attempt, so
         chat()'s ladder reads it: its gate, its one retry with more room
@@ -29257,6 +29261,31 @@ class ConversationRouter(RouterInterface):
     # memory blocks' cap, D8): a listing's head says what it printed.
     _EARLIER_RESULT_CHARS = 1500
 
+    @staticmethod
+    def _last_exchange_for_a_tool_request(
+            talk: "list[Message]", history: "list[Message] | None", tracker
+    ) -> "tuple[str, list[Message]]":
+        """(what is done with the last exchange, the talk): the talk's last two
+        messages are marked for a tool request to quote
+        (llm.LastExchangeMessage) or the talk is handed back as it is, and the
+        first value says which, for the trace.
+
+        NOT WHERE TEXT FROM OUTSIDE HAS BEEN READ in this conversation. The mark
+        is the dispatch gate's own (IngressTracker): an answer can repeat what a
+        page or a file said, and this request offers the model its tools.
+
+        NOT AN EXCHANGE LEFT OUT OF THE TALK (_the_talk), and then no older one
+        in its place, which would be named the last and is not."""
+        said = list(talk[-2:])
+        if [m.role for m in said] != [MessageRole.USER, MessageRole.ASSISTANT]:
+            return "none", talk
+        if not history or history[-1] is not said[-1]:
+            return "left out: the last exchange is not in the talk", talk
+        if tracker is not None and tracker.ingress_fired_this_conversation():
+            return "left out: text from outside was read", talk
+        return "quoted", list(talk[:-2]) + [
+            LastExchangeMessage(role=m.role, content=m.content) for m in said]
+
     def _build_messages(self, user_input: str,
                         with_tools: bool = True,
                         grounding: str | None = None) -> list[Message]:
@@ -29278,7 +29307,15 @@ class ConversationRouter(RouterInterface):
 
         # What a person wrote about hurting themselves is not put before a model
         # a second time (at_risk.without_it).
-        for msg in self._the_talk()[-self._max_history:]:
+        _talk = self._the_talk()[-self._max_history:]
+        # A tool request leaves the history out; the last exchange goes with it
+        # as a quotation (llm.tool_request_messages), where it may.
+        _last_exchange = "not asked for"
+        if with_tools:
+            _last_exchange, _talk = self._last_exchange_for_a_tool_request(
+                _talk, self._conv.history,
+                getattr(self._conv, "ingress_tracker", None))
+        for msg in _talk:
             messages.append(msg)
             _sources.append("history")
 
@@ -29456,6 +29493,8 @@ class ConversationRouter(RouterInterface):
             "memory_facts_source": _facts_source,
             "history_msg_count": min(len(self._conv.history),
                                      self._max_history),
+            # Whether a tool request quotes the last exchange, or why not.
+            "last_exchange": _last_exchange,
             # M6 LEG 1 prefill accounting.
             "system_prompt_chars": _sys_chars,
             "system_prompt_budget_chars": _sys_budget,

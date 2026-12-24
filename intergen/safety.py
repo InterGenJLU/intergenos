@@ -12300,7 +12300,8 @@ _ECHO_OPENERS = (
     "give ", "tell ", "name ", "call ", "explain ", "rewrite ", "correct ",
     "keep ", "if ", "but if ", "otherwise ", "anything general ", "important ",
     "you have ", "you must ", "you did ", "you just ", "you told ",
-    "your tools ", "the facts give ", "this ask ", "there is no mechanism ")
+    "your tools ", "the facts give ", "this ask ", "there is no mechanism ",
+    "the last exchange of this conversation ")
 _ECHO_MARKERS = (" your draft ", " your answer ")
 _ECHO_MIN_WORDS = 5
 _ECHO_SENTENCE_RE = re.compile(r"(?<=[.!?;:])\s+|\s+[—–-]\s+|\n+")

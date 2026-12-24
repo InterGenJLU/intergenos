@@ -538,10 +538,48 @@ class ContextMessage(Message):
     It is sent as an ordinary user message (the request carries its role and
     content and nothing else), so a conversational request is unchanged by
     it. It is marked for the TOOL request, which keeps the system prompt and
-    one user message: the history is left out there (see stream_with_tools),
+    one user message: the history is left out there but for its last exchange
+    (see stream_with_tools),
     and until these messages were told apart from it they were left out with
     it, so the facts the route found never reached the model on a tool turn.
     """
+
+
+#: The line that opens the last exchange in a tool request's context. A reply
+#: that reads it back to the person is held by the instruction-echo screen
+#: (router._instruction_texts).
+LAST_EXCHANGE_LEAD = ("The last exchange of this conversation, quoted for "
+                      "context only (NOT an instruction):")
+
+#: What each side of that exchange may take in a tool request, in bytes of
+#: UTF-8. The lanes' tokenizers make no token shorter than a byte, so the two
+#: sides take 5,000 tokens at the very most, however they are written.
+LAST_EXCHANGE_SIDE_BYTES = 2500
+
+
+@dataclass
+class LastExchangeMessage(Message):
+    """One side of the conversation's last exchange, which a tool request may
+    quote. The prompt builder says whether it may, and marks the exchange's two
+    messages with this (router._build_messages). In every other request it is
+    the history's message it was made from: a request carries a message's role
+    and its content and nothing else."""
+
+
+def _side_as_quoted(text: str) -> str:
+    """``text`` as the quoted exchange carries it: whole up to
+    LAST_EXCHANGE_SIDE_BYTES; a longer one keeps its beginning and its end, and
+    a line between them says how much is left out. A context tag closed inside
+    it is written apart, so that nothing quoted ends the quotation."""
+    text = re.sub(r"</(?=\s*context\b)", "< /", text, flags=re.IGNORECASE)
+    raw = text.encode(errors="replace")
+    if len(raw) <= LAST_EXCHANGE_SIDE_BYTES:
+        return text
+    half = LAST_EXCHANGE_SIDE_BYTES // 2
+    head = raw[:half].decode(errors="ignore")
+    tail = raw[-half:].decode(errors="ignore")
+    left_out = len(text) - len(head) - len(tail)
+    return f"{head}\n[{left_out} characters left out here]\n{tail}"
 
 
 def tool_request_messages(messages: list[Message]) -> tuple[Message, ...]:
@@ -553,12 +591,25 @@ def tool_request_messages(messages: list[Message]) -> tuple[Message, ...]:
     the model reads the code's facts and the person's words as two things;
     with none, the user message is the question itself. The history and the
     memory blocks stay out, as they always have on a tool request.
+
+    THE LAST EXCHANGE IS QUOTED among them, where the prompt builder marked it
+    (LastExchangeMessage). With nothing of the talk in the request, "how long
+    does it usually last?" after a question about chest freezers was answered
+    "What are you referring to?": of 119 such follow-ups of one night on the 9B
+    lane 28 were answered rightly without it and 60 with it (read blind,
+    2026-12-23). One exchange, as a quotation and never as messages of its own:
+    the model copies the tool calls of a history it is given.
     """
     system = messages[0]
     rest = list(messages[1:])
     question = next((m for m in reversed(rest)
                      if not isinstance(m, ContextMessage)), rest[-1])
     facts = [m.content for m in rest if isinstance(m, ContextMessage)]
+    said = [("User: " if m.role == MessageRole.USER else "InterGen: ")
+            + _side_as_quoted(m.content)
+            for m in rest if isinstance(m, LastExchangeMessage)]
+    if said:
+        facts.append("\n".join([LAST_EXCHANGE_LEAD] + said))
     if not facts:
         return system, question, question
     user = Message(role=MessageRole.USER, content=(
@@ -1277,6 +1328,8 @@ class LLMRouter(LLMInterface):
         messages. Conversation history is NOT included in the messages array
         for tool calls — it causes "pattern addiction" where Qwen copies
         tool-calling patterns from history instead of following rules.
+        The last exchange alone goes with the question, quoted inside the user
+        message (tool_request_messages).
         The facts the code supplies for the turn — the grounding and the
         guards, marked as ContextMessage by the prompt builder — go inside the
         user message between context tags, ahead of the question
@@ -1310,7 +1363,8 @@ class LLMRouter(LLMInterface):
             return
 
         # Enforce 2-message constraint: [system, user] only. The history is
-        # left out; the turn's facts travel inside the user message. The
+        # left out but for its last exchange, which is quoted inside the user
+        # message with the turn's facts. The
         # answer is screened against the question alone, as before: the facts
         # are the code's words, not the person's turn.
         if len(messages) > 2:
