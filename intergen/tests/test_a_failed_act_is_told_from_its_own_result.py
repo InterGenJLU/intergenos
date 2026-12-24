@@ -58,7 +58,7 @@ OF_DISCORD = ("The command to install Discord was blocked because it requires "
 OF_A_DISMISSED_WRITE = ("The command to write \"hello\" to the file located at "
                         "`~/notes` was blocked by the system's safety layer.")
 
-LICENCE = ("  ✗ error: '{0}' downloads proprietary software that requires accepting a\n"
+LICENSE = ("  ✗ error: '{0}' downloads proprietary software that requires accepting a\n"
            "    vendor EULA ({1}); pkm will not accept a license on your\n"
            "    behalf non-interactively, and this machine holds no acceptance record for\n"
            "    it. Run this in an interactive terminal.\n")
@@ -75,11 +75,11 @@ def _steam(done: int = 40) -> str:
                       for n in range(1, done + 1))
             + "\n  steam installs its application by download. Continuing into that step now\n"
               "  — the package just deployed is the installer for it, not the application.\n"
-            + "\n[stderr] " + LICENCE.format("steam", "a proprietary vendor license (shown during install)")
+            + "\n[stderr] " + LICENSE.format("steam", "a proprietary vendor license (shown during install)")
             + "\n[exit code: 1]")
 
 
-DISCORD = (RESTORE_POINT + "\n[stderr] " + LICENCE.format("discord", "LicenseRef-Discord-ToS")
+DISCORD = (RESTORE_POINT + "\n[stderr] " + LICENSE.format("discord", "LicenseRef-Discord-ToS")
            + "\n[exit code: 1]")
 DISMISSED = "Error executing command as another user: Request dismissed"
 NOT_AUTHORIZED = ("Error executing command as another user: Not authorized\n\n"
@@ -198,7 +198,7 @@ CASES = [
      "/usr/bin/mkdir /srv/one/two did not succeed. It reported:\nmkdir: cannot create directory "
      "‘/srv/one/two’: No such file or directory", ""),
 ]
-IDS = ["steam, whole and unfinished", "discord, a licence", "a dismissed password",
+IDS = ["steam, whole and unfinished", "discord, a license", "a dismissed password",
        "no way to ask for the password", "a service that did not start", "a command of the person's"]
 
 

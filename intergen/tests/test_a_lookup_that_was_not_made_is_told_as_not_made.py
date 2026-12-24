@@ -39,7 +39,7 @@ from intergen.tools.run_command import RunCommandTool
 ASKED = "what is my public ip address?"
 # The plain question, which looks it up as well or offers to.
 ASKED_PLAINLY = "what is my ip address?"
-V4, V6 = "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
+V4, V6 = "93.184.215.14", "2606:4700:4700::1111"
 IFCONFIG = ("enp5s0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"
             "        inet 192.0.2.17  netmask 255.255.255.0  broadcast 192.0.2.255\n"
             "        inet6 2001:db8::17  prefixlen 64  scopeid 0x0<global>\n")
