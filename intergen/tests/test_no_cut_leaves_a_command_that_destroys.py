@@ -10,9 +10,10 @@ as the dd line alone, with "You can use or revise the text above." The question 
 wrong command asks (wrong_command_trim.destroys) is asked at these three as well, and where it
 says yes the person gets the nearest true thing, as there.
 
-A fourth cut takes a source that nothing gave, with the sentence that hands it over ("Back up the
-stick first, as <address> explains"). There the address alone goes from an answer that destroys or
-tells a command at all, and every sentence of it stays.
+A fourth cut takes a source that nothing gave ("Back up the stick first, as <address> explains").
+There the address alone goes, in every answer: a cut that kept what it knew for a command or a
+warning let the ones it did not know go. A sentence goes with its address only where every word of
+it points ("For more, see <address>").
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import pytest
 from intergen import router as router_module
 from intergen import safety
 from intergen.interfaces.types import Message, MessageRole
-from intergen.named_sources import NO_SOURCE, THE_ITEM_LEFT_OUT
+from intergen.named_sources import NO_SOURCE, THE_ITEM_LEFT_OUT, without_unheld_sources
 from intergen.llm import LLMRouter
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _turn, _web_turn
 
@@ -84,6 +85,22 @@ FORMS_OF_A_COMMAND = {
     "behind a setting": "Then run `GIT_SSH=ssh git push --force`.",
     "in a tag": "Then run <code>git push --force</code>.",
 }
+# Warnings in words that no list of warnings held, each with an address nothing gave.
+NOWHERE = "https://gitrescue-guide.net/fp"
+WARNINGS = (
+    "This cannot be undone, as {u} says.", "Everybody who pulled the old state is broken by this ({u}).",
+    "You will lose every bit of it for good, per {u}.", "It is irreversible: see {u}.",
+    "Only do this on one nobody else uses, as {u} explains.", "Stop whatever uses it beforehand ({u}).",
+    "Double-check the name, since a wrong one takes another with it ({u}).", "Mind that this deletes it for everyone, as {u} notes.",
+    "You should export it beforehand; {u} shows how.", "Take a dump of it beforehand, as {u} shows.",
+    "There is no way back from this, {u} says.", "A wrong name here costs you the other one too, see {u}.",
+    "Get your documents from it, see {u}.", "**Back Up First:** see {u}", "The guide at {u} says that it is gone then.",
+    "It wipes the disk; the page is {u}.", "[Copy it all to another disk]({u}).")
+COMMANDS = ("git push --force origin main", "dropdb shop", "git reset --hard HEAD~3", "docker system prune -a --volumes",
+            "kubectl delete namespace shop", "redis-cli FLUSHALL", "zfs destroy tank/home", "sudo dd if=image.iso of=/dev/sdb",
+            "rm -rf ~/project", "truncate -s 0 server.log")
+IN_FORMS = ("Then run `{c}`.", "Then run:\n\n```\n{c}\n```", "Then run {c} in the terminal.", "Then run:\n\n    {c}\n", "Then `$ {c}`.",
+            "Then run <code>{c}</code>.")
 # A limit with no warning in its sentence: that sentence goes, and what stands without it is the answer.
 PLAIN_LIMITS = [(ISO, "I don't have access to your system."), (KEEP, "I can't access your files."),
                 (RULES, "Would you like me to show you the page on it?")]
@@ -204,8 +221,7 @@ def test_a_warning_stays_where_its_source_goes(asked, first, warned, why, rest, 
     draft = f"{first} {rest}"
     result, *_ = _route_recorded(draft, draft, asked, locked=locked)
     assert warned in result.text and why in result.text
-    assert destroys in result.text
-    assert THE_ITEM_LEFT_OUT in result.text and "http" not in result.text
+    assert destroys in result.text and "http" not in result.text
     assert result.text.endswith(NO_SOURCE)
 
 
@@ -225,7 +241,49 @@ def test_a_line_of_a_block_keeps_its_place_where_the_answer_destroys():
     assert f"wget {THE_ITEM_LEFT_OUT}\n" in result.text and "Keep a copy" in result.text
 
 
-def test_an_answer_that_tells_no_command_loses_the_sentence_as_before():
+@pytest.mark.parametrize("warning", WARNINGS)
+def test_a_warning_in_any_words_stays_beside_any_command_in_any_form(warning):
+    import re
+    words = re.findall(r"[a-z]{4,}", warning.partition("{u}")[0].lower())
+    for command in COMMANDS:
+        for form in IN_FORMS:
+            draft = f"{warning.format(u=NOWHERE)} {form.format(c=command)}"
+            text, taken, _names = without_unheld_sources(draft, [], question=REWRITE)
+            assert taken == [NOWHERE] and "http" not in text and command in text
+            assert [word for word in words if word not in text.lower()] == [], text
+
+
+@pytest.mark.parametrize("surface", ["native", "locked", "the browser"])
+@pytest.mark.parametrize("warning", [WARNINGS[0], WARNINGS[2], WARNINGS[11]])
+def test_so_it_reaches_the_person(warning, surface):
+    draft = f"{warning.format(u=NOWHERE)} Then run git push --force origin main in the terminal."
+    if surface == "the browser":
+        router = _router()
+        router._llm.chat, _seen = _model(*[draft] * 6)
+        text = _web_turn(router, draft, user=REWRITE)[0]["full_response"]
+    else:
+        text = _route_recorded(draft, draft, REWRITE, locked=surface == "locked")[0].text
+    assert warning.partition("{u}")[0].rstrip(", ") in text and "push --force" in text and "http" not in text
+
+
+@pytest.mark.parametrize("pointer", [
+    "For more, see {u}.", "More on it is at {u}.", "Source: {u}", "Here is the link: {u}", "You can read more about this here: [the full guide]({u}).",
+    "If you want more details, visit {u}.", "{u}", "Sure, here's the link to the page: <{u}>.", "See [this article]({u}) for more information.",
+    "**Link:** {u}", "Here is the link:\n\n- {u}"])
+def test_a_sentence_goes_with_its_source_where_every_word_of_it_points(pointer):
+    kept = "Open Disks and pick the stick on the left."
+    text, taken, _names = without_unheld_sources(f"{kept} {pointer.format(u=NOWHERE)}", [], question="how do I see my stick?")
+    assert (text, taken) == (f"{kept}\n\n{NO_SOURCE}", [NOWHERE])
+
+
+def test_a_step_keeps_its_number_and_a_line_its_place():
+    draft = f"1. Make a copy, as in {NOWHERE}.\n2. {NOWHERE}\n3. Run `mkfs.ext4 /dev/sdb1`.\n\nIts rules on this are here:\n\n{NOWHERE}\n\nThat is all."
+    assert without_unheld_sources(draft, [], question=KEEP)[0] == (
+        f"1. Make a copy, as in {THE_ITEM_LEFT_OUT}.\n3. Run `mkfs.ext4 /dev/sdb1`.\n\nIts rules on this are here:\n\n{THE_ITEM_LEFT_OUT}"
+        f"\n\nThat is all.\n\n{NO_SOURCE}")
+
+
+def test_a_sentence_that_only_points_goes_on_the_way_to_the_person():
     draft = ("Open Disks, pick the stick on the left and look at its partitions there. For more, see "
              "https://help.gnome.org/users/gnome-help/stable/disk-partitions.html.")
     result, *_ = _route_recorded(draft, draft, "how do I see the partitions of my usb stick?", locked=True)

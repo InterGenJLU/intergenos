@@ -6,6 +6,11 @@ these kinds is let on only where something GAVE it: the person, a tool's result,
 the manual, a note, or a text of ours. One that nothing gave is taken out, and
 the answer says that it has no source to give.
 
+THE ITEM GOES, AND ITS SENTENCE STAYS: it may be the warning of the command
+beside it ("This cannot be undone, as <address> says"). A sentence goes with its
+item only where every word of it points and nothing else is said ("For more, see
+<address>"): what may go is a closed list, and what is not on it stays.
+
 What stays although nothing gave it:
 - a home page, an address with no path ("support.hp.com"): it names a place and
   no document. Asked for a document (a study, a citation, a DOI), it is none and
@@ -22,8 +27,6 @@ from __future__ import annotations
 
 import re
 from typing import Callable, Iterable
-
-from intergen.safety import tells_to_do
 
 #: What the person reads where an item was taken out, behind what is left of the
 #: answer or alone.
@@ -92,15 +95,19 @@ _SENTENCE_END_RE = re.compile(
     r"(?<!\b(?:e\.g|i\.e|etc|vol)\.)([\"')\]*_`”’]*)\s+"
     r"(?=[\"'“(\[*_`]*[A-Z0-9" + _MARK + r"])"
     r"|(?<=" + _MARK + r")([\"')\]*_`]*[.!?]?[\"')\]*_`]*)\s+(?=[\"'“(\[*_`]*[A-Z])")
-#: What a sentence behind a taken item says of it: with the item gone it speaks
-#: of nothing.
-_SPEAKS_OF_IT_RE = re.compile(
-    r"^\W*(?:there\s*,|it\s+(?:states|says|links|points|takes you|contains))"
-    r"|\b(?:this|that|these|those|the)\s+(?:\w+\s+){0,2}"
-    r"(?:links?|url|address|web\s*page|page|site|website)\b", re.IGNORECASE)
-_POINTS_RE = re.compile(
-    r"\b(?:links?|url|address|web\s*page|doi|isbn|citation|visit|here(?:'s|’s| is| are))\b"
-    r"|\bpage\s+is\b|:\s*$", re.IGNORECASE)
+#: The words of a sentence that only points at a source.
+_POINTING = frozenset(
+    "a an the this that these those it its it's is are at on in of to for from by with and or as also here here's there there's where "
+    "you your i i'll me we can could may might will would let's please if want wish like "
+    "more further additional general info information detail details reading background about "
+    "see visit read find check out look up open go click follow refer consult learn view access browse "
+    "link links url urls address addresses page pages web webpage webpages website websites site sites online internet "
+    "doi isbn citation citations cite cited source sources reference references "
+    "paper article articles study studies research publication book documentation docs guide guides "
+    "manual statute text full official original exact direct specific relevant related following below above available some "
+    "states says links points contains".split())
+_LEADS_RE = re.compile(r":[\s*_`]*$")
+_LIST_ITEM_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)])\s+")
 _OPENER_RE = re.compile(
     r"^\W*(?:sure|of course|certainly|absolutely|yes|got it|no problem|happy to help"
     r"|here you go|here it is)\b[^.!?:]{0,40}[.!?:]*\W*$", re.IGNORECASE)
@@ -199,53 +206,51 @@ def _sentences(line: str) -> "list[str]":
     return [*parts, line[at:]]
 
 
-def _without_marked(line: str, gone: bool = False) -> "tuple[str, bool]":
-    """(the line without the sentences that hold a taken item, whether one went
-    last). A sentence behind it that only speaks of it goes too, `gone` when the
-    line before lost one. Where the item stands in brackets, or behind the words
-    of a link, the sentence keeps the rest, unless what is left only points at
-    it ("the link is ...")."""
-    left = []
-    sentences = _sentences(line)
-    for sentence in sentences:
-        if not _MARKED_RE.search(sentence):
-            if not (gone and _SPEAKS_OF_IT_RE.search(sentence)):
-                left.append(sentence)
-                gone = False
-            continue
-        link = r"\[([^\[\]]+)\]\(\s*" + _MARKED_RE.pattern + r"[^()]*\)"
-        kept = re.sub(r"\s*[(\[][^()\[\]]*" + _MARKED_RE.pattern + r"[^()\[\]]*[)\]]", "",
-                      re.sub(link, r"\1", sentence))
-        beside = re.sub(link, "", sentence)
-        gone = bool(_MARKED_RE.search(kept) or _POINTS_RE.search(kept)
-                    or len(re.findall(r"\w+", beside)) < _LEAST_WORDS)
-        if not gone:
-            left.append(kept)
-    if len(left) == len(sentences) and not _MARKED_RE.search(line):
-        return line, gone
-    return " ".join(s for s in left if s.strip()), gone
+def _only_points(sentence: str) -> bool:
+    """Whether a sentence says nothing but where a source is: its opener ("Sure,"),
+    a number and the source itself left out, every word of it is one that points."""
+    said = _MARKED_RE.sub(" ", re.sub(r"^\W*(?:sure|of course|certainly|absolutely|yes|okay|ok)\b", "", sentence, flags=re.IGNORECASE))
+    return all(word.isdigit() or word in _POINTING
+               for word in re.findall(r"[^\W_]+(?:'[^\W_]+)*", said.lower().replace("’", "'")))
 
 
 def _the_item_alone(line: str) -> str:
-    """The line with words in place of each taken item: its brackets go with it,
-    the words of a link stay."""
-    line = re.sub(r"\[([^\[\]]+)\]\(\s*" + _MARKED_RE.pattern + r"[^()]*\)",
-                  lambda m: f"{m[1]} {THE_ITEM_LEFT_OUT}", line)
-    return re.sub(rf"\(\s*<?{_MARKED_RE.pattern}>?\s*\)|<{_MARKED_RE.pattern}>|{_MARKED_RE.pattern}",
-                  THE_ITEM_LEFT_OUT, line)
+    """The line with words in place of each taken item. The words of a link stay
+    before them; brackets that only point go, and so do the marks around an item."""
+    line = re.sub(r"\[([^\[\]]+)\]\(\s*(" + _MARKED_RE.pattern + r")[^()]*\)", r"\1 \2", line)
+    line = re.sub(r"\s*[(\[]([^()\[\]]*" + _MARKED_RE.pattern + r"[^()\[\]]*)[)\]]",
+                  lambda m: "" if _only_points(m[1]) else m[0], line)
+    return re.sub(rf"([`\"'*_]{{1,2}}){_MARKED_RE.pattern}\1|<{_MARKED_RE.pattern}>|{_MARKED_RE.pattern}", THE_ITEM_LEFT_OUT, line)
+
+
+def _without_the_pointers(line: str, gone: bool) -> "tuple[str, bool]":
+    """(the line without its taken items, whether its last sentence went). One that
+    only points at the item goes with it, and so does one behind it that only
+    points; of every other sentence the item alone goes. `gone`: the line before
+    lost its last one."""
+    begins = _LIST_ITEM_RE.match(line)
+    begins = begins[0] if begins else ""
+    left, sentences = [], _sentences(line[len(begins):])
+    for sentence in sentences:
+        held = _MARKED_RE.search(sentence) is not None
+        gone = (held or gone) and _only_points(sentence)
+        if not gone:
+            left.append(_the_item_alone(sentence) if held else sentence)
+    if len(left) == len(sentences) and not _MARKED_RE.search(line):
+        return line, False
+    rest = " ".join(s for s in left if s.strip())
+    return rest and begins + rest, gone
 
 
 def without_unheld_sources(
         draft: str, held: "Iterable[str]", *, question: str = "",
-        is_page: "Callable[[str], bool] | None" = None,
-        every_sentence: bool = False) -> "tuple[str, list[str], bool]":
+        is_page: "Callable[[str], bool] | None" = None) -> "tuple[str, list[str], bool]":
     """(the text to deliver, the items taken out, whether it names any).
 
     `held` are the texts that can give one: the request's messages and what the
     tools returned. `question` is the person's sentence of this turn. `is_page`
     says whether a path is a page of the manual, for an address of our own.
-    A sentence that tells a step or a warning stays, and the item alone goes from
-    its line; with `every_sentence`, of a text that tells a command, each stays.
+    Where an item goes its sentence stays, unless it only points at it.
     With nothing to take out the draft comes back as it is."""
     text = draft or ""
     if not (_ADDRESS_RE.search(text) or _DOI_RE.search(text) or _ISBN_RE.search(text)
@@ -271,12 +276,18 @@ def without_unheld_sources(
         # "Here is the link:" leads to nothing once the link is gone.
         while lines and not lines[-1].strip():
             lines.pop()
-        if lines and re.search(r":[\s*_`]*$", lines[-1]):
-            kept = [s for s in _sentences(lines[-1])
-                    if not re.search(r":[\s*_`]*$", s)]
-            lines[-1] = " ".join(kept)
-            if not kept:
-                lines.pop()
+        if lines and _LEADS_RE.search(lines[-1]):
+            *kept, lead = _sentences(lines[-1])
+            if _only_points(lead):
+                lines[-1] = " ".join(kept)
+                if not kept:
+                    lines.pop()
+
+    def led_to() -> bool:
+        # "Its guideline on leftovers is here:" says more than where: the place
+        # of what it leads to stays with it.
+        last = next((line for line in reversed(lines) if line.strip()), "")
+        return bool(_LEADS_RE.search(last)) and not _only_points(_sentences(last)[-1])
 
     for line in text.split("\n"):
         if _FENCE_RE.match(line):
@@ -292,7 +303,7 @@ def without_unheld_sources(
             continue
         marked, items = _taken_from(line, given, asks_a_page, stays)
         if not items and gone and line.strip() and not fenced:
-            line, gone = _without_marked(line, True)
+            line, gone = _without_the_pointers(line, True)
             if not re.search(r"\w", line):
                 continue
         if not items:
@@ -304,14 +315,15 @@ def without_unheld_sources(
             lines.append(line)
             continue
         taken.extend(items)
-        if every_sentence or any(tells_to_do(said) for said in _sentences(marked)
-                                 if _MARKED_RE.search(said)):
-            lines.append(_the_item_alone(marked))
-            continue
-        kept, gone = ("", True) if fenced else _without_marked(marked, gone)
-        if re.search(r"\w", re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s*", "", kept)):
+        if fenced:
+            kept, gone = ("", True) if _only_points(marked) else (_the_item_alone(marked), False)
+        else:
+            kept, gone = _without_the_pointers(marked, gone)
+        if not kept and led_to():
+            kept, gone = _the_item_alone(marked), False
+        if re.search(r"\w", kept):
             lines.append(kept)
-        gap = True
+        gap = gone
     if not taken:
         return draft, [], True
     if gap:
@@ -319,6 +331,6 @@ def without_unheld_sources(
     rest = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     said = " ".join(s for l in rest.split("\n") for s in _sentences(l)
                     if not _OPENER_RE.match(s))
-    if len(re.findall(r"\w+", said)) < _LEAST_WORDS:
+    if len(re.findall(r"\w+", said.replace(THE_ITEM_LEFT_OUT, ""))) < _LEAST_WORDS:
         return NO_SOURCE, taken, True
     return rest + "\n\n" + NO_SOURCE, taken, True

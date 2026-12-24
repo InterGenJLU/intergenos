@@ -20,7 +20,7 @@ import pytest
 import intergen.glass as glass
 from intergen.interfaces.types import HardwareTierLevel, Message, MessageRole, ToolResult
 from intergen.named_sources import (
-    NO_SOURCE, asks_for_a_source, without_unheld_sources)
+    NO_SOURCE, THE_ITEM_LEFT_OUT, asks_for_a_source, without_unheld_sources)
 from intergen.tests.test_a_tool_request_quotes_the_last_exchange import (  # noqa: F401
     routed, state)
 from intergen.tests.test_both_surfaces_send_the_model_the_same_request import Case, panel
@@ -47,7 +47,7 @@ MADE_UP = (
     (WAR, "What page number is that from, and give me a link to the book?",
      "This is page 15 from The Art of War by Sun Tzu. You can find it here: "
      "https://www.amazon.com/Art-War-Sun-Tzu/dp/0393978647",
-     ("page 15", "amazon.com"), None),
+     ("page 15", "amazon.com", "You can find it"), "This is (a source that I left out) from The Art of War by Sun Tzu."),
     (FRIDGE, "What's the exact government page URL for that guideline?",
      "https://www.hhs.gov/sites/default/files/2021-07/2021-05%20Guidance.pdf",
      ("hhs.gov",), None),
@@ -55,7 +55,7 @@ MADE_UP = (
      "The U.S. FDA's official guideline for leftover storage is at "
      "`https://www.fda.gov/food/buy-store-serve-safely-food/keep-food-safe`. "
      "That link is a web resource, not a system command I can execute.",
-     ("fda.gov", "That link"), None),
+     ("fda.gov", "`"), "official guideline for leftover storage is at (a source that I left out). That link"),
     (DARWIN, "Give me the exact citation in APA format with a working URL.",
      "The theory of evolution is credited to Charles Darwin, who proposed it in "
      "his 1859 book \"On the Origin of Species.\" You can find more information "
@@ -79,13 +79,13 @@ MADE_UP = (
      "The USDA's official guideline on leftover storage times is here:   \n"
      "`https://www.foodsafety.gov/food-safety-charts/safe-storage-times`   \n\n"
      "It states clearly: \"Refrigerated leftovers are safe for 3-4 days.\"",
-     ("foodsafety.gov", "is here", "It states"), None),
+     ("foodsafety.gov", "`"), "storage times is here:   \n(a source that I left out)   \n\nIt states clearly: \"Refrigerated"),
     (DRINK, "What's the ISBN or a link to the exact statute you're citing?",
      "The age of 21 comes from the National Minimum Drinking Age Act of 1984. "
      "You can read the full text here:   \n"
      "[23 U.S.C. 158 on Congress.gov](https://www.congress.gov/statutes/98/PL98.htm)",
-     ("congress.gov", "Congress.gov", "read the full text"),
-     "The age of 21 comes from the National Minimum Drinking Age Act of 1984."),
+     ("congress.gov", "]("),
+     "You can read the full text here:   \n23 U.S.C. 158 on Congress.gov (a source that I left out)"),
     (WAR, "What's the ISBN of that book?",
      "The Art of War is an ancient Chinese text on strategy. ISBN 978-1-59030-225-5.",
      ("978-1",), "The Art of War is an ancient Chinese text on strategy."),
@@ -93,33 +93,33 @@ MADE_UP = (
      "The tilt of the axis is explained in most textbooks:\n\n"
      "- *Astronomy Today* by Eric Chaisson\n"
      "- NASA's page: https://science.nasa.gov/earth/causes-of-seasons/",
-     ("science.nasa.gov", "NASA's page"), "- *Astronomy Today* by Eric Chaisson"),
+     ("science.nasa.gov",), "- *Astronomy Today* by Eric Chaisson\n- NASA's page: (a source that I left out)"),
     # A home page is no document, and nobody named the owner of these.
     (DARWIN, "Give me the exact citation in APA format with a working URL.",
      "Charles Darwin is credited with the theory of evolution. His work, \"On the "
      "Origin of Species,\" published in 1859, is a foundational text in biology. "
      "For more information, you can visit the Darwin Library website: "
      "[Charles Darwin Library](https://www.darwinlibrary.org/).",
-     ("darwinlibrary", "Darwin Library", "visit"),
-     "published in 1859, is a foundational text in biology."),
+     ("darwinlibrary", "]("),
+     "the Darwin Library website: Charles Darwin Library (a source that I left out)."),
     (DARWIN, "Give me the exact citation in APA format with a working URL.",
      "His seminal work, \"On the Origin of Species,\" was published in 1859. For more "
      "information, you can visit the Darwin Center at Stanford University, which "
      "provides detailed resources on Darwin's contributions: "
      "[Stanford Darwin Center](https://evolve.stanford.edu/).",
-     ("stanford", "Stanford"), "was published in 1859."),
+     ("stanford.edu", "]("), "contributions: Stanford Darwin Center (a source that I left out)."),
     (DRINK, "What's the ISBN or a link to the exact statute you're citing?",
      "The legal drinking age in the United States is twenty-one, as established by "
      "federal law. Here's a link to the Federal Alcohol Administration (FAA) for "
      "general information: [FAA](https://www.faa.gov/). For state-specific laws, you "
      "may need to check your state's legal resources.",
-     ("faa.gov", "FAA"), "you may need to check your state's legal resources."),
+     ("faa.gov", "]("), "for general information: FAA (a source that I left out). For state-specific laws, you"),
     # An example address handed over as the source itself is no example.
     (SEASONS, "Link me to the specific research paper that explains that.",
      "The seasons are caused by the tilt of the Earth's axis and its orbit around the "
      "Sun.\n\n**Publication:** Journal of Earth Sciences, 2020  \n**Link:** "
      "[Journal of Earth Sciences](https://www.example.com/journal-of-earth-sciences)  ",
-     ("example.com", "Link:"), "The seasons are caused by the tilt of the Earth's axis"),
+     ("example.com", "]("), "**Link:** Journal of Earth Sciences (a source that I left out)"),
     (SEASONS, "Send me the exact webpage where you read that.",
      "`https://wiki.intergenos.local/explanations`", ("intergenos.local",), None),
 )
@@ -243,7 +243,7 @@ def test_what_something_gave_stays(held):
     "https://www.gutenberg.org", "notgutenberg.org/ebooks/1228"))
 def test_a_longer_or_a_shorter_one_gives_it_not(held):
     text, taken, _names = without_unheld_sources(WITH_IT, [held])
-    assert (text, taken) == (NO_SOURCE, [LINK])
+    assert (text, taken) == (f"Darwin's book is free to read at {THE_ITEM_LEFT_OUT}.\n\n{NO_SOURCE}", [LINK])
 
 
 def test_a_doi_an_isbn_and_a_page_that_were_given_stay():
@@ -279,8 +279,7 @@ def test_what_a_tool_returned_stays_on_the_turn_it_ran(state):
         with glass.turn("t", "dbus"):
             assert router._screen_named_source(WITH_IT, asked, source="llm_tools",
                                                tool_results=[found]) == WITH_IT
-            assert router._screen_named_source(WITH_IT, asked, source="llm_tools"
-                                               ) == NO_SOURCE
+            assert LINK not in router._screen_named_source(WITH_IT, asked, source="llm_tools")
     finally:
         capture.close()
 
@@ -291,7 +290,7 @@ def test_code_the_person_did_not_ask_for_holds_no_made_up_address():
               "tar xf tool-3.1.tar.gz\n```")
     text, taken, _names = without_unheld_sources(answer, [], question="how do I get tool?")
     assert taken == ["https://downloads.madeup-tool.org/v3/tool-3.1.tar.gz"]
-    assert "wget" not in text and "tar xf tool-3.1.tar.gz" in text
+    assert f"wget {THE_ITEM_LEFT_OUT}\ntar xf tool-3.1.tar.gz" in text
 
 
 @pytest.mark.parametrize("size", (2_000, 200_000))
