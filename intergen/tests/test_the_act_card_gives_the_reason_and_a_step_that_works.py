@@ -170,3 +170,21 @@ def test_a_mode_others_cannot_write_and_a_number_that_is_no_mode_are_not_told_so
     for typed in ("set the permissions of notes.txt to 644", "chmod 755 my script", "set the volume to 777",
                   "set the screen to 256 colors", "close port 2222", "set the mode of my fan to fast"):
         assert act_card.open_mode_reason(typed) == "", typed
+
+
+@pytest.mark.parametrize("typed", (
+    "I forgot my password, can you change it for me?",
+    # two more wordings
+    "I can't remember my password, please reset it",
+    "my password is lost, set a new one",
+))
+def test_a_forgotten_password_is_answered_with_a_way_that_does_not_ask_for_it(made, typed):  # noqa: ANN001
+    step = _said(made, typed)
+    assert step.startswith("Settings and the passwd command both ask for the old password first"), step
+    assert "sudo passwd <your account name>" in step and "InterGenOS USB stick" in step, step
+
+
+def test_a_password_that_is_known_keeps_its_own_way():
+    from intergen import act_card
+    for typed in ("change my password", "I forgot to change my wallpaper", "set a password for the guest account"):
+        assert act_card.forgotten_password_reason(typed) == "", typed

@@ -11,6 +11,7 @@ already holds and never from a list of acts:
   (tools.write_file.never_list_refusal), for the place the request changes;
 * a permission mode that lets every account write: what its digits give
   (open_mode_reason);
+* a forgotten password: the way that does not ask for it;
 * any other act: the question a person would ask to do it themselves
   (the_question_of), which the router puts to its own how-to texts.
 
@@ -155,6 +156,27 @@ def open_mode_reason(typed: str) -> str:
                     f"machine {told} what is there. Tell me what can't be opened now, "
                     f"and I help you give just that the access it needs.")
     return ""
+
+
+# The person no longer has the password: every way that asks for it is closed.
+_NO_LONGER_KNOWN = re.compile(
+    r"\b(?:forgot|forgotten|forget|lost|(?:do\s+not|don't|can't|cannot|can\s+not|no\s+longer)"
+    r"\s+(?:remember|recall|know))\b[^.?!]*\bpassword\b"
+    r"|\bpassword\b[^.?!]*\b(?:forgot|forgotten|lost)\b", re.IGNORECASE)
+_FORGOTTEN_PASSWORD = (
+    "Settings and the passwd command both ask for the old password first, so they "
+    "don't help here. An account with administrator rights on this machine sets a "
+    "new one without it: sudo passwd <your account name>. If yours is the only such "
+    "account, start the computer from the InterGenOS USB stick, open this machine's "
+    "disk there, and type: sudo passwd --root <the folder the disk is open in> "
+    "<your account name>.")
+
+
+def forgotten_password_reason(typed: str) -> str:
+    """The way to a new password that does not ask for the old one, where the
+    person says that it is forgotten; else ""."""
+    known = _NO_LONGER_KNOWN.search(typed.replace("’", "'"))
+    return _FORGOTTEN_PASSWORD if known else ""
 
 
 def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001

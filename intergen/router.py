@@ -8948,7 +8948,7 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
                    taught: "Callable | None" = None) -> "tuple[str, str]":
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
-    it gives by name: "never_written", "open_mode", KIND:WORD of the entry that fits,
+    it gives by name: "never_written", "open_mode", "forgotten_password", KIND:WORD of the entry that fits,
     "howto:" and the text's name, "general", or "none" where no clause asks
     for a change of the machine. ``taught`` gives our own how-to text for the
     act as (name, text), or None."""
@@ -8961,6 +8961,9 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     unsafe = act_card.open_mode_reason(typed)
     if unsafe:
         return f"{said} {unsafe}", "open_mode"
+    forgotten = act_card.forgotten_password_reason(typed)
+    if forgotten:
+        return f"{said} {forgotten}", "forgotten_password"
     for kind, keys, step in _ACT_CARD_STEPS:
         found = sorted(keys & {word.lower() for word in words.get(kind, ())})
         if found:
