@@ -12952,6 +12952,14 @@ class ConversationRouter(RouterInterface):
                 turn.decomposition, needs_decomposition=False, sub_queries=[])
             return None
         if result.handled:
+            # THE TALK HOLDS WHAT THE PERSON WROTE, NOT OUR PARTS. Each part's
+            # route writes its exchange under the part's own words, and what
+            # opened the request is in none of them: after "this is for a
+            # child, and how much ibuprofen is safe, and restart sshd" the
+            # next question met a model that had never read of the child. The
+            # whole reply under the message as typed replaces them.
+            if self._turn_exchanges is not None and result.text:
+                self._append_history(self._turn_exchanges[0], result.text)
             self._won("decomposed",
                       sub_queries=len(turn.decomposition.sub_queries))
             self._stage("decomposed", "matched", since, result,
