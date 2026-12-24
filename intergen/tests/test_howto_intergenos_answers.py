@@ -30,3 +30,11 @@ def test_the_web_search_answer_names_the_page_fetch():
     text = answer("igos-live-web-and-realtime-data")
     assert "fetches the first result's page" in text
     assert "public addresses only" in text
+
+
+def test_the_encryption_text_says_that_the_tpm_does_not_unlock_the_disk():
+    text = entry("igos-fde-luks").answer
+    assert "TPM2 auto-unlock is not offered in this release" in text
+    # and it teaches no way to set one up
+    for tool in ("systemd-cryptenroll", "clevis", "tpm2_"):
+        assert tool not in text

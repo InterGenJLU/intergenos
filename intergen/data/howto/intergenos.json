@@ -52,9 +52,10 @@
       "how does FDE work on InterGenOS",
       "how to turn on LUKS encryption",
       "is my disk encrypted",
-      "how do I enable disk encryption"
+      "how do I enable disk encryption",
+      "how do I set up TPM auto-unlock for my encrypted disk"
     ],
-    "answer": "Full-disk encryption uses **LUKS** and is set up **during the Forge install** — tick the encryption option and choose a passphrase. Once installed, the disk is unlocked by that passphrase at boot, before the system starts.\n\nIt has to be chosen at install time because it encrypts the whole root filesystem; you can't retro-fit it onto an unencrypted install without reinstalling. To check whether a disk is encrypted, `lsblk` shows a `crypt` layer over the partition. Manage the LUKS volume (e.g. add a recovery key) with `cryptsetup`.",
+    "answer": "Full-disk encryption uses **LUKS** and is set up **during the Forge install** — tick the encryption option and choose a passphrase. Once installed, the disk is unlocked by that passphrase at boot, before the system starts. **TPM2 auto-unlock is not offered in this release:** there is no TPM-based automatic unlocking of the disk, and none by a FIDO2 token; the passphrase is the only way.\n\nIt has to be chosen at install time because it encrypts the whole root filesystem; you can't retro-fit it onto an unencrypted install without reinstalling. To check whether a disk is encrypted, `lsblk` shows a `crypt` layer over the partition. Manage the LUKS volume (e.g. add a recovery key) with `cryptsetup`.",
     "doc_source": "wiki install/disk-encryption.md",
     "requires": []
   },
