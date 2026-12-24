@@ -23,6 +23,7 @@ given when it is offered tools (_Turns, the harness of
 test_the_tool_route_reads_the_text_as_typed.py); no child process starts.
 """
 import asyncio
+import os
 import unittest
 from unittest import mock
 
@@ -152,9 +153,11 @@ class AModelRunOnThePanelMeetsTheRoutersGate(unittest.TestCase):
         for command in ("ls  -la", "ls notes", 'ls "*.tx"', "ls {a,b}.txt", "ls ~/notes"):
             turn = f"what is the output of {command}?"
             with self.subTest(turn=turn):
-                panel = _Panel(turn, _call(command))
+                with mock.patch.dict(os.environ, {"HOME": "/home/someone"}):
+                    panel = _Panel(turn, _call(command))
                 self.assertEqual(panel.source, "llm_tools")
-                self.assertEqual(panel.runs, [command])
+                # The home folder where ~ was typed (tool_registry.with_home_folder).
+                self.assertEqual(panel.runs, [command.replace("~", "/home/someone")])
 
     def test_a_plain_command_runs_on_the_panel_and_through_its_regeneration(self):
         for regenerate in (False, True):

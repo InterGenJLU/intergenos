@@ -22,11 +22,16 @@ the review a recorder that approves once, the model a stand-in that proposes
 the run tool with the command it is given (_Turns, the harness of
 test_the_tool_route_reads_the_text_as_typed.py); no child process starts.
 """
+import os
 import unittest
 from unittest import mock
 
 from intergen import semantic
 from intergen.tests.test_the_tool_route_reads_the_text_as_typed import _Turns
+
+# A run names the home folder where ~ was typed (tool_registry.with_home_folder).
+# One outside /tmp, whose paths the run tool refuses.
+HOME = "/home/someone"
 
 # (name, locked, which reading the model's stand-in proposes on the tool route)
 POSTURES = (("locked", True, None),
@@ -79,8 +84,9 @@ class AFinalMarkAfterATypedPatternIsAsked(unittest.TestCase):
         for turn, command in CLOSING:
             for posture, locked, proposes in POSTURES:
                 with self.subTest(turn=turn, posture=posture):
-                    turns, _result = self._route(turn, locked, proposes, command, command)
-                    self.assertEqual(turns.runs, [command])
+                    with mock.patch.dict(os.environ, {"HOME": HOME}):
+                        turns, _result = self._route(turn, locked, proposes, command, command)
+                    self.assertEqual(turns.runs, [command.replace("~", HOME)])
 
     def test_a_quoted_last_word_says_which_and_runs_as_typed(self):
         for turn, command in (('run ls "*.tx?"', 'ls "*.tx?"'), ('can you run ls "*.tx?"', 'ls "*.tx?"'),

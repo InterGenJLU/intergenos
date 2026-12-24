@@ -24,9 +24,11 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 from intergen import http_deadline, tool_process, turn_work
+from intergen.dispatch_token import expanduser_for_install_owner
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 from intergen.safety import (classify_command, command_leaves_the_machine, default_in_private_tmp,
@@ -59,6 +61,42 @@ SHELL_CONSTRUCT_WORDS = (
     "subshells and newlines. Ask for one plain command at a time")
 UNPARSEABLE_WORDS = ("the command could not be split into words (a quote left "
                      "open?)")
+
+def _signs(command: str) -> Iterator[tuple[int, str, str]]:
+    """Each sign of a command line, its place, and the quote it stands in: ""
+    for a sign a shell reads, a backslash for an escaped one and for the quote
+    marks and backslashes themselves."""
+    quote, escaped = "", False
+    for at, sign in enumerate(command):
+        if escaped:
+            escaped = False
+            yield at, sign, "\\"
+        elif sign == "\\" and quote != "'":
+            escaped = True
+            yield at, sign, "\\"
+        elif sign in ("'", '"') and quote in ("", sign):
+            quote = "" if quote else sign
+            yield at, sign, "\\"
+        else:
+            yield at, sign, quote
+
+
+def home_written_out(command: str) -> str:
+    """The command with the person's home folder in the place of every ~ that is
+    a word or begins one with ~/, unquoted: a shell puts it there, and this tool
+    has none, so the program was handed the ~ itself. ~name, a quoted ~ and one
+    inside a word stay as typed."""
+    if "~" not in command:
+        return command
+    home = shlex.quote(str(expanduser_for_install_owner("~")))
+    made, begins = [], True
+    for at, sign, quote in _signs(command):
+        if begins and not quote and sign == "~" and (command[at + 1:at + 2] or "/") in "/ \t":
+            sign = home
+        begins = not quote and sign.isspace()
+        made.append(sign)
+    return "".join(made)
+
 
 # What a person is told when the sandbox refused the command a system call (its
 # service ended on signal SYS, the system call filter's): the command ran and

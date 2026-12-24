@@ -827,6 +827,20 @@ def _install_named_by(command: object) -> "tuple[list[str], bool]":
     return [word for word in words[2:] if not word.startswith("-")], bool(flags)
 
 
+def with_home_folder(call: ToolCall) -> ToolCall:
+    """The call with the person's home folder in the place of ~ in the command
+    it runs (run_command.home_written_out); any other call as it is. Made before
+    anything reads the call, so the classifier, the protected paths, the card,
+    the record and the run read one path."""
+    command = call.arguments.get("command") if isinstance(call.arguments, dict) else None
+    if call.name != "run_command" or not isinstance(command, str):
+        return call
+    from intergen.tools.run_command import home_written_out
+    written = home_written_out(command)
+    return call if written == command else replace(
+        call, arguments={**call.arguments, "command": written})
+
+
 def with_install_plan(call: ToolCall) -> ToolCall:
     """The call with what pkm would install for it now, for an install; any
     other call as it is. Read once, before the card: the card, the approval
@@ -943,6 +957,7 @@ def describe_call(tool_call: "ToolCall",
                   tool: "BaseTool | None" = None) -> ActDescription:
     """THE description of a call's act, derived from the argv the tool's own
     builder returns for it. Every consent surface renders this one result."""
+    tool_call = with_home_folder(tool_call)
     name = tool_call.name
     args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
     tier = _classify_risk_tier(tool, args, name) if tool is not None else (
@@ -2249,6 +2264,7 @@ class ToolRegistry:
         provenance-gate verdict. All dispatch logic lives in ``_execute_impl``;
         this wrapper only observes, so tracing changes no dispatch behavior.
         """
+        call = with_home_folder(call)
         with get_tracer().span("tool.execute", kind="tool") as _tspan:
             _tspan.set_attribute("tool_name", call.name)
             _tspan.set_content("tool_args", call.arguments)
