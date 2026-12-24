@@ -55,13 +55,6 @@ RECORDED = (
      "The best time to prune overgrown blackberry briars is late winter or very early "
      "spring, just before new growth begins. Generally, aim for when the plants are dormant "
      "but frost risk is passing."),
-    ("how do I stop sharing when I'm done for the day?",
-     "To stop media sharing on InterGenOS, you can disable the service.\n\nIf you want to "
-     "stop the service entirely, run:\n```bash\nmedia-share stop\n```\n\nIf you need to "
-     "check the current status or active shares, I can run `media-share status` for you—just "
-     "ask.",
-     "To stop media sharing on InterGenOS, you can disable the service.\n\nIf you want to "
-     "stop the service entirely, run:\n```bash\nmedia-share stop\n```"),
     ("Find any PDF files on my computer",
      "I don't have access to your current file system state, so I can't scan for files right "
      "now. To find PDF files on your computer, run this command:\n\n```bash\nfind ~ -type f "
@@ -109,6 +102,38 @@ SECOND = (
      "\"*.pdf\"\n```"),
 )
 
+# The stopped sentence holds what the person was to do. Left out, the rest was delivered as
+# the answer: a tool without its name, a removal without its warning.
+TOLD = (
+    ("how do I see which program is holding a file open?",
+     "A tool can list every program that has the file open. Want me to run `sudo lsof "
+     "/path/to/file` for you?"),
+    ("how do I see which program is holding a file open?",
+     "A tool can list every program that has the file open, with its process number. I can't "
+     "run commands from here, so run `sudo lsof /path/to/file` yourself."),
+    ("how do I see which program is using the most of my network?",
+     "A tool can show the traffic of each program as it happens. Shall I run `sudo nethogs` "
+     "for you?"),
+    ("how do I add myself to the docker group?",
+     "Your account needs to be in the docker group. I can't run that from here, so run `sudo "
+     "usermod -aG docker $USER` yourself. Log out and back in afterwards."),
+    ("how do I reinstall nginx?",
+     "I can't run anything from here, so back up /etc/nginx before you start. Run `sudo pkm "
+     "remove nginx` and then `sudo pkm install nginx`."),
+    ("how do I clear a stuck print job?",
+     "I can't run anything from here, so check the job number first and do not cancel a "
+     "colleague's job. Run `cancel -a` to remove every queued job."),
+    ("how do I remove every queued print job?",
+     "I can't run anything from here, so look at the queue with lpstat first and make sure "
+     "nothing there is still wanted. Run `cancel -a` to remove every queued job."),
+    ("how do I empty a log file that grew too large?",
+     "I can't see the file from here, so copy it somewhere first if you may need what it "
+     "says. Run `sudo truncate -s 0 /var/log/big.log` to empty it."),
+    ("how do I write an image to a usb stick?",
+     "Since I can't run commands from here, make sure the target is your stick and not your "
+     "system disk. Write it with `sudo dd if=image.iso of=/dev/sdb bs=4M`."),
+)
+
 HOW = "how do I see who is logged in?"
 
 
@@ -144,6 +169,15 @@ class TheAnswerStaysTests(unittest.TestCase):
                 end, _ = _web_turn(router, first, user=ask)
                 self.assertEqual((end["full_response"], len(seen)), (answer, 1))
 
+    def test_no_command_and_no_warning_goes_with_a_sentence(self):
+        for ask, draft in TOLD:
+            for again in (False, True):
+                with self.subTest(draft=draft, again=again):
+                    self.assertIsNone(_left(draft, ask, again=again))
+            with self.subTest(draft=draft):
+                result, _ = _freeform(ask, draft, "Read the page `lsof` has.")
+                self.assertIn(result.text, (draft, "Read the page `lsof` has."))
+
     def test_the_record_names_what_was_left_out(self):
         ask, draft, answer = RECORDED[0]
         with mock.patch("intergen.router.glass.emit") as emit:
@@ -172,6 +206,7 @@ class WhereTheModelIsAskedAgainTests(unittest.TestCase):
                       "I can't check it, but I can help you with `w`.",
                       "I can't check it. What are you seeing on the screen of this machine now?",
                       "Want me to run it? \n\nFrom the wiki: Logged-in users",
+                      "I can set that up for you. Just let me know and I'll take care of it.",
                       # It waits for a yes, or says what comes next.
                       "Want me to run `w`? Please confirm that `w` is right.",
                       "Want me to run `w`? Just approve `w` here.",
@@ -190,10 +225,10 @@ class WhereTheModelIsAskedAgainTests(unittest.TestCase):
 
     def test_a_sentence_on_what_is_not_known_stands_beside_an_answer(self):
         for draft, left in (
-                ("I can't name one model. Look for one under 1.5 kg. Want me to run `w`?",
+                ("I can't name one model. Look for one under 1.5 kg. Want me to run it?",
                  "I can't name one model. Look for one under 1.5 kg."),
                 ("I can't see what broke, so what did you do last? Tell me what it says. "
-                 "I can run `w` for you.",
+                 "I can run it for you.",
                  "I can't see what broke, so what did you do last? Tell me what it says.")):
             with self.subTest(draft=draft):
                 self.assertEqual(_left(draft), left)
@@ -297,6 +332,9 @@ class TheCutTests(unittest.TestCase):
         self._cut("Use a tool, e.g. `w`, for it. Shall I go, i.e. now, for it?", "for it?",
                   "Use a tool, e.g. `w`, for it.")
         self._cut("Read 1.5 GB. Shall I go?", "shall i", "Read 1.5 GB.")
+        self._cut("Choose Power. I can't check your CPU, GPU, etc. from here.",
+                  "i can't check", "Choose Power.")
+        self._cut("I can't check apps vs. services from here. Two.", "i can't check", "Two.")
 
     def test_a_line_keeps_its_mark(self):
         for mark in ("- ", "* ", "• ", "> ", "## ", "1. ", "2) "):
@@ -343,6 +381,42 @@ class TheCutTests(unittest.TestCase):
             self._cut(f"I can run it. {lean}", "i can run it", None)
             self._cut(f"One.\n\nI can run it. {lean}", "i can run it", None)
             self._cut(f"One. I can run it. {lean}", "i can run it", f"One. {lean}")
+
+    def test_what_tells_a_command_stays(self):
+        for lead in ("Ask me again and I'll run", "Say so, and I will use", "I'll be using",
+                     "I'll try", "I can go on with", "I can enter", "I can type"):
+            self._cut(f"Two. {lead} `w`.", lead.lower(), None)
+            self._cut(f"See `w -h`. {lead} `w -h`.", lead.lower(), "See `w -h`.")
+        self._cut("Two. I'll have `w -h` done.", "i'll have", None)
+        # A name, a path and a tool of the assistant's are no command.
+        for name in ("~/notes.txt", "judge-output", "run_command", "manage_services 'restart'"):
+            self._cut(f"Two. I can't open `{name}`.", "i can't open", "Two.")
+
+    def test_what_tells_a_step_or_a_warning_stays(self):
+        for step in ("run it", "type it", "enter it", "use it", "try it", "open it",
+                     "go to it", "press it", "choose it", "look at it", "check it", "verify it",
+                     "copy it", "save it", "keep it", "note it", "do not go", "don't go",
+                     "don’t go", "never go"):
+            for joint in (", ", "; ", ": ", " — ", " – ", ", so ", ", and ", ", but then ",
+                          ", so please ", ", so you should ", ", so you must ", ", so first ",
+                          ", so first, "):
+                if joint in ("; ", " — ", " – "):
+                    continue  # What stands before such a joint is kept by itself.
+                self._cut(f"One. I can't look{joint}{step}. Two.", "i can't look",
+                          None if joint != ", but then " else f"One. Then {step}. Two.")
+        for warning in ("the page on backing up", "with a backup", "with backups",
+                        "with a back-up", "until you back it all up", "to make sure", "to be sure",
+                        "and am careful", "with caution", "and say beware", "with a warning",
+                        "before you start", "before starting", "first", "first if it is old",
+                        "first and wait", "first so it holds", "first since it is old",
+                        "first before it goes", "first then", "first with care",
+                        "first because it is old", "first, then"):
+            self._cut(f"One. I can't look {warning}. Two.", "i can't look", None)
+        self._cut("One. First, I'll look. Two.", "i'll look", "One. Two.")
+        self._cut("```\nw -h\n```\nI'll run `w -h`.", "i'll run", "```\nw -h\n```")
+        for plain in ("at the first line", "at what was there before", "as I do not have it",
+                      "and I can't check it", "to check it"):
+            self._cut(f"One. I can't look {plain}. Two.", "i can't look", "One. Two.")
 
     def test_what_it_cannot_cut(self):
         for text, words in (("One.", ""), ("One.", "two"), ("```\nshall i\n```", "shall i")):

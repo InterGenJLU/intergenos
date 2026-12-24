@@ -11952,7 +11952,7 @@ def screen_claimed_reach(draft: str, reach: TurnReach) -> tuple[str, str | None]
 # person read what the assistant can measure on this machine, and no answer. The
 # sentence is left out instead, and the checks read the rest.
 _SENTENCE_CLOSE_RE = re.compile(
-    r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)[\"'”’)*_]*\s+")
+    r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\betc\.)(?<!\bvs\.)[\"'”’)*_]*\s+", re.IGNORECASE)
 _LINE_HEAD_RE = re.compile(r"\s*(?:(?:[-*•>]|\d+[.)]|#+)\s+)?")
 # Where a sentence parts: before the first person or at a dash ("Open a terminal — I'm
 # here if you want me to run one"), and behind a limit ("I can't look, but the command
@@ -11965,7 +11965,7 @@ _WAITS_FOR_A_WORD_RE = re.compile(
 _COURTESY_RE = re.compile(
     r"(?:(?<=[.!?])\s+|^\s*)(?:would\s+you\s+like|do\s+you\s+want|let\s+me\s+know|"
     r"how\s+can\s+i|just\s+(?:say|ask|let)|ask\s+me|feel\s+free|i['’]m\s+sorry|sorry|"
-    r"i\s+can\s+(?:also\s+)?help|i['’]m\s+here|from\s+the\s+wiki|"
+    r"i\s+can\s+(?:also\s+)?help|i\s+can\b[^.!?\n]*\bfor\s+you|i['’]m\s+here|from\s+the\s+wiki|"
     r"sure|got\s+it|okay|great|no\s+problem)\b[^.!?\n]*[.!?]?",
     re.IGNORECASE | re.MULTILINE)
 _LEADS_ON_RE = re.compile(
@@ -11986,14 +11986,36 @@ _WAITS_OR_PROMISES_RE = re.compile(
 _NOT_KNOWN_RE = re.compile(
     r"\bi\s+(?:can(?:not|['’]t)|don['’]t|haven['’]t|do\s+not|have\s+not)\b", re.IGNORECASE)
 _NUMBERED_RE = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+# What the person was told to do goes with no sentence: a command ("I can't run that
+# from here, so run `sudo lsof /path/to/file` yourself."), a step or a warning ("I can't
+# run anything from here, so back up /etc/nginx before you start.").
+_TOLD_COMMAND_RE = re.compile(
+    r"`((?!\w*_)[a-z][\w.+-]*\s[^`\n]+)`|\b(?:run|use|using|type|try|with|enter)\s+"
+    r"`((?!\w*_)[a-z][\w.+-]*)`", re.IGNORECASE)
+_TELLS_TO_DO_RE = re.compile(
+    r"(?:^\s*|[,;:—–]\s*|\b(?:so|and|but|then|please|should|must)\s+)(?:first,?\s+)?"
+    r"(?:run|type|enter|use|try|open|go\s+to|press|choose|look|check|verify|copy|save|keep|"
+    r"note|do\s+not|don['’]t|never)\b"
+    r"|\bback(?:ing)?\s+(?:\S+\s+){0,3}?up\b|\bback-?ups?\b|\b(?:make|be)\s+sure\b"
+    r"|\b(?:careful|caution|beware|warning)\b|\bbefore\s+(?:you|\w+ing)\b"
+    r"|\bfirst\b(?=\s*(?:[.;:!?]|,(?!\s+i\b)|$|(?:if|and|so|since|before|then|with|because)\b))",
+    re.IGNORECASE)
+
+
+def _takes_what_was_told(gone: str, rest: str) -> bool:
+    """Whether `gone` tells the person a step, a warning, or a command `rest` lacks."""
+    return bool(_TELLS_TO_DO_RE.search(gone)) or any(
+        not re.search(r"(?<![\w-])" + re.escape(span or word) + r"(?![\w-])", rest)
+        for span, word in _TOLD_COMMAND_RE.findall(gone))
 
 
 def without_the_sentence(text: str, words: str, *, closing: bool = False) -> "str | None":
     """`text` without the sentence that says `words`, or with the part of it that
     says something else. None where that would break the text: the words stand in a
     code block or in a numbered step that others follow, the next sentence leans on
-    them, or, with `closing` (a letter or a script the person asked for), they stand in
-    any sentence but the last."""
+    them, what would go tells the person a command that stands nowhere else, a step or a
+    warning, or, with `closing` (a letter or a script the person asked for), they stand
+    in any sentence but the last."""
     at = _lower_keeping_offsets(text).find(_lower_keeping_offsets(words or ""))
     if not words or at < 0 or text.count("```", 0, at) % 2:
         return None
@@ -12022,7 +12044,11 @@ def without_the_sentence(text: str, words: str, *, closing: bool = False) -> "st
             len(sentence.rstrip()):]
     if kept.count("`") % 2 or kept.count("**") % 2:
         kept = ""
+    gone = (sentence if not kept else
+            sentence[:behind.end()] if behind else sentence[before[-1].start():])
     head, rest = text[:start], text[end:]
+    if _takes_what_was_told(gone, head + kept + rest):
+        return None
     if not kept:
         if start == first and not text[end:closes].strip():
             head, rest = text[:opens], text[closes + 1:]

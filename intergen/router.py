@@ -23605,7 +23605,8 @@ class ConversationRouter(RouterInterface):
         model is asked again first (`again`: this is its second draft) where a turn with
         tools can do what the draft denies or does not know, and where the sentence
         holds the command itself ("Once you approve, I'll run `usermod -aG docker
-        $USER`. After that")."""
+        $USER`. After that"). No sentence goes from either draft that tells the person a
+        command the rest lacks, a step or a warning (without_the_sentence)."""
         question = question_text(messages)
         kind = stopped_request_kind(question)[0]
         limits = not (asks_for_what_is_guarded(question)
