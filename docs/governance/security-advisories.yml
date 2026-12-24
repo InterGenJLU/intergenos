@@ -85,6 +85,10 @@ apr-util-1.6.4:
   cves: [
     CVE-2025-49506, CVE-2026-32327, CVE-2026-34191, CVE-2026-34501, CVE-2026-34502]
 
+bash-5.3:
+  cves:
+    - "no public number: a shell started without a PATH ran programs from its own folder; it had to be started with an empty environment, where somebody had put a program"
+
 bind-utils-9.20.30:
   cves: [
     CVE-2026-1519, CVE-2026-3039, CVE-2026-3104, CVE-2026-3119, CVE-2026-3591, CVE-2026-3592,
@@ -247,6 +251,13 @@ hugo-0.125.4:
 imagemagick-7.1.2-36:
   cves:
     - CVE-2026-123273
+
+intergen-0.1.0:
+  cves:
+    - "no public number: the model servers asked for no key; a page made for it had to be open in a browser on the machine while the model ran"
+    - "no public number: a password typed into a conversation was saved with it; somebody had to be able to read the person's files"
+    - "no public number: a text from outside could have a lookup sent without a question; the model had to follow it, in a conversation where a network check was asked for"
+    - "no public number: a request to erase a disk, put another way, was answered with the commands; the person had to ask for it and run them"
 
 ipp-usb-0.9.34:
   cves:
@@ -414,6 +425,10 @@ pipewire-1.6.9:
     - CVE-2026-5674
     - CVE-2026-14324
     - CVE-2026-14330
+
+pkm-0.2.0:
+  cves:
+    - "no public number: a package index signed with a revoked release key was accepted; somebody had to hold that key and serve the index"
 
 podman-5.8.2:
   cves:
