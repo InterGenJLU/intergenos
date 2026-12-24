@@ -903,6 +903,27 @@ def _read_whole_or_withheld(call: ToolCall, result: ToolResult) -> ToolResult:
         f"command in a terminal."))
 
 
+#: The outcome of an install of a package that is here already.
+ALREADY_HERE = "already_installed"
+
+
+def _already_here(call: ToolCall) -> "ActDescription | None":
+    """An install that would leave its package as it is, refused before any card with the
+    package's state in its place: a card for it asked a person to approve nothing
+    (2026-12-22, "install firefox" with firefox here, 18 times). None for any other call.
+    Read by the registry from the plan it has just made itself (with_install_plan), and not
+    in describe_call, which a call as the model wrote it reaches as well."""
+    from intergen.tools.manage_packages import INSTALL_PLAN
+    if call.name != "manage_packages":
+        return None
+    state = (call.arguments.get(INSTALL_PLAN) or {}).get("installed")
+    if not state:
+        return None
+    words = (f"{call.arguments['package']} is on this machine already, so there is nothing "
+             f"to install. {state}")
+    return ActDescription("", (), False, words, False, words, ALREADY_HERE)
+
+
 #: What a package card says of its own Allow. The act told after the card is gone leaves
 #: it out: no approval is waited for, and the command handed over carries no --yes.
 PKM_PAUSE_NOTE = " Approving this answers pkm's own confirmation pause (--yes)."
@@ -1405,9 +1426,11 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
     # through the display sanitizer, as every consent surface shows them.
     words = sanitize_for_display(str(getattr(tool_result, "refusal", "") or "").strip())
     if words:
-        if getattr(tool_result, "executed", True):
+        if (getattr(tool_result, "executed", True)
+                or getattr(tool_result, "outcome", "") == ALREADY_HERE):
             # Refused after its act ran (the image gate): the words say what
-            # was refused, and nothing claims that nothing ran.
+            # was refused, and nothing claims that nothing ran. Nor of an
+            # install of what is here: its words answer the person whole.
             return words
         return f"Nothing was run: {words.rstrip('.')}."
     act = describe_call(tool_call, tool_obj)
@@ -2574,7 +2597,7 @@ class ToolRegistry:
             # an act that will not happen. A description that cannot be
             # computed refuses too (fail closed).
             try:
-                act = describe_call(call, tool)
+                act = _already_here(call) or describe_call(call, tool)
             except Exception as exc:  # noqa: BLE001 — fail closed
                 act = ActDescription(
                     "", (), False,

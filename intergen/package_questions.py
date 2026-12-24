@@ -233,14 +233,18 @@ class PackageRecord:
         on the index kept here: ``packages``, the build of each by name in
         install order; ``sizes``, the number and the two sizes as pkm puts them
         above its own question; ``license``, the vendor's, for a package that
-        downloads the vendor's own program ("" for any other).
-        RecordUnreadable when pkm cannot say."""
+        downloads the vendor's own program ("" for any other); ``installed``,
+        only for a package that is here and that the install would leave as it
+        is, its state in words. RecordUnreadable when pkm cannot say."""
         db = self._database()
         try:
             from pkm.repo import RepoManager
             from pkm.txn import TransactionPlan
             repo = RepoManager(make_cache_dirs=False)
             asked = repo.get_package(name)
+            if self._left_as_it_is(name, db, asked):
+                return {"packages": {}, "sizes": "", "license": "",
+                        "installed": currency_answer(name, self)}
             if asked is None and not repo.indexes:
                 raise RecordUnreadable(_why_no_index(repo))
             found, names = repo.resolve_dependencies(name, db)
@@ -256,6 +260,20 @@ class PackageRecord:
             raise RecordUnreadable(_first_sentence(exc)) from exc
         finally:
             db.close()
+
+    @staticmethod
+    def _left_as_it_is(name: str, db: Any, asked: "dict[str, Any] | None") -> bool:
+        """Whether ``pkm install name`` would change nothing, by pkm's own test
+        (pkm.cli.cmd_install): the package is here, no other took its place,
+        its own install did not stop half way, and it fetches no program of a
+        vendor's, which pkm would do again."""
+        from pkm import journal
+        from pkm.installer import is_download_helper
+        here = db.get_installed(name)
+        return bool(here and not here.get("superseded_by")
+                    and not (asked or {}).get("payload_license")
+                    and not is_download_helper(name)
+                    and name != journal.stopped_install(db, db.root))
 
     def rollback_copies(self, name: str) -> "list[tuple[str, int, Path]]":
         """(version, release, path) for each copy of ``name``'s archive in
