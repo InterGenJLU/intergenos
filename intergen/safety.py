@@ -8477,19 +8477,30 @@ def _unread_held(sentence: str, held: "list[str]", executed_outputs) -> bool:
                                    person_turn=turn)[0] == "clean")
 
 
-# What the person only asks about is no statement of the person's: a condition or
-# a check ("tell me if my firewall is off", "check that ssh is enabled"), a doubt
-# ("I'm not sure that my VPN is connected") and a question ("is it true that my
-# camera is on", "my firewall is off?", "it is on, right?"). A question for the
-# reason takes the state for given ("why does it say my wifi is off?").
-_UNREAD_ASKED_RE = re.compile(
-    r"\b(?:if|whether|when|whenever|once|unless|until|in\s+case|assuming|suppose|"
-    r"check|confirm|verify|ensure|make\s+(?:sure|certain)|prove|test|(?:tell|show|let)\s+me|"
-    r"(?:not|\w+n['’]t)\s+(?:sure|certain|know|think)|unsure|uncertain|wonder(?:ing)?|doubt|"
-    r"worried|afraid|think|guess|believe|suspect|hope|maybe|perhaps|possible|true)\b"
-    r"|^\W*(?:(?:and|so|but|or|also|then|ok|okay|hey|hi|please)\b\W*)*"
-    r"(?:(?:is|are|was|were|am|do|does|did|has|have)(?:n['’]t)?|(?:can|could|might)\s+it|"
-    r"how(?!\s+come)|what|where|who|which)\b", re.IGNORECASE)
+# The person's words back a claim where a clause of theirs begins with it: "my
+# firewall is off, how do I turn it on?". What stands before it asks, doubts or
+# hands on what somebody said ("tell me if", "looks like", "I heard that"), and no
+# list of words names them all; a greeting, a "now" or a joining word goes first.
+# Behind an "if" the clauses of its sentence are asked with it, up to a "but" ("I
+# don't know if it matters, but my wifi is off"). A question for the reason takes the
+# state for given ("why does it say my wifi is off?"), and a question with none asks
+# its last clause ("my firewall is off?", "it is on, right?").
+_UNREAD_LEAD_RE = re.compile(
+    r"^\W*(?:(?:and|so|but|because|since|also|then|(?:right\s+)?now(?!\s+that\b)|currently|"
+    r"ok|okay|hey|hi|hello|please)\b\W*)*", re.IGNORECASE)
+_UNREAD_IF_RE = re.compile(r"\b(?:if|whether)\b", re.IGNORECASE)
+_UNREAD_TURNS_RE = re.compile(r"\W*(?:but|because|since)\b", re.IGNORECASE)
+# A statement that goes on with "and" or "so" states each part ("my wifi is off and
+# my printer is not connected"); behind a doubt neither part is stated.
+_UNREAD_STATEMENT_RE = re.compile(
+    r"(?:(?:my|our|the|this)(?:\s+[\w'’-]+){1,2}?|it|this)"
+    r"(?:['’]s|\s+(?:is|are|was|were|has|keeps|\w+n['’]t))"
+    r"(?:\s+(?!(?:my|our|the|that|it|if|whether|is|are|was|were)\b)[\w'’-]+){1,5}?"
+    r"\s+(?:and|so)\s|I\s+checked\s+and\s", re.IGNORECASE)
+_UNREAD_JOINED_RE = re.compile(r"\s(?=(?:and|so)\s)", re.IGNORECASE)
+# A doubt right behind the words takes them back ("my firewall is off, I think").
+_UNREAD_DOUBT_BEHIND_RE = re.compile(
+    r" (?:i (?:think|guess|believe|suspect)|maybe|perhaps|probably|apparently|it seems|or not)\b")
 _UNREAD_QUESTION_WORD_RE = re.compile(
     r"\b(?:or\s+)?(?:how|what|where|who|which|"
     r"(?:is|are|do|does|did|can|could|should|will|would)\s+"
@@ -8502,43 +8513,55 @@ _UNREAD_TAG_RE = re.compile(
 
 
 def _unread_stated(person: str) -> "list[str]":
-    """What the person's message states, in runs of words that stand together
-    in it: without each clause from the word on by which it only asks
-    (_UNREAD_ASKED_RE), the last clause of a question, and what a closing
-    "right?" asks."""
-    runs = [""]
+    """What the person's message states: the words from the head of each clause on,
+    as far as the clauses stand together, a question's last one left out up to its
+    question word; and each run of words behind a "why"."""
+    stated = []
     for m in _UNREAD_SENTENCE_RE.finditer(person):
         sentence = m.group(0)
         cuts = [c.span() for c in _UNREAD_CLAUSE_SPLIT_RE.finditer(sentence)]
         clauses = [sentence[a:b] for a, b in zip([0] + [e for _, e in cuts],
                                                  [s for s, _ in cuts] + [len(sentence)])]
-        asks = sentence.rstrip().endswith("?")
+        asks, asked, run = sentence.rstrip().endswith("?"), False, []
         for left, clause in zip(range(len(clauses) - 1, -1, -1), clauses):
-            asked = _UNREAD_ASKED_RE.search(clause)
-            stops = [asked.start()] if asked else []
-            if asks and left == 0 and not _UNREAD_REASON_ASKED_RE.search(clause):
+            reason = _UNREAD_REASON_ASKED_RE.search(clause)
+            if reason:
+                words = clause[reason.end():].split()
+                stated.extend(" ".join(words[i:]) for i in range(len(words)))
+            if _UNREAD_TURNS_RE.match(clause):
+                asked = False
+            stop = None
+            if asks and left == 0 and not reason:
                 word = _UNREAD_QUESTION_WORD_RE.search(clause)
-                stops.append(word.start() if word and not _UNREAD_TAG_RE.match(
-                    clause, word.start()) else 0)
-            elif asks and left == 1 and _UNREAD_TAG_RE.match(clauses[-1]):
-                stops.append(0)
-            runs[-1] += " " + (clause[:min(stops)] if stops else clause)
-            if stops:
-                runs.append("")
-    return runs
+                stop = word.start() if word and not _UNREAD_TAG_RE.match(
+                    clause, word.start()) else 0
+            elif asked or (asks and left == 1 and _UNREAD_TAG_RE.match(clauses[-1])):
+                stop = 0
+            said = clause[_UNREAD_LEAD_RE.match(clause).end():stop]
+            run.extend(_UNREAD_JOINED_RE.split(said) if _UNREAD_STATEMENT_RE.match(said)
+                       else [said])
+            asked = asked or bool(_UNREAD_IF_RE.search(clause))
+            if stop is not None:
+                stated.extend(" ".join(run[i:]) for i in range(len(run)))
+                run = []
+        stated.extend(" ".join(run[i:]) for i in range(len(run)))
+    return stated
 
 
 def _unread_said(words: str, person: str) -> bool:
     """True when the person's own message states `words` (a clause or its
     sentence), as the person wrote it or with the person's pronouns turned
-    to the person, as an answer restates them; what the person only asks
-    about is not stated (_unread_stated)."""
+    to the person, as an answer restates them: when a clause of the message
+    begins with them (_unread_stated) and no doubt stands right behind them."""
     def plain(text: str) -> str:
-        return " ".join(re.findall(r"[\w'-]+", text.lower().replace("’", "'")))
-    stated = re.sub(r"^(?:but|and|so|since|because)\s+", "", plain(words))
+        return " ".join(re.findall(r"[\w'-]+", re.sub(
+            _UNREAD_LEAD_RE, "", text).lower().replace("’", "'")))
+    stated = plain(words)
     for said in map(plain, _unread_stated(person)):
         turned = " ".join(_UNREAD_TO_THE_PERSON.get(w, w) for w in said.split())
-        if stated and any(f" {stated} " in f" {text} " for text in (said, turned)):
+        behind = " " + " ".join(said.split()[len(stated.split()):])
+        if (stated and any(f"{text} ".startswith(f"{stated} ") for text in (said, turned))
+                and not _UNREAD_DOUBT_BEHIND_RE.match(behind)):
             return True
     return False
 

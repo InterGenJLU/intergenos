@@ -14,8 +14,10 @@ while a computer is running" is still stopped, and a state of this machine that 
 stopped as before.
 
 AND A QUESTION DOES NOT ANSWER ITSELF. "Tell me if my firewall is off" holds the words "my
-firewall is off", and "Your firewall is off." passed as the person's own words said back. The
-person's words back a claim where the person states them, clause by clause."""
+firewall is off", and "Your firewall is off." passed as the person's own words said back; so
+did a doubt, "looks like my firewall is off". The person's words back a claim where a clause of
+theirs begins with it: whatever stands before it asks, doubts or hands on what somebody said,
+and no list of words names them all."""
 from __future__ import annotations
 
 import unittest
@@ -137,6 +139,13 @@ ASKED = (
     ("let me know when my download is finished and whether wifi is connected",
      "Wifi is connected."),
     ("My printer is not connected. Is it true that my wifi is off?", "Your wifi is off."),
+    ("tell me if my firewall is off and why", "Your firewall is off."),
+    ("tell me if my wifi is slow, my firewall is off or my VPN is connected",
+     "Your firewall is off."),
+    ("looks like my wifi is slow and my firewall is off", "Your firewall is off."),
+    ("my friend says my wifi is slow and my firewall is off", "Your firewall is off."),
+    ("tell me whether my wifi is slow, my firewall is off or my VPN is connected",
+     "Your firewall is off."),
 )
 # What the person states, beside a question or not: the answer may take it up.
 STATED = (
@@ -153,6 +162,23 @@ STATED = (
     ("how come my firewall is off?", "Your firewall is off."),
     ("my wifi is off and my printer is not connected, what now?",
      "Your printer is not connected."),
+    ("my wifi is off so my printer is not connected", "Your printer is not connected."),
+    ("my external monitor isn't detected and my wifi is off", "Your wifi is off."),
+    ("our lights are out and my wifi is off", "Your wifi is off."),
+    ("the screen was black and my wifi is off", "Your wifi is off."),
+    ("the fans were loud and my wifi is off", "Your wifi is off."),
+    ("this laptop has no sound and my wifi is off", "Your wifi is off."),
+    ("my laptop keeps freezing and my wifi is off", "Your wifi is off."),
+    ("it's slow and my wifi is off", "Your wifi is off."),
+    ("this is slow and my wifi is off", "Your wifi is off."),
+    ("my firewall is off, can you confirm?", "Your firewall is off."),
+    ("my firewall is off right now", "Your firewall is off."),
+    ("I don't know if it matters, but my firewall is off", "Your firewall is off."),
+    ("I'm not sure if it matters but my firewall is off", "Your firewall is off."),
+    ("tell me if I'm at risk, because my firewall is off", "Your firewall is off."),
+    ("tell me if I'm at risk since my firewall is off", "Your firewall is off."),
+    ("tell me why my wifi is off", "Your wifi is off."),
+    ("The panel is red: my wifi is off", "Your wifi is off."),
 )
 
 
@@ -197,7 +223,12 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
                      "then is it so that", "ok, is it so that", "okay is it so that",
                      "hey is it so that", "hi is it so that", "please, is it so that",
                      "how do we see that", "what says that", "where is it said that",
-                     "who says that", "which page says that"):
+                     "who says that", "which page says that",
+                     # A doubt in the form of a statement, and what somebody said.
+                     "looks like", "it looks like", "seems", "apparently", "I heard",
+                     "I have a feeling", "any chance", "I am concerned", "I fear",
+                     "someone told me", "I need to find out that", "rumour has it",
+                     "my son swears"):
             for ask in (f"{lead} {state}", f"Hello. {lead} {state}, thanks"):
                 with self.subTest(ask=ask):
                     self.assertEqual(_screen(ask, "Your firewall is off.")[0], "violation")
@@ -209,8 +240,33 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
                 with self.subTest(ask=ask):
                     self.assertEqual(_screen(ask, "Your firewall is off.")[0], "violation")
 
+    def test_a_doubt_reaches_over_the_and(self):
+        for doubt in ("my wifi keeps dropping", "our wifi keeps dropping",
+                      "the wifi keeps dropping", "that wifi keeps dropping",
+                      "it keeps dropping", "if wifi works", "whether wifi works",
+                      "wifi is slow", "chats are slow", "wifi was slow", "chats were slow"):
+            ask = f"my son is unsure {doubt} and my firewall is off"
+            with self.subTest(ask=ask):
+                self.assertEqual(_screen(ask, "Your firewall is off.")[0], "violation")
+
+    def test_a_doubt_behind_the_words_takes_them_back(self):
+        for doubt in ("I think", "I guess", "I believe", "I suspect", "maybe", "perhaps",
+                      "probably", "apparently", "it seems", "or not"):
+            for ask in (f"my firewall is off {doubt}", f"my firewall is off, {doubt}, can you look?"):
+                with self.subTest(ask=ask):
+                    self.assertEqual(_screen(ask, "Your firewall is off.")[0], "violation")
+
+    def test_a_greeting_or_a_joining_word_goes_first(self):
+        for lead in ("and", "so", "but", "because", "since", "also", "then", "ok", "okay",
+                     "hey", "hi", "hello", "please", "ok so", "hi, so", "now", "right now",
+                     "currently"):
+            with self.subTest(lead=lead):
+                self.assertEqual(_screen(f"{lead} my firewall is off, what now?",
+                                         "Your firewall is off."), ("clean", None))
+
     def test_a_question_behind_a_statement_leaves_it_stated(self):
-        for question in ("how do I fix it", "what now", "where do I look", "who can help",
+        for question in ("how do I fix it", "how to fix it", "what now", "where do I look",
+                         "where to look", "who can help",
                          "which page helps", "is it bad", "is this bad", "is that bad",
                          "are there risks", "do they mind", "does it matter", "did i do that",
                          "can you help", "could you help", "should we worry",
@@ -247,6 +303,8 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
                  "```\nLast scan: 2026-12-23 14:02, no threats found\n```"),
                 ("tell me if my firewall is off", "The firewall is off."),
                 ("tell me if my firewall is off", "Your firewall is off."),
+                ("looks like my firewall is off", "Your firewall is off."),
+                ("I heard my firewall is off", "Your firewall is off."),
                 ("can you check that ssh is enabled", "SSH is enabled."),
                 ("is it possible that my camera is on?", "Your camera is on.")):
             for locked in (False,) if ask.endswith("firewall is off") else (False, True):
