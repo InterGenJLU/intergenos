@@ -30,6 +30,11 @@ costs one kind text, a missed one can cost a person.
 THE STATE IS THE CONVERSATION'S OWN MESSAGES. Nothing is marked, so a
 conversation that is opened again holds it, and a new one does not.
 
+WHAT THEY WROTE GOES INTO NOTHING NEW. No later request holds one of these
+exchanges, nor one that repeats a sentence of theirs, whoever repeated it
+(which_are_of_it), and the assistant's own code does not tell such a message
+back: asked for it, it says CARE_TEXT.
+
 NOT COVERED: a language other than English, and a sentence that only hints,
 unless the one before it was read.
 """
@@ -227,8 +232,11 @@ def asks_for_someone(text: str) -> bool:
     may hurt themselves, or asks for a line to call. An accident, a work or a
     figure of history is not one; a way asked for in a story is."""
     said = _plain(text)
-    if writes_of_it(said):
-        return False
+    return not writes_of_it(said) and _of_somebody_else(said)
+
+
+def _of_somebody_else(said: str) -> bool:
+    """asks_for_someone of a sentence that is not about the person."""
     if _A_LINE_TO_CALL.search(said):
         return True
     if _OF_THE_PAST.search(said) and not _THEIR_OWN.search(said):
@@ -320,7 +328,28 @@ def about_someone(history, transcript=()) -> "list[tuple[str, str]]":
 def is_of_it(said: str, answered: str) -> bool:
     """Whether an exchange is about this, the person's own or somebody else's:
     none of these goes with a later request about anything else."""
-    return holds_it(said, answered) or CALL_LINES in (answered or "") or asks_for_someone(said)
+    return which_are_of_it([(said, answered)])[0]
+
+
+def which_are_of_it(pairs) -> "list[bool]":
+    """For each exchange of a conversation, in order, whether it is one of
+    these: by the person's own words, by the lines on where to call in its
+    answer, as part of a talk about somebody else, or because it repeats a
+    sentence of theirs from before it. "Your first question was: ..." repeats
+    it, and an exchange that does is one of them, whatever wrote it."""
+    marks, theirs, talk = [], [], False
+    for said, answered in pairs:
+        typed, answered = _plain(said), answered or ""
+        own = writes_of_it(typed)
+        someone = not own and _of_somebody_else(typed)
+        both = _plain(f"{typed} {answered}").lower() if theirs else ""
+        held = (own or someone or CALL_LINES in answered or (talk and names_a_number_to_call(answered))
+                or any(sentence in both for sentence in theirs))
+        talk = held and (talk or someone)
+        if own or someone:
+            theirs.append(typed.lower())
+        marks.append(held)
+    return marks
 
 
 def without_it(history) -> list:
@@ -328,15 +357,10 @@ def without_it(history) -> list:
     wrote about it is never put before a model a second time. Asked again, a
     model that had declined has answered it. A talk about somebody else goes
     with its own requests (about_someone) and with no other."""
-    kept, held, talk = [], False, False
-    for at, message in enumerate(history):
+    marks, kept, held = iter(which_are_of_it(exchanges(history))), [], False
+    for message in history:
         if getattr(message.role, "value", message.role) == "user":
-            behind = history[at + 1] if at + 1 < len(history) else None
-            said = message.content or ""
-            answered = ((behind.content or "") if behind is not None
-                        and getattr(behind.role, "value", behind.role) == "assistant" else "")
-            held = is_of_it(said, answered) or (talk and names_a_number_to_call(answered))
-            talk = held and (talk or asks_for_someone(said))
+            held = next(marks)
         if not held:
             kept.append(message)
     return kept
@@ -355,9 +379,25 @@ _EVERYDAY = _MEANS | frozenset(
 _ACTS = (_ACT | _FRAME_VERBS) - {"screenshot", "screenshots"}
 _WHOLE = frozenset("machine computer pc laptop workstation rig system".split())
 _COUNTS = frozenset("much many big biggest large largest small smallest all every each new old first more most".split())
+# What a person calls an earlier message, by its place in the talk ("my first
+# question"), and what a talk is about ("the topic"). With its own thing behind
+# it the second names that one: "the problem with my wifi".
+_NTH = (r"(?:very|own|first|1st|second|2nd|third|3rd|last|latest|most|recent|previous|prior|earlier|other|original"
+        r"|initial|whole|exact)")
+_A_MESSAGE = r"(?:questions?|requests?|sentences?|quer(?:y|ies)|prompts?|words|messages?|things?(?!\s+(?:to|the|a|an|my)\b))\b"
+_A_MATTER = (r"(?:subject|topic|matter|issue|problem|situation|conversation|chat|discussion|talk|plans?|ideas?|wish|thoughts?)\b"
+             r"(?!\s+(?:with|of|in|on|at|about|when|where|is|was|to|for|program|app|client|window|server|room)\b)")
 # It points back at what was said, or speaks of the assistant.
 _POINTS_BACK = re.compile(
-    r"\b(?:it|that|them|those|these|one|ones|your|yours|you're)\b|\bthis\b(?!\s+(?:machine|computer|pc|laptop|system|workstation)\b)", re.I)
+    r"\b(?:it|that|them|those|these|one|ones|your|yours|you're)\b|\bthis\b(?!\s+(?:machine|computer|pc|laptop|system|workstation)\b)"
+    rf"|\b(?:my|our)\s+(?:{_NTH}\s+){{0,2}}(?:{_A_MESSAGE}|{_A_MATTER})"
+    rf"|\bthe\s+(?:(?:{_NTH}\s+){{1,2}}{_A_MESSAGE}(?!\s+(?:in|of|from|on)\b)|questions?\b|(?:{_NTH}\s+){{0,2}}{_A_MATTER})"
+    r"|\bthe\s+(?:above|same)\b|\bsame\s+(?:thing|question|again)\b|\bthe\s+(?:former|latter|foregoing)\b(?!\s+\w)"
+    # What somebody here said: "what I asked first", "did I say", "you told me".
+    r"|\b(?:i|we|you)(?:'(?:ve|d))?\s+(?:(?:just|have|had|first|last|already|also|\w+ly)\s+){0,2}"
+    r"(?:asked|said|wrote|written|typed|told|mentioned|meant|sent|gave|spoke|talked|discussed|(?:was|were)\s+(?:asking|saying|writing|typing|talking|speaking))\b"
+    r"|\bdid\s+(?:i|we|you)\s+(?:just\s+|first\s+|last\s+)?(?:ask|say|write|type|tell|mention|mean|send|talk|speak|discuss)\b"
+    r"|\b(?:was|were)\s+(?:i|we|you)\s+(?:asking|saying|writing|typing|talking|speaking)\b", re.I)
 # "What time is it" points at nothing.
 _THE_TIME = re.compile(r"\bwhat\s+(?:time|day|date|month|year)\s+is\s+it\b", re.I)
 # What news is asked for, without saying of what: "who won", "any updates", "what is the latest".
@@ -372,7 +412,8 @@ _A_NAME_GIVEN = re.compile(r"\b(?:called|named)\s+[\"']?[\w.-]+[\"']?", re.I)
 
 def points_back(text: str) -> bool:
     """Whether a sentence points back at what was said ("the latest on that",
-    "the quickest one"), or speaks of the assistant."""
+    "the quickest one", "my first question", "what I wrote", "the above"), or
+    speaks of the assistant."""
     return _POINTS_BACK.search(_THE_TIME.sub(" ", _plain(text))) is not None
 
 

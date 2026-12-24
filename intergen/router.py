@@ -15778,7 +15778,7 @@ class ConversationRouter(RouterInterface):
         # D0 — a question about THIS CONVERSATION, consulted before the machine
         # probes so an ordinal ask ("what was my first question") can never be
         # read as a question about RAM.
-        ordinal = self._try_direct_ordinal(user_input, t0)
+        ordinal = self._try_direct_ordinal(user_input, t0, turn)
         if ordinal is not None:
             return ordinal
         local = self._try_direct_local(user_input, t0, never_given=never_given)
@@ -15796,7 +15796,8 @@ class ConversationRouter(RouterInterface):
         if verdicts is not None:
             verdicts.append(dict(detail))
 
-    def _try_direct_ordinal(self, user_input: str, t0: float
+    def _try_direct_ordinal(self, user_input: str, t0: float,
+                            turn: "_LadderTurn | None" = None
                             ) -> "RouteResult | None":
         """D0 — an ORDINAL question about the conversation, answered VERBATIM
         from the conversation's own transcript.
@@ -15812,7 +15813,12 @@ class ConversationRouter(RouterInterface):
         single history writer. No model, no embedder, no network — so the answer
         cannot be fabricated and cannot degrade. A turn the transcript does not
         hold DECLINES (returns None) rather than naming a different one, which
-        is the whole defect."""
+        is the whole defect.
+
+        What a person wrote about hurting themselves, or about somebody who
+        may, is NOT told back (at_risk.which_are_of_it): the telling would be a
+        new exchange, and the next request to a model would hold their
+        sentence. at_risk.CARE_TEXT is said in its place."""
         m = _DA_ORDINAL_RE.search(user_input or "")
         if not m:
             return None
@@ -15829,6 +15835,8 @@ class ConversationRouter(RouterInterface):
                 "verdict": "declined_no_such_turn",
                 "ordinal": word.lower(), "turns_held": len(transcript)})
             return None
+        if at_risk.which_are_of_it(transcript)[idx]:
+            return None if turn is None else self._the_care_text(turn, "their own words asked for")
         asked = transcript[idx][0]
         label = {0: "first", 1: "second", 2: "third"}.get(
             idx, "most recent") if idx >= 0 else "most recent"
