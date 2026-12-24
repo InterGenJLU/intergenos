@@ -140,7 +140,7 @@ def _router(tier: HardwareTierLevel, *, replies=()) -> ConversationRouter:
     r._chat_calls = calls
     # The service manager's answer about a unit, stood in: these cases measure
     # the argument builder, never the units of the machine running the suite.
-    r._read_service_unit = lambda name: (
+    r._read_service_unit = lambda name, **_kw: (
         ("known", name, "") if name == "sshd"
         else ("unknown", "", "the service manager knows no unit named %r" % name))
     return r

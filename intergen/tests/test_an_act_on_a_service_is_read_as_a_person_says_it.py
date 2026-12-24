@@ -7,6 +7,8 @@ network manager" asked the service manager for a unit named "network", "restart 
 service was meant, and "Restart nginx." on a machine without nginx went to the model, which said it had done it or
 named a command that does not exist. A command typed for the same act, "run systemctl restart cups as root", was run
 with "as" and "root" for two more units. "Kill whatever's eating my memory." was answered with the size of the memory.
+"restart pipewire" was told that this machine has no service of that name, with the sound playing through it: the
+sound, the keyring and the assistant itself are services of the person's own manager, which was not asked.
 
 THE TEST THAT FINDS THIS CLASS: such requests through route() on both floors, against a service manager that knows a
 few units: the call that reaches the card, or the sentence that says what was not done; beside them, requests that
@@ -19,20 +21,27 @@ import unittest
 from unittest import mock
 
 from intergen import router as router_module
+from intergen.consent_dialog_sanitize import describe_gate_action
 from intergen.interfaces.types import ToolResult
 from intergen.tests.whole_exchange_on_this_machine import router_without_a_model, the_model_drafts, this_machine
 
 UNITS = ("cups", "NetworkManager", "sshd", "bluetooth")
+OWN_UNITS = ("pipewire", "wireplumber", "intergen", "gnome-keyring-daemon")
 MODEL = "The model wrote this sentence, and nothing on the machine was asked for by it at all, whatever it says."
 
 
-def the_manager_reads(name, **_kw):
-    known = {unit.lower(): unit for unit in UNITS}.get((name or "").removesuffix(".service").lower())
+def the_manager_reads(name, *, user_mode=False):
+    known = {unit.lower(): unit for unit in (OWN_UNITS if user_mode else UNITS)}.get(
+        (name or "").removesuffix(".service").lower())
     return ("known", known, "") if known else ("unknown", "", f"no unit named {name!r} is known")
 
 
 def cannot_be_read(name, **_kw):
     return "unreadable", "", "the service manager did not answer"
+
+
+def the_persons_cannot_be_read(name, *, user_mode=False):
+    return cannot_be_read(name) if user_mode else the_manager_reads(name)
 
 
 class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
@@ -84,8 +93,27 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
                    "This machine has no service called flarbnozzle, so nothing was restarted.")
 
     def test_a_manager_that_does_not_answer_is_no_machine_without_the_service(self):
-        self._each_floor("restart the nginx service", lambda result, calls: (
-            self.assertNotIn("has no service", result.text), self.assertEqual(calls, [])), manager=cannot_be_read)
+        for manager in (cannot_be_read, the_persons_cannot_be_read):
+            for text in ("restart the nginx service", "restart pipewire"):
+                self._each_floor(text, lambda result, calls: (
+                    self.assertNotIn("has no service", result.text), self.assertEqual(calls, [])), manager=manager)
+
+    def test_a_service_of_the_persons_own_manager_is_changed_there(self):
+        for text, action, unit in (
+                ("restart pipewire", "restart", "pipewire"), ("restart the pipewire service", "restart", "pipewire"),
+                ("can you restart wireplumber for me?", "restart", "wireplumber"),
+                ("restart wire plumber", "restart", "wireplumber"), ("Restart PipeWire.", "restart", "pipewire"),
+                ("stop the intergen service", "stop", "intergen"), ("enable pipewire for me", "enable", "pipewire"),
+                ("restart gnome-keyring-daemon", "restart", "gnome-keyring-daemon")):
+            self._acts((text,), "manage_services", {"action": action, "service": unit, "user_mode": True})
+        # A name both managers know is the machine's, as it was.
+        both = mock.patch(f"{__name__}.OWN_UNITS", (*OWN_UNITS, "cups"))
+        with both:
+            self._acts(("restart cups",), "manage_services", {"action": "restart", "service": "cups"})
+
+    def test_the_card_names_the_persons_own_manager(self):
+        what = describe_gate_action("manage_services", {"action": "restart", "service": "pipewire", "user_mode": True})
+        self.assertEqual(what, "Restart pipewire on your own (user) service manager.")
 
     def test_the_machine_itself_is_no_service(self):
         self._told(("restart my computer", "can you restart my laptop now", "restart this machine"),

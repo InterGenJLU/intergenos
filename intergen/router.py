@@ -27101,7 +27101,8 @@ class ConversationRouter(RouterInterface):
         dispatch would answer the person's question ("Is my firewall on?") with
         the tool's refusal, and the clause goes on to the model's turn instead.
         A change (start, stop, restart, enable, disable) is built only when the
-        service manager knows the unit, and then names it as the manager does.
+        machine's service manager or the person's own knows the unit, and then
+        names it as that manager does and says whose it is (user_mode).
         Either way nothing is built, the reason is recorded in words, and the
         clause goes on to the model's turn as an ordinary request.
         `_KNOWN_SERVICES` above cannot answer this: it is a list of names to
@@ -27123,16 +27124,26 @@ class ConversationRouter(RouterInterface):
                 state, unit, words = "unnamed", "", "no service was named"
         else:
             name = _SERVICE_ALIASES.get(name.lower().removesuffix(".service"), name)
+            asked = [name]
             state, unit, words = self._read_service_unit(name)
             called = _service_act_named(user_input) if state == "unknown" else None
             for other in self._units_called(called) if called is not None else ():
                 found, unit, _why = self._read_service_unit(other)
+                asked.append(other)
                 if found == "known":
                     state = found
                     break
             if state == "known":
                 return {"action": action, "service": unit}
-            if called is not None:
+            # The sound, the keyring and this assistant are services of the
+            # person's own manager, which the machine's does not know.
+            for own in asked if state == "unknown" else ():
+                found, unit, why = self._read_service_unit(own, user_mode=True)
+                if found == "known":
+                    return {"action": action, "service": unit, "user_mode": True}
+                if found == "unreadable":
+                    state, words = found, why
+            if called is not None and state == "unknown":
                 self._no_such_service = called
         reason = {"unreadable": "service_manager_unreadable",
                   "unnamed": "service_not_named",

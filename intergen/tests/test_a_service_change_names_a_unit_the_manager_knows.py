@@ -50,6 +50,7 @@ from intergen.tools.manage_services import _SERVICE_ALIASES
 
 SYSTEMCTL = "/usr/bin/systemctl"
 UNIT_FILES = ("NetworkManager.service", "bluetooth.service", "sshd.service")
+OWN_UNIT_FILES = ("pipewire.service", "wireplumber.service")
 WHICH_SERVICE = "Which service did you mean?"
 
 
@@ -78,7 +79,9 @@ class _Manager:
 
     It answers the two questions the router may put — the load state of one
     name, and the list of service unit files — from ``unit_files``, records
-    each, and refuses every other command. A failure is chosen per case.
+    each, and refuses every other command. A failure is chosen per case. Asked
+    with ``--user`` it is the person's own manager: the same two questions,
+    answered from ``OWN_UNIT_FILES`` and recorded apart.
     """
 
     def __init__(self, unit_files=UNIT_FILES, *, show_raises=None,
@@ -90,10 +93,16 @@ class _Manager:
         self.list_rc = list_rc
         self.list_out = list_out
         self.asked: list[list[str]] = []
+        self.own_asked: list[list[str]] = []
         self.refused: list[str] = []
 
     def run(self, args, *a, **kw):
         argv = [str(x) for x in args] if not isinstance(args, str) else [args]
+        if argv[:2] == [SYSTEMCTL, "--user"]:
+            own = _Manager(OWN_UNIT_FILES)
+            answer = own.run([SYSTEMCTL, *argv[2:]])
+            self.own_asked += own.asked
+            return answer
         if argv[:2] == [SYSTEMCTL, "show"]:
             self.asked.append(argv)
             if self.show_raises is not None:
@@ -356,6 +365,12 @@ class AUnitTheManagerKnowsIsStillProposed(_Case):
 
     def test_restart_NetworkManager_is_proposed(self) -> None:
         self.assertProposed("restart NetworkManager", "restart")
+        self.assertEqual(self.manager.own_asked, [], "the person's own manager was asked about a unit of the machine's")
+
+    def test_a_unit_of_the_persons_own_manager_is_proposed_there(self) -> None:
+        call = self.assertProposed("restart pipewire", "restart")
+        self.assertEqual((call["service"], call.get("user_mode")), ("pipewire", True))
+        self.assertEqual({(argv[1], argv[-1]) for argv in self.manager.own_asked}, {("show", "pipewire")})
 
 
 class NothingNamedStillAsksWhichOne(_Case):

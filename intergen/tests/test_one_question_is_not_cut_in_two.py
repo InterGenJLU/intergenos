@@ -195,8 +195,9 @@ class OneQuestion(unittest.TestCase):
                     self.assertNotEqual(result.source, "decomposed")
 
     def test_an_act_no_route_of_ours_takes_is_answered_as_it_is_without_its_opening(self):
-        # A service manager that knows no sshd.
-        unknown = mock.patch.object(ConversationRouter, "_read_service_unit", staticmethod(lambda name: ("unknown", name, "")))
+        # Neither the machine's service manager nor the person's own knows sshd.
+        unknown = mock.patch.object(ConversationRouter, "_read_service_unit",
+                                    staticmethod(lambda name, **_kw: ("unknown", name, "")))
         for locked in (True, False):
             with unknown:
                 alone, _asked, _ran = self.exchange("restart sshd", locked=locked)
