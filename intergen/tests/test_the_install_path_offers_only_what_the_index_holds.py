@@ -47,10 +47,15 @@ class _Index:
     """The case's own index, for every reader of it: the screens' and the
     stopped act's (_indexed_packages) and the resolver pkm install asks. No
     package of it is described and no application stands on the machine, so
-    nothing fits a wish (package_wishes)."""
+    nothing fits a wish (package_wishes). A package that is here already
+    raises no card, so each is one that is not here, whatever the machine
+    under the test has."""
 
     def __init__(self, names):
         self._patches = [
+            mock.patch("intergen.package_questions.PackageRecord.install_plan", lambda _, name: {
+                "packages": {name: "1.0-1"}, "license": "",
+                "sizes": "1 package, 1.0 MiB download, 2.0 MiB installed"}),
             mock.patch("intergen.safety._indexed_packages", return_value=names),
             mock.patch("intergen.router._indexed_packages", return_value=names),
             mock.patch("intergen.package_wishes.descriptions", return_value={}),
