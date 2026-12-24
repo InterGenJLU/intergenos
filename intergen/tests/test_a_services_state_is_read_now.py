@@ -130,6 +130,29 @@ class TheServicesAQuestionNamesTests(unittest.TestCase):
                 self.assertEqual(
                     tuple(unit for _, unit in safety.services_asked(question)), units)
 
+    def test_apache_is_the_unit_httpd(self):
+        for word in ("apache", "apache2", "httpd"):
+            with self.subTest(word=word):
+                self.assertEqual(safety.services_asked(f"is {word} running?"),
+                                 ((word, "httpd"),))
+
+    def test_bluetooth_is_the_radio_unless_the_service_is_meant(self):
+        for question in ("is bluetooth on?", "is my bluetooth off?", "is bluetooth enabled?",
+                         "is bluetooth working?"):
+            with self.subTest(question=question):
+                self.assertEqual(safety.services_asked(question), ())
+        for word in ("service", "daemon", "unit"):
+            with self.subTest(word=word):
+                self.assertEqual(safety.services_asked(f"is the bluetooth {word} on?"),
+                                 (("bluetooth", "bluetooth"),))
+        for word in ("running", "started", "stopped"):
+            with self.subTest(word=word):
+                self.assertEqual(safety.services_asked(f"is bluetooth {word}?"),
+                                 (("bluetooth", "bluetooth"),))
+        self.assertEqual(
+            safety.services_asked("are docker and bluetooth up?"),
+            (("docker", "docker"), ("bluetooth", "bluetooth")))
+
     def test_none_where_the_question_asks_for_more(self):
         for question in NOT_ONLY_A_STATE:
             with self.subTest(question):

@@ -8758,7 +8758,7 @@ def local_state_correction_note(marker: str | None, subject_text: str = "", *,
 _RUN_STATE_UNITS = {
     "ssh": "sshd", "sshd": "sshd", "networkmanager": "NetworkManager",
     "dbus": "dbus", "cups": "cups", "bluetooth": "bluetooth", "nginx": "nginx",
-    "apache": "apache", "apache2": "apache2", "httpd": "httpd",
+    "apache": "httpd", "apache2": "httpd", "httpd": "httpd",
     "docker": "docker", "avahi-daemon": "avahi-daemon",
     "avahi": "avahi-daemon", "print spooler": "cups", "print service": "cups"}
 
@@ -8836,10 +8836,15 @@ hello well also then wait quick question please thanks thank you
 """.split())
 
 
+_SERVICE_MEANT_WORDS = frozenset(
+    "service services daemon daemons unit units running started stopped".split())
+
+
 def services_asked(question: str) -> "tuple[tuple[str, str], ...]":
     """The services a yes or no about their run state names, each (the
     person's word, its unit), in the question's order; none for a question
-    that asks for anything more, or names no service known here."""
+    that asks for anything more, or names no service known here. "Is Bluetooth
+    on?" asks about the radio, which can be off while its service runs."""
     asked = _verdict_question(question)
     if asked is None or asked[0] != "run":
         return ()
@@ -8849,6 +8854,8 @@ def services_asked(question: str) -> "tuple[tuple[str, str], ...]":
         return ()
     units = {m.group(1) or _RUN_STATE_UNITS[m.group(2).lower()]: m.group(0)
              for m in reversed(list(_RUN_STATE_UNIT_NAME_RE.finditer(text)))}
+    if set(units) == {"bluetooth"} and not _SERVICE_MEANT_WORDS & set(rest):
+        return ()
     return tuple((word, unit) for unit, word in reversed(units.items()))
 
 

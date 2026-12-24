@@ -261,6 +261,7 @@ class InitialProcedureFitTests(unittest.TestCase):
         from intergen.router import _does_the_opposite
         for question, command in (("How do I stop ssh?", "systemctl start sshd"),
                                   ("How do I start ssh?", "systemctl stop sshd"),
+                                  ("How do I start apache?", "systemctl stop httpd"),
                                   ("How do I start NetworkManager?",
                                    "systemctl stop NetworkManager")):
             with self.subTest(question=question):
