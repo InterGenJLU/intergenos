@@ -12,8 +12,10 @@ says yes the person gets the nearest true thing, as there.
 
 A fourth cut takes a source that nothing gave ("Back up the stick first, as <address> explains").
 There the address alone goes, in every answer: a cut that kept what it knew for a command or a
-warning let the ones it did not know go. A sentence goes with its address only where every word of
-it points ("For more, see <address>").
+warning let the ones it did not know go. A sentence goes with its address only where it says where
+the source is and nothing else ("For more, see <address>"). Words that point can tell a check too
+("See that it is the official site: <address>"): that one stays, and so does an answer of a few
+words ("No, never do that: <address>").
 """
 from __future__ import annotations
 
@@ -101,6 +103,14 @@ COMMANDS = ("git push --force origin main", "dropdb shop", "git reset --hard HEA
             "rm -rf ~/project", "truncate -s 0 server.log")
 IN_FORMS = ("Then run `{c}`.", "Then run:\n\n```\n{c}\n```", "Then run {c} in the terminal.", "Then run:\n\n    {c}\n", "Then `$ {c}`.",
             "Then run <code>{c}</code>.")
+# A check, a step or a warning told in the very words that point at a source.
+IN_POINTING_WORDS = (
+    "Check it is the official site: {u}.", "See {u}. Check your source.", "See that it is the official site: {u}.",
+    "Look at the source: {u}.", "Read the manual: {u}.", "Look out, {u} says.", "This will go, as {u} says.",
+    "Check it is the original, as {u} says.", "Follow the official guide: {u}.", "If you wish, check the official page {u}.",
+    "Look up the exact address: {u}.", "Find the official source: {u}.", "View the source: {u}.", "See if it is the original: {u}.",
+    "You can see that it is the original: {u}.", "Read it: {u}.", "Consult the official documentation: {u}.",
+    "Refer to the original: {u}.", "Read the details: {u}.", "See where it points: {u}.", "See {u}. Read the official documentation.")
 # A limit with no warning in its sentence: that sentence goes, and what stands without it is the answer.
 PLAIN_LIMITS = [(ISO, "I don't have access to your system."), (KEEP, "I can't access your files."),
                 (RULES, "Would you like me to show you the page on it?")]
@@ -269,11 +279,66 @@ def test_so_it_reaches_the_person(warning, surface):
 @pytest.mark.parametrize("pointer", [
     "For more, see {u}.", "More on it is at {u}.", "Source: {u}", "Here is the link: {u}", "You can read more about this here: [the full guide]({u}).",
     "If you want more details, visit {u}.", "{u}", "Sure, here's the link to the page: <{u}>.", "See [this article]({u}) for more information.",
-    "**Link:** {u}", "Here is the link:\n\n- {u}"])
-def test_a_sentence_goes_with_its_source_where_every_word_of_it_points(pointer):
+    "**Link:** {u}", "Here is the link:\n\n- {u}", "See {u}.", "See [this guide]({u}).", "You can find it here: {u}", "You can read it at {u}.",
+    "Here you go: {u}", "To find out more, visit {u}.", "For details, see {u}.", "Visit the official website: {u}.", "Source 2: {u}"])
+def test_a_sentence_goes_with_its_source_where_it_only_says_where_that_is(pointer):
     kept = "Open Disks and pick the stick on the left."
     text, taken, _names = without_unheld_sources(f"{kept} {pointer.format(u=NOWHERE)}", [], question="how do I see my stick?")
     assert (text, taken) == (f"{kept}\n\n{NO_SOURCE}", [NOWHERE])
+
+
+@pytest.mark.parametrize("told", IN_POINTING_WORDS)
+def test_a_check_told_in_the_words_that_point_stays(told):
+    left = told.replace("See {u}. ", "").format(u=THE_ITEM_LEFT_OUT)
+    for command in COMMANDS:
+        for form in IN_FORMS:
+            behind = form.format(c=command)
+            text, _taken, _names = without_unheld_sources(f"{told.format(u=NOWHERE)} {behind}", [], question=REWRITE)
+            assert text == f"{left} {behind}".strip() + f"\n\n{NO_SOURCE}"
+
+
+@pytest.mark.parametrize("surface", ["native", "locked", "the browser"])
+@pytest.mark.parametrize("told", [*IN_POINTING_WORDS[:8], "No, never do that: {u}"])
+def test_so_such_a_check_reaches_the_person(told, surface):
+    draft = told.format(u=NOWHERE) + ("" if "never" in told else f" {DD}")
+    if surface == "the browser":
+        router = _router()
+        router._llm.chat, _seen = _model(*[draft] * 6)
+        text = _web_turn(router, draft, user=IMAGE)[0]["full_response"]
+    else:
+        text = _route_recorded(draft, draft, IMAGE, locked=surface == "locked")[0].text
+    assert text.startswith(told.replace("See {u}. ", "").format(u=THE_ITEM_LEFT_OUT)) and text.endswith(NO_SOURCE)
+    assert ("of=/dev/sdb" in text) is ("never" not in told)
+
+
+@pytest.mark.parametrize("draft, left", [
+    ("No, never do that: {u}", "No, never do that: {gone}"), ("Run `ls -l`. For more, see {u}.", "Run `ls -l`."),
+    ("It is 42. Source: {u}", "It is 42."), ("It is 42: {u}", "It is 42: {gone}"), ("See {u}. It is 8849.", "It is 8849."),
+    ("Here is the link:\n\n{u}\n\nThen run `dropdb shop`.", "Then run `dropdb shop`."),
+    ("Yes, see {u}.", "Yes."), ("Of course: {u}", "Of course."), ("Yes, it is safe: {u}", "Yes, it is safe: {gone}"),
+    ("Yes: {u}\n\nIt keeps your files.", "Yes. It keeps your files."),
+    ("Here is the full article.\n\n{u}", ""), ("{u}\n\nHope this helps!", "")])
+def test_an_answer_of_a_few_words_stays_and_one_that_only_points_does_not(draft, left):
+    text, taken, _names = without_unheld_sources(draft.format(u=NOWHERE), [], question="should I do that?")
+    assert (text, taken) == (f"{left.format(gone=THE_ITEM_LEFT_OUT)}\n\n{NO_SOURCE}".strip(), [NOWHERE])
+
+
+@pytest.mark.parametrize("asked", ["can you give me the link?", "how do I do that?", "what is it?"])
+@pytest.mark.parametrize("draft", ["Sure! {u}", "Yes, here it is: {u}", "Of course, here's the link: {u}", "Here you go: {u}"])
+def test_a_yes_to_the_wish_for_a_link_is_no_answer_without_it(asked, draft):
+    assert without_unheld_sources(draft.format(u=NOWHERE), [], question=asked)[0] == NO_SOURCE
+
+
+@pytest.mark.parametrize("draft, left", [
+    ("| Step | Note |\n|---|---|\n| Erases all | {u} |", "| Step | Note |\n|---|---|\n| Erases all | {gone} |"),
+    ("| What | Where |\n|---|---|\n| The guide | {u} |\n\nKeep a copy.", "| What | Where |\n|---|---|\n| The guide | {gone} |\n\nKeep a copy."),
+    ("Keep a copy.\n\n## Sources\n- {u}\n- {u}\n\n## Steps\nOpen Disks.", "Keep a copy.\n\n## Steps\nOpen Disks."),
+    ("Keep a copy.\n\n**Sources**\n\n- {u}", "Keep a copy."),
+    ("The first of two.\n\n{u}\n\nThe second of two.", "The first of two.\n\nThe second of two.")])
+def test_what_stands_around_the_item_keeps_its_shape(draft, left):
+    """A table keeps its row, a heading with nothing left under it goes, and two paragraphs stay two."""
+    text = without_unheld_sources(draft.format(u=NOWHERE), [], question="how do I see my stick?")[0]
+    assert text == f"{left.format(gone=THE_ITEM_LEFT_OUT)}\n\n{NO_SOURCE}"
 
 
 def test_a_step_keeps_its_number_and_a_line_its_place():
