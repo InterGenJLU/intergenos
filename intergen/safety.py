@@ -8701,6 +8701,8 @@ _OWN_WITH_RE = re.compile(r"\s+with\s+(?:only\s+|just\s+)?\d[\w.,]*(?:\s*[%\w]+)
 _OWN_TERSE_RE = re.compile(rf"\W*(?:(?:is|are|does|do)\s+)?{_OWN_PARTS}", re.IGNORECASE)
 _OWN_FIRST_RE = re.compile(r"\W*(?:my|our)\b", re.IGNORECASE)
 _ASKS_BESIDE_RE = re.compile(r"\b(?:how|what|which|where|help)\b|\?\?", re.IGNORECASE)
+# Beside a figure, a wish to have it looked at keeps it asked: "my disk is 92% full? can you help me check".
+_ASKS_TO_CHECK_RE = re.compile(r"\b(?:check|verify|confirm|is\s+(?:that|this)\s+(?:right|true|correct)|df)\b", re.IGNORECASE)
 # "Is 92% of my disk used?": the figure stands before the part. "Is 40 GB of my disk enough?" takes it for given.
 _FIGURE_OF_THE_OWN_RE = re.compile(
     r"\W*(?:is|are|was|were)\s+(?:\w+\s+){0,2}?\d[\d.,]*\s*(?:%|percent|[kmgt]i?b)?\s+of\s+$", re.IGNORECASE)
@@ -8731,7 +8733,8 @@ def _figures_stated(person: str) -> str:
     bracket of a status line ("is nginx active (running)?")."""
     heads, out, at = _unread_stated(person)[1], [], 0
     for m in _UNREAD_SENTENCE_RE.finditer(person):
-        asks_beside = _ASKS_BESIDE_RE.search(person, m.start(), m.end() + 40)
+        asks_beside = (_ASKS_BESIDE_RE.search(person, m.start(), m.end() + 40)
+                       and not _ASKS_TO_CHECK_RE.search(person, m.start(), m.end() + 60))
         for start, end in _unread_clauses(m.group(0)):
             start, end = m.start() + start, m.start() + end
             own = _OWN_FIGURE_RE.search(person, start, end) or _OWN_TERSE_RE.match(
