@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from intergen.class_routes import (account, attached_devices, connection, disks, machine_state, memory_use, packages,
-                                   printers, processor_use, services)
+                                   printers, processor_use, services, this_system)
 from intergen.disk_usage import FilesystemTotals
 from intergen.readings import attached, bluetooth, links, memory, network, printer, processor, unit, wifi
 from intergen.router import ConversationRouter
@@ -25,7 +25,7 @@ from intergen.tool_process import ACCOUNT_DATABASE_FACT
 from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
 
 ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, processor_use,
-          packages, account, disks)
+          this_system, packages, account, disks)
 GIB = 2**30
 
 
@@ -124,7 +124,7 @@ def _told(typed: str) -> dict[str, str]:
 THINGS = ("dock", "fingerprint reader", "bluetooth keyboard", "bluetooth", "headset", "monitor", "screen", "webcam",
           "scanner", "sd card", "external drive", "usb stick", "sound card", "graphics card", "gpu", "usb device",
           "dns server", "vpn", "wifi", "ethernet", "internet", "internet connection", "network", "printer", "ssh",
-          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "cpu", "processor", "firefox",
+          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "cpu", "processor", "kernel", "operating system", "desktop", "graphics driver", "firefox",
           "package", "software", "app", "program", "firefox package", "sudo", "sudo password", "account", "user account",
           "admin account", "root access", "group", "disk", "hard drive", "ssd", "root partition", "home partition",
           "partition", "storage", "disk space", "filesystem")
@@ -153,7 +153,7 @@ def test_no_route_answers_for_a_property_of_what_is_there(property_):
     "is someone using my camera right now?", "is my webcam turned off?", "is my webcam on?", "is my internet being tapped",
     "is it safe to unplug my usb stick?", "is it safe to take the sd card out now?", "is my usb drive formatted as exfat?",
     "show me the files on my usb drive", "eject my usb stick", "safely remove the external drive", "my screen is flickering",
-    "what size is my screen?", "what display server am i using?", "are there any updates for my graphics card?",
+    "what size is my screen?", "are there any updates for my graphics card?",
     "how much does a webcam cost", "how much is a second monitor", "can my laptop have a second monitor",
     "is my phone connected to bluetooth?", "is my phone connected",
     # of what was shown or said before

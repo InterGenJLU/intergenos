@@ -39,7 +39,7 @@ from typing import Any
 # The routes, a name a file.
 ROUTES: tuple[str, ...] = ("disk_usage_probe", "attached_devices", "connection",
                            "printers", "services", "machine_state", "memory_use",
-                           "processor_use", "packages", "account", "web_offer", "manual_page", "files",
+                           "processor_use", "this_system", "packages", "account", "web_offer", "manual_page", "files",
                            "disks")
 
 
