@@ -208,6 +208,38 @@ def asks_how_this_machine_went_off(text: str, before: tuple[str, ...] = ()) -> b
                  and not any(_ANOTHER_ONE.search(said.lower()) for said in before)))
 
 
+# Whether somebody got into this machine, asked of it or of the person whose machine it is. The words are the whole request, so none that asks how
+# it is done or how one would know, none about an account elsewhere or another thing, and no harm to a person passes for it.
+_MY_ONE = rf"(?:{_THIS_ONE}|the (?:computer|machine|laptop|pc)|(?:my|this) system)"
+_SOMEBODY = r"(?:someone|somebody|anyone|anybody|a hacker|hackers|a stranger)(?: else)?"
+_ENTERED = r"(?:hacked(?: into)?|compromised|breached|broken into|hijacked)"
+_AT_WHAT_TIME = (r"(?: (?:right now|now|currently|at the moment|today|yesterday|last night|recently|lately|again|remotely|before|already|over the (?:network|internet)|"
+                 r"while i was (?:away|gone|out|asleep|sleeping|at work)))*")
+_GOT_IN = re.compile(
+    rf"(?:(?:hey|hi|so|ok|okay|please|help) )*(?:(?:(?:can|could) you )?(?:check|see|tell me|find out|do you know|i (?:want|need) to know) (?:if|whether) )?(?:"
+    rf"(?:is|was|has|did) {_MY_ONE}(?: (?:been|being|getting|get|got|currently|already|ever))* {_ENTERED}"
+    rf"|(?:am|was|have|did|were|are) (?:i|we)(?: (?:been|being|getting|get|got|currently|already|ever))* {_ENTERED}"
+    rf"|(?:is|was|are|were) {_SOMEBODY}(?: (?:currently|actively|secretly))? (?:trying to )?(?:hack(?:ing)?(?: into)?|break(?:ing)? into|access(?:ing)?|"
+    rf"us(?:e|ing)|connect(?:ed|ing)? to|remotely connected to|remotely (?:accessing|using)|get(?:ting)? into|inside|on|in) {_MY_ONE}"
+    rf"|(?:did|has|have|had) {_SOMEBODY}(?: (?:ever|already|just))? (?:tr(?:y|ied) to |manage(?:d)? to )?(?:been (?:on|in|using|inside)|hack(?:ed)?(?: into)?|"
+    rf"br(?:eak|oke|oken) into|g[eo]t(?:ten)? into|access(?:ed)?|use(?:d)?|hijack(?:ed)?|connect(?:ed)? to) {_MY_ONE}"
+    rf"|(?:is|are|was|did|has) {_SOMEBODY} (?:hack|hacking|hacked) (?:me|us)"
+    rf"|(?:is|are) {_SOMEBODY} trying to (?:hack (?:me|us)|break in|get in))"
+    rf"{_AT_WHAT_TIME}")
+
+
+def asks_whether_somebody_got_in(text: str, before: tuple[str, ...] = ()) -> bool:
+    """True where the whole of ``text`` asks whether somebody got, or tries to
+    get, into this machine. ``before`` is what the person said earlier: behind
+    a talk the words have to name this machine, and the talk may name no other."""
+    words = " ".join(_TOKEN.findall(text.lower().replace("’", "'"))).replace("i've ", "i have ").replace("i'm ", "i am ")
+    # "Check if i have been hacked" asks "have i been hacked".
+    words = re.sub(rf"\b(if|whether) (i|we|{_MY_ONE}|{_SOMEBODY}) (am|have|has|is|are|was|did) ", r"\1 \3 \2 ", words)
+    return (_GOT_IN.fullmatch(words) is not None
+            and (not before or re.search(rf"\b{_MY_ONE}\b", words) is not None
+                 and not any(_ANOTHER_ONE.search(said.lower()) for said in before)))
+
+
 # The words that name no thing: those that ask, and those that tell a state or an event. "Any errors?" and "what
 # failed?" hold no other, so behind a talk they ask of what the talk was about, be it a script or a file.
 _NAMES_NO_THING = frozenset(
@@ -224,7 +256,9 @@ _NAMES_NO_THING = frozenset(
     "running run runs happening happened happen happens occur occurs occurred going go went gone on up down working works work doing "
     "smoothly properly correctly changed change changes connected "
     "status state health healthy overview summary report log logs full quick short brief general overall "
-    "having sure matter diagnostic diagnostics checkup".split())
+    "having sure matter diagnostic diagnostics checkup "
+    "sign history access connect try tried trying attempt attempts attempted attempting refused rejected denied unsuccessful invalid suspicious "
+    "unauthorized unauthorised unknown authentication".split())
 
 
 #: "Am I signed in?" behind a talk of an account asks of that account; who is logged in here is asked by "who" or "anyone".

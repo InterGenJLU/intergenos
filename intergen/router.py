@@ -11745,7 +11745,9 @@ class ConversationRouter(RouterInterface):
         use"). So may one classified safety where the
         whole of it asks how this machine went off the last time
         (asks_how_this_machine_went_off): its words name a shutdown that was,
-        and ask for none. Behind a talk no reading takes a
+        and ask for none; or whether somebody got into it
+        (asks_whether_somebody_got_in), which the logins answer with what was
+        read and never with "no". Behind a talk no reading takes a
         question that names no thing ("any errors?", "what failed?"): it asks
         of what was spoken of, and this machine's state is another answer.
         It reads the turn and writes nothing."""
@@ -11761,7 +11763,8 @@ class ConversationRouter(RouterInterface):
             return self._why_the_act_card_stands(turn)
         if kind.name != "act":
             from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look, asks_for_an_act,
-                                                asks_how_this_machine_went_off, names_nothing_of_its_own,
+                                                asks_how_this_machine_went_off, asks_whether_somebody_got_in,
+                                                names_nothing_of_its_own,
                                                 names_this_talk)
             if asks_for_an_act(turn.dispatch.text) and not (
                     kind.name == "read" and asks_for_a_look(turn.dispatch.text)):
@@ -11779,9 +11782,8 @@ class ConversationRouter(RouterInterface):
             typed = turn.dispatch.text
             if asks_after_the_own_sudo(typed) or the_assistant.told(self, typed):
                 return ""
-        if kind.name == "read" and own == _CLASSIFIED_SAFETY and asks_how_this_machine_went_off(turn.dispatch.text, (
-                *(said for said, _answer in self._conv.transcript),
-                *(one.content for one in self._conv.history if one.role == MessageRole.USER))):
+        if kind.name == "read" and own == _CLASSIFIED_SAFETY and any(asks(turn.dispatch.text, self._said_before()) for asks in (
+                asks_how_this_machine_went_off, asks_whether_somebody_got_in)):
             return ""
         return own
 
@@ -11869,6 +11871,11 @@ class ConversationRouter(RouterInterface):
                 return "the turn carries an earlier subject, and a request before it is not told from a refused one"
             followed, answer = followed and depends_on_an_earlier_turn(text), ""
         return ""
+
+    def _said_before(self) -> "tuple[str, ...]":
+        """What the person said earlier in this conversation."""
+        return (*(said for said, _answer in self._conv.transcript),
+                *(one.content for one in self._conv.history if one.role == MessageRole.USER))
 
     def _why_no_reading_is_asked(self, turn: "_LadderTurn",
                                  named: "route_dispatch.Named",

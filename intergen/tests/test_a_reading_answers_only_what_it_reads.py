@@ -16,16 +16,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen.class_routes import (account, applications, attached_devices, connection, disks, earlier_run, machine_state, memory_use, packages,
+from intergen.class_routes import (account, applications, attached_devices, connection, disks, earlier_run, logins, machine_state, memory_use, packages,
                                    printers, processor_use, services, this_system)
 from intergen.disk_usage import FilesystemTotals
 from intergen.readings import attached, bluetooth, links, memory, network, printer, processor, unit, wifi
+from intergen.request_asked import asks_whether_somebody_got_in
 from intergen.router import ConversationRouter
 from intergen.tool_process import ACCOUNT_DATABASE_FACT
 from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
 
 ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, processor_use,
-          this_system, applications, packages, account, earlier_run, disks)
+          this_system, applications, packages, account, earlier_run, disks, logins)
 GIB = 2**30
 
 
@@ -58,6 +59,8 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
     monkeypatch.setattr(earlier_run.starts, "read", _read({"kind": "start", "at": "2026-12-16T10:24:39+00:00"},
                                                           {"kind": "shutdown", "at": "2026-12-14T03:56:28+00:00"}))
     monkeypatch.setattr(disks, "_takes", lambda: "What takes the space.")
+    monkeypatch.setattr(logins.logins, "read", _read({"kind": "since", "at": "2026-12-16T10:24:39+00:00"}, {
+        "kind": "let in", "door": "here", "account": "anna", "host": "", "tries": 1, "at": "2026-12-16T10:25:24+00:00"}))
     monkeypatch.setattr(disks, "_files", lambda _words: "The largest files.")
     monkeypatch.setattr(attached_devices, "read_display_adapters",
                         lambda: "01:00.0 VGA compatible controller: NVIDIA Corporation AD107M [GeForce RTX 4060] (rev a1)")
@@ -149,7 +152,10 @@ ASKED = ("is my {thing} {property}?", "are my {thing}s {property}", "is the {thi
 def test_no_route_answers_for_a_property_of_what_is_there(property_):
     answered = {typed: told for thing in THINGS if (thing, property_) not in READ for form in ASKED
                 if (told := _told(typed := form.format(thing=thing, property=property_)))}
-    assert answered == {}
+    # Whether this machine was hacked the logins alone answer, with what was read and that it proves nothing.
+    assert {typed: told for typed, told in answered.items() if not (
+        property_ == "hacked" and asks_whether_somebody_got_in(typed) and list(told) == ["logins"]
+        and "it is no proof that nobody got in" in told["logins"])} == {}
 
 
 @pytest.mark.parametrize("typed", [
@@ -232,6 +238,8 @@ def test_what_no_reading_holds_goes_on(typed):
     ("ok, what's taking up all the space on this laptop?", "disks", "What takes the space."),
     ("list the biggest files on this machine", "disks", "The largest files."),
     ("was the last shutdown clean?", "earlier_run", "The last time this machine went off it was shut down in order, on December "),
+    ("were there any failed logins?", "logins", "No refused login stands in the system's log, which goes back to December 16 at "),
+    ("who logged in last?", "logins", "The last logins on record, the newest first:"),
     ("does my user have sudo?", "account", "Your account can use sudo: the account database lists you in the wheel group"),
 ])
 def test_what_a_route_reads_it_tells(typed, route, told):
