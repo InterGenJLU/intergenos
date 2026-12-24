@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
-"""The "what's my IP" answer — internal + external, IPv4 auto / IPv6 gated.
+"""The "what's my IP" answer — internal read here, external looked up on the asking.
 
-Decided privacy split: the IPv4 answer auto-fires (the user
-asked, so the resolver query IS the request), but IPv6 is gated behind an explicit
-offer because a global v6 (SLAAC/EUI-64) can pin a device. The external value is
+Decided 2026-12-18: the external IPv4 is looked up on the turn whose question asks
+for the public address (the resolver query IS that request); a plain question offers it
+(test_the_public_address_is_looked_up_only_when_it_is_asked_for.py), and IPv6 is gated
+behind an explicit offer because a global v6 (SLAAC/EUI-64) can pin a device. The external value is
 THIRD-PARTY display-only data — composed into the answer string, never re-executed
 (no command-substitution; the handler runs only FIXED, code-owned commands).
 
@@ -139,19 +140,19 @@ def _router(ifconfig_out, dig4=None, dig6=None):
 class Ipv4AutoAnswer(unittest.TestCase):
     def test_internal_and_external_present(self):
         r = _router(_IFCONFIG_OLD, dig4='"8.8.8.8"')
-        res = r._answer_ip_query("what's my ip", 0.0)
+        res = r._answer_ip_query("what's my public ip", 0.0)
         self.assertIn("internal IPv4 is 192.168.1.241", res.text)
         self.assertIn("external IPv4 is being reported as 8.8.8.8 (via Cloudflare)",
                       res.text)
         # IPv6 is OFFERED, never auto-revealed.
         self.assertIn("Want your IPv6 too?", res.text)
         self.assertNotIn("2601:", res.text)        # no v6 leaked into the auto answer
-        self.assertEqual(r._pending_ipv6_offer, "what's my ip")
+        self.assertEqual(r._pending_ipv6_offer, "what's my public ip")
 
     def test_graceful_fail_external_unavailable(self):
         # dig absent / resolver unreachable -> still answer internal, never hang/error.
         r = _router(_IFCONFIG_OLD, dig4=None)
-        res = r._answer_ip_query("what's my ip", 0.0)
+        res = r._answer_ip_query("what's my public ip", 0.0)
         self.assertIn("internal IPv4 is 192.168.1.241", res.text)
         self.assertIn("external IPv4 is unavailable", res.text)
         self.assertTrue(res.handled)
@@ -163,19 +164,19 @@ class Ipv4AutoAnswer(unittest.TestCase):
         # graceful-unavailable branch fires instead. (dual-address wedge.)
         for empty in ("(no output)", "not a real ip", "192.168.1.999"):
             r = _router(_IFCONFIG_OLD, dig4=empty)
-            res = r._answer_ip_query("what's my ip", 0.0)
+            res = r._answer_ip_query("what's my public ip", 0.0)
             self.assertIn("external IPv4 is unavailable", res.text, empty)
             self.assertNotIn("(no output)", res.text, empty)
             self.assertNotIn("reported as", res.text, empty)
         # A genuine GLOBAL IPv4 still composes normally (no false negative).
         r = _router(_IFCONFIG_OLD, dig4='"8.8.8.8"')
         self.assertIn("reported as 8.8.8.8",
-                      r._answer_ip_query("what's my ip", 0.0).text)
+                      r._answer_ip_query("what's my public ip", 0.0).text)
 
     def test_wrong_family_external_v4_is_unavailable(self):
         # An IPv6 value on the v4 path is not a valid external IPv4 -> absent.
         r = _router(_IFCONFIG_OLD, dig4='"2606:4700::1234"')
-        res = r._answer_ip_query("what's my ip", 0.0)
+        res = r._answer_ip_query("what's my public ip", 0.0)
         self.assertIn("external IPv4 is unavailable", res.text)
 
     def test_non_global_external_v4_is_unavailable(self):
@@ -185,7 +186,7 @@ class Ipv4AutoAnswer(unittest.TestCase):
         # as fact, so the global-ness gate treats it as absent. (in-class residual.)
         for nonglobal in ("192.168.1.50", "127.0.0.1", "169.254.10.1", "10.0.0.5"):
             r = _router(_IFCONFIG_OLD, dig4=f'"{nonglobal}"')
-            res = r._answer_ip_query("what's my ip", 0.0)
+            res = r._answer_ip_query("what's my public ip", 0.0)
             self.assertIn("external IPv4 is unavailable", res.text, nonglobal)
             self.assertNotIn(nonglobal, res.text, nonglobal)
             self.assertNotIn("reported as", res.text, nonglobal)
@@ -194,12 +195,12 @@ class Ipv4AutoAnswer(unittest.TestCase):
 class Ipv6Gated(unittest.TestCase):
     def test_ipv6_does_not_auto_fire(self):
         r = _router(_IFCONFIG_OLD, dig4='"8.8.8.8"')
-        res = r._answer_ip_query("what's my ip", 0.0)
+        res = r._answer_ip_query("what's my public ip", 0.0)
         self.assertNotIn("IPv6 is", res.text)      # only the offer, not the v6 answer
 
     def test_ipv6_on_accept(self):
         r = _router(_IFCONFIG_OLD, dig4='"8.8.8.8"', dig6='"2606:4700::abcd"')
-        r._answer_ip_query("what's my ip", 0.0)    # sets the offer
+        r._answer_ip_query("what's my public ip", 0.0)    # sets the offer
         res = r._resolve_pending_ipv6_offer("yes", 0.0)
         self.assertIsNotNone(res)
         self.assertIn("internal IPv6 is 2601:abc:def::1234", res.text)
@@ -208,21 +209,21 @@ class Ipv6Gated(unittest.TestCase):
 
     def test_ipv6_decline(self):
         r = _router(_IFCONFIG_OLD)
-        r._answer_ip_query("what's my ip", 0.0)
+        r._answer_ip_query("what's my public ip", 0.0)
         res = r._resolve_pending_ipv6_offer("no", 0.0)
         self.assertIsNotNone(res)
         self.assertIn("leave IPv6 out", res.text)
 
     def test_ipv6_offer_lapses_on_unrelated_reply(self):
         r = _router(_IFCONFIG_OLD)
-        r._answer_ip_query("what's my ip", 0.0)
+        r._answer_ip_query("what's my public ip", 0.0)
         # an unrelated reply lapses the offer (returns None -> caller routes normally)
         self.assertIsNone(r._resolve_pending_ipv6_offer("what time is it", 0.0))
         self.assertIsNone(r._pending_ipv6_offer)
 
     def test_ipv6_no_connectivity_message(self):
         r = _router(_IFCONFIG_NEW.replace("2601:abc::5", "fe80::99"), dig6=None)
-        r._answer_ip_query("what's my ip", 0.0)
+        r._answer_ip_query("what's my public ip", 0.0)
         res = r._resolve_pending_ipv6_offer("yes", 0.0)
         self.assertIn("No IPv6 connectivity", res.text)
 
@@ -231,7 +232,7 @@ class Ipv6Gated(unittest.TestCase):
         # placeholder; the shape gate treats it as absent. With no global internal
         # v6 either, the clean "No IPv6 connectivity" message fires — not "(no output)".
         r = _router(_IFCONFIG_NEW.replace("2601:abc::5", "fe80::99"), dig6="(no output)")
-        r._answer_ip_query("what's my ip", 0.0)
+        r._answer_ip_query("what's my public ip", 0.0)
         res = r._resolve_pending_ipv6_offer("yes", 0.0)
         self.assertIn("No IPv6 connectivity", res.text)
         self.assertNotIn("(no output)", res.text)
@@ -240,7 +241,7 @@ class Ipv6Gated(unittest.TestCase):
         # Internal global v6 present but external reachable-but-empty -> the external
         # half reads "unavailable", never the "(no output)" placeholder.
         r = _router(_IFCONFIG_OLD, dig6="(no output)")
-        r._answer_ip_query("what's my ip", 0.0)
+        r._answer_ip_query("what's my public ip", 0.0)
         res = r._resolve_pending_ipv6_offer("yes", 0.0)
         self.assertIn("internal IPv6 is 2601:abc:def::1234", res.text)
         self.assertIn("external IPv6 is unavailable", res.text)
@@ -252,7 +253,7 @@ class Ipv6Gated(unittest.TestCase):
         # present, external non-global -> the external half reads "unavailable".
         for nonglobal in ('"fd00::1234"', '"fe80::abcd"', '"::1"'):
             r = _router(_IFCONFIG_OLD, dig6=nonglobal)
-            r._answer_ip_query("what's my ip", 0.0)
+            r._answer_ip_query("what's my public ip", 0.0)
             res = r._resolve_pending_ipv6_offer("yes", 0.0)
             self.assertIn("internal IPv6 is 2601:abc:def::1234", res.text, nonglobal)
             self.assertIn("external IPv6 is unavailable", res.text, nonglobal)

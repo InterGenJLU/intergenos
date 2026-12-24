@@ -20,7 +20,8 @@ sends nothing.
 
 THE PINNED COST: any further clause no carrier reads holds the call, an
 ordinary negator among them ("what is my ip, I don't know it"), and the person
-says yes once. The bare questions still send on their turn.
+says yes once. The bare question for the public address and the bare search still send
+on their turn.
 """
 
 from __future__ import annotations
@@ -136,14 +137,14 @@ def test_a_turn_the_address_entry_does_not_take_sends_nothing_on_it_or_its_yes(h
     assert _turn(h, "yes")[1] == []
 
 
-@pytest.mark.parametrize("question, sent", [(q, "dig -4") for q in ADDRESS_QUESTIONS] + [(SEARCH, "web_search")])
+@pytest.mark.parametrize("question, sent", [(q, "dig -4") for q in ADDRESS_QUESTIONS[1:]] + [(SEARCH, "web_search")])
 def test_the_bare_question_still_sends(h, question, sent):
     leaving = _fresh_turn(h, question)[1]
     assert [name for name, args in leaving if (args.get("command") or name).startswith(sent)], leaving
 
 
 def test_the_bare_address_answer_still_offers_ipv6_and_its_yes_sends_the_lookup(h):
-    _fresh_turn(h, "what is my ip")
+    _fresh_turn(h, "what's my public ip")
     leaving = _turn(h, "yes")[1]
     assert [args for _name, args in leaving if (args.get("command") or "").startswith("dig -6")], leaving
 

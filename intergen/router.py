@@ -493,7 +493,7 @@ def _is_pathlike(tok: str) -> bool:
     return tok.startswith(("/", "~", "./", "../")) or "/" in tok or "." in tok
 
 
-# ── IP-address answer (internal + external, IPv4 auto / IPv6 gated) ──
+# ── IP-address answer (internal read here, external looked up on the asking) ──
 # Self-referential ip asks ("what's my ip", "what ip do i have", "ip address"),
 # bounded so they don't fire on "grep ip in the log" / "what do i have". Handled by a
 # route-level code-owned handler (composite internal ifconfig + external dig, with a
@@ -513,6 +513,10 @@ _IP_QUERY_RE = (
     # "am I behind a NAT" — implicitly answered by internal-vs-external IPv4.
     re.compile(r"\bbehind\s+(?:a\s+)?nat\b", re.IGNORECASE),
 )
+# The two addresses a question can name: the public one, which takes a lookup that
+# leaves the machine, and the one on the machine's own network, read here.
+_ASKS_THE_PUBLIC_ADDRESS_RE = re.compile(r"\b(?:public|external|wan)\b", re.IGNORECASE)
+_ASKS_THE_LOCAL_ADDRESS_RE = re.compile(r"\b(?:local|internal|private|lan)\b", re.IGNORECASE)
 # Instructional lead-ins ("how do I find my ip", "what's the command for my ip") are
 # NOT an auto-answer — they teach via the explain gate, which runs before the handler.
 _IP_HOWTO_LEADIN = re.compile(
@@ -18654,14 +18658,20 @@ class ConversationRouter(RouterInterface):
 
     def _answer_ip_query(self, user_input: str, t0: float, *,
                          record: bool = True) -> RouteResult:
-        """Answer "what's my IP" — internal + external IPv4 AUTO, IPv6 OFFERED.
+        """Answer "what's my IP": the internal IPv4 read here, the external one
+        looked up only when the question asks for it.
 
-        decided privacy split: the IPv4 answer auto-fires (the
-        user asked, so the outbound resolver query IS the request, not telemetry);
-        IPv6 is gated behind an explicit offer because a global v6 (SLAAC/EUI-64) can
-        pin a device. Composed in CODE — the external value is third-party display-
-        only data, never re-executed. Graceful fail: a missing/timed-out external
-        lookup still returns the internal answer, never a hang or opaque error.
+        Decided 2026-12-18: nothing leaves the machine but what the person asked to
+        send. A question that says public, external or WAN runs the lookup on its
+        turn, since it asked for it in so many words; one that says local, internal,
+        private or LAN is answered on the machine; the plain question is answered on
+        the machine too, offers the public address and says that looking it up
+        leaves the machine, and a yes runs exactly that lookup
+        (_answer_external_ipv4). IPv6 stays behind its own offer, because a global
+        v6 (SLAAC/EUI-64) can pin a device. Composed in CODE — the external value is
+        third-party display-only data, never re-executed. Graceful fail: a
+        missing/timed-out external lookup still returns the internal answer, never a
+        hang or opaque error.
 
         ``record``: the turn's record is written here unless the caller writes
         it (record=False): a clause of a compound, a re-entry and a re-route
@@ -18674,7 +18684,8 @@ class ConversationRouter(RouterInterface):
         # interface: it is the general answer's to read.
         words = place[0].split()[1:] if place else user_input.split()[:1]
         interface = next((w for w in words if _is_local_interface(w)), "")
-        if re.search(r"\b(?:public|external)\b", user_input, re.I):
+        public = bool(_ASKS_THE_PUBLIC_ADDRESS_RE.search(user_input))
+        if public:
             interface = ""
         output = self._run_fixed_command("/usr/sbin/ifconfig") or ""
         forbidden = getattr(self, "_turn_forbids_tools", False)
@@ -18694,10 +18705,18 @@ class ConversationRouter(RouterInterface):
                 self._record(result, t0, "ip_answer")
             return result
         internal = _parse_internal_ip(output, v6=False)
-        external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
-            _DIG_EXTERNAL_V4)), v6=False)
         first = (f"Your internal IPv4 is {internal}" if internal
                  else "Your internal IPv4 is unavailable")
+        if not public:
+            result = RouteResult(
+                text=self._address_read_here(user_input, first, forbidden),
+                source="ip_answer", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
+            if record:
+                self._record(result, t0, "ip_answer")
+            return result
+        external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
+            _DIG_EXTERNAL_V4)), v6=False)
         second = (f"your external IPv4 is being reported as {external} (via Cloudflare)"
                   if external
                   else "your external IPv4 is unavailable (no internet / resolver unreachable)")
@@ -18708,7 +18727,6 @@ class ConversationRouter(RouterInterface):
         # lookup, and it is offered in the IPv6 offer's shape, its yes running
         # exactly the lookup held (_answer_external_ipv4).
         withheld = self._network_withheld()
-        declined = _the_lookup_not_offered("IPv4", withheld[0][1]) if withheld else None
         if withheld or forbidden:
             self._stage_single_offer()
             # Under the prohibition neither probe ran: the readings are said as
@@ -18716,16 +18734,8 @@ class ConversationRouter(RouterInterface):
             text = (f"I have not read your IPv4 addresses: {_NOT_AT_YOUR_WORD}, and reading "
                     "them runs ifconfig on this machine and dig, a query to 1.1.1.1 that "
                     "leaves it. Ask again without that and I will read them.")
-            if declined:
-                text = f"{first}. {declined}"
-            elif withheld:
-                self._stage_single_offer(ipv6=_ExternalIPv4Offer(user_input))
-                text = (f"{first}. {_the_lookup_explained('IPv4', '1.1.1.1')}"
-                        if _says_it_is_not_understood(withheld[0][1]) else
-                        f"{first}. I have not looked up your external IPv4 yet: that runs "
-                        f"dig, a query to 1.1.1.1 that leaves this machine, and your message "
-                        f"says more than the address question (\"{withheld[0][1]}\"). Say "
-                        "yes and I will look it up.")
+            if withheld:
+                text = f"{first}. {self._external_ipv4_offered(user_input, withheld[0][1])}"
             result = RouteResult(text=text, source="ip_answer", handled=True,
                                  answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
             if record:
@@ -18741,6 +18751,43 @@ class ConversationRouter(RouterInterface):
         if record:
             self._record(result, t0, "ip_answer")
         return result
+
+    def _address_read_here(self, user_input: str, first: str, forbidden: bool) -> str:
+        """The words of an address question that did not ask for the public
+        address, with the offer its yes takes staged. ``first`` is the internal
+        IPv4 as read here. The local question gets it, and the IPv6 offer; the
+        plain one gets it, and the external lookup offered. A turn that says more
+        than the question (clause_residue) gets no IPv6 offer, since its yes sends
+        a lookup too; a turn that forbids tools gets no offer at all."""
+        if forbidden:
+            self._stage_single_offer()
+            return (f"I have not read your IPv4 address: {_NOT_AT_YOUR_WORD}, and reading "
+                    "it runs ifconfig on this machine. Ask again without that and I will "
+                    "read it.")
+        residue = clause_residue(self._turn_typed_text or "",
+                                 carried=self._reentry_clauses_read())
+        if not _ASKS_THE_LOCAL_ADDRESS_RE.search(user_input):
+            return f"{first}. {self._external_ipv4_offered(user_input, residue)}"
+        self._stage_single_offer(ipv6=None if residue else user_input)
+        return f"{first}." if residue else f"{first}. Want your IPv6 too? (internal + external)"
+
+    def _external_ipv4_offered(self, user_input: str, residue: "str | None") -> str:
+        """The external IPv4 lookup, not run on this turn, offered in the IPv6
+        offer's slot: its yes runs exactly it (_answer_external_ipv4). ``residue``
+        is the clause that says more than the question, None for the plain
+        question. A clause that wants no outbound traffic is offered nothing."""
+        declined = _the_lookup_not_offered("IPv4", residue) if residue else None
+        self._stage_single_offer(ipv6=None if declined else _ExternalIPv4Offer(user_input))
+        if declined:
+            return declined
+        if residue is None:
+            return ("Your public one, the address the internet sees, takes a lookup that "
+                    "leaves this machine: dig, a query to 1.1.1.1. Say yes and I will look "
+                    "it up.")
+        return (_the_lookup_explained("IPv4", "1.1.1.1") if _says_it_is_not_understood(residue)
+                else "I have not looked up your external IPv4 yet: that runs dig, a query to "
+                "1.1.1.1 that leaves this machine, and your message says more than the address "
+                f"question (\"{residue}\"). Say yes and I will look it up.")
 
     def _answer_ip_elsewhere(self, user_input: str, place: str, t0: float
                              ) -> RouteResult:
@@ -26584,8 +26631,8 @@ class ConversationRouter(RouterInterface):
             "specs": "hostnamectl",
             "spec sheet": "hostnamectl",
             # NB: "what's my IP" is NOT a selector mapping — it is handled by the
-            # route-level IP handler (_answer_ip_query: internal ifconfig + external
-            # dig, IPv4 auto / IPv6 offered), which intercepts before this selector.
+            # route-level IP handler (_answer_ip_query: internal ifconfig; the external
+            # dig on the asking), which intercepts before this selector.
         }
 
         if (local_place and not _whole_read_question(local)
