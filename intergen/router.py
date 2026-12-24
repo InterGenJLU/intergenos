@@ -15135,8 +15135,10 @@ class ConversationRouter(RouterInterface):
                     continue
                 strong, _score = self._howto.retrieve(question, strong=True)
                 glass.path_take_note("retrieval", store="howto", query=question)
-                if (strong is not None and strong.id == answer[1].id
-                        and act_card.names_the_same_thing(question, strong.triggers)):
+                if (strong is not None and strong.id == answer[1].id and (
+                        act_card.names_the_same_thing(question, strong.triggers)
+                        or act_card.acts_on_this_computer(question)
+                        and any(map(act_card.acts_on_this_computer, strong.triggers)))):
                     return strong.id, strong.answer
         except Exception as error:  # noqa: BLE001 - the card without a text
             logger.error("the act card reads no how-to text: %s: %s",

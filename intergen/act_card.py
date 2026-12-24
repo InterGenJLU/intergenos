@@ -340,8 +340,30 @@ def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001
     do I restart the system"."""
     from intergen.howto import _subject_words
     act = words_of_the_act(question.removeprefix("how do I "))[:1]
-    asked = _subject_words(question) - set(act)
+    # The act's own particle is no thing: "off" does not make a text on turning
+    # the computer off one on turning the screen off.
+    asked = _subject_words(question) - set(act) - _PLACED
     return any(asked & _subject_words(trigger) for trigger in triggers)
+
+
+def names_this_computer(words) -> bool:  # noqa: ANN001
+    """Whether the first thing ``words`` name is this computer: "my computer",
+    "the whole system now". "My computer's bluetooth" names another."""
+    from intergen.howto import _subject_words
+    from intergen.intents import _THIS_MACHINE_WORDS, _WHOLE_MACHINE_ADJECTIVES
+    for word in (word.strip(".,;:!?'\"").lower() for word in words):
+        if word in _THIS_MACHINE_WORDS:
+            return True
+        if (_subject_words(word) and word not in _PLACED and word not in ("up", "down")
+                and word not in _WHOLE_MACHINE_ADJECTIVES):
+            return False
+    return False
+
+
+def acts_on_this_computer(question: str) -> bool:
+    """Whether ``question`` asks how something is done to the computer itself:
+    "how do I restart my computer", and not "how do I restart a service"."""
+    return names_this_computer(words_of_the_act(question.removeprefix("how do I "))[1:])
 
 
 def _acted_on(act: "list[str]") -> "tuple[int, int]":
