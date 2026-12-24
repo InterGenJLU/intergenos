@@ -36,6 +36,7 @@ from intergen.interfaces.provenance import AuditRecord, Provenance
 from intergen.interfaces.scanner import ScanDirection, ScanDisposition, ScanVerdict
 from intergen.interfaces.types import LLMResponse, Message, MessageRole, ToolCall, ToolResult
 from intergen.review_modal import _format_modal_body
+from intergen.router import ConversationRouter
 from intergen.scanner.policy import ScanDepth, ScannerPolicy
 from intergen.tool_registry import SearchAsk, ToolRegistry
 from intergen.tools.read_file import ReadFileTool
@@ -157,6 +158,8 @@ class _Case(unittest.TestCase):
         result = registry.execute(call, review_callback=None if answer is None else review, **kwargs)
         rows = list(read_records())[before:]
         model_facing = result.model_summary if result.model_summary is not None else result.content
+        #: What the person reads in place of a withheld result.
+        self.told = ConversationRouter._content_result_answer(result) if result.content_withheld else None
         return model_facing, handed, rows
 
     def _tool_log(self) -> str:
@@ -233,6 +236,8 @@ class TheInboundScansReasonIsClosedOnEverySurface(_Case):
                             self._assert_closed(model_facing, handed, rows)
                             if "withheld" in (model_facing or ""):
                                 self.assertIn(PHRASE, model_facing)
+                                self.assertIn(PHRASE, self.told, "the reply does not say why")
+                                self.assertNotIn(MARKER, self.told, "the reply carries the scanner's words")
                             for _call, decision in handed:
                                 if "ingress scan flagged" in (decision.reason or ""):
                                     self.assertIn(PHRASE, decision.reason)

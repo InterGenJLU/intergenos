@@ -12,6 +12,7 @@ from intergen.interfaces.types import ToolCall, ToolResult, ToolSchema, SafetyTi
 from intergen.interfaces.provenance import Provenance, INGRESS_TOOLS_V1
 from intergen.tools.web_search import WebSearchTool
 from intergen.router import ConversationRouter
+from intergen.scan_reason import DEEP_SCAN_REASON
 from intergen.semantic import SemanticMatcher
 from intergen.conversation_state import new_conversation_state
 QUERY = 'search the web for the weather in Paris'
@@ -176,7 +177,8 @@ def test_each_result_is_answered_before_synthesis(shape, path):
         assert URL in row['text']
     else:
         assert result.content_withheld is True
-        assert REASON in result.withheld_reason
+        # The check's own words may quote the page it held back: the closed set's reason is told.
+        assert DEEP_SCAN_REASON in result.withheld_reason and REASON not in row['text']
         assert result.withheld_reason in row['text']
         assert 'withheld' in row['text'].lower()
 

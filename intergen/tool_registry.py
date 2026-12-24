@@ -3578,7 +3578,7 @@ class ToolRegistry:
                 result.content_withheld = True
                 result.withheld_reason = (
                     "The content check blocked it "
-                    f"({ingress_verdict.reason}).")
+                    f"({ingress_shown}).")
                 user_outcome = f"{user_outcome}+ingress_blocked"
                 result_summary = (
                     f"Sentinel ingress-scan BLOCK: {ingress_shown}; "
@@ -3620,7 +3620,7 @@ class ToolRegistry:
                     if choice in ("deny", "deny_conversation"):
                         result.withheld_reason = (
                             "You denied use of the flagged content "
-                            f"({ingress_verdict.reason}).")
+                            f"({ingress_shown}).")
                         user_outcome = f"{user_outcome}+ingress_flag_denied"
                         result_summary = (
                             f"Sentinel ingress-scan FLAG denied: {ingress_shown}; "
@@ -3635,7 +3635,7 @@ class ToolRegistry:
                             else review_not_decided(choice))
                         result.withheld_reason = (
                             "The flagged content was not approved for use: "
-                            f"{what} ({ingress_verdict.reason}).")
+                            f"{what} ({ingress_shown}).")
                         user_outcome = f"{user_outcome}+ingress_flag_{outcome}"
                         if flag_error is not None:
                             what = (f"{what}; {type(flag_error).__name__}: "
