@@ -13,11 +13,26 @@ from __future__ import annotations
 import re
 
 
+def _fence(text: str, least: int) -> str:
+    """A row of backticks that none in the text closes."""
+    return "`" * max(least, 1 + max(map(len, re.findall("`+", text)), default=0))
+
+
 def block(lines: list[str]) -> str:
     """Lines that are not ours, shown as they stand: a code block whose marks none
     in the lines can close."""
-    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", "\n".join(lines))), default=0))
+    fence = _fence("\n".join(lines), 3)
     return "\n".join((fence, *lines, fence))
+
+
+def quoted(text: str) -> str:
+    """Words that are not ours in a sentence of ours, shown as they stand: every
+    name of a file, a folder and a disk's place, and a message of the log. A
+    letter that cannot be shown is told by a "?"."""
+    text = "".join(letter if letter.isprintable() else "?" for letter in text)
+    fence = _fence(text, 1)
+    edge = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{edge}{text}{edge}{fence}"
 
 
 def plain(text: str) -> str:

@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 
 from intergen import router as walk
+# Words that are not ours, for every route: a block, a name as it stands, a name in a sentence.
+from intergen.outside_words import block, plain, quoted  # noqa: F401
 
 _SPELLINGS = ((re.compile(r"\bwi[- ]fi\b"), "wifi"),
               (re.compile(r"\bblue tooth\b"), "bluetooth"),
@@ -120,34 +122,6 @@ def listed(names: list[str]) -> str:
     if len(names) > 8:
         names = names[:8] + [f"{len(names) - 8} more"]
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-
-
-def _fence(text: str, least: int) -> str:
-    """A row of backticks that none in the text closes."""
-    return "`" * max(least, 1 + max(map(len, re.findall("`+", text)), default=0))
-
-
-def block(lines: list[str]) -> str:
-    """Lines that are not ours, shown as they stand: no sign in them is drawn as
-    markup, and no link of theirs as one of ours."""
-    fence = _fence("\n".join(lines), 3)
-    return "\n".join((fence, *lines, fence))
-
-
-def quoted(text: str) -> str:
-    """Words that are not ours in a sentence of ours, shown as they stand: every
-    name of a file, a folder and a disk's place, and a message of the log. A
-    letter that cannot be shown is told by a "?"."""
-    text = "".join(letter if letter.isprintable() else "?" for letter in text)
-    fence = _fence(text, 1)
-    edge = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{edge}{text}{edge}{fence}"
-
-
-def plain(text: str) -> str:
-    """A name that a device gives itself, as a sentence of ours can hold it: the
-    signs that would make a link or a code of it are others."""
-    return text.translate(str.maketrans("[]<>`", "()()'"))
 
 
 def answered(router: walk.ConversationRouter, turn: walk._LadderTurn, text: str,
