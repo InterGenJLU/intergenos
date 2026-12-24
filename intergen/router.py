@@ -21389,23 +21389,38 @@ class ConversationRouter(RouterInterface):
 
         return RouteResult(handled=False)
 
+    def _grounding_of(self, user_input: str, *, for_tools: bool = False
+                      ) -> "tuple[str | None, str | None, str | None, str | None]":
+        """What either route grounds a request on, as (block, kind, citation,
+        passage): a VERIFIED page of the installed wiki and its citation
+        (RC001), and, where the wiki has none, the installed-tool facts. The
+        two never compete.
+
+        The wiki is asked first. The facts are chosen by one matching word, and
+        in front of the wiki they kept its page from every question that held
+        one: "which guide gives the commands after the quick install checks" was
+        answered from the note on installing packages. What this machine has or
+        does now is no page's to say, so a question about it keeps the facts
+        that name the command that reads it: asked from the page on peripherals
+        which bluetooth devices are paired, a model named the kinds of device
+        the page lists."""
+        reference = getattr(self, "_reference", None)
+        if (reference is None
+                or not reference.reads_this_machine(_state_question(user_input))):
+            block, citation, passage = self._wiki_grounding(user_input)
+            if block:
+                return block, "wiki", citation, passage
+        facts = self._grounding_context(user_input, for_tools=for_tools)
+        return facts, None if facts is None else "reference", None, None
+
     def _tool_route_grounding(self, user_input: str, *, to: str
                               ) -> "tuple[str | None, str | None, str | None, str | None]":
         """What the tool route grounds its request on, as (block, kind,
-        citation, passage): the installed-tool facts in the tool framing, or,
-        with none, a verified wiki passage and its page's citation — the
-        freeform route's two sources, in its order. The wiki was never
-        consulted here, so a documentation question asked on the native lane
-        ("what does the wiki say about Phone-A-Friend") was answered with an
-        offer to search the web. ``to`` names the assembly the grounding goes
-        into, for the decision path, as the freeform route records it."""
-        grounding = self._grounding_context(user_input, for_tools=True)
-        kind = "reference" if grounding is not None else None
-        citation = passage = None
-        if grounding is None:
-            block, citation, passage = self._wiki_grounding(user_input)
-            if block:
-                grounding, kind = block, "wiki"
+        citation, passage), the installed-tool facts in the tool framing
+        (_grounding_of). ``to`` names the assembly the grounding goes into, for
+        the decision path, as the freeform route records it."""
+        grounding, kind, citation, passage = self._grounding_of(
+            user_input, for_tools=True)
         if grounding is not None:
             glass.path_entry("prompts", kind="grounding_handed_on",
                              source=kind, chars=len(grounding),
@@ -22384,35 +22399,26 @@ class ConversationRouter(RouterInterface):
         A top-level decision-only caller supplies its turn start so an immediate
         answer is recorded. A clause leaves that record to its enclosing request.
         """
-        grounding = self._grounding_context(user_input)
-        grounding_kind = "reference" if grounding is not None else None
-        # Free-form wiki lookup-and-cite (RC001): with no curated how-to answer
-        # and no installed-tool facts to ground on, search the INSTALLED wiki and
-        # ground the answer in a VERIFIED page — then cite it. Only attempted when
-        # reference grounding is absent (the two never compete); a below-threshold
-        # or unverifiable result grounds nothing and cites nothing (honest
-        # no-answer), so the model answers as it would otherwise.
-        wiki_citation: str | None = None
-        wiki_passage: str | None = None
+        # With no curated how-to answer: a verified page of the installed wiki,
+        # which is then cited, or the installed-tool facts (_grounding_of). A
+        # below-threshold or unverifiable page grounds nothing and cites nothing
+        # (honest no-answer), so with neither the model answers as it would
+        # otherwise.
+        grounding, grounding_kind, wiki_citation, wiki_passage = (
+            self._grounding_of(user_input))
         if grounding is None:
-            wiki_block, wiki_citation, wiki_passage = self._wiki_grounding(
-                user_input)
-            if wiki_block:
-                grounding = wiki_block
-                grounding_kind = "wiki"
-            else:
-                pointer = (None if _asks_what_the_assistant_does(user_input)
-                           else self._system_documentation_pointer(user_input))
-                if pointer:
-                    self._append_history(user_input, pointer)
-                    result = RouteResult(
-                        text=pointer, source="wiki_uncovered", handled=True,
-                        answer_linkage=AnswerLinkage(
-                            kind="code", renderer="wiki_uncovered"),
-                    )
-                    if decide_only and record_started_at is not None:
-                        self._record(result, record_started_at, result.source)
-                    return result
+            pointer = (None if _asks_what_the_assistant_does(user_input)
+                       else self._system_documentation_pointer(user_input))
+            if pointer:
+                self._append_history(user_input, pointer)
+                result = RouteResult(
+                    text=pointer, source="wiki_uncovered", handled=True,
+                    answer_linkage=AnswerLinkage(
+                        kind="code", renderer="wiki_uncovered"),
+                )
+                if decide_only and record_started_at is not None:
+                    self._record(result, record_started_at, result.source)
+                return result
         guards = self._freeform_guards(user_input)
         if grounding is not None:
             # The grounding goes into the request whichever surface builds it:

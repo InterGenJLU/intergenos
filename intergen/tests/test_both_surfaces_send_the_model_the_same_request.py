@@ -138,6 +138,9 @@ class _Reference:
     def lookup(self, text):
         return FACTS if text == self._question else None
 
+    def reads_this_machine(self, text):
+        return False
+
     def conventions(self):
         return "The package manager is pkm."
 

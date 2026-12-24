@@ -347,7 +347,7 @@ def test_installed_tool_grounding_is_not_replaced_with_a_pointer():
     router._grounding_context = Mock(return_value="Verified installed-tool facts.")
     result = router._try_llm_freeform(UNCOVERED)
     assert result.text == normal_answer(UNCOVERED)
-    router._wiki_retrieval.retrieve.assert_not_called()
+    router._wiki_retrieval.retrieve.assert_called_once()    # the wiki is asked first, and holds no page
     router._llm.chat.assert_called_once()
 
 

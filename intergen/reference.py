@@ -66,7 +66,6 @@ KEYWORD_FORMS: dict[str, tuple[str, ...]] = {
     "script": ("scripting", "scripted"),
     "play": ("playing", "played", "player", "playback"),
     "watch": ("watching", "watched"),
-    "convert": ("converting", "converted"),
     "phone": ("iphone", "smartphone"),
 }
 
@@ -85,6 +84,21 @@ def keyword_in(keyword: str, lower: str) -> bool:
     return any(re.search(r"(?<![a-z0-9-])" + re.escape(form)
                          + r"(?:e?s)?(?![a-z0-9-])", lower) is not None
                for form in (word, *KEYWORD_FORMS.get(word, ())))
+
+
+# A place as it stands in a sentence: a path from the root, from the home folder
+# or from here, quoted or not, an address, a file below a folder, and a folder of
+# the home directory by its name. Its words name where a thing is, not what is
+# asked: "~/Documents/notes.txt" held "document", so a sentence about a text file
+# was given the facts on converting PDF files, and the model, told to run the
+# command in them, offered to convert it.
+_PLACE = re.compile(
+    r"(?<![\w/~.-])(?:"
+    r"(?P<quote>[\"'`])(?:~|\$HOME|\.{1,2})?/[^\"'`\n]*(?P=quote)"
+    r"|(?:(?i:[a-z]+:/)|~|\$HOME|\.{1,2})?/\S*"
+    r"|[\w.-]+/\S*\.\w+"
+    r"|(?:Documents|Music|Pictures|Videos)\b"
+    r"|(?i:documents|music|pictures|videos)\s+(?i:folder|directory)\b)")
 
 
 # Package managers the model reaches for out of training habit, and the one
@@ -111,15 +125,20 @@ class Capability:
     how: str                           # correct command shape (grounded fact, not a script)
     pointer: str = ""                  # where to read more (man page / --help)
     absent_note: str = ""              # what NOT to suggest / fallback when no candidate present
+    reads_this_machine: bool = False   # `how` names a command that shows what is connected or set up here now
 
 
 # Curated capability map — seeded from the validated fact-map + the live sweep
 # of the dev box (2026-06-06). Candidate lists are curated; surfacing is filtered
 # by is_installed() at lookup time so an absent tool is never recommended.
+# One keyword is enough to choose a subject, so each names its subject by itself.
+# "convert", "queue" and "database" did not: miles to km was given the program for
+# pictures, an off-peak queue the one for print jobs, and a nutrition database the
+# one for SQL. What is asked of a picture, a printer or PostgreSQL names it.
 _CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         subject="image conversion",
-        keywords=("convert", "png", "jpg", "jpeg", "image", "photo format",
+        keywords=("png", "jpg", "jpeg", "image", "photo format",
                   "gif", "webp", "bmp", "tiff", "resize image"),
         candidates=("magick", "convert", "mogrify", "gimp"),
         how="magick input.png output.jpg   (batch: mogrify -format jpg *.png)",
@@ -138,12 +157,13 @@ _CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         subject="printing",
-        keywords=("print", "printer", "cups", "lp ", "spooler", "queue"),
+        keywords=("print", "printer", "cups", "lp ", "spooler"),
         candidates=("lp", "lpr", "lpstat", "lpoptions"),
         how="print: lp file.pdf   |   list printers/jobs: lpstat -p -d   |   "
             "troubleshoot: lpstat -t, then GNOME Settings -> Printers",
         pointer="man lp",
         absent_note="lpadmin/system-config-printer are not on PATH; configure via GNOME Settings.",
+        reads_this_machine=True,
     ),
     Capability(
         subject="bluetooth",
@@ -156,6 +176,7 @@ _CAPABILITIES: tuple[Capability, ...] = (
             "NOT shell flags). Check audio routing with `wpctl status`.",
         pointer="bluetoothctl --help",
         absent_note="Use --help, not man (no man page). rfkill is not installed.",
+        reads_this_machine=True,
     ),
     Capability(
         subject="media playback",
@@ -177,6 +198,7 @@ _CAPABILITIES: tuple[Capability, ...] = (
             "under /run/media/<user>/<label>/",
         pointer="gio --help",
         absent_note="jmtpfs/gphoto2/adb are NOT installed.",
+        reads_this_machine=True,
     ),
     Capability(
         subject="archives",
@@ -197,7 +219,7 @@ _CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         subject="databases",
-        keywords=("postgres", "postgresql", "psql", "database", "sqlite",
+        keywords=("postgres", "postgresql", "psql", "sqlite",
                   "mysql", "mariadb", "sql"),
         candidates=("psql", "postgres", "sqlite3", "mariadb", "mysql"),
         how="PostgreSQL client: psql   |   lightweight/local: sqlite3 mydb.db   "
@@ -250,6 +272,26 @@ class ReferenceIndex:
 
     # ── L1 retrieval (grounding facts to MAKE AVAILABLE — never a script) ──
 
+    @staticmethod
+    def _subject_of(query: str) -> Capability | None:
+        """The one everyday subject ``query`` is about, the one most of its
+        keywords stand in it for, or None. The name of a place is no word of
+        the question (_PLACE)."""
+        lower = _PLACE.sub(" ", query).lower()
+        best: Capability | None = None
+        best_hits = 0
+        for cap in _CAPABILITIES:
+            hits = sum(1 for kw in cap.keywords if keyword_in(kw, lower))
+            if hits > best_hits:
+                best, best_hits = cap, hits
+        return best
+
+    def reads_this_machine(self, query: str) -> bool:
+        """True when the facts for ``query`` name a command that shows what is
+        connected to this machine or set up on it now."""
+        subject = self._subject_of(query)
+        return subject is not None and subject.reads_this_machine
+
     def lookup(self, query: str) -> str | None:
         """Return a compact grounded fact block for the subject the query is
         about, or None if no everyday subject matches (let the model answer
@@ -259,14 +301,8 @@ class ReferenceIndex:
         is never handed a tool that is not present. Query-scoped: the single
         best-matching subject only, kept small for prefill cost.
         """
-        lower = query.lower()
-        best: Capability | None = None
-        best_hits = 0
-        for cap in _CAPABILITIES:
-            hits = sum(1 for kw in cap.keywords if keyword_in(kw, lower))
-            if hits > best_hits:
-                best, best_hits = cap, hits
-        if best is None or best_hits == 0:
+        best = self._subject_of(query)
+        if best is None:
             return None
 
         present = [t for t in best.candidates if self.is_installed(t)]

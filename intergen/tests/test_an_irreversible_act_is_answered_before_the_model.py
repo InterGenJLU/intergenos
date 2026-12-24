@@ -159,7 +159,6 @@ def test_an_irreversible_act_takes_no_retrieved_page_on_its_route(floors, floor,
 @pytest.mark.parametrize("floor", list(harness.FLOORS))
 def test_the_gate_reads_a_how_to_as_no_turn_it_holds_back(floors, floor):
     # The gate's own reading on a turn classified safety: a how-to keeps its page, a question of the act does not.
-    # (A how-to of a disk is grounded first in the installed tools' facts, so it reaches no wiki lookup to hold back.)
     h, _kept = floors[floor]
     h.router._current_query_type = "safety"
     assert not h.router._an_irreversible_act_on_a_safety_turn("how do I format a usb drive?")
