@@ -11756,9 +11756,21 @@ class ConversationRouter(RouterInterface):
         no entry below meets such a request, so none has to ask. The rest is
         routed again as a request of its own and gets the route it gets
         alone. Whether a memory is kept at all is asked here too: "do you
-        keep what I tell you" was answered with how to update packages. Any
-        other request, and every request without a store, is left to the
-        entries below with no note."""
+        keep what I tell you" was answered with how to update packages. So is
+        the reply that takes or ends the slot's own standing offer: "no" to
+        "Want me to remember that?" was answered with how to get the sound
+        back. Any other request, and every request without a store, is left
+        to the entries below with no note."""
+        if self._memory and self._conv.pending_memory_offer is not None:
+            _lapses, reading = self._memory_reading(
+                turn.user_input, asks_back=self._turn_asks_back)
+            taken = reading[0] if reading else None
+            # A no with more behind it ("no, what time is it") and a yes that
+            # is routed again are read by the entries below first, as before.
+            if taken in ("offer_stored", "offer_ask_once") or (
+                    taken == "offer_declined"
+                    and MemoryManager.is_bare_negative(turn.user_input)):
+                return self._claim_memory(turn)
         if not self._memory or not (
                 MemoryManager.asks_whether_it_keeps_a_memory(turn.original_input)
                 or MemoryManager.remembers_a_fact(turn.user_input)
@@ -16919,7 +16931,8 @@ class ConversationRouter(RouterInterface):
                 if kind == "preference":
                     return False, ("offer_stored", key, value)
                 return False, ("offer_re_route", original)
-            if MemoryManager.is_negative(user_input):
+            if (MemoryManager.is_negative(user_input)
+                    and not MemoryManager.asks_the_memory(user_input)):
                 return False, ("offer_declined",)
             # Neither a yes nor a no — the offer lapses; fall through to route
             # this input on its own merits.
@@ -18108,8 +18121,9 @@ class ConversationRouter(RouterInterface):
         offered = self._conv.pending_search_offer
         if not offered:
             return None
-        if MemoryManager.is_bare_negative(user_input) or \
-                MemoryManager.is_negative(user_input):
+        if MemoryManager.is_bare_negative(user_input) or (
+                MemoryManager.is_negative(user_input)
+                and not MemoryManager.asks_the_memory(user_input)):
             return "declined", offered, None
         if _the_reply_asks_back(user_input) if asks_back is None else asks_back:
             # A yes asked back as a question ("yes please?", "yes, go
@@ -18279,7 +18293,8 @@ class ConversationRouter(RouterInterface):
         # the 2026-10-19 session lapsed the install offer on "run that
         # install"). Only the exact staged action runs; a different verb over
         # the offer is not this and lapses as before.
-        if _REFUSES_THE_ACT_RE.match(user_input):
+        if (_REFUSES_THE_ACT_RE.match(user_input)
+                and not MemoryManager.asks_the_memory(user_input)):
             # "don't install it": the refusal of the staged action itself. The
             # offer is declined; nothing after the negation is routed, since a
             # routed "install it" would resolve to the very object refused.

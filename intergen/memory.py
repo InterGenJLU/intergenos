@@ -339,6 +339,9 @@ _CLAUSE_BOUNDARY = (rf"(?:\s*[,;.!?]\s+(?:{_JOINING_WORD}\s+)?|"
 _CLAUSE_BOUNDARY_RE = re.compile(_CLAUSE_BOUNDARY, re.IGNORECASE)
 _TRIGGER_AFTER_BOUNDARY_RE = re.compile(
     rf"{_CLAUSE_BOUNDARY}(?=(?:{_TRIGGER_ALT})\b)", re.IGNORECASE)
+# What is left of "yes, and remember ..." when a reader has taken the yes.
+_JOINED_TRIGGER_RE = re.compile(
+    rf"\s*{_JOINING_WORD}\s+(?=(?:{_TRIGGER_ALT})\b)", re.IGNORECASE)
 # What the opening leaves at a value's end when it takes a closing "thanks"
 # off the request: the comma or the "and" that stood in front of it.
 _LEFT_BEFORE_A_COURTESY_RE = re.compile(r"(?:\s*,|\s+and)+\s*$", re.IGNORECASE)
@@ -1678,7 +1681,10 @@ class MemoryManager:
         from intergen.request_frames import only_opens
         text = " ".join(message.split())
         head, tail, plain, opened = "", text, True, False
-        if not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
+        joined = _JOINED_TRIGGER_RE.match(text)
+        if joined is not None:
+            tail, plain, opened = text[joined.end():], False, True
+        elif not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
             start = _TRIGGER_AFTER_BOUNDARY_RE.search(text)
             if start is None:
                 return None
@@ -1780,8 +1786,21 @@ class MemoryManager:
 
     @staticmethod
     def is_negative(message: str) -> bool:
-        """True if the message is a negative reply to a yes/no offer."""
-        return bool(_NEGATIVE_RE.match(message))
+        """True if the message is a negative reply to a yes/no offer. "Don't
+        forget that my bike is red" is none: it asks for a keeping."""
+        return bool(_NEGATIVE_RE.match(message)
+                    and not _NEGATED_FORGET_RE.match(message.lstrip()))
+
+    @staticmethod
+    def asks_the_memory(reply: str) -> bool:
+        """Whether a reply holds a request to remember, or to forget something
+        it names ("no, remember my car is a saab", "no, forget my name"): no
+        reader of an offer takes such a reply as its answer alone. "No, forget
+        it" names nothing and is the no it looks like."""
+        return (MemoryManager.remembers_a_fact(reply)
+                or MemoryManager.remember_beside(reply) is not None
+                or bool(getattr(MemoryManager.is_forget_request(reply),
+                                "subjects", ())))
 
     @staticmethod
     def is_bare_affirmative(message: str) -> bool:
