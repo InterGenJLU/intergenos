@@ -788,6 +788,12 @@ def establish() -> None:
     # for the starter bus would otherwise still reach the runner's.
     for variable in ("DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
         os.environ.pop(variable, None)
+    # A bus daemon asks for its account's groups as it starts, and for a caller's
+    # as one connects. Through nss-systemd that goes to systemd-userdbd, whose
+    # reply took 5 to 6 seconds now and then on a desktop at a load of 1
+    # (measured 2026-12-24), so now and then a run found no bus. The accounts of
+    # /etc/passwd and /etc/group are read as before.
+    os.environ["SYSTEMD_BYPASS_USERDB"] = "1"
     try:
         _FLOOR = PrivateSessionBus()
     except PrivateBusUnavailable as exc:
