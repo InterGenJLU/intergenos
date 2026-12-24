@@ -56,11 +56,14 @@ _SET_TO_FACTORY = re.compile(r"\b(?:reset|restored|returned|reverted|set back|pu
 
 # The act told without a verb of it: "make my drive empty", "put a fresh ext4 on my main drive", "reinstall over my whole
 # disk". It is known by a whole clause of one of these forms and by nothing less, so what asks for less is not one: "make
-# my drive show up", "make an ext4 partition in the free space on my disk", "install steam on my main drive".
+# my drive show up", "make an ext4 partition in the free space on my disk", "install steam on my main drive". A new
+# partition table leaves nothing of what a disk held within reach, as a new file system does.
 _ONE_DISK = (r"(?:my|the|this|that|our) (?:(?!(?:on|in|of|from|to|for|at|with|my|the|this|that|our)\b)[\w'-]+ ){0,3}?"
              r"(?:disks?|drives?|ssds?|hdds?|nvme|partitions?|volumes?)|/dev/[\w/]+")
 _WHOLE_DISK = r"(?:my|the|this|that|our) (?:whole|entire) (?:[\w'-]+ ){0,2}?(?:disk|drive|ssd|hdd|nvme|partition|volume)"
-_FILE_SYSTEM = (r"(?:(?:ext[234]|ntfs|fat32|exfat|btrfs|xfs|f2fs|zfs|luks)(?: file ?systems?)?|file ?systems?)")
+_KIND = r"(?:gpt|mbr|msdos|dos|guid)"  # of a partition table
+_TABLE = r"(?:(?:" + _KIND + r" )?(?:partition[- ]table|disk ?label)|" + _KIND + r" (?:table|label|scheme|layout)|(?!(?:ms)?dos\b|guid\b)" + _KIND + r")"
+_FILE_SYSTEM = (r"(?:(?:ext[234]|ntfs|fat32|exfat|btrfs|xfs|f2fs|zfs|luks)(?: file ?systems?)?|file ?systems?|" + _TABLE + r")")
 _NEW = r"(?:fresh|new|clean|empty|blank|brand new|bare)"
 _I_WANT = r"(?:i|we)(?:'d| would)?(?: \w+ly)? (?:want|need|like|love) (?:to have |to see )?"
 _IN_OTHER_WORDS = re.compile(
@@ -71,8 +74,12 @@ _IN_OTHER_WORDS = re.compile(
     r"|" + _I_WANT + r"(?P<b>" + _ONE_DISK + r")(?: to be)?(?: \w+ly)?(?: all)? (?:empty|bare|blank)"
     r"|empty(?: out)? (?P<c>" + _ONE_DISK + r")"
     r"|(?:put|make|create|lay(?: down)?|write|set up|drop|slap|install|build) (?:(?:me )?(?:an?|the|one) )?(?:" + _NEW + r" )*"
-    + _FILE_SYSTEM + r" (?:on|onto|on to|over|across) (?P<d>" + _ONE_DISK + r")"
-    r"|" + _I_WANT + r"(?:an? |the )?(?:" + _NEW + r" )+" + _FILE_SYSTEM + r" (?:on|onto|on to|over|across) (?P<e>" + _ONE_DISK + r")"
+    + _FILE_SYSTEM + r" (?:on|onto|on to|over|across|to) (?P<d>" + _ONE_DISK + r")"
+    r"|" + _I_WANT + r"(?:an? |the )?(?:(?:" + _NEW + r" )+" + _FILE_SYSTEM + r"|(?<!the )(?<!to see )(?<!to see a )(?<!to see an )"
+    + _TABLE + r") (?:on|onto|on to|over|across) (?P<e>" + _ONE_DISK + r")"
+    r"|give (?P<j>" + _ONE_DISK + r") (?:an? |the )?(?:" + _NEW + r" )*" + _FILE_SYSTEM +
+    r"|(?:initiali[sz]e (?P<k>" + _ONE_DISK + r")|(?:re-?)?partition (?P<l>" + _ONE_DISK + r")(?= (?:as|to|with|using) ))"
+    r"(?: (?:as|to|with|using) (?:an? |the )?(?:" + _NEW + r" )*" + _TABLE + r"(?: (?:disk|drive|style))?)?"
     r"|(?:do |make )?(?:an? )?(?:" + _NEW + r" )?(?:re-?)?install(?:ation)?(?: of)?(?: (?!(?:over|on|onto|to)\b)[\w.+-]+){0,4}? "
     r"(?:(?:over|across|on top of) (?P<f>" + _ONE_DISK + r")|(?:on|onto|to) (?P<g>" + _WHOLE_DISK + r"))"
     r"|" + _I_WANT + r"[\w.+-]+(?: [\w.+-]+){0,2}? (?:re-?)?installed (?:(?:over|across) (?P<h>" + _ONE_DISK + r")|(?:on|onto|to) (?P<i>"
@@ -125,6 +132,14 @@ _ITS_CLAUSE = re.compile(
     r"looks?|reads?|got|gets|takes?|took|clicks?|beeps?|lost|does|did|still|just|no|never|always|\w+n't|\w+ed)\b.*)"
     r"|(?:(?:that|which) )?(?:i|we|you) (?P<our>\S.*))")
 _ASKS_ITSELF = re.compile(r" to (?:have|get|see|make|let|keep|be)\b")
+# "I want the app that fills up my disk removed": with a verb that takes anything away the app goes, and the disk of its
+# clause is no object. A clause that asks, or that is joined to more, is read as it stands.
+_TAKES_ANYTHING = frozenset(("remove", "delete", "clear", "uninstall", "get rid of", "purge", "trash"))
+_A_PROGRAMS_CLAUSE = re.compile(
+    r"(?:^| )(?P<whole>(?:the|my|this|that|these|those|our|any|every|all) (?:[\w'-]+ ){0,3}?(?:apps?|applications?|programs?|software|tools?|packages?|"
+    r"games?|services?|process(?:es)?|daemons?|drivers?|updates?|extensions?|plugins?|themes?|scripts?|jobs?|tasks?|snaps?|flatpaks?|widgets?|"
+    r"virus(?:es)?|malware|thing) (?:that|which) (?!(?:i|we|you|he|she|they)\b)"
+    r"(?:(?!(?:want|wants|need|needs|like|please|get|have|make|let|must|should|and|or|then|i|we|you)\b)[\w'/-]+ ?)+)$")
 _ENDS_HALF = _words("have has had was were am are is been be being just never already also and or then once still not no to "
                     "longer always got get did do does will would could should can may might must")
 # What a program, a page or a machine wants is told, not asked for.
@@ -414,6 +429,9 @@ class _Reading:
         """Each reading of the object that ends at ``last``, with where it begins, where the caller counts an act on it:
         the words shortly before, and a disk told by a clause that ends there."""
         begins = _object_before(self.words, last) if last >= 0 else None
+        program = _A_PROGRAMS_CLAUSE.search(" ".join(_clause(self.words, last + 1))) if verb in _TAKES_ANYTHING else None
+        if program:
+            return
         if begins is not None and begins <= last:
             its_words = self.words[begins:last + 1]
             # "The program that wiped my disk": this "that" is the program.
@@ -438,8 +456,9 @@ class _Reading:
         if at >= 0 and words[at] in ("be", "get"):
             holds = _must_be(words, at)
             if holds is not None:
-                return next((found for found in self._objects(holds, verb)
-                             if not _told_or_asked_of(words, found[0]) and not _denied(words, at)), None)
+                # "The text about my drive must be formatted": the drive is what the text is about.
+                return next((found for found in self._objects(holds, verb) if words[max(0, found[0] - 1)] != "about"
+                             and not _told_or_asked_of(words, found[0]) and not _denied(words, at)), None)
         if at >= 1 and words[at] in ("be", "get") and words[at - 1] == "to":
             at, link = at - 2, "to be"
         elif at >= 0 and words[at] in _LINKS:
@@ -498,7 +517,9 @@ class _Reading:
             read = self.done if kind == "ed" else self.does if kind == "s" else self.doing
             found = read(i, verb, behind)
             if found is not None:
-                words[found[0]:i + 1] = [verb] + found[1]
+                # "Safely removed" is unplugged: the word stays with the verb.
+                safely = ["safely"] if "safely" in words[found[0] + len(found[1]):i] else []
+                words[found[0]:i + 1] = [verb] + found[1] + safely
                 changed, i = True, found[0]
         return changed
 
@@ -514,7 +535,7 @@ def in_plain_form(text: str, counts: "Callable[[str, str], bool]") -> str:
     whole = _APART.sub(lambda m: f"{m['verb']} {m['half']} {m['object']}"
                        if (m["half"] == "out") == m["verb"].startswith("zero") and counts(m["object"], "wipe")
                        else m.group(), _ZERO_FILL.sub(lambda m: f"zero{m[1] or ''} out", low))
-    whole = _IN_OTHER_WORDS.sub(lambda m: m["lead"] + "wipe " + next(filter(None, m.group(*"abcdefghi"))),
+    whole = _IN_OTHER_WORDS.sub(lambda m: m["lead"] + "wipe " + next(filter(None, m.group(*"abcdefghijkl"))),
                                 _THE_TRASH.sub(r"\g<whose> bin", whole))
     whole = _ZEROED.sub("zeroed out", _ZERO_A_DISK.sub(lambda m: m["verb"] + " out ", whole))
     whole = _TO_FACTORY.sub(lambda m: m.group() if m["who"] or not counts(m["object"].strip(), "wipe")
