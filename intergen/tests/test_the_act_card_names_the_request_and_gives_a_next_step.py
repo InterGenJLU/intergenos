@@ -8,10 +8,11 @@ gave no next step. It now says, composed in code with no model and no tool:
   turn's text (whitespace closed up, a closing mark of the sentence left off);
 * that it was not done and that nothing on this machine was changed, in words
   that are neither curt nor a refusal;
-* ONE next step from a closed list in the router, never written by the model:
-  the first entry one of whose words the subject's reader gave the turn under
-  that entry's kind, else the plain general step. Each step names what a
-  person opens on an installed system and what they find there.
+* ONE next step, never written by the model: the first entry of a closed list
+  in the router one of whose words the subject's reader gave the turn under
+  that entry's kind, else our own how-to text for the act, else the plain
+  general step, which gives the reason. The how-to texts are held by
+  test_the_act_card_gives_the_reason_and_a_step_that_works.
 
 Each case below is a whole exchange, walked through route() in the routing
 suite's harness with the tree's own subject readers: the words the person
@@ -36,7 +37,8 @@ PRINTER_STEP = ("You can see this machine's printers in Settings under Printers,
 PORT_STEP = ("You can ask me what ports are open to see which ones this machine accepts connections on. The SSH "
              "server's port, 22, is opened and closed by the Enable SSH Server switch on the Enable Services page of "
              "the InterGenOS Welcomer app.")
-GENERAL_STEP = "You can make this change yourself in Settings or in a terminal."
+GENERAL_STEP = ("I have no set way to turn that request into a command, but I carry out one you give me, once you "
+                'approve it: type "run" and the command. If you don\'t know the command, ask me how it is done.')
 
 #: (what the person types, the reply on the locked floor, word for word)
 EXCHANGES = (
@@ -47,9 +49,7 @@ EXCHANGES = (
     ("close port 22", f'You asked: "close port 22". {SAID} {PORT_STEP}'),
     ("quick one: port 22 is open, close it", f'You asked: "quick one: port 22 is open, close it". {SAID} {PORT_STEP}'),
     # No entry of the list fits: the plain general step.
-    ("change my hostname to atlas", f'You asked: "change my hostname to atlas". {SAID} {GENERAL_STEP}'),
-    # The print service named by its unit, not the printer: the printer's entry does not take it.
-    ("turn off the service cups", f'You asked: "turn off the service cups". {SAID} {GENERAL_STEP}'),
+    ("switch off the touchpad", f'You asked: "switch off the touchpad". {SAID} {GENERAL_STEP}'),
 )
 
 #: THE RULED-OUT PHRASES, a closed list: a reply of the card, and every part it is composed from, holds none of them

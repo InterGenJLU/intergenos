@@ -79,6 +79,7 @@ from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
 from intergen import package_wishes as _package_wishes
+from intergen import act_card
 from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
 from intergen.interfaces.types import (
@@ -8909,10 +8910,11 @@ THE_ACT_CARD = "act_card"
 # (_act_card_text): the person's request named in their own words, as the
 # router holds the turn's text (whitespace closed up, a closing mark of the
 # sentence left off); that it was not done and that nothing on this machine
-# was changed; then ONE next step from the closed list below, never written by
-# the model: the first entry one of whose words the subject's reader gave the
-# turn under that entry's kind, else the plain general step. Each step names
-# what a person opens on an installed system and what they find there, and
+# was changed; then the reason and ONE next step, never written by the model.
+# The first entry of the closed list below one of whose words the subject's reader
+# gave the turn under that entry's kind; else our own how-to text for the act
+# (ConversationRouter._act_card_taught), else the plain general step. Each step
+# names what a person opens on an installed system and what they find there, and
 # none promises a later release.
 _ACT_CARD_SAID = ('You asked: "{request}". I\'m not able to do that for you, '
                   'so nothing on this machine was changed.')
@@ -8928,21 +8930,40 @@ _ACT_CARD_STEPS = (
      "by the Enable SSH Server switch on the Enable Services page of the "
      "InterGenOS Welcomer app."),
 )
-_ACT_CARD_GENERAL_STEP = ("You can make this change yourself in Settings or "
-                          "in a terminal.")
+# The reason that holds for every other act: our code has no fixed way from
+# these words to a command, and a command the person gives it carries out behind
+# its approval card (the keyword stage's "run ..."). Whether Settings can do the
+# act is not known here, so Settings is not named.
+_ACT_CARD_RUN_STEP = ("I have no set way to turn that request into a command, "
+                      "but I carry out one you give me, once you approve it: "
+                      "type \"run\" and the command.")
+_ACT_CARD_GENERAL_STEP = (_ACT_CARD_RUN_STEP
+                          + " If you don't know the command, ask me how it is done.")
+# For an act one of our own how-to texts teaches, the text stands behind it.
+_ACT_CARD_TAUGHT = "This is how it is done:"
 
 
-def _act_card_text(typed: str, words: "types.MappingProxyType | dict"
-                   ) -> "tuple[str, str]":
+def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
+                   taught: "Callable | None" = None) -> "tuple[str, str]":
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
-    it gives by name: KIND:WORD of the entry that fits, or "general"."""
+    it gives by name: KIND:WORD of the entry that fits, "howto:" and the text's name, "general", or "none" where no clause asks
+    for a change of the machine. ``taught`` gives our own how-to text for the
+    act as (name, text), or None."""
     closed_up = " ".join(typed.split())
-    said = _ACT_CARD_SAID.format(request=closed_up.rstrip(".?!") or closed_up)
+    request = closed_up.rstrip(".?!") or closed_up
+    said = _ACT_CARD_SAID.format(request=request)
     for kind, keys, step in _ACT_CARD_STEPS:
         found = sorted(keys & {word.lower() for word in words.get(kind, ())})
         if found:
             return f"{said} {step}", f"{kind}:{found[0]}"
+    if not act_card.clauses_that_ask(typed, words):
+        return said, "none"
+    text = taught(typed, words) if taught is not None else None
+    if text is not None:
+        # A text that shows a command can be carried out here as well.
+        run = f" {_ACT_CARD_RUN_STEP}" if "```" in text[1] else ""
+        return f"{said}{run} {_ACT_CARD_TAUGHT}\n\n{text[1]}", f"howto:{text[0]}"
     return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
 # WHAT THE CARD NEVER CLAIMS, read by three closed lists before its pattern
@@ -14994,14 +15015,38 @@ class ConversationRouter(RouterInterface):
             "act_card", "firm", answerer="code",
             act=("act_card_answer", _s, asked, things, found.words)), found)
 
+    def _act_card_taught(self, typed: str, words) -> "tuple[str, str] | None":  # noqa: ANN001
+        """Our own how-to text for the act the turn asks for, as (name, text),
+        or None: the how-to question a person would ask to do it themselves
+        (act_card.the_questions_of) put to the how-to reading, which writes
+        nothing and gives a text only where it would answer that question.
+        The person asked no such question, so the text must stand at the
+        corpus's strong floor as well, as for any turn without a "how do I".
+        A reading that raises gives none, and the raise is in the log."""
+        try:
+            for question in act_card.the_questions_of(typed, words):
+                _prior, _records, _notes, answer = self._explain_reading(question)
+                if answer is None or answer[0] != "entry" or answer[3]:
+                    continue
+                strong, _score = self._howto.retrieve(question, strong=True)
+                glass.path_take_note("retrieval", store="howto", query=question)
+                if (strong is not None and strong.id == answer[1].id
+                        and act_card.names_the_same_thing(question, strong.triggers)):
+                    return strong.id, strong.answer
+        except Exception as error:  # noqa: BLE001 - the card without a text
+            logger.error("the act card reads no how-to text: %s: %s",
+                         type(error).__name__, error)
+        return None
+
     def _act_act_card_answer(self, turn: "_LadderTurn", claim: "Claim"
                              ) -> "RouteResult":
         """The act_card entry's act: the honest act card, composed in code with
         no model and no tool (_act_card_text: the request named, nothing
-        changed, one step of the closed list), written to the conversation as
+        changed, the reason and one next step), written to the conversation as
         every code-owned answer is, and recorded. Nothing runs."""
         _kind, since, asked, things, words = claim.act
-        text, step = _act_card_text(turn.original_input, words)
+        text, step = _act_card_text(turn.original_input, words,
+                                    self._act_card_taught)
         result = RouteResult(
             text=text, source=THE_ACT_CARD, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))

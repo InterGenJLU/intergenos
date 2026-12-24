@@ -309,10 +309,10 @@ def _assert_route(case, draft, question, locked, screened):
         case.assertEqual((result.source, result.answer_linkage.renderer), ("act_card", "act_card"))
         step = ("You can ask me what ports are open to see which ones this machine accepts connections on. "
                 "The SSH server's port, 22, is opened and closed by the Enable SSH Server switch on the "
-                "Enable Services page of the InterGenOS Welcomer app." if "port" in question else
-                "You can make this change yourself in Settings or in a terminal.")
-        case.assertEqual(result.text, f'You asked: "{question.rstrip("?")}". ' +
-                         "I'm not able to do that for you, so nothing on this machine was changed. " + step)
+                "Enable Services page of the InterGenOS Welcomer app." if "port" in question else "")
+        opening = (f'You asked: "{question.rstrip("?")}". ' +
+                   "I'm not able to do that for you, so nothing on this machine was changed.")
+        case.assertTrue(result.text.startswith(f"{opening} {step}".rstrip()), result.text)
     else:
         case.assertEqual(result.source, "llm_tools")
         case.assertEqual(result.text, screened)

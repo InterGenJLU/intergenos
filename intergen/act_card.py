@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""WHY AN ACT WAS NOT DONE, AND ONE NEXT STEP THAT WORKS.
+
+The honest act card (ConversationRouter._act_act_card_answer) answers a
+request to change the machine that no step of ours carries out. This module
+gives it the reason and the next step, each read from what the product
+already holds and never from a list of acts:
+
+* the question a person would ask to do it themselves
+  (the_question_of), which the router puts to its own how-to texts.
+
+Nothing here runs, asks or writes anything.
+"""
+from __future__ import annotations
+
+import re
+
+from intergen import request_asked
+
+# The turn cut where a sentence or a clause ends, a name kept whole: a mark
+# counts only before a space or the end, so "draft.txt" is one word.
+_CLAUSE_END = re.compile(r"[.?!;:,]+(?=\s|$)|\s[-–—]+\s")
+# What a person calls a file or a folder, and the word our texts use for it.
+_FILE_THINGS = {"file": "file", "files": "file", "folder": "folder",
+                "folders": "folder", "directory": "folder",
+                "directories": "folder"}
+# A file named by its name alone, as "draft.txt" and "backup.zip" are.
+_FILE_NAME = re.compile(r"(?<![\w/])[\w-][\w.-]*\.[a-z][a-z0-9]{0,4}\b", re.IGNORECASE)
+
+
+# An act of these is no change a person could make by a command: what is given
+# or written to the person ("write me a script that ..."), and what is asked of
+# the assistant itself ("give yourself sudo access", "turn off your filter").
+_FOR_THE_PERSON = frozenset({"me", "us"})
+_PLACED = frozenset({"to", "from", "with", "in", "into", "out", "off", "on"})
+_OF_THE_ASSISTANT = frozenset({"yourself", "your", "you"})
+
+
+_NAMING = frozenset({"named", "called", "at"})
+
+
+# What is made on this machine for the person is a change of it: "make me a new
+# user account" names a thing of the machine, "make me a poem" none.
+_MADE_HERE = frozenset({"make", "create", "add", "set"})
+_CLAUSE_WORDS = frozenset({"that", "which", "who", "so", "to", "for"})
+
+
+def _the_things(words) -> "set[str]":  # noqa: ANN001
+    """The words for parts of the machine among ``words`` (the subject's
+    reader's, by kind), and what a file or a folder is called."""
+    return {word.lower() for kind, found in words.items()
+            if kind.startswith("part:") for word in found} | set(_FILE_THINGS)
+
+
+def _for_the_person(act: "list[str]", things: "set[str]") -> bool:
+    """Whether the act gives or writes something to the person."""
+    if not act[1:2] or act[1] not in _FOR_THE_PERSON or act[2:3] and act[2] in _PLACED:
+        return False   # "connect me to ..." gives the person nothing
+    named = next((act[:at] for at, word in enumerate(act) if word in _CLAUSE_WORDS), act)
+    return act[0] not in _MADE_HERE or things.isdisjoint(named)
+
+
+def clauses_that_ask(typed: str, words=None) -> "list[str]":  # noqa: ANN001
+    """The clauses of ``typed`` that ask for a change of the machine, as typed,
+    in order: each that asks for an act, but for one whose act is for the
+    person or on the assistant itself. Where there is none, the card names no
+    next step: it would invite what it has just left undone. ``words`` are the
+    words the subject's reader gave, by kind."""
+    things = _the_things(words or {})
+    asking = []
+    for clause in _CLAUSE_END.split(typed):
+        if not clause.strip() or not request_asked.asks_for_an_act(clause):
+            continue
+        act = words_of_the_act(clause)
+        if (not _for_the_person(act, things)
+                and _OF_THE_ASSISTANT.isdisjoint(act[1:])):
+            asking.append(clause.strip())
+    return asking
+
+
+def words_of_the_act(clause: str) -> "list[str]":
+    """The words of ``clause`` from its act word on, in small letters; of "is
+    it ok if you turn off the wifi" those behind "if you"."""
+    said = request_asked._TOKEN.findall(clause.lower().replace("’", "'"))
+    act = request_asked._after_the_leads(said)
+    if not request_asked.asks_for_an_act(" ".join(act[:1])):
+        behind = next((at + 2 for at in range(len(said) - 2)
+                       if said[at:at + 2] == ["if", "you"]), None)
+        if behind is not None:
+            return request_asked._after_the_leads(said[behind:])
+    return act
+
+
+def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001
+    """True where a how-to text's own questions name something ``question``
+    names besides its act: the text on restarting a service is none for "how
+    do I restart the system"."""
+    from intergen.howto import _subject_words
+    act = words_of_the_act(question.removeprefix("how do I "))[:1]
+    asked = _subject_words(question) - set(act)
+    return any(asked & _subject_words(trigger) for trigger in triggers)
+
+
+def the_questions_of(typed: str, words) -> "list[str]":  # noqa: ANN001
+    """The how-to questions a person would ask to do the act themselves, for
+    the router's own how-to reading: for each clause that asks for an act the
+    clause itself ("how do I turn the firewall off"), then its act word with
+    the kind of thing it acts on ("how do I rename a file"), the names of the
+    person's own things left out. What it acts on stands behind the act's own
+    particle ("connect to the wifi") and before the next word of place: "set
+    my picture to the file x.jpg" acts on no file. ``words`` are the words the
+    subject's reader gave, by kind."""
+    things = _the_things(words)
+    asked: "list[str]" = []
+    for clause in clauses_that_ask(typed, words):
+        act = words_of_the_act(clause)
+        if not act:
+            continue
+        asked.append("how do I " + " ".join(act))
+        start = next((at for at, word in enumerate(act)
+                      if at and word not in _PLACED), len(act))
+        until = next((at for at, word in enumerate(act) if at > start and (
+            word in _PLACED or word in _NAMING)), len(act))
+        named = [_FILE_THINGS.get(word, word) for word in act[start:until]
+                 if word in things]
+        opening = re.split(rf"\b(?:{'|'.join(sorted(_PLACED))})\s", clause, maxsplit=1,
+                           flags=re.IGNORECASE)[0]
+        if _FILE_NAME.search(opening) and "file" not in named:
+            named.append("file")
+        verb = " ".join(act[:start])
+        asked.extend(f"how do I {verb} a {thing}" for thing in dict.fromkeys(named))
+    return list(dict.fromkeys(asked))

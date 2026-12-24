@@ -199,8 +199,7 @@ def test_a_trigger_outside_the_list_is_never_swallowed_nor_said_kept_unkept(
         prefix = f'You asked: "{text}". '
         answer = said.reply.removeprefix(prefix)
         if answer != said.reply:
-            assert answer == ("I'm not able to do that for you, so nothing on this machine was changed. "
-                              "You can make this change yourself in Settings or in a terminal.")
+            assert answer.startswith("I'm not able to do that for you, so nothing on this machine was changed.")
         assert not SAYS_A_KEEPING.search(answer), said.reply
 
 
