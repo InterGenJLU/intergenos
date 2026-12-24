@@ -247,6 +247,58 @@ def _subject_words(text: str, *, question: bool = False) -> set[str]:
     return (words - {"update", "upgrade"} or words) if question else words
 
 
+# TWO THINGS A TURN NAMES OUTRIGHT, read before any likeness.
+# THE ASSISTANT ITSELF: "you" names nothing to a comparison of words or of
+# meaning, so "how do I turn you off" was nearest to the text on the computer's
+# power, "how do I uninstall you" to the one on any package and "how do I delete
+# you" to the one on a person's account. The turn that asks how the assistant
+# is ended has one text; what it is stopped FROM ("stop you from searching the
+# web"), or what is its own ("the assistant's logs"), is another question.
+# THE WHOLE COMPUTER, asked to restart or to turn off with nothing beside it:
+# it has the text on that, said as a question or as a request.
+_ITSELF = (r"(?:you|yourself|inter\s?gen(?:\s+(?:ai|assistant))?|(?:the|this|an?|my)\s+"
+           r"(?:(?:inter\s?gen|ai|local)\s+)*(?:assistant|ai|inter\s?gen))")
+_ITS_UNIT = r"(?:\s+(?:service|daemon|unit|app|program))?"
+_UNTIL_THE_END = (
+    r"(?:\s+(?:completely|entirely|permanently|fully|for\s+good|forever|now|please|altogether|automatically|by\s+itself"
+    r"|starting|running|(?:from|on|off)\s+(?:this|my|the)\s+(?:computer|pc|machine|laptop|system)"
+    r"|from\s+(?:starting|running|launching)|(?:at|on)\s+(?:boot|login|startup|start)|in\s+the\s+background))*"
+    r"(?=\s*(?:[.?!,;]|$)|\s+(?:and|or|but|if)\b)")
+_ENDS_ITSELF = re.compile(
+    rf"\b(?:(?:turn|switch|shut|power)\s+(?:off|down)\s+{_ITSELF}{_ITS_UNIT}"
+    rf"|(?:turn|switch|shut|power)\s+{_ITSELF}{_ITS_UNIT}\s+(?:completely\s+)?(?:off|down|back\s+on)"
+    rf"|(?:disable|deactivate|stop|quit|kill|restart|reboot|uninstall|remove|delete|erase|get\s+rid\s+of)\s+{_ITSELF}{_ITS_UNIT}"
+    rf"|(?:use|run|work|keep)\b[^.?!]*\bwithout\s+{_ITSELF}"
+    rf"|(?:don't|do\s+not)\s+(?:want|need)\s+{_ITSELF}){_UNTIL_THE_END}", re.IGNORECASE)
+# What may stand before it: a question how, whether or what if, a wish, a request.
+_ASKS_IT = re.compile(
+    r"(?:(?:please|hey|hi|ok|okay|and|so|but|then)[\s,]+)*(?:(?:how|why|can|could|may|will|would|is\s+(?:it|there)"
+    r"|what(?:'s|\s+is|\s+happens|\s+if|\s+do)|i(?:'d|\s+would)?\s+(?:want|like|need|wish)|show\s+me|tell\s+me\s+how|let\s+me)"
+    r"\b[^.?!]*|i\s*|we\s*)?", re.IGNORECASE)
+_COMPUTER = r"(?:(?:my|the|this)\s+(?:whole\s+)?)?(?:computer|pc|machine|laptop|system)"
+_POWERS_THE_COMPUTER = re.compile(
+    rf"(?:(?:please|hey|ok|okay|just|go\s+ahead\s+and|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)[\s,]+)*"
+    rf"(?:(?:restart|reboot|shut\s*down|power\s+(?:off|down))(?:\s+{_COMPUTER})?"
+    rf"|(?:turn|switch)\s+off\s+{_COMPUTER}|(?:turn|switch|shut|power)\s+{_COMPUTER}\s+(?:off|down))"
+    rf"(?:[\s,]+(?:now|please|right\s+now|for\s+me|immediately|again))*\s*[.!?]*", re.IGNORECASE)
+
+
+def named_outright(query: str) -> str:
+    """The text a turn asks for by naming the assistant itself, or the whole
+    computer and nothing beside it; "" for every other turn."""
+    said = " ".join(query.replace("\u2019", "'").split())
+    if _POWERS_THE_COMPUTER.fullmatch(said):
+        return "desktop-power-off"
+    found = _ENDS_ITSELF.search(said)
+    if found is None:
+        return ""
+    before = re.split(r"[.?!;]\s+", said[:found.start()])[-1]
+    # A bare request that goes on is two: "turn yourself off and tell me the time".
+    if not before.strip() and re.match(r"\s+and\b", said[found.end():]):
+        return ""
+    return "igos-assistant-off" if _ASKS_IT.fullmatch(before) else ""
+
+
 def _instruction_query(query: str) -> str:
     """Focus an instruction with its own subject after an introductory sentence."""
     instruction = re.search(
@@ -524,6 +576,13 @@ class HowtoCorpus:
                 explain["reason"] = ("an empty query" if not query
                                      else "no curated entry is loaded")
             return None, 0.0
+        outright = named_outright(query)
+        named = next((entry for entry in self._entries if entry.id == outright), None)
+        if named is not None and self._eligible(named):
+            if explain is not None:
+                explain.update(backend="named", threshold=1.0, strong=strong, best_score=1.0,
+                               best_entry=named.id, reason="the turn names what this text is about")
+            return named, 1.0
         if self._embeddings is not None:
             entry, score, keyword_path = self._retrieve_embedding(
                 query, explain, **({"accept": accept} if accept is not None else {}))

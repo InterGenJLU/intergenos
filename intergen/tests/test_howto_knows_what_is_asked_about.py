@@ -209,6 +209,65 @@ def test_the_text_on_turning_the_computer_off_says_who_does_it():
     assert "**Log Out…**" in text and "`gnome-session-quit`" in text
 
 
+@pytest.fixture(scope="module")
+def both_floors():
+    made = [_router(locked=locked) for locked in (False, True)]
+    for router in made:
+        router._howto = HowtoCorpus(data_dir=DATA)
+    return made
+
+
+OFF = "igos-assistant-off"
+POWER = "desktop-power-off"
+
+
+@pytest.mark.parametrize("asked, entry", [
+    # the assistant itself, which was sent to the computer's power, to any package or to a user's account
+    ("how do I turn you off", OFF), ("how do I uninstall you", OFF), ("how do I delete you", OFF),
+    ("how do I disable InterGen", OFF), ("how do I get rid of the assistant", OFF), ("how can I stop the AI assistant", OFF),
+    ("how do I stop the assistant from starting", OFF), ("turn yourself off", OFF), ("please shut yourself down", OFF),
+    ("can I use this system without you", OFF), ("what happens if I remove you?", OFF), ("I don't want an AI assistant", OFF),
+    ("how do I disable the intergen service", OFF), ("how do I restart you", OFF), ("stop the intergen service", OFF),
+    # the whole computer, said as a request
+    ("restart the computer", POWER), ("reboot my pc", POWER), ("restart", POWER), ("can you restart my laptop now?", POWER),
+    ("turn the computer off please", POWER), ("shut down", POWER), ("reboot", POWER),
+])
+def test_what_a_turn_names_outright_has_its_own_text(both_floors, asked, entry):
+    # The words are read before any likeness, and on every floor before a tool is
+    # reached for: with tools the model called "sudo reboot" for "restart the computer".
+    corpus = HowtoCorpus(data_dir=DATA)
+    (text,) = [e.answer for e in corpus._entries if e.id == entry]
+    for strong in (False, True):
+        found, score = corpus.retrieve(asked, strong=strong)
+        assert found is not None and (found.id, score) == (entry, 1.0), asked
+    for router in both_floors:
+        router.reset_conversation_state()
+        result = router.route(asked)
+        assert (result.source, result.text.startswith(text[:60])) == ("explain", True), (asked, result.source, result.text[:200])
+        assert not result.tool_calls
+
+
+@pytest.mark.parametrize("asked", [
+    "how do I stop you from searching the web", "how do I delete the assistant's logs", "did someone disable you",
+    "is there a way to turn off the assistant's voice", "how do I uninstall InterGenOS",
+    "how do I turn off the screen", "turn it off", "how do I uninstall steam", "remove the user bob",
+    "restart it", "restart the network", "restart the one that's stopped", "how do I restart a service",
+    "turn yourself off and tell me the time",
+    "do I need to restart the computer?", "restart my computer's bluetooth", "why did my computer restart",
+])
+def test_a_turn_on_something_beside_them_is_not_taken(asked):
+    from intergen.howto import named_outright
+    assert named_outright(asked) == "", asked
+
+
+def test_the_text_on_the_assistant_gives_the_steps_that_hold():
+    (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == OFF]
+    # The unit is enabled for every account, so a "disable" in one does not hold; a mask does.
+    assert "`systemctl --user mask --now intergen.service`" in text and "disable" not in text
+    # The switch's own package needs the assistant's: pkm refuses to remove the one without the other.
+    assert "`sudo pkm remove intergen intergen-toggle`" in text
+
+
 def test_a_farther_text_that_knows_the_thing_is_served_instead(served):
     # The installer's trigger is the nearer one by a hair; it does not know a
     # file, and the text on getting files back does.

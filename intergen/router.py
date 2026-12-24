@@ -20570,6 +20570,21 @@ class ConversationRouter(RouterInterface):
         prior = bool(_asks_how(normalized))
         if _general_reading_question(normalized):
             return prior, (), (), None
+        # WHAT THE TURN NAMES OUTRIGHT, the assistant itself or the whole
+        # computer asked to restart or to turn off, has its one text, said as a
+        # request as well: nothing here carries either out, "restart" is a word
+        # of the service requests the keyword stage takes, and with tools the
+        # model called the command itself.
+        from intergen.howto import named_outright
+        if named_outright(normalized):
+            entry, score = self._howto.retrieve(normalized)
+            if entry is not None:
+                return prior, (("path_entry", ("retrieval",), tuple(
+                    (name, _held(value)) for name, value in {
+                        **(glass.path_take_note("retrieval", store="howto", query=normalized) or {}),
+                        "store": "howto", "query": normalized, "admitted": True,
+                        "entry": entry.id, "score": score, "prior": prior}.items())),), (), (
+                    "entry", entry, score, None)
         # M7 leg 5 (dispatch-over-explain): a read-only STATE question about THIS
         # machine ("what packages are installed", "what's installed") must DISPATCH
         # the read-only tool, not be captured as a teaching answer by a near-
