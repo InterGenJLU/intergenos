@@ -40,10 +40,24 @@ _CHECK = tuple(re.compile(form + _CLOSES) for form in (
 _ON = r"\b(?:about|(?:info|information|details) (?:on|about|of)|describe)"
 _ABOUT = tuple(re.compile(form + _CLOSES) for form in (
     rf"{_ON} {_THE}{_NAME} {_KIND}", rf"{_ON} {_THE}{_KIND} {_NAME}",
-    rf"\bversion of {_THE}{_NAME}(?: {_KIND})? (?:do i have|is installed|have i|am i (?:on|using|running))",
     rf"\b{_NAME} {_KIND} (?:info|information|details)"))
+# Which version of a program is here, as people ask it: "what version of python do i have", "python version",
+# "what version is python". The version of the system itself is another route's (this_system).
+_HERE = r"(?: (?:do i have|have i|i have|is (?:installed|running|this|here|on here)|am i (?:on|using|running)|i am (?:on|using|running)))?"
+_VERSION = tuple(re.compile(form + _CLOSES) for form in (
+    rf"\bversion of {_THE}{_NAME}(?: {_KIND})?{_HERE}",
+    rf"\b(?:what|which) version (?:is|does) {_THE}{_NAME}(?: {_KIND})?(?: have| at| on)?",
+    rf"(?:^|(?<=\s))(?!(?:what|which|whose|latest|newest|current|new|right|its|and|or)\b){_NAME} version{_HERE}"))
+# A program asked after by its version though pkm has no such name: that is said, for these forms ask of nothing else.
+_VERSION_HERE = re.compile(rf"\b(?:what|which) version of {_THE}{_NAME}(?: {_KIND})? (?:do i have|have i|is installed|am i (?:on|using|running))" + _CLOSES)
+_CURRENT = tuple(re.compile(form + _CLOSES) for form in (
+    rf"\bdo i have the (?:latest|newest|current) version of {_THE}{_NAME}(?: {_KIND})?",
+    rf"\bis {_THE}{_NAME}(?: {_KIND})? (?:on |at )?(?:the|its) (?:latest|newest|current) version"))
+_THE_SYSTEM = frozenset("intergenos linux os distro distribution kernel system operating release".split())
+# What people call a package that bears another name here.
+_ALSO_CALLED = {"node": "nodejs", "node.js": "nodejs", "python3": "python"}
 # What may stand before such a form, beside the words that only ask.
-_BEFORE = "what which checking see"
+_BEFORE = "what what's which checking see"
 _SUBJECTS = (
     ("installed", ("packages", "software", "programs", "applications", "apps"),
      "installed what which total short sample few examples example names see"),
@@ -173,6 +187,20 @@ def _about(router, record, name: str) -> str:  # noqa: ANN001
     return (told + (f" It is described as: {what}." if what else "")
             + (f" It was installed on {when}." if when else "")
             + f" `pkm info {name}` shows the rest: its license, what it needs and its files.")
+
+
+def _version(router, record, name: str) -> str:  # noqa: ANN001
+    """Which version of a program is here, by pkm's record of it."""
+    row = record.installed(name)
+    if row is not None:
+        return f"{name} {_release(row)} is installed on this machine. `pkm info {name}` shows the rest of its record."
+    return (f"{_is_it_there(router, record, name)} A program that did not come through pkm tells its version itself, most of them with "
+            f"`{name} --version` in a terminal.")
+
+
+def _current(_router, record, name: str) -> str:  # noqa: ANN001
+    """Whether the synced index offers a newer release than the installed one."""
+    return package_questions.currency_answer(name, record)
 
 
 def _left_out(name: str, settings: int, others: int) -> str:
@@ -311,11 +339,15 @@ def _asks(typed: str, known):  # noqa: ANN001, ANN202
     text = re.sub(r"^(?:(?:hey|so|ok|okay|please|can you|could you|would you|i want to|i need to) )+", "", text)
     text = re.sub(r" (?:without (?:running|using)|(?:don't|do not) (?:run|use)|no)(?: (?:any|a|the))? "
                   r"(?:commands?|tools?)$", "", text)
-    for forms, tell in ((_CHECK, _checked), (_ABOUT, _about), (_IS_IT_THERE, _is_it_there)):
+    for forms, tell in ((_CHECK, _checked), (_ABOUT, _about), (_CURRENT, _current), (_VERSION, _version), (_IS_IT_THERE, _is_it_there)):
         for found in filter(None, (form.search(text) for form in forms)):
-            if _beside(text, found, _BEFORE) and (known(found["name"]) or (
-                    tell is not _is_it_there and re.search(r"\bpackage\b", text))):
-                return tell, found["name"]
+            name = _ALSO_CALLED.get(found["name"], found["name"])
+            if (tell in (_version, _current) and name in _THE_SYSTEM) or not _beside(text, found, _BEFORE):
+                continue
+            # Asked first: it needs no index, which a new machine has not synced yet.
+            if (tell is _version and _VERSION_HERE.search(text)) or known(name) or (
+                    tell is not _is_it_there and re.search(r"\bpackage\b", text)):
+                return tell, name
     if asked.subject(typed, _SUBJECTS):
         return _installed, None
     last = asked.subject(typed, _LAST)

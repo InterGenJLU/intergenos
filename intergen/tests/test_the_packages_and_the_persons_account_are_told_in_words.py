@@ -98,8 +98,6 @@ def test_the_installed_packages_are_counted_with_some_and_the_way_to_all(typed):
 @pytest.mark.parametrize("typed, told", [
     ("tell me about the gimp package", "gimp 1.0-2 is installed on this machine. It is described as: GNU Image Manipulation "
                                        "Program — advanced image editor. `pkm info gimp` shows the rest"),
-    ("what version of firefox do I have?", "firefox 140.9-2 is installed on this machine. It is described as: Mozilla "
-                                           "Firefox ESR web browser. It was installed on 2026-10-27. `pkm info"),
     ("tell me about the steam package", "steam 1.0-2 is available from the package index this machine last synced, and it "
                                         "is not installed here."),
     ("tell me about the vlc package", "pkm has no installed package named 'vlc' on record, and the package index this "
@@ -110,6 +108,42 @@ def test_the_installed_packages_are_counted_with_some_and_the_way_to_all(typed):
 ])
 def test_a_package_is_told_by_its_record(typed, told):
     assert _tell(packages, typed).startswith(told)
+
+
+@pytest.mark.parametrize("typed", [
+    "what version of firefox do I have?", "which version of firefox is installed", "what is the version of firefox", "firefox version",
+    "what version is firefox", "what's my firefox version?", "check the version of firefox", "show me the firefox version",
+    "which version of firefox do i have", "what version of firefox am i using", "which firefox version do i have",
+    "which firefox version is installed", "What version of the firefox app is this?", "tell me the version of firefox on this machine",
+])
+def test_the_version_of_a_program_is_told_in_every_everyday_wording(typed):
+    assert _tell(packages, typed) == (
+        "firefox 140.9-2 is installed on this machine. `pkm info firefox` shows the rest of its record.")
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("what version of java do i have", "pkm has no installed package named 'java' on record, and the package index this machine last "
+     "synced lists no package of that name. A program that did not come through pkm tells its version itself, most of them with "
+     "`java --version` in a terminal."),
+    ("which version of java is installed?", "pkm has no installed package named 'java' on record"),
+    ("what version of steam do i have", "steam 1.0-2 is available from the package index this machine last synced, and it is not installed"),
+])
+def test_a_program_that_is_not_here_is_never_told_a_version(typed, told):
+    """The words "what version" alone read the system's own release: "what version of java do i have" was told that of InterGenOS."""
+    assert _tell(packages, typed).startswith(told)
+    unsynced = _tell(packages, typed, unread="index")
+    assert "InterGenOS" not in unsynced and "--version` in a terminal" in unsynced
+
+
+@pytest.mark.parametrize("typed", [
+    "what version is this", "what version of InterGenOS do i have", "what version of linux am i running", "which kernel version is this",
+    "what is the version of the operating system", "java version", "what is the latest version of java", "what version should i use",
+    "which version of firefox is safe", "which version of firefox is best", "what version of firefox should i install",
+    "what's new in the latest firefox version", "is there a newer version", "what version of firefox does ubuntu have",
+    "downgrade firefox to an older version", "install version 3 of firefox", "which version",
+])
+def test_a_version_that_pkms_record_does_not_hold_is_left_to_others(typed):
+    assert _tell(packages, typed) is None
 
 
 def test_what_the_records_own_reader_takes_is_left_to_it(monkeypatch):
