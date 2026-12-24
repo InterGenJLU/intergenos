@@ -228,6 +228,32 @@ class PackageRecord:
             raise RecordUnreadable(_why_no_index(repo))
         return entry
 
+    def all_installed(self) -> "list[dict[str, Any]]":
+        """The row of every installed package (name, version, release, tier,
+        description), by name; ``application`` says whether it brings one that
+        the desktop's menu starts."""
+        db = self._database()
+        try:
+            started = {row[0] for row in db.conn.execute(
+                "SELECT DISTINCT installed.name FROM files JOIN installed ON installed.id = files.package_id "
+                "WHERE files.path GLOB 'usr/share/applications/*.desktop'")}
+            return [{**row, "application": row["name"] in started} for row in db.list_installed()]
+        finally:
+            db.close()
+
+    def all_offered(self) -> "list[dict[str, Any]]":
+        """The entry of every package of the index this machine last synced,
+        by name. RecordUnreadable when pkm will not read the index at all."""
+        try:
+            from pkm.repo import RepoManager
+            repo = RepoManager(make_cache_dirs=False)
+            offered = repo.list_available()
+        except Exception as exc:  # noqa: BLE001 — pkm's refusal is the reason
+            raise RecordUnreadable(_first_sentence(exc)) from exc
+        if not offered:
+            raise RecordUnreadable(_why_no_index(repo))
+        return offered
+
     def install_plan(self, name: str) -> "dict[str, Any]":
         """What ``pkm install name`` would install now, from pkm's own resolver
         on the index kept here: ``packages``, the build of each by name in

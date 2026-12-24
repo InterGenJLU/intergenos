@@ -44,7 +44,7 @@ _ASKING = frozenset(
     "current today still already just please immediately".split())
 # "What is a dns server", "what does a webcam do": what a thing is at all.
 _WHAT_IT_IS = re.compile(r" what's(?: an?)? (.+) $")
-_WHAT_IT_DOES = re.compile(r" what (?:does|do (?!i |we )) ")
+_WHAT_IT_DOES = re.compile(r" what (?:does|do(?! (?:i|we) )) ")
 
 
 def said(typed: str) -> str:

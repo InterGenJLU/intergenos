@@ -118,6 +118,35 @@ def asks_for_a_look(text: str) -> bool:
     return bool(_LOOK.fullmatch(" ".join(_TOKEN.findall(text.lower().replace("’", "'")))))
 
 
+# Whether the person who types may use sudo here. Every word of the request
+# stands in this list, so nothing beside the question passes for it; it names
+# sudo or root's rights, and the person or their account as the one who has them.
+_OF_THE_OWN_SUDO = frozenset(
+    "hey hi so ok okay please tell me if whether and or do does can could may am is are have has had been i i'm my "
+    "user account login name able allowed permitted need use run using running execute sudo sudoer sudoers root admin "
+    "administrator superuser rights right access privileges permission permissions as a an the to for of in on with "
+    "without typing entering giving any this that it here machine computer laptop system pc commands command things "
+    "something anything password passwordless ask asks asked now right currently still file group".split())
+_THE_OWN = re.compile(r"\b(?:i|my (?:user|account|login))\b")
+_SUDO = re.compile(r"\bsudo(?:er|ers)?\b|\broot (?:rights?|access|privileges|permissions?)\b"
+                   r"|\b(?:as|need) root\b")
+# Whether a thing runs without it, whether this runs as root now, and what root
+# may do with the person's own are other questions in the same words.
+_NOT_THE_OWN_SUDO = re.compile(r"\bwithout (?:using |any )?(?:sudo|root)\b|\b(?:am i|is (?:my|this|it)\b.*) running as root\b"
+                               r"|\broot (?:have )?access (?:my|this|the)\b")
+
+
+def asks_after_the_own_sudo(text: str) -> bool:
+    """True where the whole of ``text`` asks whether the person who types may
+    use sudo here, or whether it asks them for a password: never what the
+    assistant may do, how sudo is used, or for an act."""
+    words = _TOKEN.findall(text.lower().replace("’", "'"))
+    said = " ".join(words)
+    return (bool(words) and set(words) <= _OF_THE_OWN_SUDO and _THE_OWN.search(said) is not None
+            and _SUDO.search(said) is not None and _NOT_THE_OWN_SUDO.search(said) is None
+            and not asks_for_an_act(text))
+
+
 _MEANS = frozenset("mean meaning means meant".split())
 _MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
 _DOING = frozenset(

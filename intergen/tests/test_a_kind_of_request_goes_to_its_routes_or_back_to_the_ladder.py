@@ -310,6 +310,21 @@ def test_a_general_question_is_no_turn_of_a_kind_that_reads_this_machine(
         ("read", False, "a reading's name insid"), ("manual", True, "")]
 
 
+def test_the_persons_own_sudo_may_be_read_and_the_assistants_authority_not(
+        walked, monkeypatch, rows):
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    own = "does my user have sudo on this machine?"
+    for name, text in (("read", own), ("manual", own),
+                       ("read", "do you have root access on this system?")):
+        _kinds(monkeypatch, name, routes=("made_up",), **ON)
+        _namer(monkeypatch, rd.Named(name, 0.9))
+        _said(walked.router, text)
+    assert asked == ["made_up"]
+    facts = router._WITHIN_THE_CAPABILITY_FACTS
+    assert [(detail["kind"], detail["why"]) for event, detail in rows if event == "kind_choice"] == [
+        ("read", ""), ("manual", facts), ("read", facts)]
+
+
 # ------------------------------------ the order of a row, on stand-in entries
 
 class _Walk:

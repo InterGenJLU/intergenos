@@ -16,10 +16,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen.class_routes import (attached_devices, connection, machine_state, memory_use, printers, services)
+from intergen.class_routes import (account, attached_devices, connection, machine_state, memory_use, packages, printers,
+                                   services)
 from intergen.readings import attached, bluetooth, links, memory, network, printer, unit, wifi
+from intergen.router import ConversationRouter
+from intergen.tool_process import ACCOUNT_DATABASE_FACT
 
-ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use)
+ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, packages, account)
 GIB = 2**30
 
 
@@ -63,14 +66,33 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
         *({"kind": "program", "name": name, "memory_bytes": GIB} for name in ("firefox", "secure-agent"))))
 
 
+def _package(name: str) -> dict:
+    return {"name": name, "version": "1.0", "release": 1, "tier": "extra", "description": "A pdf editor", "application": True}
+
+
+class _Record:
+    """A package record that knows every name as one that is installed."""
+
+    installed = index_entry = staticmethod(_package)
+
+    def all_installed(self):  # noqa: ANN201
+        return [_package("firefox"), _package("gimp")]
+
+    all_offered = all_installed
+
+
 class _Router:
     _turn_forbids_tools = False
+    _pkm_record = _Record()
+    _summarize_own_account = staticmethod(ConversationRouter._summarize_own_account)
 
     def _direct_answer_result(self, _typed, text, *_named, **_fields):  # noqa: ANN001, ANN002, ANN003, ANN202
         return text
 
-    def _run_fixed_command(self, _command):  # noqa: ANN001, ANN202
-        return "2026-12-23T18:44:51-06:00 host kernel: a message\n"
+    def _run_fixed_command(self, command, failures=None):  # noqa: ANN001, ANN202, ARG002
+        return {"id": f"uid=1000(someone) gid=1000(someone) groups=1000(someone),97(wheel)\n{ACCOUNT_DATABASE_FACT}",
+                "pkm": "ok (39 files verified, 2 generated)\n"}.get(
+                    command.split()[0], "2026-12-23T18:44:51-06:00 host kernel: a message\n")
 
 
 def _told(typed: str) -> dict[str, str]:
@@ -84,7 +106,11 @@ def _told(typed: str) -> dict[str, str]:
 THINGS = ("dock", "fingerprint reader", "bluetooth keyboard", "bluetooth", "headset", "monitor", "screen", "webcam",
           "scanner", "sd card", "external drive", "usb stick", "sound card", "graphics card", "gpu", "usb device",
           "dns server", "vpn", "wifi", "ethernet", "internet", "internet connection", "network", "printer", "ssh",
-          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "firefox")
+          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "firefox",
+          "package", "software", "app", "program", "firefox package", "sudo", "sudo password", "account", "user account",
+          "admin account", "root access", "group")
+# pkm compares a package's files with what it recorded of them.
+READ = {("firefox package", "corrupted")}
 PROPERTIES = ("safe", "secure", "encrypted", "backed up", "up to date", "faulty", "fast enough", "watched", "leaking",
               "hacked", "infected", "protected", "private", "monitored", "compatible", "supported by linux", "corrupted",
               "open to others", "worth it", "reliable")
@@ -97,7 +123,7 @@ ASKED = ("is my {thing} {property}?", "are my {thing}s {property}", "is the {thi
 
 @pytest.mark.parametrize("property_", PROPERTIES)
 def test_no_route_answers_for_a_property_of_what_is_there(property_):
-    answered = {typed: told for thing in THINGS for form in ASKED
+    answered = {typed: told for thing in THINGS if (thing, property_) not in READ for form in ASKED
                 if (told := _told(typed := form.format(thing=thing, property=property_)))}
     assert answered == {}
 
@@ -115,6 +141,19 @@ def test_no_route_answers_for_a_property_of_what_is_there(property_):
     "which network am i connected to?", "what's my wifi network called?", "what is my lan ip address?",
     # what a thing is at all, and what the assistant has
     "what is a dns server", "what is bluetooth?", "What is RAM?", "what does a vpn do", "do you have a memory",
+    "what do my services do", "what do these apps do", "what is a package?", "what is software", "do you have sudo",
+    # of a package, its safety and its age, a wish by a judgement or for another place, and what is no package
+    "are all my packages intact?", "is the firefox package safe and intact", "do I still have gimp and is it safe",
+    "is gimp already installed and up to date", "what version of firefox do I have and is it the latest",
+    "which version of firefox is safe", "tell me what's good about the gimp package", "verify that gimp is safe",
+    "is there anything unsafe about the gimp package", "is there malware in my packages", "did my packages get hacked",
+    "do I have malicious packages installed", "how many packages can be updated",
+    "search for the best pdf editor", "search for a safe pdf editor", "is there a secure pdf editor available to install?",
+    "search for a pdf editor for my phone", "search the web for a pdf editor", "look up the best pdf editor",
+    "what games can I get for free", "find a text file", "find my pdf editor", "which pdf editor can I install on my phone?",
+    # of sudo, what runs without it, who runs now and what root may do
+    "can I run this without sudo", "am I running as root?", "can root access my files", "can root access my account",
+    "is sudo safe", "who else has sudo", "do I need sudo to install software", "am I in the wheel group and is it safe",
     # a program that no reading knows is said neither to run nor not to
     "is malware running on my computer?", "is a keylogger running?", "is a rootkit running?", "is spyware running",
     "is a virus running?", "is my antivirus running?", "is a backdoor active?", "is a miner running", "check malware",
@@ -149,6 +188,12 @@ def test_what_no_reading_holds_goes_on(typed):
     ("are there any recent errors on this machine?", "machine_state", "One error is in this machine's log:"),
     ("How much memory do I have left?", "memory_use", "This machine has 16.0 GiB of memory; 8.0 GiB of it is available"),
     ("how much ram is firefox using", "memory_use", "firefox holds 1.0 GiB of memory."),
+    ("list my installed packages", "packages", "2 packages are installed on this machine, among them firefox and gimp."),
+    ("what's installed on this computer", "packages", "2 packages are installed on this machine"),
+    ("is my firefox package corrupted?", "packages", "firefox 1.0-1 is intact: pkm compared its 39 files with what it"),
+    ("which version of gimp is installed here", "packages", "gimp 1.0-1 is installed on this machine."),
+    ("find me a pdf editor", "packages", "2 packages fit “pdf editor”, by its name and description:"),
+    ("does my user have sudo?", "account", "Your account can use sudo: the account database lists you in the wheel group"),
 ])
 def test_what_a_route_reads_it_tells(typed, route, told):
     said = _told(typed)
@@ -158,7 +203,8 @@ def test_what_a_route_reads_it_tells(typed, route, told):
 
 def test_no_answer_opens_with_yes_or_no():
     said = [text for thing in THINGS for asked in (
-        "is my {} connected?", "is my {} on?", "are my {}s running", "do I have a {}?", "is there a {}", "is my {} full")
+        "is my {} connected?", "is my {} on?", "are my {}s running", "do I have a {}?", "is there a {}", "is my {} full",
+        "is my {} still installed?", "do I have {}", "verify the {} package", "may I use {}")
         for text in _told(asked.format(thing)).values()]
     assert len(said) > 60
     assert [text for text in said if re.match(r"(?:yes|no)\b", text, re.IGNORECASE)] == []

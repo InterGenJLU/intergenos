@@ -1,0 +1,247 @@
+"""The route of the packages: how many are installed and which, what one is,
+whether its files are as they were installed, and which fit a wish. It reads
+pkm's own record of this machine (package_questions.PackageRecord, the
+router's seam), and has pkm check one package's files.
+
+THE REQUEST IS CLOSED BY THE WORDS IT KNOWS, as asked.py has it: beside a
+package's name stands nothing but what these forms ask, and a wish is a
+program (_A_PROGRAM) for a use (_USES). "Are my packages safe?", "the best pdf
+editor" and "a pdf editor for my phone" hold a word that is neither, and no
+route answers them.
+"""
+
+from __future__ import annotations
+
+import re
+
+from intergen import package_questions
+from intergen.class_routes import asked
+from intergen.package_questions import _release
+
+_KIND = r"(?:package|app|application|program|software)"
+_THE = r"(?:(?:the|my|this|an?|installed) )*"
+_NAME = rf"(?!(?:the|my|this|that|it|an?|installed|{_KIND})\b)(?P<name>[a-z0-9][\w.+-]*)"
+_CLOSES = (r"(?: (?:is it|or not|right|yet|here|now|please|for me|"
+           r"on (?:my|this|the) (?:machine|computer|system|laptop|pc)))*$")
+_IS_IT_THERE = tuple(re.compile(form) for form in (
+    rf"\b(?:if|whether) {_THE}{_NAME}(?: {_KIND})? is (?:already |currently |still |even )?installed{_CLOSES}",
+    rf"\bis {_THE}{_NAME}(?: {_KIND})? (?:already|currently|still|even) installed{_CLOSES}",
+    rf"\bdo i (?:already|still) have {_THE}{_NAME}(?: {_KIND})?(?: installed)?{_CLOSES}"))
+# A check of the files of one package.
+_INTACT = (r"(?:intact|corrupt|corrupted|damaged|broken|tampered with|tampered|modified|altered|complete)")
+_CHECK = tuple(re.compile(form + _CLOSES) for form in (
+    rf"\b(?:verify|check|test|validate) (?:the )?(?:integrity|files|installation|install) of {_THE}{_NAME}(?: {_KIND})?",
+    rf"\bverify {_THE}{_NAME}(?: {_KIND})?",
+    rf"\b(?:is|has) {_THE}{_NAME} (?:{_KIND}|install|installation) (?:been )?{_INTACT}",
+    rf"\b(?:are|have) (?:the |any )?files of {_THE}{_NAME}(?: {_KIND})? (?:all |been )*{_INTACT}"))
+_ON = r"\b(?:about|(?:info|information|details) (?:on|about|of)|describe)"
+_ABOUT = tuple(re.compile(form + _CLOSES) for form in (
+    rf"{_ON} {_THE}{_NAME} {_KIND}", rf"{_ON} {_THE}{_KIND} {_NAME}",
+    rf"\bversion of {_THE}{_NAME}(?: {_KIND})? (?:do i have|is installed|have i|am i (?:on|using|running))",
+    rf"\b{_NAME} {_KIND} (?:info|information|details)"))
+# What may stand before such a form, beside the words that only ask.
+_BEFORE = "what which checking see"
+_SUBJECTS = (
+    ("installed", ("packages", "software", "programs", "applications", "apps"),
+     "installed what which total short sample few examples example names see"),
+    ("installed", ("what's installed",), ""),
+)
+_WISH = tuple(re.compile(form) for form in (
+    r"^(?:(?:search|look|hunt)(?: pkm| the (?:package )?(?:index|repo|repos|repository|catalog))? for|search(?! the )|"
+    r"find(?: me| us)?) (?P<wish>.+)$",
+    r"^(?:is|are) there (?P<wish>.+?) (?:available|to install|(?:that |which )?(?:i|we) (?:can|could) (?:install|get))\b",
+    r"^(?:what|which) (?P<wish>.+?) (?:can|could) (?:i|we) (?:install|get)\b"))
+_WISH_END = re.compile(
+    r"(?: (?:to install|(?:that |which )?(?:i|we) (?:can|could|might) (?:install|get|use)|for (?:me|linux|this machine|"
+    r"this computer|my computer)|on linux|here|please|available|now|in the (?:index|repo|repos|repository|catalog)))+$")
+# What a person calls a program: the first say nothing of its use.
+_ANY_PROGRAM = frozenset("app application program package software tool".split())
+_A_PROGRAM = _ANY_PROGRAM.union(
+    "editor browser player viewer reader client manager emulator launcher recorder converter downloader compiler "
+    "calculator terminal ide game suite utility".split())
+# What a program is for: the thing, and what is done with it.
+_THINGS = frozenset(
+    "pdf image photo picture video audio music sound text code web internet email mail torrent bittorrent chat irc "
+    "password file office spreadsheet presentation document drawing vector 3d cad math latex markdown note screen "
+    "screenshot podcast radio chess card puzzle calendar map font archive zip backup ftp ssh vnc remote database hex "
+    "python java system process partition disk network usb iso dvd cd camera webcam scanner movie film".split())
+_DEEDS = frozenset("play edit view read record convert draw paint write burn download scan".split())
+# The names one thing has: a description holds one of them.
+_SAME = (("photo", "picture", "image"), ("movie", "film", "video", "media"), ("music", "sound", "audio", "media"),
+         ("email", "mail"), ("torrent", "bittorrent"), ("viewer", "reader"))
+_JOINS = frozenset("a an the some any that which to can".split())
+# A package that another one uses, and no person starts, by its description.
+_A_PART = re.compile(r"\b(?:librar(?:y|ies)|bindings?|headers|modules?|plugins?|codecs?|api|runtime|extension|decoder|"
+                     r"framework|toolkit|data|fonts?|protocol|helper|parser|wrapper|firmware)\b", re.IGNORECASE)
+_TIERS = {"extra": 0, "base": 1, "desktop": 2}
+
+
+def _said(row: dict, clip: int = 90) -> str:
+    """What a package is, by the first sentence of its description."""
+    text = re.split(r"(?<=[a-z)])\. | [—-]{1,2} (?=\w+ing |telemetry)", str(row.get("description") or "").strip())[0]
+    return text.rstrip(".") if len(text) <= clip else text[:clip - 3].rsplit(" ", 1)[0] + "..."
+
+
+def _for_a_person(rows: list[dict]) -> list[dict]:
+    """The packages a person starts: those with an application first, and none
+    that by its name or its first sentence only serves another."""
+    return sorted((row for row in rows if row.get("application")
+                   or not _A_PART.search(f"{row['name']} {re.sub(r'[(].*?[)]', '', _said(row, 300))}")),
+                  key=lambda row: (not row.get("application"), _TIERS.get(row.get("tier"), 3), row["name"].lower()))
+
+
+def _installed(_router, record, _what) -> str:  # noqa: ANN001
+    """How many are installed, some of them, and the way to all."""
+    rows = record.all_installed()
+    some = [row["name"] for row in _for_a_person(rows)[:12]]
+    return (f"{len(rows)} packages are installed on this machine"
+            + (f", among them {', '.join(some[:-1])} and {some[-1]}" if len(some) > 1 else "")
+            + ". To see them all, each with its version and what it is, run `pkm list` in a terminal.")
+
+
+def _is_it_there(_router, record, name: str) -> str:  # noqa: ANN001
+    """Whether a package is installed or offered. The record's own reader opens
+    with "No" where neither: here it says whose record that is."""
+    return package_questions.availability_answer(name, record, said_absent=True).replace(
+        f"No installed package is named {name!r}", f"pkm has no installed package named {name!r} on record", 1)
+
+
+def _about(router, record, name: str) -> str:  # noqa: ANN001
+    """What a package is, its release, and whether it is installed."""
+    told = _is_it_there(router, record, name)
+    row = record.installed(name) or record.index_entry(name)
+    if row is None:
+        return told
+    what = _said(row, 300)
+    when = str(row.get("install_date") or "")[:10]
+    return (told + (f" It is described as: {what}." if what else "")
+            + (f" It was installed on {when}." if when else "")
+            + f" `pkm info {name}` shows the rest: its license, what it needs and its files.")
+
+
+def _checked(router, record, name: str) -> str | None:  # noqa: ANN001
+    """What pkm's check of a package's files found, in pkm's own lines."""
+    row = record.installed(name)
+    if row is None:
+        return f"Nothing was checked: {_is_it_there(router, record, name)}"
+    failures: list[str] = []
+    out = router._run_fixed_command(f"pkm verify {row['name']}", failures=failures)
+    found = " ".join((out or "".join(failures)).split())
+    if not found:
+        return None
+    good, named = re.search(r"ok \((\d+) files verified", found) if out else None, f"{row['name']} {_release(row)}"
+    if good:
+        return (f"{named} is intact: pkm compared its {good[1]} files with what it recorded when they were installed, "
+                "and none is missing or changed.")
+    if "[exit code: 3]" in found:
+        return (f"pkm found no fault in the files of {named} that your account may read, and could not check all of "
+                f"them. `sudo pkm verify {row['name']}` checks the rest too.")
+    found = re.sub(r"\[(?:stderr|exit code: \d+)\]", "", found).strip()
+    return (f"pkm checked the files of {named} and not all is in order: "
+            f"{found if len(found) <= 600 else found[:597] + '...'} `sudo pkm reinstall {row['name']}` installs it anew.")
+
+
+def _one(word: str) -> str:
+    """A word in the singular."""
+    return re.sub(r"ies$", "y", word) if word.endswith("ies") else re.sub(r"(?<!s)s$", "", word)
+
+
+def _stem(word: str) -> str:
+    """A word without the ending that tells an editor from editing."""
+    word = _one(word)
+    return re.sub(r"(?:ion|ing|er|or)$", "", word) if len(word) > 4 else word
+
+
+def _fit(rows: list[dict], words: list[str]) -> list[dict]:
+    """The packages whose name and description hold each of the words, or
+    another name of the same thing."""
+    wanted = [{_stem(name) for name in {_one(word)}.union(*(names for names in _SAME if _one(word) in names))}
+              for word in words]
+    fitting = []
+    for row in rows:
+        held = {_stem(word) for word in re.findall(r"[a-z0-9]+", f"{row['name']} {row.get('description') or ''}".lower())}
+        if all(names & held for names in wanted):
+            fitting.append(row)
+    return fitting
+
+
+def _told_of(rows: list[dict]) -> str:
+    return "\n".join(f"- {row['name']} {_release(row)}, {'installed' if row['here'] else 'not installed'}: {_said(row)}"
+                     for row in rows)
+
+
+def _wished(_router, record, wish: str) -> str:  # noqa: ANN001
+    """The packages that fit a wish, or that none is described so and what
+    comes nearest: what has to do with the thing it names."""
+    here = {row["name"]: {**row, "here": True} for row in record.all_installed()}
+    rows = list({**{row["name"]: {**row, "here": False} for row in record.all_offered()}, **here}.values())
+    words = [word for word in wish.split() if word not in _JOINS and _one(word) not in _ANY_PROGRAM]
+    fitting = _for_a_person(_fit(rows, words))
+    if fitting:
+        said = (f"One package fits “{wish}”" if len(fitting) == 1 else f"{len(fitting)} packages fit “{wish}”")
+        more = "" if len(fitting) <= 8 else " The first 8:"
+        told = f"{said}, by its name and description:{more}\n{_told_of(fitting[:8])}"
+    else:
+        thing = next((word for word in words if _stem(word) not in _DEEDS), words[0])
+        near = _for_a_person(_fit(rows, [thing])) if len(words) > 1 else []
+        told = f"pkm offers no package here that is described as “{wish}”."
+        if near:
+            told += f" These have to do with {thing}:\n{_told_of(near[:6])}"
+            fitting = near
+    if any(not row["here"] for row in fitting[:8]):
+        told += "\n`sudo pkm install NAME` installs one."
+    return told
+
+
+def _beside(text: str, found: re.Match, known: str) -> bool:
+    """Whether the words outside a form only ask, or are ``known``."""
+    return asked.asks_only(asked.said(f"{text[:found.start()]} {text[found.end():]}"), (known,))
+
+
+def _wish_of(text: str) -> str | None:
+    """The kind of program a request looks for, or None where a word of it
+    names neither a program nor a use."""
+    found = next(filter(None, (form.search(text) for form in _WISH)), None)
+    if found is None or not _beside(text, found, "install available"):
+        return None
+    wish = _WISH_END.sub("", found["wish"])
+    words = [word for word in wish.split() if word not in _JOINS]
+    if (not any(_one(word) in _A_PROGRAM for word in words)
+            or all(_one(word) in _ANY_PROGRAM for word in words)
+            or not all({_one(word), _stem(word)} & (_A_PROGRAM | _THINGS | _DEEDS) for word in words)):
+        return None
+    return re.sub(r"^(?:(?:a|an|the|some|any) )+", "", wish)
+
+
+def _asks(typed: str, known):  # noqa: ANN001, ANN202
+    """What a request asks of the packages, as the function that tells it and
+    what it is asked about; None where it asks nothing of them, or more.
+    ``known`` says whether pkm knows a name, which a request needs that does
+    not say "package", or asks whether a thing is there: that pkm has no
+    package "spyware" is no sign that none is there."""
+    text = " ".join(re.sub(r"[?!,;:]+|\.(?=\s|$)", " ", typed.lower().replace("’", "'")).split())
+    text = re.sub(r"^(?:(?:hey|so|ok|okay|please|can you|could you|would you|i want to|i need to) )+", "", text)
+    text = re.sub(r" (?:without (?:running|using)|(?:don't|do not) (?:run|use)|no)(?: (?:any|a|the))? "
+                  r"(?:commands?|tools?)$", "", text)
+    for forms, tell in ((_CHECK, _checked), (_ABOUT, _about), (_IS_IT_THERE, _is_it_there)):
+        for found in filter(None, (form.search(text) for form in forms)):
+            if _beside(text, found, _BEFORE) and (known(found["name"]) or (
+                    tell is not _is_it_there and re.search(r"\bpackage\b", text))):
+                return tell, found["name"]
+    if asked.subject(typed, _SUBJECTS):
+        return _installed, None
+    wish = _wish_of(text)
+    return None if wish is None else (_wished, wish)
+
+
+def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    if package_questions.asked(typed) is not None:
+        return None  # what the record's own reader answers stays its own
+    record, untold = router._pkm_record, asked.ran_nothing(router, "this machine's packages")
+    try:
+        asks = _asks(typed, lambda name: not untold and (
+            record.installed(name) is not None or record.index_entry(name) is not None))
+        told = asks and (untold or asks[0](router, record, asks[1]))
+    except package_questions.RecordUnreadable:
+        return None
+    return told and asked.answered(router, turn, told, "packages")

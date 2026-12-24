@@ -1,0 +1,238 @@
+"""The packages of this machine and the person's own account: read when asked,
+and told in plain sentences by the routes of the kind read."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from intergen import package_questions, route_dispatch, router
+from intergen.class_routes import account, packages
+from intergen.request_asked import asks_after_the_own_sudo
+from intergen.tool_process import ACCOUNT_DATABASE_FACT
+
+
+def _row(name, description, version="1.0", tier="extra", **fields):  # noqa: ANN001, ANN003, ANN202
+    return {"name": name, "version": version, "release": 2, "tier": tier, "description": description, **fields}
+
+
+HERE = (_row("acpica", "ACPI Component Architecture utilities"),
+        _row("Mako", "Python template library", tier="desktop"),
+        _row("firefox", "Mozilla Firefox ESR web browser -- telemetry-OFF posture via its library policies", "140.9",
+             application=True, install_date="2026-10-27T10:27:23+00:00"),
+        _row("gimp", "GNU Image Manipulation Program — advanced image editor", application=True),
+        _row("transmission", "Fast, easy, free BitTorrent client (daemon, CLI utils, GTK4 GUI)", application=True),
+        _row("libdht", "BitTorrent Mainline DHT client library (jech/dht)"),
+        _row("mupdf", "Lightweight PDF and XPS viewer", tier="desktop"),
+        _row("rhythmbox", "Music player", application=True))
+OFFERED = (*({**row, "application": None} for row in HERE), _row("handbrake", "Video transcoder with a GTK front-end"),
+           _row("libtheora", "Reference implementation of the Theora video codec"),
+           _row("steam", "The vendor's game client"))
+
+
+class _Record:
+    """pkm's record, constructed; ``unread`` is the part that cannot be read."""
+
+    def __init__(self, unread=""):  # noqa: ANN001
+        self._unread = unread
+
+    def _all(self, rows, part):  # noqa: ANN001, ANN202
+        if self._unread == part:
+            raise package_questions.RecordUnreadable("it could not be read")
+        return list(rows)
+
+    def all_installed(self):  # noqa: ANN201
+        return self._all(HERE, "installed")
+
+    def all_offered(self):  # noqa: ANN201
+        return self._all(OFFERED, "index")
+
+    def installed(self, name):  # noqa: ANN001, ANN201
+        return next((row for row in self.all_installed() if row["name"] == name), None)
+
+    def index_entry(self, name):  # noqa: ANN001, ANN201
+        return next((row for row in self.all_offered() if row["name"] == name), None)
+
+
+class _Router:
+    """Hands back what a route has the direct answer give, and runs nothing."""
+
+    _summarize_own_account = staticmethod(router.ConversationRouter._summarize_own_account)
+
+    def __init__(self, said=None, failed="", forbids=False, unread=""):  # noqa: ANN001
+        self._said, self._failed, self._turn_forbids_tools, self.ran = said, failed, forbids, []
+        self._pkm_record = _Record(unread)
+
+    def _direct_answer_result(self, _typed, text, *_named, **_fields):  # noqa: ANN001, ANN002, ANN003, ANN202
+        return text
+
+    def _run_fixed_command(self, command, failures=None):  # noqa: ANN001, ANN202
+        self.ran.append(command)
+        if self._failed:
+            failures.append(self._failed)
+        return self._said
+
+
+def _tell(route, typed, **fields):  # noqa: ANN001, ANN003, ANN202
+    return route.answer(_Router(**fields), SimpleNamespace(user_input=typed, t0=0.0), typed)
+
+
+# ------------------------------------------------------------------ the packages
+
+@pytest.mark.parametrize("typed", [
+    "what packages do I have installed?", "list my installed packages", "list my installed packages with a short sample",
+    "how many packages are installed? show a few examples", "how many packages do I have", "show me all installed packages",
+    "what software do I have installed?", "which apps are installed on this machine",
+])
+def test_the_installed_packages_are_counted_with_some_and_the_way_to_all(typed):
+    assert _tell(packages, typed) == (
+        "8 packages are installed on this machine, among them firefox, gimp, rhythmbox, transmission, acpica and mupdf. "
+        "To see them all, each with its version and what it is, run `pkm list` in a terminal.")
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("tell me about the gimp package", "gimp 1.0-2 is installed on this machine. It is described as: GNU Image Manipulation "
+                                       "Program — advanced image editor. `pkm info gimp` shows the rest"),
+    ("what version of firefox do I have?", "firefox 140.9-2 is installed on this machine. It is described as: Mozilla "
+                                           "Firefox ESR web browser. It was installed on 2026-10-27. `pkm info"),
+    ("tell me about the steam package", "steam 1.0-2 is available from the package index this machine last synced, and it "
+                                        "is not installed here."),
+    ("tell me about the vlc package", "pkm has no installed package named 'vlc' on record, and the package index this "
+                                      "machine last synced lists no package of that name."),
+    ("checking whether gimp is installed, is it?", "gimp 1.0-2 is installed on this machine."),
+    ("do I already have steam?", "steam 1.0-2 is available from the package index"),
+    ("is firefox still installed on this machine?", "firefox 140.9-2 is installed on this machine."),
+])
+def test_a_package_is_told_by_its_record(typed, told):
+    assert _tell(packages, typed).startswith(told)
+
+
+@pytest.mark.parametrize("typed", [
+    "Can you verify the integrity of the installed firefox package?", "verify firefox", "are the files of firefox intact?",
+    "has the firefox package been tampered with?", "check the integrity of the firefox app",
+])
+def test_the_files_of_a_package_are_checked_by_pkm_and_told_as_it_found_them(typed):
+    asked_of = _Router(said="✓ firefox: ok (39 files verified, 2 generated)\n")
+    turn = SimpleNamespace(user_input=typed, t0=0.0)
+    assert packages.answer(asked_of, turn, typed) == (
+        "firefox 140.9-2 is intact: pkm compared its 39 files with what it recorded when they were installed, and none is "
+        "missing or changed.")
+    assert asked_of.ran == ["pkm verify firefox"]
+    faulty = _tell(packages, typed, failed="missing (1):\n    /usr/bin/firefox\n[exit code: 1]")
+    assert faulty == ("pkm checked the files of firefox 140.9-2 and not all is in order: missing (1): /usr/bin/firefox "
+                      "`sudo pkm reinstall firefox` installs it anew.")
+    unread = _tell(packages, typed, failed="could not be checked (1):\n /etc/x\n[exit code: 3]")
+    assert unread.startswith("pkm found no fault in the files of firefox 140.9-2 that your account may read, and could not")
+    assert _tell(packages, typed) is None  # nothing came back: nothing is said
+
+
+def test_nothing_is_checked_of_a_package_that_is_not_here():
+    asked_of, typed = _Router(said="ok (1 files verified)"), "Can you verify the integrity of the installed VLC package?"
+    told = packages.answer(asked_of, SimpleNamespace(user_input=typed, t0=0.0), typed)
+    assert told.startswith("Nothing was checked: pkm has no installed package named 'vlc'") and not asked_of.ran
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("search for an image editor", "One package fits “image editor”, by its name and description:\n- gimp 1.0-2, "
+                                   "installed: GNU Image Manipulation Program — advanced image editor"),
+    ("is there a torrent client available to install?", "One package fits “torrent client”, by its name and description:\n"
+                                                        "- transmission 1.0-2, installed: Fast, easy, free "
+                                                        "BitTorrent client (daemon, CLI utils, GTK4 GUI)"),
+    ("look for a package that plays music", "One package fits “package that plays music”, by its name and description:\n"
+                                            "- rhythmbox 1.0-2, installed: Music player"),
+    ("search for a video editor I could install", "pkm offers no package here that is described as “video editor”. These "
+                                                  "have to do with video:\n- handbrake 1.0-2, not installed: Video "
+                                                  "transcoder with a GTK front-end\n`sudo pkm install NAME` installs one."),
+    ("search for a pdf editor", "pkm offers no package here that is described as “pdf editor”. These have to do with pdf:\n"
+                                "- mupdf 1.0-2, installed: Lightweight PDF and XPS viewer"),
+    ("what spreadsheet program can I install?", "pkm offers no package here that is described as “spreadsheet program”."),
+    # by another name of the same thing, and by the word itself: "chess" stands in "searches", "ide" in "video"
+    ("look for an app to edit photos", "One package fits “app to edit photos”, by its name and description:\n- gimp 1.0-2, "
+                                       "installed: GNU Image Manipulation Program — advanced image editor"),
+    ("is there a pdf reader I can install?", "One package fits “pdf reader”, by its name and description:\n- mupdf 1.0-2, "
+                                             "installed: Lightweight PDF and XPS viewer"),
+    ("is there a chess game I can install?", "pkm offers no package here that is described as “chess game”."),
+    ("search for an ide", "pkm offers no package here that is described as “ide”."),
+])
+def test_a_wish_is_answered_by_the_packages_that_fit_it_or_come_near(typed, told):
+    assert _tell(packages, typed) == told
+
+
+@pytest.mark.parametrize("typed", [
+    "what packages can be updated?", "which packages depend on openssl", "how many packages did I install last week",
+    "list the python packages I have", "tell me about python", "verify my backup", "search for my tax documents",
+    "search for flights to Rome", "find a good restaurant near me", "find a pdf editor and install it",
+    "check if docker is installed and if not, install it", "Is there a way to search for available software from the terminal?",
+    "is the printer already installed", "how do I list my installed packages", "what programs are using my memory",
+    "tell me about the package I sent yesterday", "is gimp installed?", "find a file about my package",
+    "is spyware still installed on this machine?", "is the malware package still installed", "tell me about the space program",
+])
+def test_what_asks_nothing_of_the_packages_goes_on(typed):
+    assert _tell(packages, typed) is None
+
+
+def test_a_record_that_cannot_be_read_gives_no_answer_of_its_own():
+    assert _tell(packages, "list my installed packages", unread="installed") is None
+    assert _tell(packages, "search for a pdf editor", unread="index") is None
+
+
+# --------------------------------------------------------------------- the account
+
+ID = "uid=1000(someone) gid=1000(someone) groups=1000(someone),11(audio){}\n" + ACCOUNT_DATABASE_FACT
+ADMIN, PLAIN = ID.format(",97(wheel)"), ID.format("")
+
+
+@pytest.mark.parametrize("typed, record, told", [
+    ("does my user have sudo on this machine?", ADMIN, "Your account can use sudo: the account database lists you in the "),
+    ("does my user have sudo on this machine?", PLAIN, "Your account cannot use sudo: the account database does not list "),
+    ("am I allowed to run commands as root?", ADMIN, "Your account can use sudo: the account database lists you in the wh"),
+    ("do I need sudo for this, and can I use it?", ADMIN, "Your account can use sudo: the account database lists you in "
+                                                          "the wheel group, which sudo lets run commands as root on "
+                                                          "InterGenOS. What you need it"),
+    ("do I need root for this?", PLAIN, "Your account cannot use sudo: the account database does not list you in the wheel "
+                                        "group, which is the group sudo lets run commands as root on InterGenOS. What you"),
+    ("can I sudo without typing a password?", ADMIN, "Whether sudo asks you for your password I have not read:"),
+    ("does sudo ask me for my password?", ADMIN, None),
+    ("am I in the required group?", ADMIN, "Which group do you mean by “required”? The account database lists you in 3 "
+                                           "groups: someone, your main group, and audio and wheel."),
+    ("am I in the audio group?", ADMIN, None), ("can I use sudo?", ADMIN, None), ("what groups am I in?", ADMIN, None),
+    ("does my user have sudo on this machine?", None, None),
+])
+def test_the_account_is_told_from_the_account_database(typed, record, told):
+    said = _tell(account, typed, said=record)
+    assert said is None if told is None else said.startswith(told)
+
+
+def test_no_password_is_never_told_as_needless():
+    said = _tell(account, "can I sudo without typing a password?", said=ADMIN)
+    assert "which only root can read" in said and "As InterGenOS ships them, sudo asks for it." in said
+    assert said.endswith("Your account can use sudo: the account database lists you in the wheel group, which sudo lets "
+                         "run commands as root on InterGenOS.")
+
+
+def test_only_a_question_after_the_persons_own_right_is_read_as_one():
+    for typed in ("does my user have sudo on this machine?", "can I sudo without typing a password?", "do I have sudo rights",
+                  "do I need sudo for this, and can I use it?", "is my account allowed to use sudo here?",
+                  "do I need root for this?"):
+        assert asks_after_the_own_sudo(typed), typed
+    for typed in ("can you use sudo?", "do you have root access on this system", "do I need sudo to install packages?",
+                  "how do I use sudo?", "why can't I use sudo?", "should I use sudo for this", "run this as root",
+                  "give my user sudo rights", "can I give you sudo", "is root allowed to use sudo", "can I trust you with sudo",
+                  "does my user have access", "do I have sudo on that server and can I reboot it",
+                  "can I run this without sudo", "am I running as root?", "can root access my files",
+                  "can root access my account", "is my sudo safe"):
+        assert not asks_after_the_own_sudo(typed), typed
+
+
+def test_a_request_that_forbids_commands_is_told_that_none_ran():
+    for route, typed in ((packages, "list my installed packages, without running any commands"),
+                         (packages, "verify the firefox package, no commands"),
+                         (account, "does my user have sudo on this machine?")):
+        asked_of = _Router(said=ADMIN, forbids=True)
+        told = route.answer(asked_of, SimpleNamespace(user_input=typed, t0=0.0), typed)
+        assert told.startswith("As you asked, I ran nothing, so I have not read ") and not asked_of.ran, typed
+
+
+def test_the_two_routes_stand_in_the_row_of_the_kind_read():
+    assert route_dispatch.kind_named("read").routes[6:8] == ("packages", "account")

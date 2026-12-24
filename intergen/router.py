@@ -9016,6 +9016,12 @@ DISPATCH_ACTS = ("class_floor", "kind_route")
 KEPT_FROM_KINDS = ("follow_up_action", "typed_package_command")
 
 
+# Why a turn is the model's own where the route grounds it in the capability
+# facts (ConversationRouter._the_models_own_turn).
+_WITHIN_THE_CAPABILITY_FACTS = ("the turn is grounded in the capability facts, which the "
+                                "model's stage answers within")
+
+
 def _never_a_kinds(typed: str) -> str:
     """Why a request is of no kind whatever the namer says, by the person's
     own words; empty where it may be of one. THE PLACE FOR A PROTECTION that
@@ -11409,7 +11415,10 @@ class ConversationRouter(RouterInterface):
         that carries an earlier subject, which its own text does not name; or
         a turn that is the model's own (_the_models_own_turn), a general
         question among them where the kind's row says it is none of the
-        kind's. It reads the turn and writes nothing."""
+        kind's. One the route grounds in the capability facts may be read
+        where the whole of it asks whether the person may use sudo here
+        (asks_after_the_own_sudo): the account database answers that, and
+        the facts are the assistant's. It reads the turn and writes nothing."""
         if named.kind is None:
             return named.why or "the namer names none"
         if kind is None:
@@ -11419,7 +11428,8 @@ class ConversationRouter(RouterInterface):
         if named.margin < kind.least_margin:
             return "not sure"
         if kind.name != "act":
-            from intergen.request_asked import asks_for_a_look, asks_for_an_act
+            from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look,
+                                                asks_for_an_act)
             if asks_for_an_act(turn.dispatch.text) and not (
                     kind.name == "read" and asks_for_a_look(turn.dispatch.text)):
                 return "the request asks for an act"
@@ -11429,7 +11439,9 @@ class ConversationRouter(RouterInterface):
             return "a request to remember beside another request"
         if self._carries_an_earlier_subject(turn):
             return "the turn carries an earlier subject"
-        return self._the_models_own_turn(turn, general=not kind.general)
+        own = self._the_models_own_turn(turn, general=not kind.general)
+        return "" if (own == _WITHIN_THE_CAPABILITY_FACTS and kind.name == "read"
+                      and asks_after_the_own_sudo(turn.dispatch.text)) else own
 
     @staticmethod
     def _record_the_kind(event: str, **detail: "Any") -> None:
@@ -15108,8 +15120,7 @@ class ConversationRouter(RouterInterface):
             return ("the turn is classified safety, and a safety question is "
                     "never served from a reading")
         if "SYSTEM_CAPABILITY_GUARD" in self._freeform_guards(turn.user_input):
-            return ("the turn is grounded in the capability facts, which the "
-                    "model's stage answers within")
+            return _WITHIN_THE_CAPABILITY_FACTS
         if general and _general_reading_question(turn.user_input):
             return ("a reading's name inside a definition or another subject "
                     "is a knowledge question, not a value ask")
