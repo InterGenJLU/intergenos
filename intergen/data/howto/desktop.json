@@ -34,5 +34,49 @@
     "answer": "You do this yourself, so save your work first: open the menu in the top right corner, click the power button in it and choose **Power Off…**, **Restart…** to start it again, or **Log Out…** to end your session alone. In a terminal `systemctl poweroff` turns the computer off at once, `systemctl reboot` restarts it, and `gnome-session-quit` logs out after asking.",
     "doc_source": "GNOME Shell 49, the system menu; systemctl(1)",
     "requires": []
+  },
+  {
+    "id": "desktop-volume",
+    "domain": "desktop",
+    "triggers": [
+      "how do I change the volume",
+      "how do I turn the volume down",
+      "how do I turn up the volume",
+      "how do I mute the sound",
+      "how do I make it louder",
+      "how do I adjust the volume",
+      "how do I increase the volume",
+      "how do I unmute the sound"
+    ],
+    "answer": "Use the volume keys on the keyboard to raise or lower the volume, or open the menu at the top right of the screen and move the slider there; a click on the speaker beside the slider turns the sound off and on again. **Settings → Sound** has the volume of each program too, under **Volume Levels**. In a terminal:\n\n```\nwpctl set-volume @DEFAULT_AUDIO_SINK@ 50%\nwpctl set-mute @DEFAULT_AUDIO_SINK@ toggle\n```",
+    "doc_source": "GNOME Shell 49, the system menu; GNOME Settings 49, Sound; wpctl(1)",
+    "requires": []
+  },
+  {
+    "id": "desktop-lock-the-screen",
+    "domain": "desktop",
+    "triggers": [
+      "how do I lock the screen",
+      "how do I lock my computer",
+      "how do I lock my screen",
+      "how do I lock my laptop",
+      "how do I lock my pc"
+    ],
+    "answer": "Press **Super+L**, the shortcut that locks the screen at once (Super is the key with the Windows logo on most keyboards), or open the menu at the top right of the screen and click the padlock. In a terminal, `loginctl lock-session` does the same.\n\nIn **Settings → Privacy & Security → Screen Lock** you choose when the screen locks by itself; turn **Automatic Screen Lock** off there to stop it.",
+    "doc_source": "GNOME Shell 49; GNOME Settings 49, Screen Lock; loginctl(1)",
+    "requires": []
+  },
+  {
+    "id": "desktop-default-browser",
+    "domain": "desktop",
+    "triggers": [
+      "how do I change the default browser",
+      "how do I change the default web browser",
+      "how do I make chrome the default browser",
+      "how do I set my default browser"
+    ],
+    "answer": "Open **Settings → Apps → Default Apps** and choose the browser beside **Web**. The list holds the browsers that are installed, Firefox and, if you added them, others such as Brave or Google Chrome. In a terminal, the first line shows the browser that is set and the second sets another, here Firefox (Google Chrome is `google-chrome.desktop`):\n\n```\nxdg-settings get default-web-browser\nxdg-settings set default-web-browser firefox.desktop\n```",
+    "doc_source": "GNOME Settings 49, Default Apps; xdg-settings(1)",
+    "requires": []
   }
 ]

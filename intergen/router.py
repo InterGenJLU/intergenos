@@ -3399,6 +3399,7 @@ def _how_to_thing(question: str) -> "list[tuple[set[str], ...]]":
                            _HOW_TO_CIRCUMSTANCE_RE.split(named.group(1))[0].casefold()):
         parts = {part for part in word.split("-")
                  if part not in asking and part not in _WHICH_ONE_WORDS
+                 and not (part.isdigit() and thing and "port" in thing[-1][0])
                  and not (len(part) > 4 and part.endswith("ly"))}
         if parts:
             thing.append((_request_fit_words(" ".join(parts)),
@@ -21366,6 +21367,9 @@ class ConversationRouter(RouterInterface):
                 entry, score, asked = s_entry, s_score, subject
             else:
                 entry, score = self._howto.retrieve(asked, strong=strong, **_accept)
+        from intergen.howto import ASKED_HOW_ONLY
+        if entry is not None and not prior and entry.id in ASKED_HOW_ONLY:
+            entry = None
         # What the corpus weighed is the note its retrieve() left for this
         # query; a corpus that left none is said to.
         records += (("path_entry", ("retrieval",), tuple(

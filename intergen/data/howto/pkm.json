@@ -342,5 +342,22 @@
     "answer": "Package installation, removal and upgrades change system files and the system package database, so those pkm operations need administrator (root) authorization. In your terminal, use sudo for those operations if your account is authorized. Read-only queries such as `pkm search <term>` and `pkm list installed` do not require sudo. Asking this question has not run a package command.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py",
     "requires": []
+  },
+  {
+    "id": "pkm-roll-back-an-update",
+    "domain": "pkm",
+    "triggers": [
+      "how do I roll back an update",
+      "how do I undo an update",
+      "how do I downgrade a package",
+      "how do I get the previous version of a package back",
+      "how do I return to an older version of a program",
+      "how do I revert an update"
+    ],
+    "answer": "There is no command that undoes a whole update. You can go back to the version before with **one package** at a time, if pkm kept a copy of it.\n\nAsk me to \"roll back the last update\", or to \"roll back firefox\", and I look for the copy and give you the exact command. By hand:\n\n```\nls /var/cache/pkm/rollback        # the copies pkm kept\nsudo pkm upgrade --archive /var/cache/pkm/rollback/<file> --allow-downgrade --archive-trust loose <name>\nsudo pkm hold <name>              # keeps the next update from bringing the newer version back\n```\n\n`--archive-trust loose` is needed because pkm's own check knows only the newest version. It skips that check, so use it only for a copy from this folder. After a new installation there are no copies yet: the first update of a package has none to keep.\n\n`sudo pkm unhold <name>` lets the package be updated again. Do that as soon as you can, because an old version misses the security fixes of the newer one.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py",
+    "requires": [
+      "pkm"
+    ]
   }
 ]

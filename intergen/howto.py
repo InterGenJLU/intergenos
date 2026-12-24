@@ -286,6 +286,10 @@ _POWERS_THE_COMPUTER = re.compile(
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry"})
+# What the assistant does itself where it has tools: "lock the screen" gets the
+# command to approve there, and these texts answer only who asks how. Where it has
+# none, the act card teaches from them.
+ASKED_HOW_ONLY = frozenset({"desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "net-open-a-port"})
 # WHAT AN APP OF THE DESKTOP DOES AND THE ASSISTANT DOES NOT: a timer, an alarm,
 # a reminder, an entry in the calendar. One model promised to remind the person,
 # another tried a command, "start a 5 minute timer" was asked which service it

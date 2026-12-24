@@ -44,7 +44,6 @@
     "domain": "networking",
     "triggers": [
       "how do I check the firewall",
-      "how do I open a port",
       "how do I see firewall rules",
       "how to configure the firewall",
       "what firewall does InterGenOS use",
@@ -223,5 +222,37 @@
     "requires": [
       "lpstat"
     ]
+  },
+  {
+    "id": "net-open-a-port",
+    "domain": "networking",
+    "triggers": [
+      "how do I open a port",
+      "how do I open a port in the firewall",
+      "how do I open port 22 in the firewall",
+      "how do I open port 8080",
+      "how do I allow a port through the firewall",
+      "how do I unblock a port"
+    ],
+    "answer": "Other computers can't open a new connection to this one until a rule lets them in.\n\n**For SSH, port 22,** there is a switch: open the **InterGenOS Welcomer** app, go to **Enable Services** and turn on **Enable SSH Server**. It starts the server and opens the port. Logging in then takes an SSH key, not a password.\n\n**For any other port,** write a rule of your own into the file `/etc/nftables.d/my-rules.conf`, for example with `sudo nano /etc/nftables.d/my-rules.conf`. This one opens TCP port 8080; put `udp` for `tcp` where your server or game asks for it:\n\n```\ntable inet filter {\n    chain input {\n        tcp dport 8080 accept\n    }\n}\n```\n\nThen check the rules and put them into force:\n\n```\nsudo nft -c -f /etc/nftables.conf        # checks only, changes nothing\nsudo systemctl reload nftables.service\n```\n\n`sudo nft list ruleset` shows the rules in force, with every open port. To close yours again, delete the file and reload. Every computer that can reach this one can use an open port, so open only what you need.",
+    "doc_source": "packages/core/intergenos-firewall-defaults/nftables.conf; assets/intergen-welcome/intergen-welcome-privhelper",
+    "requires": [
+      "nft"
+    ]
+  },
+  {
+    "id": "net-vpn",
+    "domain": "networking",
+    "triggers": [
+      "how do I set up a vpn",
+      "how do I connect to a vpn",
+      "how do I use wireguard",
+      "how do I set up openvpn",
+      "how do I import a vpn file",
+      "how do I connect to my work vpn"
+    ],
+    "answer": "A VPN sends this computer's traffic through another network, that of your work or of a VPN provider. You need the file they give you; it holds the address and the keys.\n\n**WireGuard** (the file ends in `.conf`): nothing has to be installed. Open **Settings → Network**, click **+** beside **VPN**, choose **Import from file…** and pick the file. Its name may have at most 15 characters before `.conf` and no space, so rename a longer one first. The same in a terminal:\n\n```\nnmcli connection import type wireguard file <name>.conf\n```\n\n**OpenVPN** (the file ends in `.ovpn`) needs its support installed first:\n\n```\nsudo pkm install NetworkManager-openvpn\n```\n\nThen import the file the same way in **Settings → Network**.\n\nYou turn the VPN on and off there, or in the menu at the top right of the screen. A WireGuard connection is set to switch on by itself.",
+    "doc_source": "GNOME Settings 49, Network; nmcli(1); packages/desktop/NetworkManager-openvpn/package.yml",
+    "requires": []
   }
 ]

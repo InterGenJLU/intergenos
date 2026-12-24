@@ -177,5 +177,20 @@
     "requires": [
       "gnome-calendar"
     ]
+  },
+  {
+    "id": "igos-open-source",
+    "domain": "intergenos",
+    "triggers": [
+      "are you open source",
+      "is InterGenOS open source",
+      "what license is InterGenOS under",
+      "where is the source code",
+      "can I see your source code",
+      "is this free software"
+    ],
+    "answer": "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code, change it and pass it on. The project's own code is under the **GPL-3.0-or-later** license: the assistant, the **pkm** package manager, the **Forge** installer and the build system. The source code is at https://github.com/InterGenJLU/intergenos.\n\nEvery other package keeps the license its authors gave it. `pkm info <name>` names it, and the license texts are in `/usr/share/licenses` on this machine. The models I offer are under Apache-2.0.\n\nNot everything is open source: the firmware that Wi-Fi cards, graphics cards and other devices need comes from their makers without its source. So do programs such as Google Chrome, Discord, Spotify and Steam, which are fetched only when you ask for them, under their makers' own terms.",
+    "doc_source": "README.md, Legal; docs/governance/license-policy.md",
+    "requires": []
   }
 ]

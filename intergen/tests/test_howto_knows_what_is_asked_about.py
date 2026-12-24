@@ -63,19 +63,19 @@ def served():
     ("how do I clear the browser cache", "how do I clear the package cache", .799),
     ("how do I recover a file I accidentally deleted", "how do I reinstall or recover", .785),
     ("how do I recover a deleted photo", "how do I reinstall or recover", .726),
-    ("how do I check my disk's health", "how can I see how full my disk is", .786),
-    ("how do I check the health of my hard drive", "how do I check my battery health", .776),
+    ("how do I see if my hard disk is dying", "how can I see how full my disk is", .725),
+    ("how do I test the health of my drive", "how do I check my battery health", .740),
     # the screen, the monitor and the keyboard light are not the computer
     ("how do I turn off the screen", "how do I turn off my computer", .822),
     ("how do I turn off the monitor", "how do I turn off my computer", .841),
     ("how do I turn off the keyboard light", "how do I turn off my computer", .741),
-    ("how do I encrypt a USB flash drive", "how do I encrypt my disk", .814),
+    ("how do I encrypt a flash drive", "how do I encrypt my disk", .839),
     ("how do I encrypt a folder", "how do I encrypt my disk", .845),
     ("how do I see how much disk my packages use, with sudo?",
      "how do I see how much disk space I have", .769),
     ("how do I see how much space my installed packages take",
      "how do I see how much disk space I have", .779),
-    ("how do I change the default web browser", "how do I change my default shell", .731),
+    ("how do I change my default browser app", "how do I change my default shell", .734),
     ("how do I delete an email account", "how do I delete a user", .751),
     ("how do I update my bios", "how do I update my system", .827),
     ("What command lists all installed Python packages with pip?",
@@ -194,6 +194,50 @@ def test_what_do_i_type_to_asks_how(served, question):
     ("shut down", "desktop-power-off"),
     ("power off", "desktop-power-off"),
     ("log me out", "desktop-power-off"),
+    ("are you open source", "igos-open-source"),
+    ("is InterGenOS open source", "igos-open-source"),
+    ("what license is InterGenOS under", "igos-open-source"),
+    ("where is the source code", "igos-open-source"),
+    ("how do I open port 22 in the firewall", "net-open-a-port"),
+    ("how do I open a port in the firewall", "net-open-a-port"),
+    ("how do I open a port", "net-open-a-port"),
+    ("how do I open port 8080", "net-open-a-port"),
+    ("how do I allow a port through the firewall", "net-open-a-port"),
+    ("how do I open port 443", "net-open-a-port"),
+    ("how do I unblock a port", "net-open-a-port"),
+    ("how do I check if my disk is healthy", "disk-health"),
+    ("how do I check the health of my hard drive", "disk-health"),
+    ("how do I check my disk's health", "disk-health"),
+    ("how do I check whether my SSD is failing", "disk-health"),
+    ("is my disk healthy", "disk-health"),
+    ("is my hard drive dying", "disk-health"),
+    ("how do I roll back an update", "pkm-roll-back-an-update"),
+    ("how do I undo an update", "pkm-roll-back-an-update"),
+    ("how do I go back to the previous version of a package", "pkm-roll-back-an-update"),
+    ("how do I downgrade a package", "pkm-roll-back-an-update"),
+    ("how can I revert an update", "pkm-roll-back-an-update"),
+    ("how do I set up a vpn", "net-vpn"),
+    ("how do I connect to a vpn", "net-vpn"),
+    ("how do I use wireguard", "net-vpn"),
+    ("how do I set up openvpn", "net-vpn"),
+    ("how do I encrypt a usb stick", "disk-encrypt-a-usb-stick"),
+    ("how do I encrypt a USB flash drive", "disk-encrypt-a-usb-stick"),
+    ("how do I put a password on a usb stick", "disk-encrypt-a-usb-stick"),
+    ("how do I encrypt an external hard drive", "disk-encrypt-a-usb-stick"),
+    ("how do I change the volume", "desktop-volume"),
+    ("how do I turn the volume down", "desktop-volume"),
+    ("how do I turn up the volume", "desktop-volume"),
+    ("how do I mute the sound", "desktop-volume"),
+    ("how do I adjust the volume", "desktop-volume"),
+    ("how do I lock the screen", "desktop-lock-the-screen"),
+    ("how do I lock my computer", "desktop-lock-the-screen"),
+    ("how do I lock my pc", "desktop-lock-the-screen"),
+    ("how do I change the default browser", "desktop-default-browser"),
+    ("how do I change the default web browser", "desktop-default-browser"),
+    ("how do I make chrome the default browser", "desktop-default-browser"),
+    ("how do I copy and paste in the terminal", "terminal-copy-and-paste"),
+    ("how do I paste in the terminal", "terminal-copy-and-paste"),
+    ("how do I copy text from the terminal", "terminal-copy-and-paste"),
 ])
 def test_an_everyday_way_to_ask_reaches_its_own_text(question, entry):
     found, _score = HowtoCorpus(data_dir=DATA).retrieve(question)
@@ -215,6 +259,86 @@ def both_floors():
     for router in made:
         router._howto = HowtoCorpus(data_dir=DATA)
     return made
+
+
+@pytest.mark.parametrize("asked, entry, first", [
+    ("are you open source", "igos-open-source", "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code"),
+    ("how do I open port 22 in the firewall", "net-open-a-port", "Other computers can't open a new connection to this one until a rule lets them in."),
+    ("how do I check if my disk is healthy", "disk-health", "A drive keeps a record of its own faults"),
+    ("how do I roll back an update", "pkm-roll-back-an-update", "There is no command that undoes a whole update."),
+    ("how do I go back to an older version of firefox", "pkm-roll-back-an-update", "There is no command that undoes a whole update."),
+    ("how do I set up a vpn", "net-vpn", "A VPN sends this computer's traffic through another network"),
+    ("how do I encrypt a usb stick", "disk-encrypt-a-usb-stick", "**This erases everything on the stick.**"),
+    ("how do I turn the volume down", "desktop-volume", "Use the volume keys on the keyboard"),
+    ("how do I lock the screen", "desktop-lock-the-screen", "Press **Super+L**"),
+    ("how do I change the default browser", "desktop-default-browser", "Open **Settings → Apps → Default Apps**"),
+    ("how do I copy and paste in the terminal", "terminal-copy-and-paste", "Select the text with the mouse"),
+])
+def test_an_everyday_task_is_told_from_its_own_text_on_every_floor(both_floors, asked, entry, first):
+    # What no text knew went to the model, which made the steps up.
+    for router in both_floors:
+        router.reset_conversation_state()
+        result = router.route(asked)
+        assert (result.source, result.text.startswith(first)) == ("explain", True), (asked, result.source, result.text[:200])
+        assert not result.tool_calls
+
+
+@pytest.mark.parametrize("asked, taught", [
+    ("turn the volume down", "Use the volume keys on the keyboard"), ("mute the sound", "Use the volume keys on the keyboard"),
+    ("lock the screen", "Press **Super+L**"), ("lock my computer", "Press **Super+L**"),
+    ("make firefox my default browser", "Open **Settings → Apps → Default Apps**"),
+])
+def test_a_request_the_tools_carry_out_keeps_its_act(both_floors, asked, taught):
+    # With tools the model proposes the command and the person approves it: the
+    # text would take that away. Where nothing acts, the act card teaches it.
+    with_tools, without = both_floors
+    with_tools.reset_conversation_state()
+    with pytest.raises(AssertionError, match="unexpected model call"):
+        with_tools.route(asked)
+    without.reset_conversation_state()
+    result = without.route(asked)
+    assert result.source == "act_card" and taught in result.text, (asked, result.source, result.text[:300])
+
+
+def _said(entry):
+    (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == entry]
+    return text
+
+
+@pytest.mark.parametrize("asked", ["go for it", "my sound doesn't work", "how do I close this file", "how do I mute my microphone",
+                                    "how do I encrypt a file", "how do I lock a file", "how do I change the default email app"])
+def test_a_word_of_its_questions_alone_draws_no_text_of_these(both_floors, asked):
+    # Without the vectors a question is matched by its words: "go for it" had one, and it stood in a question on going back.
+    for router in both_floors:
+        _prior, _records, _notes, answer = router._explain_reading(asked)
+        assert answer is None or answer[1].id not in {
+            "igos-open-source", "net-open-a-port", "net-vpn", "disk-health", "disk-encrypt-a-usb-stick", "pkm-roll-back-an-update",
+            "desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "terminal-copy-and-paste"}, answer
+
+
+def test_what_a_step_costs_or_cannot_do_stands_before_the_step():
+    stick = _said("disk-encrypt-a-usb-stick")
+    assert stick.startswith("**This erases everything on the stick.**") and stick.index("erases") < stick.index("**Disks**")
+    vpn = _said("net-vpn")
+    assert vpn.index("sudo pkm install NetworkManager-openvpn") < vpn.index("Then import the file the same way")
+    # NetworkManager takes the interface's name from the file's, and refuses one it can't have.
+    assert vpn.index("at most 15 characters before `.conf` and no space") < vpn.index("nmcli connection import type wireguard file")
+    back = _said("pkm-roll-back-an-update")
+    assert back.index("no command that undoes a whole update") < back.index("--allow-downgrade")
+    # pkm's own check knows the newest build alone, so an older copy needs the word that passes it by.
+    assert "--allow-downgrade --archive-trust loose <name>" in back
+    disk = _said("disk-health")
+    assert "is no promise" in disk and "SATA" in disk   # the Disks app reads no NVMe drive
+
+
+def test_the_rule_for_a_port_is_the_one_the_firewall_page_gives():
+    port, page = _said("net-open-a-port"), _said("net-firewall")
+    rule = port[port.index("table inet filter"):port.index("```", port.index("table inet filter"))]
+    assert "tcp dport 8080 accept" in rule and rule in page
+    for step in ("sudo nft -c -f /etc/nftables.conf", "sudo systemctl reload nftables.service"):
+        assert step in port and step in page
+    # Port 22 has a switch of its own, which starts the server as well.
+    assert "**Enable SSH Server**" in port and "**Enable Services**" in port
 
 
 OFF = "igos-assistant-off"

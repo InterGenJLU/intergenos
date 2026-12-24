@@ -327,5 +327,34 @@
     },
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
+  },
+  {
+    "id": "disk-health",
+    "domain": "system",
+    "triggers": [
+      "how do I check if my disk is healthy",
+      "how do I check the health of my hard drive",
+      "how do I check my disk's health",
+      "how do I check whether my SSD is failing",
+      "how do I read the SMART data of a drive",
+      "how do I know if my drive is failing",
+      "is my hard drive dying"
+    ],
+    "answer": "A drive keeps a record of its own faults, and you can ask it for that record as administrator. Find the drive's name first, then ask it:\n\n```\nlsblk -d                          # the drives: nvme0n1, sda, ...\nsudo smartctl -H /dev/nvme0n1     # put your drive's name here\n```\n\n`PASSED` means that the drive reports no failure now. `FAILED` means: save your files at once and replace the drive. `sudo smartctl -a /dev/nvme0n1` shows the whole record.\n\nFor a SATA drive the **Disks** app shows the same: choose the drive at the left, open the menu at the top right and choose **SMART Data & Self-Tests…**. Many USB sticks keep no such record.\n\n`PASSED` is no promise: a drive can fail without a warning, so keep a backup.",
+    "doc_source": "smartctl(8); GNOME Disks 46",
+    "requires": []
+  },
+  {
+    "id": "disk-encrypt-a-usb-stick",
+    "domain": "system",
+    "triggers": [
+      "how do I encrypt a usb stick",
+      "how do I encrypt a USB flash drive",
+      "how do I put a password on a usb stick",
+      "how do I encrypt an external drive"
+    ],
+    "answer": "**This erases everything on the stick.** Copy what you want to keep to another place first.\n\n1. Plug the stick in and open the **Disks** app.\n2. Choose the stick at the left. Check its name and its size: a wrong choice erases another disk.\n3. Click its partition under **Volumes**, then the gear below it, and choose **Format Partition…**.\n4. Give it a name, choose **Internal disk for use with Linux systems only (Ext4)** and tick **Password protect volume (LUKS)**.\n5. Click **Next**, type the password twice, click **Next** again, check that it is the stick, and click **Format**.\n\nFrom then on you are asked for the password when you plug the stick in. Without the password nobody can open it, you included, and Windows and macOS can't read it. An external hard drive or an SD card is encrypted the same way.\n\nTo format a stick without a password, choose **For use with all systems and devices (FAT)** in step 4; Windows and macOS read that one too.",
+    "doc_source": "GNOME Disks 46, Format Volume",
+    "requires": []
   }
 ]

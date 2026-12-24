@@ -13,5 +13,18 @@
     "answer": "Press **Ctrl+Alt+T** to open a terminal. You can also press **Super** to open Activities, search for **Terminal**, and select the app. Once the terminal is open, type the command and press Enter:\n\n```\n<command> [arguments]     # e.g.  ls -la   or   systemctl status sshd\nsudo <command>           # for admin actions — you'll be asked for your password\n```\n\nA few safety habits worth keeping:\n\n- **Only run commands you understand**, and never paste a command from an untrusted source — especially with `sudo`, which acts as administrator.\n- `man <command>` (or `<command> --help`) explains what a command does before you run it.\n- You can also just **ask InterGen in plain language** — for anything that changes the system it shows you a consent card describing the action, and nothing runs until you approve it.",
     "doc_source": "docs/users/desktop-experience.md; docs/getting-started.md",
     "requires": []
+  },
+  {
+    "id": "terminal-copy-and-paste",
+    "domain": "terminal",
+    "triggers": [
+      "how do I copy and paste in the terminal",
+      "how do I paste in the terminal",
+      "how do I copy text from the terminal",
+      "why does ctrl+c not copy in the terminal"
+    ],
+    "answer": "Select the text with the mouse, then press **Ctrl+Shift+C** to copy it and **Ctrl+Shift+V** to paste. A right click offers **Copy** and **Paste** as well. The Shift belongs there because **Ctrl+C** alone stops the program that is running.\n\nRead a command you paste before you press Enter, above all one that begins with `sudo`.",
+    "doc_source": "GNOME Terminal 3.58, its shortcuts",
+    "requires": []
   }
 ]
