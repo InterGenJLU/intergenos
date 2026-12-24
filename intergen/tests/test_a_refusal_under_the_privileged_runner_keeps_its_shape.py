@@ -48,7 +48,7 @@ from intergen import privileged_dispatch as pd
 from intergen import privileged_request as pr
 from intergen import tool_registry as tr
 from intergen.interfaces.provenance import Provenance
-from intergen.interfaces.types import SafetyTier, ToolCall, ToolResult
+from intergen.interfaces.types import RUN_OUTCOME_NOT_KNOWN, SafetyTier, ToolCall, ToolResult
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
 )
@@ -271,7 +271,8 @@ class TheDispatchersOwnRefusalsArriveAsRefusalsTests(_ChainTestCase):
         result = self.dispatch()
         self.assertFalse(result.success)
         self.assertTrue(result.executed)
-        self.assertEqual(getattr(result, "outcome", None), "")
+        # Raised in the middle of an act: what it had done by then is not known.
+        self.assertEqual(getattr(result, "outcome", None), RUN_OUTCOME_NOT_KNOWN)
         self.assertEqual(getattr(result, "refusal", ""), "")
         self.assertIn("raised RuntimeError: a neutral failure", result.content)
         self.assertNotIn(_PREFIX, result.content)

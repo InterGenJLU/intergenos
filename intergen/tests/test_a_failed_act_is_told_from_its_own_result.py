@@ -22,9 +22,11 @@ reader is held to the writer. Nothing a case does is run.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -42,7 +44,7 @@ from intergen.tests.test_a_tools_success_is_told_from_its_own_result import (
     FREE, _browser, _call, _no_wiki_index, _OneCall, home)  # noqa: F401
 from intergen.tests.test_truth_screens import _router
 from intergen.tool_registry import ToolRegistry, success_line
-from intergen.tools import manage_packages
+from intergen.tools import manage_packages, run_command
 from intergen.tools.manage_packages import ManagePackagesTool
 from intergen.tools.manage_services import ManageServicesTool
 from intergen.tools.run_command import RunCommandTool
@@ -452,6 +454,27 @@ def test_a_command_a_signal_ended_did_not_finish(tmp_path):
         "/usr/bin/mkdir /srv/one did not finish. It reported:\n[ended by signal KILL]"), result
 
 
+def test_a_package_command_told_to_end_at_its_limit_did_not_finish(tmp_path):
+    """pkm is never cut while it writes: at its limit it is told to end, is waited
+    for, and ends by its own exit status, with no signal to read it from."""
+    call = _call("run_command", command="pkm install docker")
+    clock = [0.0]
+
+    class _PastItsLimit(_Manager):
+        def __call__(self, args, *a, **kw):
+            clock[0] += 3600 if Path(str(args[0])).name == "systemd-run" else 0
+            return super().__call__(args, *a, **kw)
+    runner = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "HOME": "/root",
+              "PKEXEC_UID": str(os.getuid())}
+    with _launch_path(tmp_path, _PastItsLimit(1, _record("exit-code", 1, 1))), \
+            mock.patch.object(run_command, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+            mock.patch.dict("os.environ", runner, clear=True), \
+            mock.patch("os.getuid", return_value=0), mock.patch("os.geteuid", return_value=0):
+        result = RunCommandTool().execute(dict(call.arguments))
+    assert _line()(call, result).startswith(
+        "/usr/bin/pkm install docker did not finish. It reported:\n[told to end at its limit of "), result
+
+
 NOT_ATTEMPTED = "this changes the system and must run as root; it was not attempted"
 
 
@@ -515,6 +538,12 @@ def test_rights_that_were_not_given_are_said_so():
                     "not given, so nothing was done."), told
 
 
+@pytest.mark.parametrize("said", [DISMISSED, NOT_AUTHORIZED, NO_AGENT])
+def test_an_act_pkexec_never_started_has_no_outcome_in_doubt(said):
+    call = _call("manage_packages", **INSTALL)
+    assert _privileged(call, "", said, 127).outcome == ""
+
+
 def test_a_part_of_the_dispatch_that_is_missing_is_still_named(monkeypatch):
     monkeypatch.setattr(ToolRegistry, "_probe_path", staticmethod(
         lambda path: {"state": ToolRegistry._PATH_ABSENT, "regular": False,
@@ -522,6 +551,7 @@ def test_a_part_of_the_dispatch_that_is_missing_is_still_named(monkeypatch):
     call = _call("manage_packages", **INSTALL)
     told = _line()(call, _privileged(call, "", "", 127))
     assert "is not present (checked)" in told and "[" not in told, told
+    assert told.startswith("/usr/bin/pkm install --yes htop did not succeed."), told
 
 
 def test_where_no_password_can_be_asked_for_the_line_to_type_is_given():

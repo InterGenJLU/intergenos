@@ -64,6 +64,7 @@ class SynthesisPromptTests(unittest.TestCase):
         self.assertIn("6. If the tool result says the command was BLOCKED, refused, or rejected by "
                       "the safety layer, tell the user the command was blocked. Do NOT claim it was "
                       "executed.\n7. When the tool output gives a count", p)
+        self.assertIn("Summarize the tool results above for the user.\nRULES:\n1. Use ONLY the data", p)
 
     def test_the_fast_routes_request_over_a_run_brings_no_such_rule(self):
         from intergen.interfaces.types import LLMResponse
