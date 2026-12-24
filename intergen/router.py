@@ -8447,7 +8447,8 @@ def _names_its_place(question: str, typed: str) -> bool:
 # tomorrow?"): the whole message is a time, and it asks the same of the same
 # place (ConversationRouter._the_weather_at_another_time).
 _A_WEATHERS_TIME = (
-    r"(?:(?:on|for|in|this|next|the|later|day\s+after)\s+)*(?:today|tonight|tomorrow|right\s+now|now|morning|afternoon|evening|night"
+    r"(?:(?:on|for|in|this|next|the|later|day\s+(?:after|before))\s+)*"
+    r"(?:today|yesterday|tonight|tomorrow|right\s+now|now|morning|afternoon|evening|night"
     r"|week(?:end)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:\s+(?:morning|afternoon|evening|night))?")
 _ONLY_ANOTHER_TIME_RE = re.compile(
     r"\s*(?:(?:and|or|so|ok|okay|what|how|about|then)[\s,]+)*(" + _A_WEATHERS_TIME + r")(?:\s+then)?\s*[?.!]*\s*", re.IGNORECASE)
@@ -13668,8 +13669,10 @@ class ConversationRouter(RouterInterface):
         before = next((m.content for m in reversed(self._the_talk()) if m.role == MessageRole.USER
                        and not _ONLY_ANOTHER_TIME_RE.fullmatch(m.content)
                        and not MemoryManager.is_bare_affirmative(m.content)), "")
+        # The dot of "st. louis" ends no sentence.
+        before = _SHORT_WORD_OF_A_PLACE_RE.sub(r"\1 ", before)
         asked = _external_question(before) or before
-        if not (_a_live_question(before) and _weather_of_a_named_place(asked)):
+        if not _weather_of_a_named_place(asked):
             return ""
         return f"{_A_WEATHERS_TIME_RE.sub('', asked).strip().rstrip('?.! ')} {another[1]}?"
 
@@ -13699,9 +13702,6 @@ class ConversationRouter(RouterInterface):
                 "the request carries a forget" if turn.forget_in_compound
                 else "the turn asks for a web search")),)))
         asked = self._the_weather_at_another_time(turn) or turn.original_input
-        if _live_weather_of_a_place(asked):
-            # The dot of "st. louis" ends no sentence.
-            asked = _SHORT_WORD_OF_A_PLACE_RE.sub(r"\1 ", asked)
         reading = self._current_data_reading(asked, embedding_says, turn)
         if reading is None:
             return Claim("current_data_offer", why=("declined", _s, ()))

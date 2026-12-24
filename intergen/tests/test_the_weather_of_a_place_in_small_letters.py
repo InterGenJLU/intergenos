@@ -88,11 +88,14 @@ def test_a_path_is_no_place_and_in_alone_says_nothing(asked, named):
 
 @pytest.mark.parametrize("later, when", LATER)
 @pytest.mark.parametrize("asked, place", (("what's the weather in paris", "paris"), ("will it rain in Berlin today?", "Berlin"),
-                                          ("weather in new york", "new york")))
+                                          ("weather in new york", "new york"), ("is it warm in St. Louis", "St Louis"),
+                                          ("what was the weather in rome yesterday", "rome"),
+                                          ("how hot was it in rome the day before yesterday", "rome")))
 def test_another_time_keeps_the_place(h, monkeypatch, asked, place, later, when):
     result, handed = _asked(h, monkeypatch, asked, later)
     _offers(h, result, place, when)
-    assert not handed and "today" not in h.router._conv.pending_search_offer
+    offer = h.router._conv.pending_search_offer
+    assert not handed and not any(earlier in offer for earlier in ("today", "yesterday", "before"))
     assert h.router._conv.transcript[-1][0] == later
 
 
