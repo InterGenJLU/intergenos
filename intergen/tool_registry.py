@@ -603,7 +603,7 @@ def honest_handoff_message(what: str, command: str, needs_admin: bool,
     consent surfaces apply (consent_dialog_sanitize.sanitize_for_display): a
     character that reorders, hides or does not print is shown as its
     〈U+XXXX〉 badge, so the line a person copies cannot carry one unseen."""
-    what = (what or "").strip()
+    what = (what or "").replace(PKM_PAUSE_NOTE, "").strip()
     command = (command or "").strip()
     if _runs_as_the_account(command):
         needs_admin = False
@@ -903,6 +903,11 @@ def _read_whole_or_withheld(call: ToolCall, result: ToolResult) -> ToolResult:
         f"command in a terminal."))
 
 
+#: What a package card says of its own Allow. The act told after the card is gone leaves
+#: it out: no approval is waited for, and the command handed over carries no --yes.
+PKM_PAUSE_NOTE = " Approving this answers pkm's own confirmation pause (--yes)."
+
+
 def _pkm_sentence(commands: tuple[tuple[str, ...], ...], plan: dict | None = None) -> str:
     if plan is not None:
         sentence = _install_sentence(commands[0][-1], plan)
@@ -910,8 +915,7 @@ def _pkm_sentence(commands: tuple[tuple[str, ...], ...], plan: dict | None = Non
         sentence = ", then ".join(_pkm_act(argv) for argv in commands)
         sentence = sentence[:1].upper() + sentence[1:] + "."
     if any("--yes" in argv for argv in commands):
-        sentence += (" Approving this answers pkm's own confirmation pause "
-                     "(--yes).")
+        sentence += PKM_PAUSE_NOTE
     return sentence
 
 
@@ -1643,11 +1647,14 @@ _NOT_RUN_WHY = {
     "denied": "You declined it at the review card, so I didn't run it.",
     "deny_conversation": ("You declined it at the review card for the rest of "
                           "this conversation, so I didn't run it."),
-    REVIEW_TIMED_OUT: ("Its review card wasn't answered before its deadline, "
-                       "so nothing ran."),
+    REVIEW_TIMED_OUT: ("I asked for your approval, and the question wasn't answered "
+                       "in time, so it was not done. Ask me again when you're ready "
+                       "to answer."),
     REVIEW_REFUSED: "A review card for it was already open, so nothing ran.",
-    REVIEW_FAILED: ("Its review card couldn't be shown, or its answer couldn't "
-                    "be read, so nothing ran."),
+    # True of a window that closed by itself and of one that never opened.
+    REVIEW_FAILED: ("I asked for your approval and got no answer: the question closed "
+                    "or couldn't be shown, so it was not done. Ask me again when "
+                    "you're ready to answer."),
     REFUSED_WITHOUT_REVIEW: ("This machine refuses that action outright, so "
                              "nothing ran."),
     REVIEW_ENDED: ("The request it belonged to ended before its review "
@@ -2990,7 +2997,7 @@ class ToolRegistry:
                     excerpt=excerpt,
                     scan_reason=scan_record,
                 )
-                return ToolResult(
+                unanswered = ToolResult(
                     call_id=call.call_id,
                     name=tool_name,
                     content=f"Nothing was run: {what}.",
@@ -2999,6 +3006,14 @@ class ToolRegistry:
                     outcome=outcome,
                     effective_provenance=decision.effective_provenance.value,
                 )
+                from intergen.llm import bound_turn_stop
+                stop = bound_turn_stop()
+                if outcome == REVIEW_ENDED and getattr(stop, "reason", "") == "timeout":
+                    # The turn's time ran out at this card: that is what the turn's
+                    # reply says, whichever surface sends it (TurnStop.text).
+                    stop.unanswered = gate_refusal_message(
+                        call, replace(unanswered, outcome=REVIEW_TIMED_OUT), tool)
+                return unanswered
             # Approved (allow_once / allow_conversation) — proceed to execution.
             if privileged:
                 # No allow-for-conversation caching for the privileged tier

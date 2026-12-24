@@ -92,6 +92,9 @@ class TurnStop(threading.Event):
         self._reason_lock = threading.Lock()
         self.reason = ""
         self.completed = False
+        #: What the person is told when the turn's time ran out while a card waited for
+        #: their answer (tool_registry, where the card's end is recorded).
+        self.unanswered = ""
         #: The turn's stopped command, which the person's second press is handed to
         #: (turn_work.WindDown), for the surface that knows the turn by its stop.
         self.wind = None
@@ -112,7 +115,8 @@ class TurnStop(threading.Event):
     @property
     def text(self) -> str:
         if self.reason == "timeout":
-            return "This request reached its time limit and has stopped. Please try a shorter one."
+            return (self.unanswered or
+                    "This request reached its time limit and has stopped. Please try a shorter one.")
         return "Stopped at your request."
 
 

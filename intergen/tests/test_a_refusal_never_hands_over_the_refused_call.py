@@ -71,7 +71,7 @@ WHY = {
     "deny_conversation": ("You declined it at the review card for the rest of "
                           "this conversation"),
     reg_mod.NO_REVIEW_UI: "There's no way to ask for your approval here",
-    reg_mod.REVIEW_TIMED_OUT: "wasn't answered before its deadline",
+    reg_mod.REVIEW_TIMED_OUT: "wasn't answered in time",
     reg_mod.REVIEW_REFUSED: "A review card for it was already open",
     reg_mod.REVIEW_FAILED: "couldn't be shown",
     reg_mod.REVIEW_ENDED: "ended before its review card was answered",
@@ -413,7 +413,7 @@ class TheRendererHandsNothingOver(_Checks):
             "no review surface": (
                 None, {}, "There's no way to ask for your approval here"),
             "the card not answered before its deadline": (
-                reg_mod.REVIEW_TIMED_OUT, {}, "before its deadline"),
+                reg_mod.REVIEW_TIMED_OUT, {}, "wasn't answered in time"),
             "the review failed": (
                 reg_mod.REVIEW_FAILED, {}, "couldn't be shown"),
             "approved, the approval could not be confirmed": (
