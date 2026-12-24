@@ -174,9 +174,11 @@ class TestToolExecution(unittest.TestCase):
     """Test all 7 tools execute correctly on real system."""
 
     def test_run_command(self):
+        from intergen.tests.tool_process_fixture import the_program_is_started_here
         from intergen.tools.run_command import RunCommandTool
         tool = RunCommandTool()
-        result = tool.execute({"command": "uname -a"})
+        with the_program_is_started_here():
+            result = tool.execute({"command": "uname -a"})
         self.assertTrue(result.success)
         self.assertIn("intergenos", result.content.lower())
 

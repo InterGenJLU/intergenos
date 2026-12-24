@@ -16,6 +16,7 @@ lookup the module itself makes: the password database, not HOME.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import subprocess
@@ -173,3 +174,39 @@ def systemd_run_answer(argv, returncode: int = 0, stdout: str = "",
                "                   Memory peak: 2M (swap: 0B)\n")
     return subprocess.CompletedProcess(
         argv, returncode, stdout, f"Running as unit: {unit}\n{stderr}{summary}")
+
+
+@contextlib.contextmanager
+def the_program_is_started_here():
+    """Run a launch's own program for real, without the service around it.
+
+    For a cell about what a command answers and how its limit is told, on a run
+    whose floor asks no user manager. systemd-run's part is stood in for: the
+    program of the launch is started with the environment the launcher wrote for
+    it (the run's own bus in place of the account's, and the fixture install's
+    home), under the client's own limit, and what it gave back is handed on as
+    systemd-run hands it on. The boundary around it is that install's too: fake
+    credentials, and a unit search path that holds nothing. What the launcher
+    asks the manager afterwards is answered as by one that no longer holds the
+    unit.
+    """
+    from intergen import tool_process
+    started = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        argv = [str(x) for x in argv]
+        if argv[0] == tool_process.SYSTEMCTL:
+            return subprocess.CompletedProcess(argv, 0, "LoadState=not-found\nActiveState=inactive\n", "")
+        if os.path.basename(argv[0]) != "systemd-run":
+            return started(argv, *args, **kwargs)
+        environment, program = written_environment_and_program(argv)
+        done = started(program, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       timeout=kwargs.get("timeout"),
+                       env=dict(on_the_runs_own_bus(environment), HOME=home))
+        return systemd_run_answer(argv, done.returncode, done.stdout, done.stderr)
+
+    with tempfile.TemporaryDirectory() as home:
+        write_fake_credentials(Path(home))
+        with install_lives_in(Path(home)), unit_search_path_is(home), \
+             mock.patch.object(subprocess, "run", run):
+            yield

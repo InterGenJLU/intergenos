@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from intergen.interfaces.types import SafetyTier
+from intergen.tests.tool_process_fixture import the_program_is_started_here
 from intergen.tools.run_command import RunCommandTool
 from intergen.tools.read_file import ReadFileTool
 from intergen.tools.write_file import WriteFileTool
@@ -225,10 +226,12 @@ class TestRunCommandSafety(unittest.TestCase):
 
 
 class TestRunCommandExecution(unittest.TestCase):
-    """Test actual command execution on real system."""
+    """Test actual command execution on real system: each program runs, and the service
+    around it is stood in for, the person's user manager being no run's to ask."""
 
     def setUp(self):
         self.tool = RunCommandTool()
+        self.enterContext(the_program_is_started_here())
 
     def test_execute_uname(self):
         result = self.tool.execute({"command": "uname -a"})
