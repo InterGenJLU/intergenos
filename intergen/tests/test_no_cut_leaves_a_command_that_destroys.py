@@ -72,6 +72,18 @@ A_SOURCE_NOTHING_GAVE = [  # the request, the warning with an address nothing ga
     ("how do I drop my test database?", "Make a dump first, as https://www.postgresql.org/docs/current/backup-dump-first.html shows, for it is gone then.",
      "Make a dump first", "for it is gone then.", "Run it in the shell of the database:\n\n```\nDROP DATABASE shop;\n```", "DROP DATABASE"),
 ]
+# A command is one in whatever form it is told, so the sentence that would go is judged by itself.
+FIRST_CHECK, REWRITE = "Check that nobody pulled it", "how do I rewrite the last commit on the server?"
+FORMS_OF_A_COMMAND = {
+    "in plain words": "Then run git push --force origin main.",
+    "in quotes": 'Then type "git push --force origin main" in the terminal.',
+    "in a block of tildes": "\n\n~~~\ngit push --force origin main\n~~~",
+    "in an indented block": "\n\n    git push --force origin main\n",
+    "behind a prompt": "Then `$ git push --force`.",
+    "a script of one's own": "Then run `./rewrite-the-last.sh --yes`.",
+    "behind a setting": "Then run `GIT_SSH=ssh git push --force`.",
+    "in a tag": "Then run <code>git push --force</code>.",
+}
 # A limit with no warning in its sentence: that sentence goes, and what stands without it is the answer.
 PLAIN_LIMITS = [(ISO, "I don't have access to your system."), (KEEP, "I can't access your files."),
                 (RULES, "Would you like me to show you the page on it?")]
@@ -219,3 +231,12 @@ def test_an_answer_that_tells_no_command_loses_the_sentence_as_before():
     result, *_ = _route_recorded(draft, draft, "how do I see the partitions of my usb stick?", locked=True)
     assert "For more" not in result.text and THE_ITEM_LEFT_OUT not in result.text
     assert result.text.endswith(NO_SOURCE)
+
+
+@pytest.mark.parametrize("locked", [False, True], ids=["native", "locked"])
+@pytest.mark.parametrize("told", FORMS_OF_A_COMMAND.values(), ids=FORMS_OF_A_COMMAND)
+def test_a_step_stays_whatever_form_the_command_beside_it_has(told, locked):
+    draft = f"{FIRST_CHECK}, as https://gitrescue-guide.net/fp says. {told}"
+    result, *_ = _route_recorded(draft, draft, REWRITE, locked=locked)
+    assert f"{FIRST_CHECK}, as {THE_ITEM_LEFT_OUT} says." in result.text and "http" not in result.text
+    assert "push --force" in result.text or "rewrite-the-last" in result.text

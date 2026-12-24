@@ -23,6 +23,8 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable
 
+from intergen.safety import tells_to_do
+
 #: What the person reads where an item was taken out, behind what is left of the
 #: answer or alone.
 NO_SOURCE = (
@@ -242,8 +244,8 @@ def without_unheld_sources(
     `held` are the texts that can give one: the request's messages and what the
     tools returned. `question` is the person's sentence of this turn. `is_page`
     says whether a path is a page of the manual, for an address of our own.
-    With `every_sentence` the item alone goes: of a text that tells a command,
-    the sentence that names it may be the warning.
+    A sentence that tells a step or a warning stays, and the item alone goes from
+    its line; with `every_sentence`, of a text that tells a command, each stays.
     With nothing to take out the draft comes back as it is."""
     text = draft or ""
     if not (_ADDRESS_RE.search(text) or _DOI_RE.search(text) or _ISBN_RE.search(text)
@@ -302,7 +304,8 @@ def without_unheld_sources(
             lines.append(line)
             continue
         taken.extend(items)
-        if every_sentence:
+        if every_sentence or any(tells_to_do(said) for said in _sentences(marked)
+                                 if _MARKED_RE.search(said)):
             lines.append(_the_item_alone(marked))
             continue
         kept, gone = ("", True) if fenced else _without_marked(marked, gone)
