@@ -123,7 +123,7 @@ def test_the_version_of_a_program_is_told_in_every_everyday_wording(typed):
 
 @pytest.mark.parametrize("typed, told", [
     ("what version of java do i have", "pkm has no installed package named 'java' on record, and the package index this machine last "
-     "synced lists no package of that name. A program that did not come through pkm tells its version itself, most of them with "
+     "synced lists no package of that name. If it is here all the same, it tells its version itself, most programs with "
      "`java --version` in a terminal."),
     ("which version of java is installed?", "pkm has no installed package named 'java' on record"),
     ("what version of steam do i have", "steam 1.0-2 is available from the package index this machine last synced, and it is not installed"),
@@ -135,12 +135,74 @@ def test_a_program_that_is_not_here_is_never_told_a_version(typed, told):
     assert "InterGenOS" not in unsynced and "--version` in a terminal" in unsynced
 
 
+@pytest.fixture
+def more_here(monkeypatch):
+    """Programs that people call by another name than their package's, and two that a package fetches from their maker."""
+    monkeypatch.setitem(globals(), "HERE", (
+        *HERE, _row("gnome-shell", "GNOME desktop shell", "49.4"), _row("openssh", "Secure Shell client and server", "10.2p1"),
+        _row("nodejs", "JavaScript runtime", "22.22.0"), _row("rust", "Rust toolchain", "1.95.0"),
+        _row("python", "The Python interpreter", "3.14.3"), _row("file", "Tells what a file holds", "5.46"),
+        _row("chrome", "Helper to download and install Google Chrome", payload_version="159.0.8154.107-1"),
+        _row("vscode", "Helper to download and install Microsoft Visual Studio Code", payload_version="1.151.1-1797643246")))
+
+
+@pytest.mark.parametrize("typed, called, name, release", [
+    ("what version of gnome do i have", "gnome", "gnome-shell", "49.4-2"), ("gnome version", "gnome", "gnome-shell", "49.4-2"),
+    ("what gnome version is this", "gnome", "gnome-shell", "49.4-2"), ("which version of gnome does this have", "gnome", "gnome-shell", "49.4-2"),
+    ("what is my python3 version", "python3", "python", "3.14.3-2"), ("show me the ssh version", "ssh", "openssh", "10.2p1-2"),
+    ("what version of GNOME does InterGenOS ship with?", "gnome", "gnome-shell", "49.4-2"),
+    ("what version of ssh is installed", "ssh", "openssh", "10.2p1-2"), ("which version of node do i have", "node", "nodejs", "22.22.0-2"),
+    ("what version of cargo do i have", "cargo", "rust", "1.95.0-2"),
+])
+def test_a_program_is_known_by_what_people_call_it(more_here, typed, called, name, release):
+    """GNOME was told as a package nobody has, on its own desktop."""
+    assert _tell(packages, typed) == (f"The package for {called} here is {name}. {name} {release} is installed on this machine. "
+                                      f"`pkm info {name}` shows the rest of its record.")
+
+
+@pytest.mark.parametrize("typed, name, build", [
+    ("what version of chrome do i have", "chrome", "159.0.8154.107-1"), ("what version of google chrome do i have?", "chrome", "159.0.8154.107-1"),
+    ("google chrome version", "chrome", "159.0.8154.107-1"), ("which version of VS Code is installed", "vscode", "1.151.1-1797643246"),
+    ("what version is visual studio code", "vscode", "1.151.1-1797643246"),
+])
+def test_a_vendors_program_is_told_by_its_own_version(more_here, typed, name, build):
+    """Chrome was told as version 1.0-8: the release of the package that fetches it."""
+    assert _tell(packages, typed) == (f"{name} {build} is installed on this machine, as pkm recorded when it fetched it from its maker. "
+                                      f"`pkm info {name}` shows the rest of its record.")
+
+
+@pytest.mark.parametrize("typed", [
+    "give me a python version", "now a python version", "do a python version", "now the python version", "then the python version",
+    "write the python version", "write a python version of it", "make a python version", "what version is this file",
+])
+def test_a_version_to_be_written_and_a_file_are_no_question_of_what_is_installed(more_here, typed):
+    assert _tell(packages, typed) is None
+
+
+@pytest.mark.parametrize("typed", [
+    "what version of the bios do i have", "what version of bluetooth do i have", "what version of windows am i running",
+    "which version of the firmware is installed", "what version of the driver do i have", "what version of vulkan do i have",
+    "what version of opengl do i have", "which version of usb do i have",
+])
+def test_what_is_no_program_is_not_told_to_ask_it_for_its_version(typed):
+    """The BIOS was told as "most of them with `bios --version` in a terminal"."""
+    assert _tell(packages, typed) is None and _tell(packages, typed, unread="index") is None
+
+
+def test_the_command_that_installs_a_package_ends_where_it_ends():
+    """"sudo pkm install steam It is described as" ran on into the next sentence."""
+    for typed in ("tell me about the steam package", "what version of steam do i have"):
+        told = _tell(packages, typed)
+        assert "it is not installed here. `sudo pkm install steam` installs it. " in told and "installs it with" not in told
+
+
 @pytest.mark.parametrize("typed", [
     "what version is this", "what version of InterGenOS do i have", "what version of linux am i running", "which kernel version is this",
     "what is the version of the operating system", "java version", "what is the latest version of java", "what version should i use",
     "which version of firefox is safe", "which version of firefox is best", "what version of firefox should i install",
     "what's new in the latest firefox version", "is there a newer version", "what version of firefox does ubuntu have",
     "downgrade firefox to an older version", "install version 3 of firefox", "which version",
+    "what version of gnome does ubuntu have", "what version of gnome does fedora ship with",
 ])
 def test_a_version_that_pkms_record_does_not_hold_is_left_to_others(typed):
     assert _tell(packages, typed) is None
@@ -165,14 +227,14 @@ def test_the_files_of_a_package_are_checked_by_pkm_and_told_as_it_found_them(typ
     turn = SimpleNamespace(user_input=typed, t0=0.0)
     assert packages.answer(asked_of, turn, typed) == (
         "pkm found nothing wrong with firefox 140.9-2: it compared what its 39 files hold with what it recorded when they were "
-        "installed, and none is missing or changed. Their permissions and owners are not compared.")
+        "installed, and none is missing or changed. Permissions and owners are not compared.")
     assert asked_of.ran == ["pkm verify firefox"]
     faulty = _tell(packages, typed, failed="missing (1):\n    /usr/bin/firefox\n[exit code: 1]")
     assert faulty == ("pkm checked the files of firefox 140.9-2 and not all is in order: missing (1): /usr/bin/firefox "
                       "`sudo pkm reinstall firefox` installs it anew.")
     unread = _tell(packages, typed, failed="could not be checked — not readable by this user (1):\n /usr/x\n[exit code: 3]")
     assert unread == ("pkm found no fault in the files of firefox 140.9-2 that it could check, and could not check all of "
-                      "them. `sudo pkm verify firefox` checks those that only root may read. Their permissions and owners are not "
+                      "them. `sudo pkm verify firefox` checks those that only root may read. Permissions and owners are not "
                       "compared.")
     assert _tell(packages, typed) is None  # nothing came back: nothing is said
 
@@ -194,7 +256,7 @@ def test_only_what_pkm_compared_is_told_as_unchanged(by_check, left_out):
     typed = "has the firefox package been tampered with?"
     told = _tell(packages, typed, said="✓ firefox: ok (178 files verified)\n", by_check=by_check)
     assert told == ("pkm compared 170 files of firefox 140.9-2 with what it recorded when they were installed, and none of "
-                    "them is missing or changed. Their permissions and owners are not compared." + left_out)
+                    "them is missing or changed. Permissions and owners are not compared." + left_out)
     assert "intact" not in told
     for code, fault in ((1, "modified (1):\n    /usr/bin/firefox"), (3, "could not be checked — not readable by this user (1):")):
         assert _tell(packages, typed, failed=f"{fault}\n[exit code: {code}]", by_check=by_check).endswith(left_out)

@@ -421,6 +421,8 @@ def currency_answer(name: str, record: PackageRecord) -> "str | None":
         return (f"No installed package is named {name!r}; the package index "
                 f"lists {name} {_release(entry)}, which is not installed "
                 f"here.")
+    if installed.get("payload_version"):
+        return _by_its_maker(name, installed["payload_version"])
     here = _release(installed)
     try:
         entry = record.index_entry(name)
@@ -443,6 +445,18 @@ def currency_answer(name: str, record: PackageRecord) -> "str | None":
     return (f"{name} {here} is installed, and it is the release the package "
             f"index lists, so it is up to date as of the index this machine "
             f"last synced.")
+
+
+def _by_its_maker(name: str, build: str) -> str:
+    """The currency of a program that a package fetched from its maker: the
+    index lists that package's release, which says nothing of the program's."""
+    from pkm.installer import APT_DOWNLOAD_HELPERS
+    return (f"{name} {build} is installed, as pkm recorded when it fetched it "
+            f"from its maker. Whether its maker has a newer one is not known "
+            f"here: the package index lists only the package that fetches it."
+            + (f" `sudo pkm upgrade {name}` asks its maker, and asks you "
+               f"before it installs a newer one."
+               if name in APT_DOWNLOAD_HELPERS else ""))
 
 
 def availability_answer(name: str, record: PackageRecord, *,

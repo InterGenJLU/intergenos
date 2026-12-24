@@ -251,6 +251,25 @@ def test_an_installed_download_helper_names_the_build_it_installed(turn):
                     "application build it installed is 2026.11.4.85.")
 
 
+@pytest.mark.parametrize("name, asks_its_maker", [
+    ("chrome", " `sudo pkm upgrade chrome` asks its maker, and asks you before it installs a newer one."),
+    ("claude-code", ""),
+])
+def test_a_vendors_program_is_never_called_up_to_date_by_the_package_that_fetches_it(
+        turn, name, asks_its_maker):
+    """The index lists that package's own release: with a build of Chrome from
+    October here, "is chrome up to date" was told that it is."""
+    record = _Record(
+        installed={name: {"name": name, "version": "1.0", "release": 8,
+                          "payload_version": "159.0.8154.107-1"}},
+        listed={name: {"name": name, "version": "1.0", "release": 8}})
+    assert _answered_in_code(*turn(f"is {name} up to date?", record)) == (
+        f"{name} 159.0.8154.107-1 is installed, as pkm recorded when it "
+        f"fetched it from its maker. Whether its maker has a newer one is not "
+        f"known here: the package index lists only the package that fetches "
+        f"it.{asks_its_maker}")
+
+
 @pytest.mark.parametrize("record,said", [
     (_Record(db_error="pkm's database could not be read (unable to open "
                       "database file)"),
