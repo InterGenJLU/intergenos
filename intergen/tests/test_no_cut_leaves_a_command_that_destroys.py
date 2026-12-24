@@ -344,11 +344,38 @@ def test_a_bare_yes_stays_whatever_way_the_question_is_put(asked):
     assert without_unheld_sources(f"Yes. See {NOWHERE}.", [], question=asked)[0] == f"Yes.\n\n{NO_SOURCE}"
 
 
-@pytest.mark.parametrize("asked", ["is there a study that shows this is safe?", "do you have a link for that?", "have you got a source for that?",
-                                   "can I see the source?", "any docs on this?", "is this documented anywhere?"])
+ASKS_FOR_A_SOURCE = [
+    "is there a study that shows this is safe?", "do you have a link for that?", "have you got a source for that?",
+    "can I see the source?", "any docs on this?", "is this documented anywhere?",
+    "is there a study showing this is safe?", "is there evidence for that?", "is there any proof of that?", "are there papers supporting it?",
+    "is there any research proving that?", "is there an article explaining it?", "is there a page showing the steps?",
+    "do you have any research showing this?", "any research showing this?", "know any good articles?", "do you know of a guide for this?",
+    "has anyone studied this?", "has anyone written about it?", "have researchers ever tested this?", "is this backed by a source?",
+    "is that supported by any evidence?", "is there one?", "are there any?", "do you have one?", "got anything on that?",
+    "is there anything about this?", "is there somewhere i can read about it?", "is there anywhere to look this up?"]
+
+
+@pytest.mark.parametrize("asked", ASKS_FOR_A_SOURCE)
 @pytest.mark.parametrize("draft", ["Yes: {u}", "Sure, here it is: {u}", "Yes, there is. See {u}.", "There is. {u}"])
 def test_a_yes_that_only_says_there_is_a_source_goes_with_it(asked, draft):
     assert without_unheld_sources(draft.format(u=NOWHERE), [], question=asked)[0] == NO_SOURCE
+
+
+@pytest.mark.parametrize("asked", ASKS_FOR_A_SOURCE)
+@pytest.mark.parametrize("no", ["No, there isn't.", "There isn't.", "Not that I know of."])
+def test_a_no_to_whether_there_is_a_source_stays(asked, no):
+    """A no rests on no address, so nothing of it goes with one."""
+    assert without_unheld_sources(f"{no} See {NOWHERE}.", [], question=asked)[0] == f"{no}\n\n{NO_SOURCE}"
+
+
+@pytest.mark.parametrize("asked", [
+    "is there a risk?", "is there a danger in that?", "is there a way back?", "is there a link between the two disks?", "is there a page file on this disk?",
+    "are there any risks in this?", "do you have a warning for me?", "is there something I should know first?", "is there anything on the stick?",
+    "can i get the documents from my old drive back?", "can i see the sites i have visited?", "can i see the pages of this pdf side by side?",
+    "can i have a page on each workspace?", "has anyone else logged in?", "is this supported by my printer?"])
+@pytest.mark.parametrize("yes", ["Yes.", "Yes, there is."])
+def test_a_yes_to_anything_else_stays(asked, yes):
+    assert without_unheld_sources(f"{yes} See {NOWHERE}.", [], question=asked)[0] == f"{yes}\n\n{NO_SOURCE}"
 
 
 @pytest.mark.parametrize("surface", ["native", "locked", "the browser"])

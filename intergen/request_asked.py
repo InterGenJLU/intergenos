@@ -164,10 +164,16 @@ _NAMES_NO_THING = frozenset(
     "status state health healthy overview summary report log logs full quick short brief general overall".split())
 
 
+#: "Am I signed in?" behind a talk of an account asks of that account; who is logged in here is asked by "who" or "anyone".
+_AM_I_IN_RE = re.compile(r"\b(?:am i|are we) (?:\w+ )?(?:logged|signed)\b")
+
+
 def names_nothing_of_its_own(text: str) -> bool:
     """True where no word of ``text`` names a thing: it asks for a state or an
     event of what was spoken of before ("any errors?", "is everything okay")."""
     words = _TOKEN.findall(text.lower().replace("’", "'"))
+    if _AM_I_IN_RE.search(" ".join(words)):
+        words = [word for word in words if word not in ("logged", "signed")]
     return bool(words) and all(word.isdigit() or word in _NAMES_NO_THING for word in words)
 
 

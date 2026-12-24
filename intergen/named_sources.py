@@ -153,16 +153,26 @@ _YES_OR_NO_RE = re.compile(
     r"|\W*(?:(?:so|and|but|ok|okay|hey|hi|well)\W+)*(?:is|are|am|was|were|can|could|should|shall|do|does|did|will|would|may|might|must"
     r"|has|have|had|isn['’]t|aren['’]t|can['’]t|don['’]t|doesn['’]t|didn['’]t|won['’]t|shouldn['’]t)\b", re.IGNORECASE | re.DOTALL)
 #: "Is there a study that shows it?", "do you have a link?", "any docs on this?": a yes there says only that a source
-#: is, and goes with it.
+#: is, and goes with it. What backs a claim is that whatever stands behind the word ("evidence for that"); the word for
+#: a place may head another name ("a page file", "a link between the two"), so what stands behind it is read too.
+_KIND_OF_SOURCE = r"(?:(?:a|an|any|some|the|your|its|that|more|another|other|good|better|proper|real|recent|solid|hard|official|online|public|scientific) )*"
+_BACKS_A_CLAIM = r"(?:sources?|references?|citations?|stud(?:y|ies)|research|papers?|articles?|evidence|proof)(?![\w-])"
+_BEHIND_A_PLACE = (
+    r"(?= (?:for|on|about|of|behind|that|which|to|with|from|where|i|you|we|please|somewhere|anywhere|online|here|there|out|available"
+    r"|(?!settings?\b)\w+ing)\b|\W*$)")
 _ASKS_IF_THERE_IS_ONE_RE = re.compile(
-    r"(?:^\W*(?:(?:and|so|but|ok|okay|hey|hi|well|please|also|then)\W+)*(?:(?:have )?(?:you |we )?got )?"
+    r"(?:^\W*(?:(?:and|so|but|ok|okay|hey|hi|well|please|also|then)\W+)*(?:(?:have )?(?:you |we )?got |(?:you )?know (?:of )?)?"
     r"|\b(?:is|are) there |\bdo(?:es)? (?:you|we|they|it|anyone|anybody) (?:have|know(?: of)?) "
-    r"|\b(?:have|has) (?:you|we|they|it|anyone|anybody) got |\b(?:can|could|may) (?:i|we) (?:see|have|get) )"
-    r"(?:(?:a|an|any|some|the|your|its|that|more|another|other|good|better|proper|real|recent|official|online|public|scientific) )*"
-    r"(?:links?|urls?|address(?:es)?|(?:web ?)?(?:pages?|sites?)|sources?|references?|citations?|stud(?:y|ies)|research|papers?|articles?"
-    r"|guides?|tutorials?|docs?|documents?|documentation|manuals?|books?)"
-    r"(?= (?:for|on|about|of|behind|that|which|to|with|from|where|i|you|we|please|somewhere|anywhere|online|here)\b|\W*$)"
-    r"|\b(?:is|are) (?:this|that|it|these|those) (?:\w+ )?documented\b", re.IGNORECASE)
+    r"|\b(?:have|has) (?:you|we|they|it|anyone|anybody) got )" + _KIND_OF_SOURCE
+    + r"(?:" + _BACKS_A_CLAIM + r"|(?:links?|urls?|address(?:es)?|(?:web ?)?(?:pages?|sites?)"
+    r"|guides?|tutorials?|docs?|documents?|documentation|manuals?|books?)" + _BEHIND_A_PLACE
+    # A question that names nothing is the last one's: "is there one?", "got anything on that?", "is there somewhere I can read about it?".
+    + r"|(?:one|any)\b\W*$|(?:any|some)thing (?:on|about) (?:it|this|that|these|those)\b"
+    r"|(?:any|some)where (?:to|(?:i|we) (?:can|could)) (?:read|look|see|find|learn)\b)"
+    r"|\b(?:can|could|may) (?:i|we) (?:see|have|get) " + _KIND_OF_SOURCE + r"(?:links?|urls?|" + _BACKS_A_CLAIM + r")" + _BEHIND_A_PLACE
+    + r"|\b(?:has|have) (?:anyone|anybody|someone|somebody|they|scientists|researchers) (?:\w+ )?(?:studied|written|published|researched|documented|tested)\b"
+    r"|\b(?:is|are) (?:this|that|it|these|those) (?:\w+ )?"
+    r"(?:documented\b|(?:backed(?: up)?|supported) by (?:\w+ )?" + _BACKS_A_CLAIM + r")", re.IGNORECASE)
 #: A short answer with nothing of a source in it: "It is.", "You can't."
 _SHORT_ANSWER_RE = re.compile(
     r"\W*(?:it|this|that|you|they|these|those|there|we|i) (?:is|are|was|were|can|could|may|might|will|would|do|does|did|should|must|has|have)"

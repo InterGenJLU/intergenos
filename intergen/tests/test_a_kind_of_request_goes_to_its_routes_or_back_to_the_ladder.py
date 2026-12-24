@@ -278,7 +278,8 @@ def test_a_reading_that_raises_is_told_and_the_turn_goes_on_as_without_it(walked
 
 # What a person asks behind a talk, of what the talk was about, and names no thing.
 OF_THE_TALK = ("any errors?", "what failed?", "is anything broken", "anything wrong?", "is everything okay", "What's running?",
-               "why is everything so slow today", "are there any problems?", "did anything fail?")
+               "why is everything so slow today", "are there any problems?", "did anything fail?",
+               "am i signed in?", "Am I logged in now?", "are we still logged in?")
 A_TALK = ("can you check my python script for mistakes", "The loop in your script never ends, and line 4 has a typo.")
 A_FILE = ("read ~/notes/todo.txt", "It holds three lines: buy milk, call the bank, and fix the backup script.")
 
