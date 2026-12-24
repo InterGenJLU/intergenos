@@ -8639,7 +8639,7 @@ def _probe_decline(runs: "list[tuple[ToolCall, ToolResult | None]]",
 LADDER_STAGES = (
     "empty_input", "pending_action_offer", "pending_ipv6_offer",
     "pending_search_offer", "referent_gap_answer", "pro_verb_follow_up",
-    "bare_affirmative_guard", "capability_question", "forget_in_compound",
+    "bare_affirmative_guard", "forget_in_compound", "capability_question",
     "direct_answer", "typed_package_command", "follow_up_action",
     "current_data_offer", "explicit_web_search", "explain", "ip",
     "decomposed", "state_cache", "identity", "memory", "keyword", "semantic",
@@ -8649,7 +8649,8 @@ LADDER_STAGES = (
 
 # THE WALK'S STEPS, in the order _route_impl takes them: every stage of
 # LADDER_STAGES, one entry the decision path records under the keyword stage's
-# name (the account's facts asked of another place) and, between them, the
+# name (the account's facts asked of another place), one it records under the
+# memory stage's (a request to remember) and, between them, the
 # readings later stages share (the turn's
 # opening, the person's word for a web search, the request's split). Each names
 # a method of ConversationRouter that takes the turn. An entry that has been
@@ -8665,8 +8666,9 @@ LADDER_STEPS = (
     "_claim_pending_search_offer", "_ladder_search_word",
     "_claim_referent_gap_answer", "_claim_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_claim_account_place",
-    "_ladder_decomposition", "_claim_capability_question",
-    "_claim_forget_in_compound", "_claim_direct_answer",
+    "_ladder_decomposition", "_claim_remember",
+    "_claim_forget_in_compound", "_claim_capability_question",
+    "_claim_direct_answer",
     "_claim_typed_package_command", "_claim_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_claim_explain", "_claim_ip", "_claim_decomposed",
@@ -9383,8 +9385,8 @@ class _LadderTurn:
         "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
-        "refused_offer", "remember_beside", "route_compound_whole", "span",
-        "subject_names", "system_noun_teach", "t0", "web_clauses", "asked_act",
+        "refused_offer", "route_compound_whole", "span", "subject_names",
+        "system_noun_teach", "t0", "web_clauses", "asked_act",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -11737,13 +11739,30 @@ class ConversationRouter(RouterInterface):
             self._trail_note("decompose", "info",
                              held_whole="a status question with an urgency or "
                                         "tone word")
-        # A REQUEST TO REMEMBER BESIDE ANOTHER REQUEST is the memory entry's
-        # (MemoryManager.remember_beside): the entries above it that answer a
-        # request by its words step aside for it, so the remember is never
-        # dropped without a word while the other request is answered.
-        turn.remember_beside = bool(
-            self._memory and MemoryManager.remember_beside(turn.user_input))
         return None
+
+    def _claim_remember(self, turn: "_LadderTurn") -> "Claim":
+        """A REQUEST TO REMEMBER IS ASKED FOR ONCE, HERE, above every entry
+        that answers a request by its words, and claimed as the memory entry
+        claims it: beside another request (MemoryManager.remember_beside), or
+        alone where it says a fact (remembers_a_fact).
+
+        Each of those entries takes the request whole. The ones that asked
+        whether a remember stood beside it stepped aside; the ones that did
+        not (the capability question, the explain entry, the ip entry)
+        answered their part and dropped the remember without a word: "what's
+        my ip? remember my car is a volvo" was given the address, and so was
+        "remember that my ip is 10.0.0.5", and nothing was kept. Asked here,
+        no entry below meets such a request, so none has to ask. The rest is
+        routed again as a request of its own and gets the route it gets
+        alone. Any other request, and every request without a store, is left
+        to the entries below with no note."""
+        if not self._memory or not (
+                MemoryManager.remembers_a_fact(turn.user_input)
+                or MemoryManager.remember_beside(
+                    turn.user_input, self._carried_out) is not None):
+            return Claim(None)
+        return self._claim_memory(turn)
 
     def _claim_capability_question(self, turn: "_LadderTurn", *,
                                    since: "float | None" = None,
@@ -12016,9 +12035,6 @@ class ConversationRouter(RouterInterface):
         # (each clause routes to its own carrier), so no clause is answered in
         # isolation and dropped. A teaching/definitional ask fail-safes OUT to explain.
         _s = time.monotonic()
-        if turn.remember_beside:
-            return Claim("direct_answer", why=("skipped", _s, (
-                ("reason", "a request to remember beside another request"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("direct_answer", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -12879,8 +12895,7 @@ class ConversationRouter(RouterInterface):
                 "decomposed": (split and not turn.explain_prior and not whole)})),)),
         )
         _s = time.monotonic()
-        if (split and not turn.explain_prior and not whole
-                and not turn.remember_beside):
+        if split and not turn.explain_prior and not whole:
             # The tool a clause reaches is not known before the act: the
             # clause router's own routes choose it, and a dispatch there
             # passes every gate the claim names.
@@ -12897,8 +12912,6 @@ class ConversationRouter(RouterInterface):
             + tuple(("note:" + name, value) for name, value in notes),
             why=("skipped", _s, (("reason", (
                 "the request is not split" if not split
-                else "a request to remember beside another request"
-                if turn.remember_beside
                 else "held whole for the model (route_compound_whole)")),)))
 
     def _act_clause_re_entry(self, turn: "_LadderTurn", claim: "Claim"
@@ -12969,9 +12982,6 @@ class ConversationRouter(RouterInterface):
         # wants pkm's package release, not the cached uname kernel string, so it
         # must reach the manage_packages route rather than the system-state cache.
         _s = time.monotonic()
-        if turn.remember_beside:
-            return Claim("state_cache", why=("skipped", _s, (
-                ("reason", "a request to remember beside another request"),)))
         if turn.carried_subject or not self._state_cache_may_serve(
                 turn.user_input, turn.lower_input_raw,
                 has_safety_trigger=turn.has_safety_trigger,
@@ -13011,11 +13021,7 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         lower_input = turn.user_input.lower().strip()
         identity_response = self._try_self_awareness(lower_input)
-        # A request to remember beside another request is the memory entry's
-        # (MemoryManager.remember_beside): the rest is routed again there, and
-        # a self-awareness question in it is answered here on that walk.
-        if (identity_response and not turn.route_compound_whole
-                and not turn.remember_beside):
+        if identity_response and not turn.route_compound_whole:
             return Claim("identity", "firm", answerer="code",
                          declining=(("turn:lower_input", lower_input),),
                          act=("identity_answer", _s, lower_input, identity_response))
@@ -13023,8 +13029,6 @@ class ConversationRouter(RouterInterface):
             "identity", declining=(("turn:lower_input", lower_input),),
             why=("skipped" if identity_response else "declined", _s,
                  (("reason", "held whole for the model (route_compound_whole)"
-                   if identity_response and turn.route_compound_whole
-                   else "a request to remember beside another request"
                    if identity_response else "not a self-awareness question"),)))
 
     def _act_identity_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
@@ -13062,7 +13066,8 @@ class ConversationRouter(RouterInterface):
             return Claim("memory", why=(
                 "skipped", _s, (("reason", "no memory store"),)))
         lapses, reading = self._memory_reading(
-            turn.user_input, asks_back=self._turn_asks_back)
+            turn.user_input, asks_back=self._turn_asks_back,
+            typed=turn.original_input)
         # What the entry owes when it does not win: a lapsed offer is cleared.
         lapsed = (("conv:pending_memory_offer", None),) if lapses else ()
         if reading is None:
@@ -14440,8 +14445,8 @@ class ConversationRouter(RouterInterface):
         does not name may still be held elsewhere in the walk, and a card
         would deny it. The classifier is asked with the text as it was typed
         and no claim, as the walk's own class call is; a turn an entry ahead
-        of the count claims does not reach here. A split request and a
-        request beside a remember are left to the model's stage. So is a turn
+        of the count claims does not reach here. A split request is left to
+        the model's stage. So is a turn
         that is the model's own (_the_models_own_turn): one classified
         safety, one grounded in the capability facts, and a knowledge
         question; no reading answers it. A subject
@@ -14451,9 +14456,6 @@ class ConversationRouter(RouterInterface):
         it: a remark beside a question asks nothing of the machine. The
         claim reads the turn, the readers and the map, and writes nothing."""
         _s = time.monotonic()
-        if turn.remember_beside:
-            return Claim("subject_reading", why=("skipped", _s, (
-                ("reason", "a request to remember beside another request"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -14648,15 +14650,12 @@ class ConversationRouter(RouterInterface):
         words before its run ask for an act ("delete the script I run at
         startup"), which names what the person runs. A subject or a request whose reader is
         absent or raises claims nothing, as without the entry; a split
-        request and a request beside a remember are left to the model's
-        stage. The subject is read in the turn's questions and the requests
+        request is left to the model's stage. The subject is read in the
+        turn's questions and the requests
         beside them (_the_asks_and_requests): a remark beside a question about
         this machine ("it just came back from repair") asks nothing of it.
         The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
-        if turn.remember_beside:
-            return Claim("act_card", why=("skipped", _s, (
-                ("reason", "a request to remember beside another request"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -16865,7 +16864,8 @@ class ConversationRouter(RouterInterface):
             user_input, *self._memory_reading(user_input))
 
     def _memory_reading(self, user_input: str, *,
-                        asks_back: "bool | None" = None
+                        asks_back: "bool | None" = None,
+                        typed: "str | None" = None
                         ) -> "tuple[bool, tuple | None]":
         """What the memory slot reads in a request, before anything acts on
         it: (lapses, reading).
@@ -16877,7 +16877,10 @@ class ConversationRouter(RouterInterface):
         as. The request's words and the offer slot are read and nothing is
         written: not the slot, not the store. ``asks_back`` is the turn's one
         value of whether the reply asks back (_turn_asks_back); None reads
-        the request as written."""
+        the request as written. ``typed`` is the request before the opening
+        rewrote it: the request beside a remember is taken from it, because
+        the opening takes "can you" off a question about what the assistant
+        can do, and the rest is routed again as the person asked it."""
         lapses = False
         # Pending-offer follow-up: a prior turn offered to store a preference or
         # to look into a complaint. Resolve it on a yes/no reply; an unrelated
@@ -16922,9 +16925,23 @@ class ConversationRouter(RouterInterface):
         # A request to remember beside another request: the clause that opens
         # with a trigger is kept alone, its value ending at its clause, and the
         # rest is routed again as a request of its own (_act_memory_operation).
-        beside = MemoryManager.remember_beside(user_input)
+        # Where the rest is a forget, neither is done and both are named: a
+        # forget is carried out only when it is the whole request. Where
+        # nothing but a greeting, a thanks or a yes stands beside the clause,
+        # the clause is the request.
+        beside = MemoryManager.remember_beside(user_input, self._carried_out)
         if beside is not None:
-            return lapses, ("remember_beside",) + beside
+            clause, rest = beside
+            if not rest:
+                return lapses, ("remember", clause)
+            as_typed = (MemoryManager.remember_beside(typed, self._carried_out)
+                        if typed else None)
+            rest = as_typed[1] or rest if as_typed else rest
+            forget = MemoryManager.is_forget_request(rest)
+            if forget not in (None, _FORGET_DECLINED):
+                return lapses, ("forget", _ForgetDeclined(
+                    () if forget == "__ALL__" else (forget,), clause))
+            return lapses, ("remember_beside", clause, rest)
 
         # Session recall: "what were we working on?" / "what did we do last time?"
         lower = user_input.lower()
@@ -17020,6 +17037,14 @@ class ConversationRouter(RouterInterface):
             return dataclasses.replace(other, memory_kept=bool(facts)), True
         text = kept + "\n\n" + other.text if other.text else kept
         return dataclasses.replace(other, text=text, handled=True), False
+
+    def _carried_out(self, words: str) -> bool:
+        """Whether ``words`` are a request of their own that this router
+        carries out: the address question, or what the keyword stage would
+        dispatch (_keyword_stage_carries), asked as a reading: nothing is
+        dispatched, and what the question set for the turn is put back."""
+        return _is_ip_query(words) or bool(
+            self._asked_as_a_reading(self._keyword_stage_carries, words)[0])
 
     def _hold_the_keeping(self, kept: bool) -> None:
         """Set the turn's note that the memory entry kept a fact beside
@@ -17122,7 +17147,8 @@ class ConversationRouter(RouterInterface):
 
         # Remember: "remember that my backup drive is /dev/sdb1"
         if operation == "remember":
-            facts = self._memory.extract_and_store(user_input)
+            facts = self._memory.extract_and_store(
+                reading[1] if len(reading) > 1 else user_input)
             if facts:
                 stored = ", ".join(f"**{f.key}** = {f.value}" for f in facts)
                 return RouteResult(

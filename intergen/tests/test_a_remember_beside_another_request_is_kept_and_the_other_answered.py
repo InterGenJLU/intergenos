@@ -20,6 +20,13 @@ same way, and one that is not kept is never said to be kept.
 
 A turn of two requests is still one turn: the classifier is asked as often
 as for the other request alone, and the memory session records it as often.
+
+Whether a request to remember stands in the turn is asked ONCE, above every
+entry that answers a request by its words. Each entry took the request whole,
+and the ones that did not ask answered their part and dropped the remember
+without a word: "what's my ip? remember my car is a volvo" was given the
+address. What stands beside the remember is read by the readers the product
+has, and a value keeps the words that are no request.
 """
 
 from __future__ import annotations
@@ -205,10 +212,8 @@ def test_a_trigger_outside_the_list_is_never_swallowed_nor_said_kept_unkept(
 def test_an_entry_below_the_split_steps_aside_for_the_remember(
         turned, text, other):
     """The entries that stand below the split request and above the memory
-    entry (the state cache, the self-awareness answer) step aside for a
-    request to remember beside another request, as the split request does:
-    else the split request's stepping aside hands them the turn and the
-    remember is dropped without a word. The rest is answered on its own walk
+    entry (the state cache, the self-awareness answer) never meet a request
+    to remember beside another request. The rest is answered on its own walk
     by the entry that answers it alone."""
     by_itself = turned(other)
     assert by_itself.source == "identity", by_itself.source
@@ -216,6 +221,108 @@ def test_an_entry_below_the_split_steps_aside_for_the_remember(
     assert said.held == [("car", "a volvo")], (said.held, said.source)
     assert (said.source, said.reply) == (
         "identity", KEPT + "\n\n" + by_itself.reply), said.reply
+
+
+# Each request an entry of its own answers, or the model: the entries above
+# the split request, which never asked for a remember; an act the splitter has
+# no word for; a question it has none for; an act no route carries out.
+TAKEN_WHOLE = {"what's my ip": "ip_answer", "what is my ip address": "ip_answer",
+               "what can you do": "identity",
+               "how do i install a package": "explain",
+               "can you open apps": "capability_question",
+               "take a screenshot": None, "am i online": None,
+               "will it rain tomorrow": None, "set the volume to 50": None,
+               "set brightness to 80": None}
+
+
+@pytest.mark.parametrize("shape", (
+    "{other} and remember my car is a volvo",
+    "{other}? remember my car is a volvo",
+    "{other}, and remember that my car is a volvo",
+    "remember that my car is a volvo and {other}",
+    "remember my car is a volvo, {other}"))
+@pytest.mark.parametrize("other", TAKEN_WHOLE)
+def test_no_entry_takes_a_request_whole_that_holds_a_remember(
+        turned, other, shape):
+    by_itself = turned(other)
+    if TAKEN_WHOLE[other]:
+        assert by_itself.source == TAKEN_WHOLE[other], by_itself.source
+    said = turned(shape.format(other=other))
+    assert said.held == [("car", "a volvo")], (said.held, said.source, said.reply)
+    assert (said.source, said.reply) == (
+        by_itself.source, KEPT + "\n\n" + by_itself.reply), said.reply
+
+
+@pytest.mark.parametrize("text", (
+    "hello, remember that my car is a volvo",
+    "thanks, remember my car is a volvo",
+    "no, remember my car is a volvo", "yes and remember my car is a volvo",
+    "remember that my car is a volvo, thanks",
+    "remember that my car is a volvo and thank you",
+    "remember that my car is a volvo. thank you very much",
+    "remember my car is a volvo. thanks a lot"))
+def test_a_greeting_a_thanks_a_yes_or_a_no_is_no_other_request(turned, text):
+    """The remember is the whole request, and its value ends in front of the
+    thanks."""
+    said = turned(text)
+    assert (said.source, said.reply, said.held) == (
+        "memory", KEPT, [("car", "a volvo")])
+
+
+@pytest.mark.parametrize("text", (
+    "remember that my ip is 10.0.0.5", "don't forget that my ip is 10.0.0.5"))
+def test_a_remember_alone_is_no_question_about_what_it_names(turned, text):
+    """The ip entry answered both with this machine's address."""
+    said = turned(text)
+    assert (said.source, said.held) == ("memory", [("ip", "10.0.0.5")]), (
+        said.source, said.held, said.reply)
+
+
+@pytest.mark.parametrize("key, value", (
+    ("favourite drink", "gin and tonic"), ("budget", "fifty and change"),
+    ("morning routine", "get up and take a shower"),
+    ("hobbies", "chess and lock picking"), ("car", "old and in the garage"),
+    ("dog", "old and was adopted in 2012"), ("tools", "vim and htop"),
+    ("favourite commands", "ls and df -h"), ("motto", "live and let live")))
+def test_a_value_keeps_the_words_that_are_no_request(turned, key, value):
+    verb = "are" if key.endswith("s") else "is"
+    said = turned(f"remember that my {key} {verb} {value}")
+    assert (said.source, said.held) == ("memory", [(key, value)]), said.held
+
+
+@pytest.mark.parametrize("text", (
+    "my keyboard layout is colemak, remember that",
+    "my car is a volvo, keep in mind", "hello, remember me?",
+    "he told me to go home and remember my keys",
+    "the speaker said that we should open our hearts and remember that life "
+    "is short. summarize this", "remember what my ip is"))
+def test_words_that_ask_for_no_keeping_keep_nothing(turned, text):
+    said = turned(text)
+    assert said.held == [], (said.held, said.reply)
+    assert "I'll remember" not in said.reply, said.reply
+
+
+@pytest.mark.parametrize("text, named", (
+    ("remember that my car is a volvo and forget my name",
+     ("forgotten \"my name\"", "remember that my car is a volvo")),
+    ("remember my car is a volvo, forget my name",
+     ("forgotten \"my name\"", "remember my car is a volvo")),
+    ("remember that my car is a volvo and forget everything",
+     ("forgotten anything", "remember that my car is a volvo")),
+    ("can you take a screenshot and forget my car",
+     ("forgotten \"my car\"", "take a screenshot")),
+    ("can you open apps? forget my car",
+     ("forgotten \"my car\"", "open apps"))))
+def test_a_forget_beside_another_request_is_declined_and_both_are_named(
+        turned, text, named):
+    """A forget is carried out only when it is the whole request. Behind a
+    remember it went into the fact's value, and behind a question about what
+    the assistant can do it was dropped without a word."""
+    said = turned(text)
+    assert (said.source, said.held) == ("memory", []), (said.source, said.held)
+    assert said.reply.startswith("I haven't"), said.reply
+    for words in named:
+        assert words in said.reply, said.reply
 
 
 COLOURS = "my colours are green, blue and red"

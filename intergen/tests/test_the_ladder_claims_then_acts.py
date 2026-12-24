@@ -769,7 +769,6 @@ def test_the_parts_of_a_question_about_another_place_are_read_before_they_are_an
     router.reset_conversation_state()
     turn = router_mod._LadderTurn("what kernel am I running?", decide_only=True, review_callback=None)
     turn.carried_subject, turn.has_safety_trigger, turn.route_compound_whole = False, False, False
-    turn.remember_beside = False
     turn.lower_input_raw = turn.user_input.lower()
     for elsewhere, answerer in ((None, "code"), (("on the server", None), "code"), (("in tokyo", None), "code"),
                                 (("in tokyo", "time"), "probe"), (("in brazil", "time"), "code"),
@@ -1964,7 +1963,7 @@ def test_the_direct_answers_entry_stands_where_its_step_stood_and_the_old_step_i
     _the_direct_entry_is_separated()
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_direct_answer")
-    assert steps[at - 1:at + 2] == ("_claim_forget_in_compound", "_claim_direct_answer", "_claim_typed_package_command")
+    assert steps[at - 1:at + 2] == ("_claim_capability_question", "_claim_direct_answer", "_claim_typed_package_command")
     assert not hasattr(ConversationRouter, "_ladder_direct_answer")
     assert router_mod.LADDER_ACTS.count("direct_answer_attempt") == 1
 
@@ -3342,19 +3341,21 @@ GLASS_READINGS = frozenset({"path_take_note"})
 # assignment, a with or for target, a comprehension's target, a walrus, a parameter's default) and a subclass
 # written anywhere else are not followed.
 #
-# THE TWO ROWS. The writer: _typed_storage, which makes the per-thread store of the turn's text as typed
+# THE FOUR ROWS. The writer: _typed_storage, which makes the per-thread store of the turn's text as typed
 # (self._turn_typed) where none stands; there the argument builder notes what it read of the typed text
 # (_typed_arguments, and for a typed command its reader, _typed_command, which notes three), for the hand-over's
 # check (_not_as_typed), which reads no note but its own act's
 # (test_the_hand_overs_check_reads_only_a_note_its_own_act_wrote.py). The question under which it is written: whether
-# the keyword stage carries the request (_keyword_stage_carries), which the readings of the capability entry and of
-# the explain entry ask as a reading. The reason: the hold keeps what a question notes where it is a note of the
+# the keyword stage carries the request (_keyword_stage_carries), which the readings of the capability entry, of the
+# explain entry and of the two that read a request to remember (_carried_out) ask as a reading. The reason: the hold keeps what a question notes where it is a note of the
 # turn (_TurnNote, kept on the conversation), and this store is the router's own, per thread, so the note is
 # written while the entry claims and stays. Its fate: the typed notes become notes of the turn, which the hold
 # keeps and the claim carries to the walk; not yet decided.
 WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset({
     ("_claim_capability_question", "_typed_storage stores self._turn_typed"),
     ("_claim_explain", "_typed_storage stores self._turn_typed"),
+    ("_claim_memory", "_typed_storage stores self._turn_typed"),
+    ("_claim_remember", "_typed_storage stores self._turn_typed"),
 })
 _ROOTS = ("self", "conv", "turn")
 _HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading

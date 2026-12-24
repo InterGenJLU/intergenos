@@ -28,6 +28,7 @@ import time
 import uuid
 import weakref
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -321,6 +322,8 @@ _REMEMBER_PATTERNS = [
 ]
 
 _COMPILED_PATTERNS = [(re.compile(p, re.IGNORECASE), ext) for p, ext in _REMEMBER_PATTERNS]
+# "remember X as Y", the one reading of the table that is no sentence.
+_KEPT_AS_RE = _COMPILED_PATTERNS[1][0]
 
 # THE PRODUCT'S OWN TRIGGERS of a request to remember: is_remember_request
 # reads them at the start of a message, remember_beside after a clause
@@ -329,29 +332,83 @@ _REMEMBER_TRIGGERS = ("remember", "save that", "store that", "note that",
                       "don't forget", "keep in mind")
 _TRIGGER_ALT = "|".join(re.escape(t) for t in _REMEMBER_TRIGGERS)
 # A clause boundary: a comma, a full stop, a semicolon, a question or an
-# exclamation mark before a space, or a word that joins two requests.
-_CLAUSE_BOUNDARY = (r"(?:\s*[,;.!?]\s+|"
-                    r"\s+(?:and\s+then|and\s+also|and|then|also)\s+)")
+# exclamation mark before a space, a word that joins two requests, or both.
+_JOINING_WORD = r"(?:and\s+then|and\s+also|and|then|also)"
+_CLAUSE_BOUNDARY = (rf"(?:\s*[,;.!?]\s+(?:{_JOINING_WORD}\s+)?|"
+                    rf"\s+{_JOINING_WORD}\s+)")
+_CLAUSE_BOUNDARY_RE = re.compile(_CLAUSE_BOUNDARY, re.IGNORECASE)
 _TRIGGER_AFTER_BOUNDARY_RE = re.compile(
     rf"{_CLAUSE_BOUNDARY}(?=(?:{_TRIGGER_ALT})\b)", re.IGNORECASE)
-_BESIDE_READERS: "list[tuple[re.Pattern[str], re.Pattern[str]]]" = []
+# What the opening leaves at a value's end when it takes a closing "thanks"
+# off the request: the comma or the "and" that stood in front of it.
+_LEFT_BEFORE_A_COURTESY_RE = re.compile(r"(?:\s*,|\s+and)+\s*$", re.IGNORECASE)
+# An act and its object, as an imperative says them: "take A screenshot",
+# "turn OFF the wifi", "set brightness TO 80". A value's own words behind an
+# "and" do not stand so ("reading and lock picking", "fifty and change").
+_ACT_AND_OBJECT_RE = re.compile(
+    r"\s*[\w'-]+\s+(?:(?:the|an?|my|your|this|that|these|those|it|me|them|on|"
+    r"off|up|down)\b|(?:[\w'-]+\s+){1,3}to\s)", re.IGNORECASE)
+# A question that opens with a verb and its subject: "am I", "will it". Behind
+# an "and" the verb alone goes on with the fact ("is old and was adopted").
+_MODAL = r"(?:could|should|would|will|shall|may|might)"
+_VERB_AND_SUBJECT_RE = re.compile(
+    rf"\s*(?:(?:am|was|were|did|have|has|had|{_MODAL})\s+"
+    r"(?:i|you|we|they|he|she|there)|"
+    rf"{_MODAL}\s+(?:it|the|my|your|this|that))\b", re.IGNORECASE)
+_REQUEST_START: "list[re.Pattern[str]]" = []
 
 
-def _beside_readers() -> "tuple[re.Pattern[str], re.Pattern[str]]":
-    """The two readers remember_beside asks, built once: a boundary that a
-    request of its own follows, and a request of its own at a clause's start.
-    A request of its own opens with the splitter's own interrogatives or
-    action verbs (decomposer), or a trigger of this list, after an optional
-    please or can you. Built at first use: the splitter's module imports
-    modules that import this one."""
-    if not _BESIDE_READERS:
+def _request_start() -> "re.Pattern[str]":
+    """A request of its own at a clause's start, by its first words: the
+    splitter's own interrogatives or action verbs (decomposer), or a trigger
+    of this list, after an optional please or can you. Built at first use:
+    the splitter's module imports modules that import this one."""
+    if not _REQUEST_START:
         from intergen.decomposer import _ACTION_VERB_ALT, _INTERROGATIVES
-        lead = (rf"(?:please\s+|(?:can|could|would|will)\s+you\s+)?"
-                rf"(?:{_INTERROGATIVES}|{_ACTION_VERB_ALT}|{_TRIGGER_ALT})\b")
-        _BESIDE_READERS.append((
-            re.compile(rf"{_CLAUSE_BOUNDARY}(?={lead})", re.IGNORECASE),
-            re.compile(rf"\s*{lead}", re.IGNORECASE)))
-    return _BESIDE_READERS[0]
+        _REQUEST_START.append(re.compile(
+            r"\s*(?:please\s+|(?:can|could|would|will)\s+you\s+)?"
+            rf"(?:{_INTERROGATIVES}|{_ACTION_VERB_ALT}|{_TRIGGER_ALT})\b",
+            re.IGNORECASE))
+    return _REQUEST_START[0]
+
+
+def _asks_for_an_act(words: str) -> bool:
+    """Whether ``words`` open with an act the act reader knows
+    (request_asked.asks_for_an_act), read up to their first mark."""
+    from intergen.request_asked import asks_for_an_act
+    return asks_for_an_act(re.split(r"[.?!;:,]", words, maxsplit=1)[0])
+
+
+def _goes_on_as_a_request(
+        words: str, carried: "Callable[[str], bool] | None") -> bool:
+    """Whether the words behind a boundary inside a request to remember are a
+    request of their own, and no part of the fact's value: the first words of
+    one (_request_start), a question by its verb and subject, a whole forget,
+    or an act with its object that the act reader knows or that ``carried``
+    says the router would carry out."""
+    return bool(
+        _request_start().match(words) or _VERB_AND_SUBJECT_RE.match(words)
+        or MemoryManager.is_forget_request(words)
+        not in (None, _FORGET_DECLINED)
+        or (_ACT_AND_OBJECT_RE.match(words)
+            and (_asks_for_an_act(words)
+                 or (carried is not None and carried(words)))))
+
+
+def _end_of_the_clause(text: str, carried: "Callable[[str], bool] | None"
+                       ) -> "tuple[int, int, bool] | None":
+    """Where a request to remember that opens ``text`` ends: the start and the
+    end of the first boundary that a request of its own follows, or a closing
+    thanks (then True: nothing is asked behind it). None where it runs to the
+    end of ``text``."""
+    joints = [(m.start(), m.end()) for m in _CLAUSE_BOUNDARY_RE.finditer(text)]
+    for at, (start, end) in enumerate(joints):
+        if MemoryManager.is_gratitude_or_closure(text[end:]):
+            return start, end, True
+        upto = joints[at + 1][0] if at + 1 < len(joints) else len(text)
+        if _goes_on_as_a_request(text[end:upto], carried):
+            return start, end, False
+    return None
 
 # Transparency patterns
 _TRANSPARENCY_PATTERNS = [
@@ -971,7 +1028,7 @@ _ACCEPTANCE_RESTATE_RE = re.compile(
 _GRATITUDE_BODY = (
     r"thanks?|thank\s+(?:you|u|ya)|thx|ty|much\s+appreciated|"
     r"(?:really\s+)?appreciate\s+(?:it|that|you|this)|cheers|many\s+thanks|"
-    r"thanks\s+(?:a\s+lot|so\s+much|again)")
+    r"(?:thanks|thank\s+(?:you|u|ya))\s+(?:a\s+lot|so\s+much|very\s+much|again)")
 _CLOSURE_BODY = (
     r"that'?s\s+(?:all|it|everything|fine|good|helpful)|that'?ll\s+be\s+all|"
     r"nothing\s+else|no\s+more(?:\s+questions)?|we'?re\s+(?:good|done|set|"
@@ -1227,22 +1284,50 @@ class MemoryManager:
         to the same question. Taking the last reading of a subject keeps the
         specific pattern's parse.
         """
-        readings: dict[str, str] = {}
-        for pattern, extractor in _COMPILED_PATTERNS:
-            match = pattern.search(message)
-            if match:
-                key, value = extractor(match)
-                if key and value and len(key) < 200 and len(value) < 500:
-                    key = fact_key(key)
-                    if key:
-                        readings[key] = value
         facts = []
-        for key, value in readings.items():
+        for key, value in self.facts_stated(message).items():
             fact = self.store(key, value)
             if fact:
                 facts.append(fact)
                 logger.info("Extracted fact: %s = %s", key, value)
         return facts
+
+    @staticmethod
+    def facts_stated(message: str) -> dict[str, str]:
+        """The facts ``message`` states, each subject with its value, as
+        extract_and_store keeps them. Nothing is stored here. A value ends
+        before the comma or the "and" that a closing thanks left behind."""
+        readings: dict[str, str] = {}
+        for pattern, extractor in _COMPILED_PATTERNS:
+            match = pattern.search(message)
+            if match:
+                key, value = extractor(match)
+                value = _LEFT_BEFORE_A_COURTESY_RE.sub("", value)
+                if key and value and len(key) < 200 and len(value) < 500:
+                    key = fact_key(key)
+                    if key:
+                        readings[key] = value
+        return readings
+
+    @staticmethod
+    def says_a_fact(clause: str) -> bool:
+        """Whether a clause says a fact of something it names, in a sentence:
+        "remember that my car is a volvo". One about "it" or "that" names
+        nothing, and "save that file as notes.txt" says no fact: it asks for
+        an act."""
+        for pattern, extractor in _COMPILED_PATTERNS:
+            match = pattern.search(clause) if pattern is not _KEPT_AS_RE else None
+            if match and not all(word in _NAMES_NOTHING for word in
+                                 fact_key(extractor(match)[0]).lower().split()):
+                return True
+        return False
+
+    @staticmethod
+    def remembers_a_fact(message: str) -> bool:
+        """Whether the message opens with a trigger of a request to remember
+        and says a fact behind it."""
+        return (any(message.lower().startswith(t) for t in _REMEMBER_TRIGGERS)
+                and MemoryManager.says_a_fact(message))
 
     # ── CRUD ──
 
@@ -1527,41 +1612,63 @@ class MemoryManager:
         return _NEGATED_FORGET_RE.search(message) is not None
 
     @staticmethod
-    def remember_beside(message: str) -> "tuple[str, str] | None":
-        """A request to remember beside another request: (clause, rest).
+    def remember_beside(message: str,
+                        carried: "Callable[[str], bool] | None" = None
+                        ) -> "tuple[str, str] | None":
+        """A request to remember beside something else: (clause, rest).
 
         One clause opens with a trigger of the product's own list
         (_REMEMBER_TRIGGERS, the list is_remember_request reads) and the rest
         is a request of its own. LEADING, the message opens with the trigger.
         TRAILING, a trigger that follows a clause boundary opens the clause,
-        and the words in front of it read as a request of their own. Either
-        way the clause ends at the next boundary that a request of its own
-        follows, or at the end of the message, so its value ends at its
-        clause; a value that holds a comma or an and ("my colours are green,
-        blue and red") stays whole, because no request follows its comma or
-        its and. ``rest`` is the other request: the words on both sides of
-        the clause, joined as the person joined them. None where the message
-        holds no such clause, or nothing beside it."""
+        and the words in front of it read as a request of their own, or only
+        greet, thank or say yes or no ("hello, remember ..."): then nothing is
+        beside it and ``rest`` is "". Either way the clause ends at the next
+        boundary that a request of its own follows or a closing thanks, or at
+        the end of the message, so its value ends at its clause; a value that
+        holds a comma or an and ("my colours are green, blue and red") stays
+        whole, because no request follows its comma or its and. ``rest`` is
+        the other request: the words on both sides of the clause, joined as
+        the person joined them. None where the message holds no such clause,
+        or nothing beside it.
+
+        WHAT READS AS A REQUEST OF ITS OWN is asked of the readers the product
+        has: the splitter's words, this module's questions, the act reader,
+        and ``carried``, by which the router says whether it would carry out
+        words it is given ("take a screenshot"). Read by the splitter's words
+        alone, a remember behind "am i online" or "set the volume to 50" was
+        lost or only offered, and such a request behind a remember went into
+        the fact. In front of a remember that states no fact ("take care and
+        remember to rest") only the splitter's words are asked."""
+        from intergen.request_frames import only_opens
         text = " ".join(message.split())
-        ends, request_start = _beside_readers()
-        if any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
-            stop = ends.search(text)
-            if stop is None:
-                return None
-            clause, rest = text[:stop.start()], text[stop.end():]
-        else:
+        head, tail, plain, opened = "", text, True, False
+        if not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
             start = _TRIGGER_AFTER_BOUNDARY_RE.search(text)
             if start is None:
                 return None
             head, tail = text[:start.start()], text[start.end():]
-            if not request_start.match(head):
+            plain = _request_start().match(head) is not None
+            opened = not plain and (only_opens(head)
+                                    or MemoryManager.is_bare_affirmative(head)
+                                    or MemoryManager.is_bare_negative(head))
+            if not (plain or opened or "?" in start.group(0)
+                    or _is_question(head) or _asks_for_an_act(head)
+                    or (carried is not None and carried(head))):
                 return None
-            stop = ends.search(tail)
-            clause = tail[:stop.start()] if stop else tail
-            rest = head + stop.group(0) + tail[stop.end():] if stop else head
+            if opened:
+                head = ""
+        stop = _end_of_the_clause(tail, carried)
+        clause = tail if stop is None else tail[:stop[0]]
+        behind = "" if stop is None or stop[2] else tail[stop[1]:]
+        rest = (head + tail[stop[0]:stop[1]] + behind if head and behind
+                else head or behind)
         clause = clause.rstrip(" .!?;,")
         rest = rest.strip(" .;,")
-        if not rest or len(clause.split()) < 2:
+        if len(clause.split()) < 2 or not (
+                rest or opened or (stop is not None and stop[2])):
+            return None
+        if not plain and not MemoryManager.says_a_fact(clause):
             return None
         return clause, rest
 

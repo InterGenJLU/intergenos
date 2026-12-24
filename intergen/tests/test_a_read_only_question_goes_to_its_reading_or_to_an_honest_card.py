@@ -781,13 +781,11 @@ def test_a_reader_named_by_no_module_name_absent_or_raising_reads_nothing(walked
 # -- the claim and the card
 
 
-def test_a_request_to_remember_beside_and_a_split_request_are_left_to_the_model(walked):
+def test_a_split_request_is_left_to_the_model(walked):
     made, _floor = walked
-    beside = made.router._claim_subject_reading(SimpleNamespace(remember_beside=True))
     split = made.router._claim_subject_reading(SimpleNamespace(
-        remember_beside=False, decomposition=SimpleNamespace(needs_decomposition=True)))
-    assert [claim.why[0] for claim in (beside, split)] == ["skipped", "skipped"]
-    assert beside.act is None and split.act is None
+        decomposition=SimpleNamespace(needs_decomposition=True)))
+    assert split.why[0] == "skipped" and split.act is None
 
 
 # Each card a row of the map gives where nothing reads its subject, walked from a request that reaches it, as
