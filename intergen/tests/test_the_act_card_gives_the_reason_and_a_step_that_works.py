@@ -81,7 +81,6 @@ def test_an_act_one_of_our_texts_teaches_is_told_with_that_text(made, typed, com
     "make me a new user account",                     # made on this machine, not given to the person
     "is it ok if you switch off the touchpad",        # the act behind "if you"
     # each had a text on something else at a looser floor
-    "turn on the webcam",
     "restart the system please",
     "set my background picture to the file named sunset.jpg in my downloads folder",
 ))
@@ -239,6 +238,8 @@ def test_the_firewall_turned_off_is_told_with_what_it_takes_away_and_the_trouble
     step = _said(made, typed)
     assert step.startswith("The firewall keeps other computers from reaching this one"), step
     assert "takes that protection away" in step and step.endswith(offer), step
+    # The shipped rules drop what another computer opens here: that is what they hold up.
+    assert "such as a shared folder or a game you host" in step and "seldom" not in step, step
     assert "systemctl" not in step and 'type "run"' not in step, step
 
 
@@ -253,7 +254,9 @@ def test_the_firewall_turned_on_and_another_thing_turned_off_are_not_told_so():
     ("stop the intergen service", "systemctl --user stop intergen.service"),
     # two more wordings
     ("please restart the intergen service", "systemctl --user restart intergen.service"),
-    ("can you disable the intergen daemon", "systemctl --user disable --now intergen.service"),
+    # enabled for every account, the unit starts again after a "disable" in one
+    ("can you disable the intergen daemon", "systemctl --user mask --now intergen.service "
+     "(systemctl --user unmask intergen.service brings it back at your next login)"),
 ))
 def test_the_assistants_own_service_is_known_when_it_is_asked_to_end_it(made, typed, command):  # noqa: ANN001
     step = _said(made, typed)
@@ -289,9 +292,29 @@ def test_an_act_a_page_of_settings_does_is_told_with_that_page(made, typed, page
     assert _said(made, typed) == f"You can make this change yourself in Settings: open Settings → {page}."
 
 
+CAMERA_OFF = "To be sure nothing sees you, cover the camera, or unplug it if it has a cable."
+MUTE = "open Settings → Sound and press the Mute button beside Input Volume."
+
+
+@pytest.mark.parametrize("typed, ends", (
+    ("turn off the camera", CAMERA_OFF), ("disable the webcam", CAMERA_OFF), ("block the camera please", CAMERA_OFF),
+    ("turn on the camera", "tell me if it shows no picture."), ("turn on the webcam", "tell me if it shows no picture."),
+    ("turn off my microphone", MUTE), ("mute the mic", MUTE), ("can you turn my microphone back on", MUTE),
+    ("disable the camera and the microphone", MUTE),
+))
+def test_a_camera_and_a_microphone_are_told_what_really_stops_them(made, typed, ends):  # noqa: ANN001
+    step = _said(made, typed)
+    assert step.endswith(ends), step
+    # GNOME 49 has no page for the microphone, and its page for cameras holds sandboxed apps alone.
+    assert "Privacy → " not in step and "You can make this change yourself in Settings" not in step, step
+    assert ("camera" in typed or "webcam" in typed) == ("camera" in step), step
+
+
 @pytest.mark.parametrize("typed", (
     "turn off the power", "restart the sound server", "please lock the screen immediately.",
     "restart the system please", "turn on the keyboard backlight", "change the name of config",
+    # a page that pairs, picks or arranges a device turns none off
+    "turn off the keyboard", "disable the mouse", "turn off the monitor", "turn on the headphones",
 ))
 def test_an_act_no_page_of_settings_does_names_none(made, typed):  # noqa: ANN001
     assert "Settings" not in _said(made, typed)

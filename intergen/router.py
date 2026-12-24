@@ -9110,7 +9110,8 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
     it gives by name: "never_written", "open_mode", "forgotten_password", "firewall_off",
-    "own_service", "words_for_a_file", "removal", KIND:WORD of the entry that fits,
+    "own_service", "camera_or_microphone", "words_for_a_file", "removal", KIND:WORD
+    of the entry that fits,
     "howto:" and the text's name, "settings:" and the page's name, "general", or
     "none" where no clause asks for a change of the machine. ``taught`` gives our
     own how-to text for the act as (name, text), or None; ``settings`` the page of
@@ -9133,6 +9134,9 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     itself = act_card.own_service_reason(typed)
     if itself:
         return f"{said} {itself}", "own_service"
+    seen_or_heard = act_card.camera_or_microphone_reason(typed, words)
+    if seen_or_heard:
+        return f"{said} {seen_or_heard}", "camera_or_microphone"
     unsaid = _file_without_its_words(typed)
     if unsaid:
         return f"{said} {_ACT_CARD_WORDS.format(file=unsaid)}", "words_for_a_file"
@@ -15473,6 +15477,8 @@ class ConversationRouter(RouterInterface):
         thing; "" for none. A reading that raises gives none, and the raise is
         in the log."""
         try:
+            if act_card.has_no_switch(typed, words):
+                return ""   # a page that pairs or arranges a device turns none off
             page = act_card.settings_page(typed, words, self._howto.answers)
             for question in () if page else act_card.the_questions_of(typed, words):
                 near, _score = self._howto.retrieve(question)

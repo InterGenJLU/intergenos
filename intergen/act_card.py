@@ -195,7 +195,8 @@ _ENDED = frozenset({"off", "disable", "stop", "deactivate", "kill", "down",
 _FIREWALL_OFF = (
     "The firewall keeps other computers from reaching this one, and turning it off "
     "takes that protection away. It lets through what this machine starts itself, "
-    "so it is seldom what holds a connection up. ")
+    "so it holds up only what other computers try to open here, such as a shared "
+    "folder or a game you host. ")
 
 
 def _up_to_a_clause(clause: str) -> "list[str]":
@@ -229,7 +230,10 @@ _OWN_NAMES = frozenset({"intergen", "service", "daemon", "unit", "assistant", "t
                         "off", "down", "now", "completely", "process"})
 _ENDS_IT = {"stop": "stop", "kill": "stop", "quit": "stop", "end": "stop",
             "terminate": "stop", "shut": "stop", "turn": "stop", "switch": "stop",
-            "restart": "restart", "disable": "disable --now"}
+            "restart": "restart", "disable": "mask --now"}
+# The unit is enabled for every account (from /etc), so "disable" in one account
+# leaves it starting at the next login: a mask holds, and is taken off again so.
+_BACK_AGAIN = (f" (systemctl --user unmask {_OWN_UNIT} brings it back at your next login)")
 
 
 def own_service_reason(typed: str) -> str:
@@ -243,8 +247,74 @@ def own_service_reason(typed: str) -> str:
             continue
         return (f"The intergen service is the one I run in: this conversation would end "
                 f"with it, so I don't {act[0]} it myself. In a terminal this does it: "
-                f"systemctl --user {done} {_OWN_UNIT}")
+                f"systemctl --user {done} {_OWN_UNIT}"
+                + (_BACK_AGAIN if done.startswith("mask") else ""))
     return ""
+
+
+# The words that turn a thing on or off without saying which, and what of the
+# devices and the network Settings (gnome-control-center 49) has a switch for:
+# its page that pairs a keyboard or arranges a monitor turns neither off.
+_SWITCH_ACTS = {"disable": "off", "block": "off", "mute": "off", "stop": "off",
+                "kill": "off", "enable": "on", "unblock": "on", "allow": "on",
+                "unmute": "on", "start": "on"}
+_HAVE_A_SWITCH = frozenset({"bluetooth", "wifi", "wireless", "network", "ethernet",
+                            "internet", "connection", "vpn", "proxy", "dns", "sound",
+                            "audio", "volume", "speaker", "speakers"})
+_CAMERAS = frozenset({"camera", "cameras", "webcam", "webcams"})
+_MICROPHONES = frozenset({"microphone", "microphones", "mic", "mics"})
+_CAMERA_OFF = (
+    "Settings has no switch that keeps every program from the camera: the one under "
+    "Privacy & Security → Cameras holds for sandboxed apps alone. To be sure nothing "
+    "sees you, cover the camera, or unplug it if it has a cable.")
+_CAMERA_ON = (
+    "A camera has no switch of its own in Settings: it runs while a program uses it. "
+    "Open the program you want it for, and tell me if it shows no picture.")
+_MICROPHONE = (
+    "You can mute the microphone and bring it back yourself: open Settings → Sound "
+    "and press the Mute button beside Input Volume.")
+
+
+def _switched(act: "list[str]") -> str:
+    """"on" or "off" where the act turns a thing on or off, else ""."""
+    if act[:1] in (["turn"], ["switch"], ["shut"]):
+        return next((word for word in act if word in ("on", "off")), "")
+    return _SWITCH_ACTS.get(act[0], "") if act else ""
+
+
+def _things_switched(typed: str, words):  # noqa: ANN001, ANN202
+    """For each clause that turns something on or off: "on" or "off", and the
+    words for what it is turned on or off of."""
+    for clause in clauses_that_ask(typed, words):
+        act = words_of_the_act(_closed(clause))
+        to = _switched(act)
+        if to:
+            start, until = _acted_on(act)
+            yield to, set(act[start:until])
+
+
+def camera_or_microphone_reason(typed: str, words) -> str:  # noqa: ANN001
+    """What turning a camera or a microphone on or off takes, or "" where the
+    request does neither: no page of Settings turns a camera off for every
+    program, and the one that mutes a microphone is the sound's."""
+    for to, things in _things_switched(typed, words):
+        said = []
+        if not _CAMERAS.isdisjoint(things):
+            said.append(_CAMERA_OFF if to == "off" else _CAMERA_ON)
+        if not _MICROPHONES.isdisjoint(things):
+            said.append(_MICROPHONE)
+        if said:
+            return " ".join(said)
+    return ""
+
+
+def has_no_switch(typed: str, words) -> bool:  # noqa: ANN001
+    """Whether the request turns a device or a part of the network on or off that
+    Settings has no switch for: no page is named for it."""
+    parts = {word for kind in ("part:device", "part:network")
+             for named in words.get(kind, ()) for word in _in_words(named)}
+    return any(not parts.isdisjoint(things) and _HAVE_A_SWITCH.isdisjoint(things)
+               for _to, things in _things_switched(typed, words))
 
 
 # A page of Settings as our own how-to texts name it: "Settings → Bluetooth",
