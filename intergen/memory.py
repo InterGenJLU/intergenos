@@ -369,6 +369,29 @@ _POINTS_AT_RE = re.compile(
 _CLOSING_TAG_RE = re.compile(
     r"\s*(?:ok(?:ay)?|alright|all\s+right|right|got\s+it|"
     r"(?:can|could|will|would)\s+you)\s*\??\s*", re.IGNORECASE)
+# Words behind a remember that ask for nothing but the keeping: "write it down",
+# "save it", "don't forget it". "Save it to a file" asks for something else.
+_ASKS_FOR_THE_KEEPING_RE = re.compile(
+    r"\s*(?:please\s+|(?:can|could|will|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:make\s+sure\s+(?:to\s+|(?:that\s+)?you\s+))?"
+    r"(?:(?:write|jot|note)\s+(?:it|this|that)\s+down"
+    r"|(?:remember|save|store|keep|record|add|put|commit)\s+(?:it|this|that)"
+    r"(?:\s+(?:to|in|into)\s+(?:your\s+)?(?:memory|notes))?"
+    r"|(?:repeat|read)\s+(?:it|that)\s+back(?:\s+to\s+me)?"
+    r"|(?:do|confirm)\s+that"
+    r"|(?:don['\u2019]?t|do\s+not|never)\s+forget\s+(?:it|this|that))"
+    r"(?:\s+for\s+me)?(?:\s*,?\s*(?:please|thanks|thank\s+you|ok(?:ay)?))?"
+    r"\s*[.?!,]*\s*", re.IGNORECASE)
+# Words in front of a remember that point at a text behind them: "check this
+# email.", "what does this mean?", "translate:". What stands there may be words
+# the person was sent and only pasted. This machine or this week is no text.
+_POINTS_AT_A_TEXT_RE = re.compile(
+    r"\b(?:this|these)\b(?!\s+(?:machine|computer|pc|laptop|desktop|system|box|"
+    r"device|distro|thing|folder|directory|disk|drive|partition|app|program|"
+    r"service|network|room|city|town|area|country|week(?:end)?|month|year|"
+    r"morning|afternoon|evening|time)\b)"
+    r"|\bthe\s+(?:following|below)\b|:(?:\s|$)", re.IGNORECASE)
+_SENTENCE_MARK_RE = re.compile(r"[.!?;]")
 # What the opening leaves at a value's end when it takes a closing "thanks"
 # off the request: the comma or the "and" that stood in front of it.
 _LEFT_BEFORE_A_COURTESY_RE = re.compile(r"(?:\s*,|\s+and)+\s*$", re.IGNORECASE)
@@ -457,8 +480,8 @@ def _end_of_the_clause(text: str, carried: "Callable[[str], bool] | None"
                        ) -> "tuple[int, int, bool] | None":
     """Where a request to remember that opens ``text`` ends: the start of the
     first boundary that a request of its own follows, and where that request
-    starts; or a closing thanks or "ok?" (then True: nothing is asked behind
-    it). None where it runs to the end of ``text``.
+    starts; or a closing thanks, "ok?" or "write it down" (then True: nothing
+    else is asked behind it). None where it runs to the end of ``text``.
 
     Behind a sentence's mark the words that only open the next one are set
     aside ("Also, what's my ip?"), and any question is a request of its own.
@@ -470,7 +493,8 @@ def _end_of_the_clause(text: str, carried: "Callable[[str], bool] | None"
         if start > _LONGEST_CLAUSE:
             break
         if (len(text) - end < 100
-                and MemoryManager.is_gratitude_or_closure(text[end:])):
+                and (MemoryManager.is_gratitude_or_closure(text[end:])
+                     or _ASKS_FOR_THE_KEEPING_RE.fullmatch(text[end:]))):
             return start, end, True
         behind = joints[at + 1] if at + 1 < len(joints) else None
         upto = behind.start() if behind else len(text)
@@ -1770,7 +1794,14 @@ class MemoryManager:
         lost or only offered, and such a request behind a remember went into
         the fact. In front of a remember that states no fact ("take care and
         remember to rest") only the splitter's words are asked, and "can you
-        remember where I parked" may be a question: it states none."""
+        remember where I parked" may be a question: it states none.
+
+        A remember in a sentence of its own, or behind a courtesy, is not the
+        person's where the words in front of it point at a text ("check this
+        email. Please remember that your password is ..."): what stands behind
+        them is pasted, and a text somebody else wrote puts nothing into the
+        store. "Show me these logs, and remember ..." is one sentence of the
+        person's own."""
         text = _on_one_line(message)
         head, lead, tail, plain, opened = "", "", text, True, False
         if not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
@@ -1781,6 +1812,9 @@ class MemoryManager:
                 if found is None:
                     return None
                 head = text[:found.start()]
+                if ((found["lead"] or _SENTENCE_MARK_RE.search(found["joint"]))
+                        and _POINTS_AT_A_TEXT_RE.search(head)):
+                    return None
                 plain = _request_start().match(head) is not None
                 opened = not plain and (
                     only_opens(head) or MemoryManager.is_bare_affirmative(head)
