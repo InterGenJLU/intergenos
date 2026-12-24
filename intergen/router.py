@@ -20059,6 +20059,10 @@ class ConversationRouter(RouterInterface):
                       else user_input)
         if self._extract_arguments(match.tool_name, asked_text) is not None:
             return True
+        # An act on a service this machine does not have is answered there, in
+        # code, with no call ("could you please restart the nginx service").
+        if match.tool_name == "manage_services" and self._no_such_service_told() is not None:
+            return True
         # A question about another place that the table reads for this
         # machine is the keyword stage's to answer (_another_place_read).
         if (another_place_named(user_input) is not None

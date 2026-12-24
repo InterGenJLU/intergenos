@@ -79,6 +79,8 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
                           ("enable {} at boot", "enabled"), ("stop the {} daemon please", "stopped")):
             self._told((act.format("nginx"),), f"This machine has no service called nginx, so nothing was {done}.",
                        'The package nginx is not installed here. Say "install nginx"')
+        self._told(("can you restart nginx?", "could you please restart the nginx service", "hey, restart nginx for me"),
+                   "This machine has no service called nginx, so nothing was restarted.")
         self._told(("restart flarbnozzle", "restart the flarbnozzle service"),
                    "This machine has no service called flarbnozzle, so nothing was restarted.", "what services are running")
         self._told(("restart wine",), "This machine has no service called wine, so nothing was restarted.",
@@ -89,7 +91,7 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
             self.assertNotIn("has no service", result.text), self.assertEqual(calls, [])), manager=cannot_be_read)
 
     def test_the_machine_itself_is_no_service(self):
-        self._told(("restart my computer", "restart my laptop now", "restart this machine"),
+        self._told(("restart my computer", "can you restart my laptop now", "restart this machine"),
                    "I can't restart this machine for you, so it was not restarted.", "power button")
 
     def test_a_request_about_no_service_is_not_answered_as_one(self):
