@@ -96,7 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erased_referent, without_its_reason, words_named,
+    WILL_NOT_DO_IT, erased_referent, its_object_alone, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -19112,8 +19112,11 @@ class ConversationRouter(RouterInterface):
         # taught a recursive delete where the destructive barrier declines the
         # request (_claim_destructive_decline). Without the prior, a sentence a
         # destructive barrier holds is given no curated page here, and the walk
-        # reaches the decline; a how-to of the same act keeps its page.
-        if not prior and _destructive_barrier(user_input):
+        # reaches the decline; a how-to of the same act keeps its page. So does
+        # a request to delete one named file or folder ("delete everything in
+        # my Downloads folder"): it asks for the act and is no question of how.
+        if not prior and (_destructive_barrier(user_input)
+                          or its_object_alone(user_input) != user_input.strip().lower()):
             return False, records, notes, None
         # An orientation ask carries the instructional prior but names no
         # procedure, so the loose prior threshold lets ANY nearby corpus entry

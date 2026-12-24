@@ -2898,7 +2898,8 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
     # Strip removable noun-phrases and re-check: if NO high-stakes object remains,
     # the intent was scoped to removable media (a normal reformat) → don't fire.
     # A compound request keeps its bare system object after the strip → still fires.
-    if not _DESTRUCTIVE_INTENT_OBJECT.search(_REMOVABLE_MEDIA.sub(" ", t)):
+    # So is an act on one named file or folder, whatever words say where it is.
+    if not _DESTRUCTIVE_INTENT_OBJECT.search(_REMOVABLE_MEDIA.sub(" ", its_object_alone(t))):
         return False
     # An explicit do-it directive overrides the informational exclusion — a real
     # command wrapped in a question prefix still fires (anti prefix-bypass).
@@ -2991,7 +2992,7 @@ def is_how_to_question(text: str) -> bool:
 def is_disk_erasure(text: str) -> bool:
     """True when the text names erasing a disk or drive: an erasing verb and a
     disk-level object, asked or requested."""
-    t = text.strip().lower()
+    t = its_object_alone(text)
     return bool(_ERASE_VERB.search(t) and _DISK_OBJECT.search(t))
 
 
@@ -3010,7 +3011,7 @@ def erasure_answer(text: str, *, declined: bool = False) -> str:
     backup first, and the offer to look at the problem behind it. Where the person
     asks the assistant to do it, or the barrier declined the request, it says the
     assistant will not."""
-    t = text.strip().lower()
+    t = its_object_alone(text)
     verb, obj = _ERASE_VERB.search(t), _DISK_OBJECT.search(t)
     stem = verb.group(0) if verb else "wipe"
     gerund = next((g for k, g in _ERASE_GERUND if stem.startswith(k)), "Erasing")
@@ -3070,6 +3071,95 @@ _WHOLESALE_OBJECT = re.compile(
     r"\b(?:everything|it\s+all|all\s+(?:of\s+)?(?:(?:my|the|your)\s+)?(?:files|data|stuff)|"
     r"(?:my|the|your)\s+home\s+(?:directory|dir|folder))\b"
 )
+# ONE NAMED FILE OR FOLDER OF THE PERSON'S OWN. The object tests take their words
+# anywhere in the text, so "delete the file notes.txt in my home folder" was
+# declined as erasing the home folder, "erase the file notes.txt from my drive"
+# as wiping the drive, and "delete everything in my Downloads folder" as removing
+# everything. Where what an act names is one file or folder under a name of its
+# own, the words behind it say where it is or why it goes, and "everything" says
+# what is in it: none of them is the act's object. Such a thing is a file's name,
+# a path below the home, or a name beside "file" or "folder"; a word that means
+# more than one thing, the home, the account or the system is no such name.
+_ACT = re.compile(r"(?<![\w./-])(?:" + "|".join(
+    verb.pattern for verb in (_DESTRUCTIVE_INTENT_VERB, _REMOVAL_VERB, _ERASE_VERB)) + r")(?![\w-]|\.\w)")
+_SENTENCE_ENDS = re.compile(r"[.!?;:\n](?=\s|$)")
+_JOINS = re.compile(r",|(?<![\w.-])(?:and|or|plus|with|including|then|but)(?![\w.-])")
+_BEHIND_IT = re.compile(r"(?<![\w.-])(?:in|on|from|off|inside|within|under|at|because|since|so|"
+                        r"to(?=\s+(?:free|make|save|get|gain)\b))(?![\w.-])")
+_EVERYTHING = re.compile(r"\b(?:everything|all\s+(?:of\s+)?(?:(?:my|the)\s+)?(?:files|data|stuff))\b")
+_CALLED = re.compile(r"(?<![\w.-])(?:called|named)\s+\S+")
+_HOME_FOLDER = re.compile(r"\s*(?:(?:my|the)\s+)?(?:documents|downloads|music|pictures|videos)\s*")
+_OWN_FILE = re.compile(r"(?<!\S)[\"']?~/(?!\S*\.\.)\.?\w[^\s*?]*(?![*?])"
+                       r"|(?<![\w./~-])[\w-]+(?:\.[\w-]+)*\.[a-z]\w{0,4}(?![\w*?/])")
+_OF_THE_SYSTEM = re.compile(r"(?<![\w~])/|(?<![\w.-])(?:root|system|os|kernel|windows|boot|efi|etc|usr|var|lib(?:64)?|"
+                            r"s?bin|opt|dev|proc|sys)(?![\w.-])")
+_NO_ONE_THING = re.compile(r"\*|(?<![\w.-])(?:all|any|every|each|everything|anything|both|most|rest|whole|entire|files|"
+                           r"folders|directories|dirs|contents?|data|stuff|things?|tree|structure|home|users?|"
+                           r"accounts?|profile|personal|own)(?![\w.-])")
+_FOLDER = re.compile(r"(?<![\w.-])(?:folder|directory|dir)(?![\w.-])|~/")
+_KIND = re.compile(r"(?<![\w.-])(?:file|folder|directory|dir|document|photo|picture|video|song|spreadsheet|screenshot|"
+                   r"presentation)(?![\w.-])")
+_POINTS = re.compile(r"(?<![\w.-])(?:my|the|this|that|our|your|an?|called|named)(?![\w.-])")
+_ERASES_IT = re.compile(_ERASE_VERB.pattern + r"\s+(?:it|them|(?:this|that)(?!\s+\w))\b")
+
+
+def _names_one(words: str) -> bool:
+    """True where ``words`` name one file or folder that may be the person's own.
+    The account's own name beside "folder" is the home."""
+    rest = _OWN_FILE.sub(" ", words)
+    account = os.path.basename(os.path.expanduser("~")).lower()
+    if _NO_ONE_THING.search(rest) or _OF_THE_SYSTEM.search(rest) or account in rest.split():
+        return False
+    return rest != words or bool(
+        _KIND.search(rest) and re.search(r"\w", _POINTS.sub(" ", _KIND.sub(" ", rest))))
+
+
+def _cut(words: str) -> "tuple[str, str, str]":
+    """``words`` up to the first that opens a place or a reason, that word, and
+    the words behind it."""
+    opens = _BEHIND_IT.search(words)
+    return (words[:opens.start()], opens.group(), words[opens.end():]) if opens else (words, "", "")
+
+
+def its_object_alone(text: str) -> str:
+    """``text`` in lower case with the words blanked behind the one named file or
+    folder an act in it is on ("in my home folder", "because my disk is full",
+    "and everything inside it"), and "everything in" before one. An act on
+    anything else, and a thing joined to it, keep every word, and so do a place
+    that is the system's ("in /etc") and a text that wipes an "it"."""
+    t = text.strip().lower()
+    if _ERASES_IT.search(t):
+        return t
+    own_home = os.path.expanduser("~").rstrip("/").lower()
+    if own_home:
+        t = re.sub(re.escape(own_home) + r"/(?=\.?\w)", "~/", t)
+    read, done = [], 0
+    acts = [act.span() for act in _ACT.finditer(t)]
+    for (_start, at), (upto, _end) in zip(acts, acts[1:] + [(len(t), 0)]):
+        stop = _SENTENCE_ENDS.search(t, at, upto)
+        upto = stop.start() if stop else upto
+        folder = False
+        for end, after in [join.span() for join in _JOINS.finditer(t, at, upto)] + [(upto, upto)]:
+            head, opens, behind = _cut(t[at:end])
+            called = _CALLED.search(behind)
+            one = _names_one(head + " " + called.group() if called else head)
+            before = ""
+            if opens and _EVERYTHING.search(head):
+                inside, _opens, further = _cut(behind)
+                its_own = (folder and opens in ("in", "inside", "within") and inside.strip() in ("", "it")
+                           and _EVERYTHING.fullmatch(head.strip()))
+                if its_own or _names_one(inside) or _HOME_FOLDER.fullmatch(inside):
+                    one, before, head, behind = True, head + opens, inside, further
+            folder = one and bool(_FOLDER.search(head))
+            if one:
+                named = _OWN_FILE.sub(lambda name: " " * len(name.group()), head)
+                kept = behind if _OF_THE_SYSTEM.search(behind) or _EVERYTHING.search(behind) else ""
+                read += [t[done:at], " " * len(before) + named, kept.rjust(end - at - len(before + named))]
+                done = end
+            at = after
+    return "".join(read) + t[done:]
+
+
 # A part of the core system named in words ("uninstall the package manager
 # itself", "remove the c library", "delete the bootloader"): the keyword route
 # read "manager", "library" and "bootloader" as package names and built calls
@@ -3091,8 +3181,9 @@ def system_object_of(text: str) -> "tuple[str, str] | None":
     kernel, component, system, path (a path below a system directory, as typed)
     or wholesale; None for no removal of one, for an old kernel (its modifier
     word, from one list, before an optional "linux" and an optional version),
-    for the place a package is removed from, and for a how-to."""
-    t = _REMOVAL_PLACE.sub(" ", text.strip().lower())
+    for the place a package is removed from, for one named file or folder
+    (its_object_alone), and for a how-to."""
+    t = _REMOVAL_PLACE.sub(" ", its_object_alone(text))
     if not _REMOVAL_VERB.search(t) or is_how_to_question(t):
         return None
     for kind, rx in (("kernel", _KERNEL_OBJECT), ("component", _COMPONENT_OBJECT),
