@@ -26,17 +26,22 @@ _THE_WHOLE = tuple(f"{whose} {what}" for whose in ("my", "this", "the", "our") f
     "system", "machine", "computer", "laptop", "pc", "desktop", "box")) + ("everything",)
 
 
-def _most(programs: list[dict], count: int) -> str:
-    """The programs that use the processor most, three at the most, and one
-    that keeps whole processors busy, whose share of all looks small."""
+def _most(programs: list[dict], count: int, busy: float) -> str:
+    """The programs that use the processor most, three at the most; one that
+    keeps whole processors busy, whose share of all looks small; and what of
+    ``busy`` no program that was seen accounts for."""
     most = [row for row in programs if row["share"] >= 0.005][:3]
-    if not most:
-        return "No program uses as much as 1 percent of the processor."
-    names = asked.listed([f"{row['name']} ({asked.share(row['share'])})" for row in most])
-    told = f"The programs that use the processor most: {names}."
-    whole = round(most[0]["share"] * count)
-    if 0.9 <= most[0]["share"] * count and whole < count:
-        told += f" {most[0]['name']} alone keeps {whole} of its {count} threads busy."
+    told = "No program that I can see uses as much as 1 percent of the processor."
+    if most:
+        names = asked.listed([f"{row['name']} ({asked.share(row['share'])})" for row in most])
+        told = f"The programs that use the processor most: {names}."
+        whole = round(most[0]["share"] * count)
+        if 0.9 <= most[0]["share"] * count and whole < count:
+            told += f" {most[0]['name']} alone keeps {whole} of its {count} threads busy."
+    rest = busy - sum(row["share"] for row in programs)
+    if rest >= max(0.01, busy / 4):
+        told += (f" Programs that I cannot see from here used {asked.share(rest)} of it: another account's, the system's, or ones that "
+                 "ended while I looked.")
     return told
 
 
@@ -72,7 +77,7 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     if whole is None or of_memory is None:
         return None
     programs = [row for row in read if row["kind"] == "program"]
-    busy, most = f"{asked.share(whole['share'])} busy, measured over one second", _most(programs, whole["count"])
+    busy, most = f"{asked.share(whole['share'])} busy, measured over one second", _most(programs, whole["count"], whole["share"])
     free = f"{memory_use.pair(of_memory)} of memory is available."
     if about == "processor" and named:
         its = next((row["share"] for row in programs if row["name"] == named), 0.0)

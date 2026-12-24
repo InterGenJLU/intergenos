@@ -420,7 +420,20 @@ def test_what_a_slow_machine_waits_for_is_named(this_machine):
 def test_a_quiet_processor_is_told_as_quiet(this_machine):
     this_machine.busy, this_machine.uses = 0.004, (("firefox", 0.002),)
     assert _tell(processor_use, "what is using my cpu") == (
-        "No program uses as much as 1 percent of the processor. The processor as a whole is under 1 percent busy, measured over one second.")
+        "No program that I can see uses as much as 1 percent of the processor. The processor as a whole is under 1 percent busy, "
+        "measured over one second.")
+
+
+def test_what_no_program_that_was_seen_accounts_for_is_told_as_such(this_machine):
+    hidden = "Programs that I cannot see from here used {} percent of it: another account's, the system's, or ones that ended while I looked."
+    this_machine.busy, this_machine.uses = 1.0, (("python3", 0.001),)
+    assert _tell(processor_use, "what is using my cpu") == (
+        f"No program that I can see uses as much as 1 percent of the processor. {hidden.format(100)} The processor as a whole is 100 "
+        "percent busy, measured over one second.")
+    this_machine.uses = (("firefox", 0.2), ("python3", 0.1))
+    for typed in ("what is using my cpu", "how busy is my processor", "why is my computer so slow"):
+        assert ("The programs that use the processor most: firefox (20 percent) and python3 (10 percent). firefox alone keeps 3 of its 16 "
+                f"threads busy. {hidden.format(70)}") in _tell(processor_use, typed)
 
 
 @pytest.mark.parametrize("typed", [
