@@ -135,7 +135,7 @@ Track which tools fire in each conversation turn. If any tool in the **ingress s
 - `read_clipboard` (if shipped)
 - `list_directory` (file metadata can carry injection in filenames)
 
-Whatever else puts text from outside before the model sets the watermark as well: a command that asked another machine (a network check, a page a command fetched after approval), an external tool's answer, and a picture or a file the person hands over. One record holds the watermark and the names the card of a file write gives (`IngressTracker.record_read_from_outside`).
+Whatever else puts text from outside before the model sets the watermark as well: a command that asked another machine (a network check, a page a command fetched after approval), an external tool's answer, and a picture or a file the person hands over. So does a command that prints what a file, a log or the clipboard holds, and a service's status, which ends in its log; one that says only what this machine is and does (`df`, `uname`, `systemctl is-active`, a file under `/sys`) does not, and a command the assistant does not know does (`safety.says_only_of_the_machine`). One record holds the watermark and the names the card of a file write gives (`IngressTracker.record_read_from_outside`).
 
 Read-only inspection of system state (e.g. `systemctl status` via `manage_services` in `query` mode) is NOT in the ingress set — it returns structured machine data, not free-text content that could carry instructions.
 

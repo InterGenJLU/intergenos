@@ -1620,6 +1620,8 @@ _READ_FROM_OUTSIDE = {
     "camera": "a picture the camera took",
     "picture": "the picture {}",
     "command": "what the command {} brought back",
+    "printed": "what the command {} printed",
+    "log": "the last log lines of the service {}",
     "tool": "what the outside tool {} answered",
     # A conversation opened again whose file keeps no list (IngressTracker.take_up).
     "not known": "not known, for it was saved without a list",
@@ -1658,12 +1660,21 @@ def _what_it_read_from_outside(
     outside: a built-in tool's when it succeeded (its failure is our own text),
     an outside tool's and a command's that asked another machine either way. A
     command did when it is of the class that leaves the machine, or when its
-    line holds an address (a page curl fetched after the person's yes)."""
+    line holds an address (a page curl fetched after the person's yes). Any
+    other command's is, either way, unless it says only what this machine is
+    and does (safety.says_only_of_the_machine): what a file, a log or the
+    clipboard holds is the same text behind cat as behind read_file. A
+    service's status prints the last lines of its log."""
     if external:
         return [("tool", tool_name)]
     command = str(arguments.get("command") or "") if tool_name == "run_command" else ""
     if risk_tier is ToolRiskTier.NETWORK_EGRESS or "://" in command:
         return [("command", command or tool_name)]
+    if command:
+        from intergen.safety import says_only_of_the_machine
+        return [] if says_only_of_the_machine(command) else [("printed", command)]
+    if tool_name == "manage_services" and arguments.get("action") == "status":
+        return [("log", str(arguments.get("service", "")))]
     if not result.success or tool_name not in INGRESS_TOOLS_V1:
         return []
     if tool_name == "web_search":

@@ -89,7 +89,8 @@ Something leaves the machine only in these cases:
   `traceroute` reaches the host it names. It runs without asking only when
   you asked for it directly and nothing from outside was read in that
   conversation: a web page, a search result, a file, a picture, an outside
-  tool's answer, or what an earlier check brought back. Otherwise InterGen
+  tool's answer, what a command printed from a file, a log or the clipboard,
+  or what an earlier check brought back. Otherwise InterGen
   shows you the command and asks first, so a second check in the same
   conversation asks. In the approval window you can allow that one command
   for the session; it then runs again without asking, and any other command

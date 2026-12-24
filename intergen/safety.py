@@ -86,12 +86,14 @@ _AUTO_COMMANDS_TWO_WORD = frozenset({
     # routed to the netlink redirect below, not auto-run into a SIGSYS coredump.
 })
 
-_AUTO_COMMANDS_SINGLE = frozenset({
+# Those that print what a file, a folder or a log holds, or what another machine
+# is called: text the machine did not write (says_only_of_the_machine).
+_AUTO_COMMANDS_THAT_READ = frozenset({
     # file inspection
     "cat", "head", "tail", "wc", "file", "stat", "md5sum",
     "sha256sum", "readlink", "realpath", "basename", "dirname",
     # search
-    "grep", "rg", "find", "locate", "which", "whereis", "type",
+    "grep", "rg", "find", "locate",
     # text-stream filters (read-only: read stdin/files, write stdout). Same AUTO
     # rationale as grep/find — a read-only pipeline like `du | sort | head` must
     # auto-run, not gate behind a needless confirm. (A write-form such as
@@ -101,7 +103,16 @@ _AUTO_COMMANDS_SINGLE = frozenset({
     # its -delete/-exec forms.)
     "sort", "uniq", "cut",
     # listing
-    "ls", "tree", "du", "df", "lsof",
+    "ls", "tree", "du", "lsof",
+    # logs
+    "dmesg",
+    # connections, by the names other machines give themselves
+    "netstat",
+})
+
+# Those that say what this machine is and does, or the call's own words.
+_AUTO_COMMANDS_OF_THE_MACHINE = frozenset({
+    "which", "whereis", "type", "df",
     # system info
     "ps", "free", "uptime", "uname", "lscpu", "lsblk",
     "lsusb", "lspci", "hostname", "whoami", "id", "nproc", "arch",
@@ -110,7 +121,7 @@ _AUTO_COMMANDS_SINGLE = frozenset({
     # they require AF_NETLINK (denied under F-038) and are handled by the
     # netlink redirect. `ifconfig`/`netstat` stay (they use /proc + AF_INET
     # ioctl, not netlink, so they run fine in the hardened daemon).
-    "ping", "dig", "nslookup", "host", "netstat", "traceroute",
+    "ping", "dig", "nslookup", "host", "traceroute",
     "ifconfig",
     # package info: NOT dpkg or rpm (2026-10-22). Both install and erase
     # packages as well as reading them, neither ships on InterGenOS (pkm is its
@@ -118,14 +129,13 @@ _AUTO_COMMANDS_SINGLE = frozenset({
     # printing (read-only queries — lpstat shows printers/jobs/status, lpq the
     # queue. lpoptions/lpadmin can WRITE config so they stay CONFIRM.)
     "lpstat", "lpq",
-    # logs
-    "dmesg",
     # misc read. NB: `env` is NOT here — it is classified by its WRAPPED command
     # (see the env handler in classify_command); bare env (print/set environment)
     # resolves to AUTO there. `printenv` (always read-only) stays AUTO.
     "date", "cal", "printenv", "echo", "printf", "test",
     "true", "false", "pwd", "groups",
 })
+_AUTO_COMMANDS_SINGLE = _AUTO_COMMANDS_THAT_READ | _AUTO_COMMANDS_OF_THE_MACHINE
 
 # ── AUTO forms that leave the machine (network egress) ──
 #
@@ -712,6 +722,49 @@ def _env_wrapped_command(parts: list[str]) -> str | None:
     i, split = _env_command_start(parts)
     rest = ([split] if split else []) + parts[i:]
     return _dequote(" ".join(rest)) if rest else None
+
+
+@functools.lru_cache(maxsize=1)
+def _state_commands() -> "frozenset[str]":
+    """The commands of data/readonly-state-map.json, each the answer to a question about this
+    machine's state; none when the file cannot be read, and each then counts as a reader."""
+    try:
+        data = json.loads(Path(__file__).with_name("data").joinpath("readonly-state-map.json").read_text("utf-8"))
+        return frozenset(entry["command"] for entry in data["classes"] if entry.get("command"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return frozenset()
+
+
+#: A file or a folder the kernel itself writes; never a process's own (its files, its words).
+_THE_KERNELS_OWN = re.compile(r"/(?:sys|proc/(?!self\b|thread-self\b)[a-z])(?!.*\.\.)[\w./:-]*")
+
+
+def says_only_of_the_machine(command: str) -> bool:
+    """Whether what a command prints is what this machine says of itself (its disks, its memory, its services)
+    or the call's own words, and nothing that a file, a log or the clipboard holds: that text came from
+    elsewhere, or can have, and can ask for what the person did not. A command this does not know, and one
+    that cannot be read, is taken to print such text."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return False
+    if not parts:
+        return False
+    if " ".join(parts) in _state_commands():
+        return True
+    folder, program = os.path.split(parts[0])
+    if folder not in ("", "/usr/bin", "/usr/sbin", "/bin", "/sbin"):
+        return False
+    if program == "env":
+        wrapped = _env_wrapped_command(parts)
+        return wrapped is None or says_only_of_the_machine(wrapped)
+    if program in _AUTO_COMMANDS_OF_THE_MACHINE:
+        return True
+    if program in ("systemctl", "systemd-analyze", "pkm"):
+        return " ".join((program, *parts[1:2])) in _AUTO_COMMANDS_TWO_WORD
+    named = [word for word in parts[1:] if not word.startswith("-")]
+    return (program in _AUTO_COMMANDS_THAT_READ and bool(named)
+            and all(_THE_KERNELS_OWN.fullmatch(word) for word in named))
 
 
 def _watch_wrapped_command(parts: list[str]) -> str | None:
