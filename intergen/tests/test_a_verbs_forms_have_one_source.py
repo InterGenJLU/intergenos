@@ -66,6 +66,10 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "the words that ask which program holds the memory (hog beside "
         "hogging): a set of words, no mapping of a form to its verb"),
+    ("class_routes/services.py", "_CALLED_TO_RESTART", "-"): (
+        "M", "stays",
+        "names a person has for the network's service: network beside "
+        "networking reads as a word and its -ing form"),
     ("class_routes/services.py", "_CALLED", "-"): (
         "D M", "stays",
         "what a person calls the print service: print beside printing are "

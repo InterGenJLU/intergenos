@@ -27125,7 +27125,7 @@ class ConversationRouter(RouterInterface):
             name = _SERVICE_ALIASES.get(name.lower().removesuffix(".service"), name)
             state, unit, words = self._read_service_unit(name)
             called = _service_act_named(user_input) if state == "unknown" else None
-            for other in self._units_called(called.name) if called is not None else ():
+            for other in self._units_called(called) if called is not None else ():
                 found, unit, _why = self._read_service_unit(other)
                 if found == "known":
                     state = found
@@ -27155,11 +27155,15 @@ class ConversationRouter(RouterInterface):
         return None
 
     @staticmethod
-    def _units_called(name: str) -> "tuple[str, ...]":
+    def _units_called(named: "_ServiceNamed") -> "tuple[str, ...]":
         """What the manager may call the service a person names, beside the
-        name itself: two words written as one ("network manager")."""
-        words = name.split()
-        return ("".join(words), "-".join(words)) if len(words) > 1 else ()
+        name itself: the units of an everyday name ("print spooler"), from the
+        services' own route, and two words written as one ("network manager")."""
+        # Late: that route reads this module.
+        from intergen.class_routes.services import units_called
+        words = named.name.split()
+        return units_called(named.act, named.name) + (
+            ("".join(words), "-".join(words)) if len(words) > 1 else ())
 
     def _no_such_service_told(self) -> "str | None":
         """What is said of an act on a service this machine does not have: that

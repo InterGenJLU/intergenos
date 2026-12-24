@@ -22,6 +22,12 @@ from intergen.tools.manage_services import canonical_service
 _CALLED = {"print spooler": ("cups",), "spooler": ("cups",), "print": ("cups",),
            "printing": ("cups",), "network manager": ("NetworkManager",),
            "cron": ("cron", "crond", "fcron")}
+# "Restart my network" asks for the service that keeps the connections; "is my
+# network up" asks after the connection, which another reading answers. So
+# these names stand for a service only where it is to be restarted.
+_CALLED_TO_RESTART = dict.fromkeys(
+    ("network", "networking", "network connection", "internet", "internet connection", "wifi", "wi-fi",
+     "wifi connection"), ("NetworkManager",))
 _UP = ("running", "up", "active", "on", "started", "alive")
 _DOWN = ("down", "stopped", "dead", "failed", "inactive")
 _HOW = f"(?P<how>{'|'.join((*_UP, *_DOWN, 'enabled', 'working', 'healthy', 'okay', 'ok'))})(?: and running)?"
@@ -69,6 +75,13 @@ def _named(typed: str) -> tuple[list[str], str] | None:
             return None
         names.append(name)
     return names, found.groupdict().get("how") or "status"
+
+
+def units_called(act: str, name: str) -> tuple[str, ...]:
+    """The units an act on a service may mean by a person's name for it, or
+    none where that name is no other than the unit's own."""
+    name = name.lower()
+    return _CALLED.get(name) or (_CALLED_TO_RESTART.get(name, ()) if act == "restart" else ())
 
 
 def _unit_of(name: str, units: dict[str, dict]) -> dict | None:
