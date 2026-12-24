@@ -77,6 +77,13 @@ def _after_the_leads(words: list[str]) -> list[str]:
         at += len(lead)
 
 
+def request_openings(text: str) -> list[str]:
+    """Each part of ``text`` in its plain words, after the run of entries of
+    _LEADS that opens it: where a request's own verb stands."""
+    return [" ".join(_after_the_leads(_TOKEN.findall(part)))
+            for part in _PARTS.split(text.lower().replace("’", "'"))]
+
+
 def asks_for_an_act(text: str) -> bool:
     """True where a part of ``text`` asks for an act: after the run of entries
     of _LEADS that opens the part, its first word is an act word or a command

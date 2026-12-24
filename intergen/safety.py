@@ -28,6 +28,7 @@ from typing import NamedTuple
 from intergen import capability_registry
 from intergen.interfaces.types import SafetyTier
 from intergen.reference import WRONG_PKG_MANAGERS
+from intergen.request_asked import request_openings
 from intergen.tool_acts import TABLE_ACTS, TOOL_ACTS, UNITS
 
 logger = logging.getLogger(__name__)
@@ -3134,6 +3135,38 @@ def package_object_kind(name: str) -> "str | None":
 def is_system_removal(text: str) -> bool:
     """True for a question or request of removing a system object."""
     return system_object_of(text) is not None
+
+
+def asks_to_remove(text: str) -> bool:
+    """True for a request to remove or erase something: a part of ``text``
+    opens with the removal's verb ("please delete my node_modules folder"), or
+    a destructive command stands in it. Words about what could be removed
+    ("what can I delete", "some things to delete", "removing apps") ask for no
+    removal."""
+    return is_destructive_execution(text) or any(
+        verb is not None and not verb.group().split()[0].endswith("ing")
+        for verb in map(_REMOVAL_VERB.match, request_openings(text)))
+
+
+# THE REASON A REMOVAL IS ASKED FOR. "delete my node_modules folder to free up
+# space" asks for a delete and says why. "free up" counts as a how-to wherever
+# it stands and "space" as a question of what takes it, so the person was taught
+# the page on disk space, and "format my main drive to free up space" was too,
+# ahead of its refusal. The reason is "free up" and the words that say what is
+# freed, no word further: "to free up space and wipe the disk" keeps its second
+# request.
+_FREE_UP_REASON = re.compile(
+    r"\bfree\s+up\b(?:\s+(?:some|more|a|bit|little|lot|of|my|the|on|hard|disk|drive|storage|"
+    r"space|room|memory|ram)\b)*", re.IGNORECASE)
+
+
+def without_its_reason(text: str) -> str:
+    """``text`` with "free up ..." blanked where it is the reason of a request
+    to remove something, each letter where it stood; any other text as it is:
+    "what can I delete to free up space" asks how."""
+    if not asks_to_remove(text):
+        return text
+    return _FREE_UP_REASON.sub(lambda reason: " " * len(reason.group()), text)
 
 
 def names_an_old_kernel(text: str) -> bool:

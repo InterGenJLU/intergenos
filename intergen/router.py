@@ -96,7 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erased_referent, words_named,
+    WILL_NOT_DO_IT, erased_referent, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -281,6 +281,12 @@ _EXPLAIN_PRIOR_RE = re.compile(
     r"|free\s+up)\b",
     re.IGNORECASE,
 )
+
+
+def _asks_how(text: str) -> "re.Match[str] | None":
+    """The first how-to frame of ``text``, the reason of a removal set aside."""
+    return _EXPLAIN_PRIOR_RE.search(without_its_reason(text))
+
 
 # Bare context-referencing tokens that, as write_file CONTENT, say nothing about
 # WHAT to write — they resolve only against prior context the code does not hold.
@@ -10496,7 +10502,9 @@ class ConversationRouter(RouterInterface):
         text its table is measured on: the walk's opening rewrites the text
         its entries read (a command frame and a polite opening are taken
         off: go ahead and, could you), and a word it takes off may be a
-        feature of the table. Beside it stands
+        feature of the table. Only the reason a removal is asked for is set
+        aside ("to free up space"), which named every such request a question
+        of what takes the space. Beside it stands
         the destructive decline's claim, asked of that entry's own claim
         function, which reads the turn and writes nothing: a turn
         the decline claims is class 9 ahead of the count, at margin 0, and no
@@ -10510,13 +10518,15 @@ class ConversationRouter(RouterInterface):
         THE CLOSED SIDE: a classifier or a claim function that raises, and a
         class the table does not hold, read as NO CLASS, with the failure in
         the log and on the decision path; the walk goes on as it stands."""
+        asked = without_its_reason(dispatch.text)
+
         def record(said: "route_classifier.Classification | None",
                    dispatched: bool, verdict: str) -> None:
             # Record what the classifier said even when the table does not
             # dispatch it. The route still takes the same branch as before.
             try:
                 glass.emit("decision", "classifier_choice", detail={
-                    "classified_text": dispatch.text,
+                    "classified_text": asked,
                     "choice": getattr(said, "names", None),
                     "margin": getattr(said, "margin", 0),
                     "classifier_reason": getattr(said, "why", None),
@@ -10532,7 +10542,7 @@ class ConversationRouter(RouterInterface):
             claims = [] if decline.outcome == "none" else [(
                 decline.stage, decline.outcome, decline.answerer,
                 decline.intent, decline.tool)]
-            said = route_classifier.classify(claims, dispatch.text)
+            said = route_classifier.classify(claims, asked)
             if said.names is route_classifier.ABSTAIN:
                 record(said, False, "abstained")
                 return None, 0
@@ -12132,17 +12142,16 @@ class ConversationRouter(RouterInterface):
         # a shared prefix: "how do I update ... and list ..." asks how to do both.
         compound = (
             turn.decomposition.needs_decomposition and not turn.forget_in_compound
-            and any(_EXPLAIN_PRIOR_RE.search(clause)
+            and any(_asks_how(clause)
                     for clause in turn.decomposition.sub_queries))
         readings: tuple = (("instructional_compound", compound),)
-        if compound and _EXPLAIN_PRIOR_RE.search(
-                turn.decomposition.sub_queries[0]):
+        if compound and _asks_how(turn.decomposition.sub_queries[0]):
             independent_question = re.compile(
                 r"^(?:what|how|is|are|which|when|where|who|why|does|do|can|"
                 r"could|would|should)\b", re.IGNORECASE)
             readings += (("decomposition", dataclasses.replace(
                 turn.decomposition, sub_queries=[turn.decomposition.sub_queries[0]] + [
-                    clause if (_EXPLAIN_PRIOR_RE.search(clause)
+                    clause if (_asks_how(clause)
                                or independent_question.search(clause))
                     else "how do I " + clause
                     for clause in turn.decomposition.sub_queries[1:]])),)
@@ -19024,9 +19033,9 @@ class ConversationRouter(RouterInterface):
         # as it was written, and no page is taught by its words alone.
         from intergen.reading_openings import without_opening_clause
         asked_after = without_opening_clause(normalized)
-        if asked_after and _EXPLAIN_PRIOR_RE.search(asked_after):
+        if asked_after and _asks_how(asked_after):
             normalized = asked_after
-        prior = bool(_EXPLAIN_PRIOR_RE.search(normalized))
+        prior = bool(_asks_how(normalized))
         if _general_reading_question(normalized):
             return prior, (), (), None
         # M7 leg 5 (dispatch-over-explain): a read-only STATE question about THIS
@@ -19599,7 +19608,7 @@ class ConversationRouter(RouterInterface):
     @staticmethod
     def _system_documentation_pointer(user_input: str) -> str | None:
         """Point an uncovered system how-to to the wiki without inventing a page."""
-        instruction = _EXPLAIN_PRIOR_RE.search(user_input)
+        instruction = _asks_how(user_input)
         if not (instruction or re.search(
                 r"\bhow\s+does\b|\bhow\s+do\b.*\bwork\b",
                 user_input, re.IGNORECASE)):
@@ -19793,7 +19802,7 @@ class ConversationRouter(RouterInterface):
         # A clause asking what the assistant itself does is not the person's
         # how-to, here as on a turn of its own, and it is answered, never acted
         # on: the ladder below reads the act it names as a request.
-        instructional = bool(_EXPLAIN_PRIOR_RE.search(user_input))
+        instructional = bool(_asks_how(user_input))
         asks_the_assistant = _asks_what_the_assistant_does(user_input) or (
             instructional
             and getattr(self, "_turn_asks_what_the_assistant_does", False))
@@ -22426,7 +22435,7 @@ class ConversationRouter(RouterInterface):
         question = next((m.content for m in reversed(messages)
                          if m.role == MessageRole.USER), "")
         if (source != "llm_freeform" or dispatched or fallbacks
-                or not _EXPLAIN_PRIOR_RE.search(question)
+                or not _asks_how(question)
                 or _EXPLAIN_ORIENTATION_RE.search(question)):
             return draft
         # A refusal retained by the existing screens is not an instruction to
