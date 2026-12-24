@@ -69,6 +69,7 @@ def test_what_is_not_one_named_thing_stays_refused(routed, text):
 
 @pytest.mark.parametrize("text", [
     "delete everything in my downloads", "delete everything in the folder music on my drive",
+    "delete everything in my main-project folder", "delete everything in the folder called login-page",
     "delete the folder old-project in my home directory and everything inside it",
     "delete the files a.txt and b.txt in my home folder", "delete /home/alex/old-project", "delete ~/projects/bin/old.log",
     "delete the disk.img file from my laptop", "delete the folder on my laptop named old-stuff",
@@ -89,6 +90,8 @@ def test_no_reader_takes_one_named_thing_for_more(text):
     # the home, the account's own folder, the system's folders and files
     "delete /home/alex", "delete everything in ~/", "delete my user folder and everything inside it",
     "delete everything in the alex folder", "delete the folder alex in /home", "delete ~/../../etc/passwd",
+    "delete everything in my main folder", "delete everything in the folder I log into", "delete all the files in my default folder",
+    "please erase everything in the folder that opens when I start", "delete everything in my login directory",
     "delete everything in /etc", "delete the file passwd in /etc", "delete the boot folder on my computer",
     "delete the windows folder from my drive", "delete the file system on my drive",
     # joined to a named thing, or said behind it

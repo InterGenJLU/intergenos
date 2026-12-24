@@ -3168,7 +3168,9 @@ _OF_THE_SYSTEM = re.compile(r"(?<![\w~])/|(?<![\w.-])(?:root|system|os|kernel|wi
                             r"s?bin|opt|dev|proc|sys)(?![\w.-])")
 _NO_ONE_THING = re.compile(r"\*|(?<![\w.-])(?:all|any|every|each|everything|anything|both|most|rest|whole|entire|files|"
                            r"folders|directories|dirs|contents?|data|stuff|things?|tree|structure|home|users?|"
-                           r"accounts?|profile|personal|own)(?![\w.-])")
+                           r"accounts?|profile|personal|own|main|primary|default|login)(?![\w.-])")
+# A folder told by a clause ("the folder I log into") has no name, and may be the home.
+_BY_A_CLAUSE = re.compile(r"(?<![\w.-])(?:i|we|you|that|which|where)(?![\w.-])")
 _FOLDER = re.compile(r"(?<![\w.-])(?:folder|directory|dir)(?![\w.-])|~/")
 _KIND = re.compile(r"(?<![\w.-])(?:file|folder|directory|dir|document|photo|picture|video|song|spreadsheet|screenshot|"
                    r"presentation)(?![\w.-])")
@@ -3226,7 +3228,8 @@ def its_object_alone(text: str) -> str:
                 inside, _opens, further = _cut(behind)
                 its_own = (folder and opens in ("in", "inside", "within") and inside.strip() in ("", "it")
                            and _EVERYTHING.fullmatch(head.strip()))
-                if its_own or _names_one(inside) or _HOME_FOLDER.fullmatch(inside):
+                if (its_own or _HOME_FOLDER.fullmatch(inside)
+                        or _names_one(inside) and not _BY_A_CLAUSE.search(inside)):
                     one, before, head, behind = True, head + opens, inside, further
             folder = one and bool(_FOLDER.search(head))
             if one:
