@@ -136,6 +136,9 @@ _LOOKUPS = {
     ("dispatch_token.py", "dispatch_key_path_for_user", "pwd.getpwnam"),
     ("router.py", "ConversationRouter._own_privilege_reading", "pwd.getpwuid"),
     ("router.py", "_own_account_command", "pwd.getpwuid"),
+    # The group a question names: whether it exists is all that is read, and no
+    # right follows from it for anybody.
+    ("router.py", "_a_group_of_this_machine", "grp.getgrnam"),
     ("setup.py", "_invoking_user", "pwd.getpwuid"),
     ("setup.py", "_invoking_user", "pwd.getpwnam"),
     ("tool_process.py", "tool_environment", "pwd.getpwuid"),
