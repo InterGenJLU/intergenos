@@ -96,7 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, answers_only, erased_referent, without_its_reason, words_named,
+    WILL_NOT_DO_IT, erased_referent, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -13196,12 +13196,13 @@ class ConversationRouter(RouterInterface):
         pronoun alone ("just format it, do it now") or by a noun of that same
         request ("delete those files anyway"), or "". Their requests are read
         back from the last one, the earlier parts of a split turn first, past
-        those that only press too or only answer the refusal; the first that
-        names a thing of its own decides, and it is the one meant where it was
-        refused as an irreversible act, or answered as a question of one, and
-        holds every word ``text`` points with: "delete that old-photos folder"
-        is a request of its own. A package's removal is neither. It reads the
-        conversation and writes nothing."""
+        those that only press too; the first other one decides, and it is the
+        one meant where it was refused as an irreversible act, or answered as a
+        question of one, and holds every word ``text`` points with: "delete that
+        old-photos folder" is a request of its own. An earlier part of the same
+        turn whose every word is a word of the sentence ("I am sure, delete
+        them") names nothing and is no such request. A package's removal is
+        neither. It reads the conversation and writes nothing."""
         named = erased_referent(text)
         if named is None:
             return ""
@@ -13209,20 +13210,23 @@ class ConversationRouter(RouterInterface):
         answer = WILL_NOT_DO_IT
         before = [(message.role, message.content or "")
                   for message in self._conv.history or []]
-        before += [(MessageRole.USER, part)
-                   for part in getattr(self, "_compound_earlier_parts", ())]
+        parts = getattr(self, "_compound_earlier_parts", ())
+        before += [(MessageRole.USER, part) for part in parts]
+        nameless = {part for part in parts
+                    if (_REPLY_GRAMMAR_WORDS | _REPLY_FUNCTION_WORDS).issuperset(_reply_words(part))}
         for role, said in reversed(before):
             if role != MessageRole.USER:
                 answer = said
+                continue
+            if said in nameless:
                 continue
             if (is_erasure_question(said) or is_system_removal(said)
                     or (_destructive_barrier(said) and WILL_NOT_DO_IT in answer)):
                 return said if named <= words_named(said) else ""
             earlier = erased_referent(said)
-            if earlier is not None:
-                named |= earlier
-            elif not answers_only(said):
+            if earlier is None:
                 return ""
+            named |= earlier
         return ""
 
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
