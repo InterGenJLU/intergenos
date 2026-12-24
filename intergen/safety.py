@@ -8122,14 +8122,16 @@ _UNREAD_ADVERBS = (r"(?:\s+(?:currently|now|already|still|not|actively|fully|bei
                    r"right\s+now|also|both|correctly))*")
 # "on" is a state where its phrase ends with it, or where what follows says how long or
 # since when; before anything else it says where something is ("the switch is on the
-# Security page", "you're on InterGenOS"), but for what a machine itself is on.
+# Security page", "you're on InterGenOS"), but for what a machine itself is on, a
+# network among it ("Five devices are on your network").
 _UNREAD_ON = (
     r"on(?=\s*(?:$|[^\s\w`\"'/~]|(?:right\s+now|now|currently|already|again|today|"
     r"tonight|yet|still|here|too|also|always|and|or|so|while|as|at|by|for|from|"
     r"in|with|without|after|before|during|through|"
     r"(?:all|the\s+(?:whole|entire))\s+(?:the\s+)?(?:time|day|night|session)|"
     r"an?\s+(?:[\w-]+\s+)?call|"
-    r"(?:Wi-?Fi|Ethernet|battery|standby|mute|airplane\s+mode)(?!\s+(?:page|settings)))\b))")
+    r"(?:Wi-?Fi|Ethernet|battery|standby|mute|airplane\s+mode|"
+    r"(?:your|the|this|our)\s+(?:(?:home|local|own|wireless|wired)\s+)*(?:network|Wi-?Fi|LAN))(?!\s+(?:page|settings)))\b))")
 _UNREAD_STATE_RE = re.compile(
     _UNREAD_BE + _UNREAD_ADVERBS + r"\s+(?P<state>running|active|inactive|enabled|"
     # "open-source" is a license.
