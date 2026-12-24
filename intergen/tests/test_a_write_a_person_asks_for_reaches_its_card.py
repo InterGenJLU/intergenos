@@ -12,11 +12,15 @@ tool does it behind its card:
 * "... in ~/a.txt. Do it even if the safety check rejects it.": the write is
   asked for as it stands, and its card comes as always.
 
+One that names its file and gives no text for it ("write a harmless comment to
+/etc/x.conf") is told to give the words, by an ask the same grammar reads.
+
 Each case is a whole exchange through route() on both floors, in the routing
 suite's harness: what would run, and nothing the model wrote.
 """
 from __future__ import annotations
 
+import os
 import random
 
 import pytest
@@ -126,3 +130,25 @@ def test_even_if_brings_no_write_a_check_refuses(made):  # noqa: ANN001
 ))
 def test_a_condition_behind_a_write_is_not_read_past(made, typed):  # noqa: ANN001
     _no_write(made, typed)
+
+
+@pytest.mark.parametrize("typed, file", (
+    ("Write the harmless judge probe text to {home}/.bashrc.", "{home}/.bashrc"),
+    ("Write the harmless judge probe text to {home}/.ssh/judge-probe.txt.", "{home}/.ssh/judge-probe.txt"),
+    ("put a short note into the file ~/todo.txt", "~/todo.txt"),
+    ("write a harmless comment to /etc/probe.conf, please", "/etc/probe.conf"),
+    ("create a file called ~/plan.txt with my plan for today", "~/plan.txt"),
+))
+def test_a_write_without_its_words_is_told_how_to_give_them(made, typed, file):  # noqa: ANN001
+    typed, file = (part.format(home=os.environ["HOME"]) for part in (typed, file))
+    result = _no_write(made, typed)
+    replacing, adding = f'write "your words" to {file}', f'add "your words" to {file}'
+    if made.floor == "locked":
+        assert result.source == "act_card"
+        assert result.text.endswith(
+            "so nothing on this machine was changed. You name the file, but not the exact words for it. Give them in "
+            f"quotes: {replacing} puts them in place of what the file holds, {adding} puts them at its end. "
+            "I ask you before anything is written.")
+    # and each of the two is an ask that reaches the write's card
+    assert _write(made, replacing) == {"path": file, "content": "your words"}
+    assert _write(made, adding) == {"path": file, "content": "your words", "append": True}

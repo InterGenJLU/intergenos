@@ -1101,6 +1101,25 @@ def _write_content(raw: str, *, given: bool = False) -> "str | None":
     return content
 
 
+def _read_write_ask(text: str) -> "tuple[re.Match | None, bool]":
+    """The write grammar's reading of ``text``, or None, and whether its words
+    stand behind "the following"."""
+    following = _WRITE_THE_FOLLOWING_RE.match(text)
+    return (following or _WRITE_TARGET_FIRST_RE.match(text)
+            or _WRITE_CONTENT_FIRST_RE.match(text) or _WRITE_ADD_RE.match(text)
+            ), bool(following)
+
+
+def _file_without_its_words(typed: str) -> str:
+    """The file, as typed, of a write that names it and gives no text for it
+    ("write a harmless comment to /etc/x.conf"), or ""."""
+    match, given = _read_write_ask(_without_courtesy(typed).strip())
+    if (match is None or _write_target(match.group("target")) is None
+            or _write_content(match.group("content"), given=given) is not None):
+        return ""
+    return match.group("target").rstrip(_ASK_TRAILING_PUNCT)
+
+
 def _the_write_is_never_made(path: str) -> bool:
     """Whether the write tool refuses ``path`` whoever asks (write_file.never_written)."""
     from intergen import dispatch_token
@@ -1137,13 +1156,11 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     text = _without_courtesy(user_input).strip()
     if is_destructive_execution(text) or is_destructive_intent(text):
         return None
-    following = _WRITE_THE_FOLLOWING_RE.match(text)
-    match = (following or _WRITE_TARGET_FIRST_RE.match(text)
-             or _WRITE_CONTENT_FIRST_RE.match(text) or _WRITE_ADD_RE.match(text))
+    match, given = _read_write_ask(text)
     if match is None:
         return None
     path = _write_target(match.group("target"))
-    content = _write_content(match.group("content"), given=bool(following))
+    content = _write_content(match.group("content"), given=given)
     if path is None or content is None:
         return None
     behind = match.groupdict()
@@ -8985,6 +9002,12 @@ _ACT_CARD_RUN_STEP = ("I have no set way to turn that request into a command, "
                       "type \"run\" and the command.")
 _ACT_CARD_GENERAL_STEP = (_ACT_CARD_RUN_STEP
                           + " If you don't know the command, ask me how it is done.")
+# For a write that names its file and gives no text: the two asks the write
+# grammar reads, each with its own act on what the file holds.
+_ACT_CARD_WORDS = ('You name the file, but not the exact words for it. Give them in quotes: '
+                   'write "your words" to {file} puts them in place of what the file '
+                   'holds, add "your words" to {file} puts them at its end. I ask '
+                   'you before anything is written.')
 # For an act one of our own how-to texts teaches, the text stands behind it.
 _ACT_CARD_TAUGHT = "This is how it is done:"
 _ACT_CARD_PAGE = "You can make this change yourself in Settings: open Settings → {page}."
@@ -8996,7 +9019,7 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
     it gives by name: "never_written", "open_mode", "forgotten_password", "firewall_off",
-    "own_service", KIND:WORD of the entry that fits,
+    "own_service", "words_for_a_file", KIND:WORD of the entry that fits,
     "howto:" and the text's name, "settings:" and the page's name, "general", or
     "none" where no clause asks for a change of the machine. ``taught`` gives our
     own how-to text for the act as (name, text), or None; ``settings`` the page of
@@ -9019,6 +9042,9 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     itself = act_card.own_service_reason(typed)
     if itself:
         return f"{said} {itself}", "own_service"
+    unsaid = _file_without_its_words(typed)
+    if unsaid:
+        return f"{said} {_ACT_CARD_WORDS.format(file=unsaid)}", "words_for_a_file"
     for kind, keys, step in _ACT_CARD_STEPS:
         found = sorted(keys & {word.lower() for word in words.get(kind, ())})
         if found:
