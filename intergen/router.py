@@ -4197,10 +4197,11 @@ _WEB_SEARCH_EXPLANATION_TAIL_RE = re.compile(
     r"|plain\s+(?:english|language)))?\s*[?!.]*\s*$", re.IGNORECASE)
 # A word that points back names nothing to look for, nor do the small words behind it:
 # "search the web for that again" and "... for it tomorrow" sent "that again" and "it
-# tomorrow" (2026-12-24). With one of the first the earlier question is meant.
+# tomorrow", "google that again" sent "again" (2026-12-24). With one of the first the
+# earlier question is meant.
 _NOW_OR_AGAIN = r"(?:\s+(?:again|once\s+more|too|instead|first|today|now|right\s+now|quickly|fast))*"
 _ONLY_POINTS_BACK_RE = re.compile(
-    r"(?:it|that|this|them|those|these)(?:" + _NOW_OR_AGAIN + r"|(?:\s+(?:later|tomorrow|tonight|soon))*)", re.IGNORECASE)
+    r"(?:it|that|this|them|those|these)(?:\s+(?:for\s+me|please))*(?:" + _NOW_OR_AGAIN + r"|(?:\s+(?:later|tomorrow|tonight|soon))*)", re.IGNORECASE)
 _WEB_SEARCH_REFERENCE_RE = re.compile(
     r"(?:look\s+(?:it|that|this)\s+up(?:\s+on\s+(?:the\s+)?(?:web|internet))?"
     r"|google\s+(?:it|that|this)"
@@ -4994,6 +4995,13 @@ def _web_request_clauses(text: str) -> list[str]:
     return [text[:-len(parts[-1])].rstrip(" .!?"), parts[-1]]
 
 
+def _only_points_back(asked_for: str) -> bool:
+    """Whether what a search is asked for is a word that points back and nothing
+    more, the small words behind it and the tails aside (_ONLY_POINTS_BACK_RE)."""
+    said = _WEB_SEARCH_TAIL_RE.sub("", _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", asked_for))
+    return _ONLY_POINTS_BACK_RE.fullmatch(said.strip(" .,;:!?")) is not None
+
+
 def _web_search_target(normalized: str, *, for_query: bool = False
                        ) -> str | None:
     """What a web-search sentence asks to look up, or None when it names nothing.
@@ -5023,6 +5031,9 @@ def _web_search_target(normalized: str, *, for_query: bool = False
     # Peel the connectives one at a time — "and see how much …" is two of them.
     joiner = _WEB_SEARCH_JOINER_RE
     while True:
+        # Read before its word is peeled off: what is left of "that again" is "again".
+        if _only_points_back(text):
+            return None
         filler = joiner.match(text)
         stripped = text[filler.end():] if filler else text
         if filler and joiner is _WEB_SEARCH_JOINER_RE and filler["own"]:
@@ -5037,7 +5048,7 @@ def _web_search_target(normalized: str, *, for_query: bool = False
     if not text:
         return None
     words = [w.strip(".,;:!?\"'") for w in text.lower().split()]
-    if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words) or _ONLY_POINTS_BACK_RE.fullmatch(text.strip(" .,;:!?")):
+    if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
         return None
     if _FOR_FORM_RE.match(verb.string) and _reads_as_a_statement(text):
         return None
@@ -5068,7 +5079,7 @@ def _goes_on_after_a_search_word(normalized: str) -> bool:
     and no search either unless a closed form names one (_web_search_target)."""
     text = _web_request_text(normalized or "")
     word = _SEARCH_WORD_AT_START_RE.match(text)
-    if not word:
+    if not word or _only_points_back(re.sub(r"^\s*for\b", "", text[word.end():])):
         return False
     rest = _WEB_SEARCH_TAIL_RE.sub("", text[word.end():])
     return any(w and w not in _WEB_SEARCH_EMPTY_WORDS
@@ -17551,7 +17562,8 @@ class ConversationRouter(RouterInterface):
         named = (_distilled_web_query(_merge_named_place(question, "")).strip()
                  if question else "")
         words = [w.strip(".,;:!?\"'") for w in named.lower().split()]
-        if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
+        if (not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words)
+                or (_SEARCH_WORD_AT_START_RE.match(_web_request_text(named)) and not _goes_on_after_a_search_word(named))):
             self._conv.pending_search_offer = None
             glass.emit("decision", "held_search_names_nothing", detail={
                 "asked": question})

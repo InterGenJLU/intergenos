@@ -62,6 +62,12 @@ STANDS = (
     "search the web for hotels, tomorrow night", "google tomorrow", "google no man's sky", "search the web for a clinic, no one should know",
     "search the web? no?", "can you search the web?", "google it for me please", "search the web for portland, maine", "don't google it", "no thanks",
     "no, I have a rash on my leg", "you can't search the web, no?", "what is my hostname? no, wait")
+# A word that points back, with a small word behind it, names nothing to look for: the earlier question is meant, or nothing.
+SMALL_WORDS = ("again", "once more", "too", "first", "instead", "today", "now", "quickly")
+POINTS_BACK = tuple(f"{verb} {word} {behind}" for verb in ("google", "web search", "search the web for", "search online for", "do a web search for")
+                    for word in ("it", "that", "this") for behind in SMALL_WORDS) + (
+    "google those again", "look that up again", "look it up on the web again", "google that for me again", "google that again please", "google that again for me",
+    "google that again and give me the links", "please google that again", "can you google this once more?", "search the web to find that again", "go online and find that again")
 SENT_AT_ONCE = ("search the web for the weather tomorrow", "search the web for how to stop snoring", "search the web for portland, maine",
                 "search the web for leave it to beaver", "search the web for what to do later in life")
 
@@ -178,6 +184,23 @@ def test_a_search_for_that_again_is_the_earlier_questions(walked):
             router._conv.pending_search_offer] != [None], said
         _result, sent, _router = _say(walked, said)
         assert sent == [], said
+
+
+@pytest.mark.parametrize("before", [(), ("I have a rash on my leg",)], ids=["alone", "behind a private statement"])
+def test_a_small_word_behind_a_word_that_points_back_is_never_looked_for(walked, before):
+    """"Google that again" sent "again" (2026-12-24)."""
+    for said in POINTS_BACK:
+        _result, sent, router = _say(walked, *before, said)
+        offered = str(router._conv.pending_search_offer or "").lower()
+        assert (sent, [word for word in SMALL_WORDS if offered.endswith(word)]) == ([], []), (said, offered)
+
+
+@pytest.mark.parametrize("said", [said for said in POINTS_BACK if said.startswith(("google that", "google this", "web search that", "search the web for that"))
+                                  and "for me again" not in said])
+def test_with_a_small_word_behind_it_the_earlier_question_is_the_one_looked_for(walked, said):
+    _result, sent, router = _say(walked, QUESTION, said)
+    found = [*sent, *filter(None, [router._conv.pending_search_offer])]
+    assert found and all("generator" in str(query) for query in found), (said, found)
 
 
 def test_a_prohibition_is_never_lost_with_the_search(walked):
