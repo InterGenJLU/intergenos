@@ -5,7 +5,7 @@
     "triggers": [
       "how do I change my screen resolution"
     ],
-    "answer": "Open GNOME Settings → Displays and pick from the \"Resolution\" dropdown, then click \"Apply\" (it reverts if you don't confirm, so a bad choice can't lock you out). On Wayland the compositor (Mutter) handles this natively.",
+    "answer": "Open GNOME Settings → Displays and pick the video resolution from the \"Resolution\" dropdown, then click \"Apply\" (it reverts if you don't confirm, so a bad choice can't lock you out). On Wayland the compositor (Mutter) handles this natively.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

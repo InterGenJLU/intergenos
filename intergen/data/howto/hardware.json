@@ -35,7 +35,7 @@
     "triggers": [
       "how do I pair a bluetooth mouse"
     ],
-    "answer": "Open GNOME Settings → Bluetooth, turn Bluetooth on, put the mouse into pairing mode (usually a button underneath), and click it when it appears in the device list. It pairs and starts working immediately, and reconnects on its own next time.",
+    "answer": "Open GNOME Settings → Bluetooth, turn Bluetooth on, put the mouse or keyboard into pairing mode (usually a button underneath a mouse, a key held down on a keyboard), and click it when it appears in the device list. It pairs and starts working immediately, and reconnects on its own next time.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

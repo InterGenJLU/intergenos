@@ -94,7 +94,7 @@
     "triggers": [
       "how do I kill a frozen program"
     ],
-    "answer": "Find it and stop it:\n```\npkill <name>                 # by name, e.g. pkill firefox\n# still stuck? force it:\npkill -9 <name>\n```\nOn the GNOME (Wayland) desktop you can also open **System Monitor**, select the app, and hit\n**End Process**. Use `-9` (SIGKILL) only when a normal `pkill` doesn't work.",
+    "answer": "Find the program behind the frozen window and stop it:\n```\npkill <name>                 # by name, e.g. pkill firefox\n# still stuck? force it:\npkill -9 <name>\n```\nOn the GNOME (Wayland) desktop you can also open **System Monitor**, select the app, and hit\n**End Process**. Use `-9` (SIGKILL) only when a normal `pkill` doesn't work.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

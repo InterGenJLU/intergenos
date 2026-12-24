@@ -171,7 +171,7 @@
     "triggers": [
       "how do I mount a usb drive"
     ],
-    "answer": "```\nDesktop: just plug it in — it auto-mounts (udisks2/gvfs) and appears in Files (Nautilus) in the sidebar.\n  Click the eject icon in Files to safely remove it.\nTerminal:\n  lsblk                              # find the device, e.g. /dev/sdb1\n  udisksctl mount -b /dev/sdb1       # mount via udisks (no sudo, mounts under /run/media/$USER/)\n  udisksctl unmount -b /dev/sdb1     # unmount when done\n```",
+    "answer": "A USB drive or stick:\n```\nDesktop: just plug it in — it auto-mounts (udisks2/gvfs) and appears in Files (Nautilus) in the sidebar.\n  Click the eject icon in Files to safely remove it.\nTerminal:\n  lsblk                              # find the device, e.g. /dev/sdb1\n  udisksctl mount -b /dev/sdb1       # mount via udisks (no sudo, mounts under /run/media/$USER/)\n  udisksctl unmount -b /dev/sdb1     # unmount when done\n```",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },
