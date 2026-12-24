@@ -6633,8 +6633,14 @@ def honest_action_fallback() -> str:
 # shall-I / I'll-… -for-you) AND an ACTION verb must BOTH be present, so an offer to
 # EXPLAIN or CLARIFY ("want me to explain how that works?") is never flagged — only
 # an offer to PERFORM a system action the toolless model cannot back.
+# What asks for a yes is an offer whatever it offers: the yes is all it waits for
+# ("Say yes to help with your printer, and I'll assist with the steps").
+_ASKS_FOR_A_YES_RE = re.compile(
+    r"\bsay\s+(?:yes|the\s+word)\b[^.?!\n]{0,60}?(?:\band|,)\s+i(?:['’]ll| will| can)\b",
+    re.IGNORECASE)
 _MODEL_OFFER_FRAME_RE = re.compile(
-    r"\bsay\s+(?:yes|the\s+word)\s+and\s+i(?:['’]ll| will| can)\b"
+    _ASKS_FOR_A_YES_RE.pattern +
+    r""
     r"|(?:just\s+)?let\s+me\s+know\s+(?:if\s+you(?:['’]d| would)?\s+(?:like|want)|"
     r"and\s+i(?:['’]ll| will))\b"
     r"|\bwant\s+me\s+to\b"
@@ -6751,7 +6757,8 @@ def _self_offer(text: str) -> str | None:
                     or _ASKS_WHICH_RE.search(sentence, 0, fm.start())):
                 continue
             span = fm.group(0)
-            if (_MODEL_OFFER_ACTION_RE.search(span) or _OFFER_ACT_RE.search(span)
+            if (_ASKS_FOR_A_YES_RE.match(span)
+                    or _MODEL_OFFER_ACTION_RE.search(span) or _OFFER_ACT_RE.search(span)
                     or _OFFER_GOVERNED_RE.match(sentence, fm.end())):
                 return span.strip()
         for tm in _OFFER_ELIDED_TAIL_RE.finditer(sentence):

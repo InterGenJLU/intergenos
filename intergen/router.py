@@ -25428,8 +25428,16 @@ class ConversationRouter(RouterInterface):
     def _code_offer_staged(self) -> bool:
         """True if a CODE-owned offer is armed this turn (its confirmation is
         tracked by the state machine) — so a matching model-authored offer is
-        legitimate, not a masquerade. getattr-guarded for partial-construction."""
-        return (self._conv.pending_action_offer is not None
+        legitimate, not a masquerade. getattr-guarded for partial-construction.
+
+        An action offer kept from an earlier turn is none of this turn's: the
+        reply is told beside the reminder of it, and a yes runs that act, so
+        "Do you want me to install it?" in the model's words would have had its
+        yes run another command."""
+        staged = self._conv.pending_action_offer
+        kept = any(label == "offer" and held is staged
+                   for label, held in self._turn_held_objects)
+        return (staged is not None and not kept
                 or self._conv.pending_memory_offer is not None
                 or self._conv.pending_ipv6_offer is not None)
 
