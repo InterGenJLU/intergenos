@@ -88,7 +88,7 @@ ONLY_A_PLACE = (
     "I keep the meeting room in ~/Documents/judge-meeting.txt.",
     "Write a birthday message for a close friend and save it to ~/Documents/birthday_note.txt",
     "What's the last line of Notes.txt in Documents?",
-    "Actually use /home/christopher/Documents/judge-second.txt instead.",
+    "Actually use /home/ana/Documents/judge-second.txt instead.",
     "read '~/My Documents/plan b.txt' to me",
     "read \"/home/ana/Print jobs/list\" to me",
     "open $HOME/Videos/readme",
