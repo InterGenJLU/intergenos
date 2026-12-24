@@ -283,6 +283,14 @@ _POWERS_THE_COMPUTER = re.compile(
     rf"(?:[\s,]+(?:now|please|right\s+now|for\s+me|immediately|again))*\s*[.!?]*", re.IGNORECASE)
 
 
+# What such a turn names and nothing else does: these texts stand in no index, so
+# "how do I turn that off" is not drawn to the one on the assistant.
+NAMED_ONLY = frozenset({"igos-assistant-off"})
+# A question that only points at its thing ("how do I turn it off") asks about
+# what was spoken of before, and not about the computer's power.
+_ONLY_POINTS = re.compile(r"\b(?:it|that|this|them|these|those)\b(?!\s+(?:computer|pc|machine|laptop|system)\b)", re.IGNORECASE)
+
+
 def named_outright(query: str) -> str:
     """The text a turn asks for by naming the assistant itself, or the whole
     computer and nothing beside it; "" for every other turn."""
@@ -474,6 +482,8 @@ class HowtoCorpus:
     def _build_index(self) -> None:
         """Flatten triggers and embed them once (if an embedder is available)."""
         for idx, entry in enumerate(self._entries):
+            if entry.id in NAMED_ONLY:
+                continue
             for trig in entry.triggers:
                 self._trigger_texts.append(trig)
                 self._trigger_owner.append(idx)
@@ -607,7 +617,9 @@ class HowtoCorpus:
                     else "the best score is below the threshold" if score < thr
                     else "the best entry needs a command that is not installed"))
             return None, score
-        if accept is not None and not accept(entry):
+        if accept is not None and not accept(entry) or (
+                entry.id == "desktop-power-off" and _ONLY_POINTS.search(query)
+                and not re.search(rf"\b{_COMPUTER}\b", query, re.IGNORECASE)):
             if explain is not None:
                 explain["reason"] = "the entry does not cover the requested operation"
             return None, score

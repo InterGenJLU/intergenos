@@ -260,6 +260,18 @@ def test_a_turn_on_something_beside_them_is_not_taken(asked):
     assert named_outright(asked) == "", asked
 
 
+@pytest.mark.parametrize("asked", ["how do I turn that off", "how do I turn it off", "how do I stop it", "turn it off"])
+def test_a_question_that_only_points_gets_neither_text(asked, monkeypatch):
+    corpus = HowtoCorpus(data_dir=DATA)
+    from intergen.howto import NAMED_ONLY
+    assert OFF in NAMED_ONLY and NAMED_ONLY.isdisjoint(corpus._entries[owner].id for owner in corpus._trigger_owner)
+    # The nearest text by likeness is the computer's power, as it is with the shipped vectors.
+    (power,) = [entry for entry in corpus._entries if entry.id == POWER]
+    monkeypatch.setattr(corpus, "_retrieve_keyword", lambda *_a, **_k: (power, 1.0))
+    assert corpus.retrieve(asked)[0] is None
+    assert corpus.retrieve("how do I turn this computer off at night")[0] is power
+
+
 def test_the_text_on_the_assistant_gives_the_steps_that_hold():
     (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == OFF]
     # The unit is enabled for every account, so a "disable" in one does not hold; a mask does.
