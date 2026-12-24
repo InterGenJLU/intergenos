@@ -36,14 +36,14 @@ SAVED = (
      "~/Documents/cover_letter.txt"),
     # Wordings of our own.
     ("Can you write a packing list for a week in Rome and save it as packing.txt?", "~/packing.txt"),
-    ("Write a haiku about rain, then save it to ~/Documents/haiku.txt", "~/Documents/haiku.txt"),
+    ("Write a limerick about rain, then save it to ~/Documents/limerick.txt", "~/Documents/limerick.txt"),
     ("please create a shopping list for a barbecue and save that to ~/shopping.txt", "~/shopping.txt"),
     ("Write a bash script to find big files and delete the oldest, and save it to ~/clean.sh", "~/clean.sh"),
 )
 #: Two requests in one sentence, or a save of something no writing made.
 TWO_REQUESTS = (
-    "Write a haiku about rain and check my disk space",
-    "check my disk space and write a haiku about rain",
+    "Write a limerick about rain and check my disk space",
+    "check my disk space and write a limerick about rain",
     "find out how much disk space I have and save a summary to ~/Documents/disk_space.txt",
     "check my memory usage and save it to ~/memory.txt",
     "Write a poem about the sea. Then check my disk space and save it to ~/disk.txt",
