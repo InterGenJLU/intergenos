@@ -606,7 +606,7 @@ class TestManageServices(unittest.TestCase):
 
     def test_summarize_units_is_facts_only_no_model_steering(self):
         # D-2 surfaces model_summary verbatim in the user card — it must carry
-        # NO model-directed imperatives (those live in _SYNTHESIS_RULES rule 7,
+        # NO model-directed imperatives (those live in _SYNTHESIS_RULES, its rule on counts,
         # per the eca08d9b exemplar refinement).
         from intergen.tools.manage_services import summarize_service_list
         summary = summarize_service_list(self._LIST_UNITS).lower()

@@ -744,6 +744,11 @@ class ModelSlotNotFreed(Exception):
     response, and nothing is sent."""
 
 
+def _numbered(rules: tuple[str, ...]) -> str:
+    """Rules as a prompt lists them: one a line, numbered from 1."""
+    return "".join(f"{n}. {rule}\n" for n, rule in enumerate(rules, 1))
+
+
 class LLMRouter(LLMInterface):
     """Routes LLM requests to local llama-server or cloud providers."""
 
@@ -2299,36 +2304,44 @@ class LLMRouter(LLMInterface):
     # The no-preamble (2) + be-concise (4) items apply the persona home's
     # CONCISION (intergen/persona.py) to tool output; the rest are tool-result-
     # specific correctness rules with no persona-voice content.
-    _SYNTHESIS_RULES = (
-        "1. Use ONLY the data from the tool output. Do NOT invent "
-        "numbers, names, paths, or details not in the results.\n"
-        "2. Jump straight into the answer. No preamble.\n"
-        "3. You already ran the tool — report its result to the user "
-        "directly.\n"
-        "4. Be concise. State the facts from the tool output.\n"
-        "5. This system's package manager is pkm; refer to pkm by name.\n"
-        "6. If the tool result says the command was BLOCKED, refused, "
-        "or rejected by the safety layer, tell the user the command "
-        "was blocked. Do NOT claim it was executed.\n"
-        "7. When the tool output gives a count or total, report it "
+    _SYNTHESIS_RULE_TEXTS = (
+        "Use ONLY the data from the tool output. Do NOT invent "
+        "numbers, names, paths, or details not in the results.",
+        "Jump straight into the answer. No preamble.",
+        "You already ran the tool — report its result to the user "
+        "directly.",
+        "Be concise. State the facts from the tool output.",
+        "This system's package manager is pkm; refer to pkm by name.",
+        "When the tool output gives a count or total, report it "
         "exactly. For a long list, state the count and at most a few "
         "examples — do NOT enumerate every item; the full output is "
-        "already shown to the user.\n"
-        "8. If the tool output is TABULAR or columnar (aligned columns, "
+        "already shown to the user.",
+        "If the tool output is TABULAR or columnar (aligned columns, "
         "like df, free, lsblk, or ls -l), preserve it in a fenced code "
         "block rather than flattening it into a prose paragraph — a table "
         "reads better as a table. Add at most one short sentence of "
         "interpretation. If the user explicitly asked for the raw output, "
-        "show it.\n"
-        "9. Do NOT prefix your answer with \"The tool returned\", \"The "
+        "show it.",
+        "Do NOT prefix your answer with \"The tool returned\", \"The "
         "command returned\", or any label restating these instructions — "
-        "state the fact itself, directly.\n"
+        "state the fact itself, directly.",
     )
+    # The rules for a tool that RAN.
+    _SYNTHESIS_RULES = _numbered(_SYNTHESIS_RULE_TEXTS)
+    # A call that did not run is given one more, sixth. Handed over beside a run
+    # as well, it was followed there: the 2B said of an echo that had printed,
+    # and of a service that had been enabled, that the command was blocked
+    # (recorded 2026-12-23).
+    _NOT_RUN_SYNTHESIS_RULES = _numbered(
+        _SYNTHESIS_RULE_TEXTS[:5]
+        + ("If the tool result says the command was BLOCKED, refused, "
+           "or rejected by the safety layer, tell the user the command "
+           "was blocked. Do NOT claim it was executed.",)
+        + _SYNTHESIS_RULE_TEXTS[5:])
 
-    _SYNTHESIS_PROMPT = (
-        "Summarize the tool results above for the user.\n"
-        "RULES:\n" + _SYNTHESIS_RULES
-    )
+    _SYNTHESIS_LEAD = ("Summarize the tool results above for the user.\n"
+                       "RULES:\n")
+    _SYNTHESIS_PROMPT = _SYNTHESIS_LEAD + _SYNTHESIS_RULES
 
     def _synthesis_prompt(self, *, success: bool, executed: bool) -> str:
         """Pick the synthesis instruction for a tool result.
@@ -2354,7 +2367,7 @@ class LLMRouter(LLMInterface):
                 "and why (briefly, from the reason above). If it needs elevated "
                 "permission or approval, say so and offer to proceed if they "
                 "grant it. Never invent an outcome.\n\n"
-                + self._SYNTHESIS_PROMPT
+                + self._SYNTHESIS_LEAD + self._NOT_RUN_SYNTHESIS_RULES
             )
         if not success:
             return (

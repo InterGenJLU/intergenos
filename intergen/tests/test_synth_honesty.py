@@ -12,6 +12,7 @@ keeps the "it executed, describe the output" instruction. Pure string logic.
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from intergen.llm import LLMRouter
 
@@ -44,6 +45,38 @@ class SynthesisPromptTests(unittest.TestCase):
     def test_success_is_the_plain_prompt(self):
         p = self.r._synthesis_prompt(success=True, executed=True)
         self.assertEqual(p, self.r._SYNTHESIS_PROMPT)
+
+    def test_a_tool_that_ran_brings_no_rule_about_a_blocked_command(self):
+        """Handed over beside every run, the rule was followed there: the 2B
+        said "The command `echo do not stop` was blocked." of an echo that had
+        printed, and "The command to enable Bluetooth is blocked." of a service
+        that had been enabled (recorded 2026-12-23)."""
+        rule = "tell the user the command was blocked"
+        for prompt in (self.r._synthesis_prompt(success=True, executed=True),
+                       self.r._synthesis_prompt(success=False, executed=True),
+                       self.r._SYNTHESIS_RULES):
+            self.assertNotIn(rule, prompt)
+        self.assertNotIn("block", self.r._synthesis_prompt(
+            success=True, executed=True).replace("fenced code block", "").lower())
+
+    def test_a_call_that_did_not_run_keeps_that_rule(self):
+        p = self.r._synthesis_prompt(success=False, executed=False)
+        self.assertIn("6. If the tool result says the command was BLOCKED, refused, or rejected by "
+                      "the safety layer, tell the user the command was blocked. Do NOT claim it was "
+                      "executed.\n7. When the tool output gives a count", p)
+
+    def test_the_fast_routes_request_over_a_run_brings_no_such_rule(self):
+        from intergen.interfaces.types import LLMResponse
+        from intergen.tests.test_truth_screens import _router
+        with mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *_a, **_k: None):
+            router = _router(locked=True)
+        router._llm.chat = mock.Mock(return_value=LLMResponse(
+            text="It printed do not stop.", model="local", local=True, quality_passed=True))
+        router._synthesize_tool_result("run echo do not stop", "run_command", "do not stop",
+                                       success=True)
+        asked = router._llm.chat.call_args.args[0][-1].content
+        self.assertIn("RULES:", asked)
+        self.assertNotIn("the command was blocked", asked.lower())
 
 
 class ToolResultExecutedFieldTests(unittest.TestCase):

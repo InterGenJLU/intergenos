@@ -66,7 +66,7 @@ def summarize_service_list(content: str) -> str | None:
     keeps the full listing as ToolResult.content for the user-facing transcript.
 
     Purely factual — no model-directed steering (that lives generically in
-    LLMRouter._SYNTHESIS_RULES rule 7, so it never leaks into the D-2 tool card,
+    LLMRouter._SYNTHESIS_RULES, its rule on counts, so it never leaks into the D-2 tool card,
     per the manage_packages exemplar refinement eca08d9b).
 
     Returns None when the output does not look like a `list-units` listing

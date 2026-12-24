@@ -269,7 +269,7 @@ def summarize_package_list(content: str) -> str | None:
     # Purely factual, salient-first — clean for BOTH the model synthesis AND the
     # user-facing tool card that displays this line (D-2). The "report counts
     # exactly / don't enumerate long lists / full output already shown to the
-    # user" steering lives generically in LLMRouter._SYNTHESIS_RULES (rule 7),
+    # user" steering lives generically in LLMRouter._SYNTHESIS_RULES (its rule on counts),
     # so it is NOT repeated here where it would leak model plumbing into the UI.
     return f"{count} {kind} packages. Sample: {sample}{more_note}."
 

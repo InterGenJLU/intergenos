@@ -101,9 +101,10 @@ class SystemPromptRuleNumberingTests(unittest.TestCase):
 
     def test_tool_result_synthesis_rules_are_numbered_once_each(self):
         """The other numbered rule list served to the model."""
-        numbers = _rule_numbers(LLMRouter._SYNTHESIS_PROMPT)
-        self.assertEqual(list(range(1, len(numbers) + 1)), numbers,
-                         f"synthesis rules are misnumbered: {numbers}")
+        for rules in (LLMRouter._SYNTHESIS_PROMPT, LLMRouter._NOT_RUN_SYNTHESIS_RULES):
+            numbers = _rule_numbers(rules)
+            self.assertEqual(list(range(1, len(numbers) + 1)), numbers,
+                             f"synthesis rules are misnumbered: {numbers}")
 
 
 if __name__ == "__main__":
