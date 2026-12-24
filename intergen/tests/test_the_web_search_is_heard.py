@@ -16,6 +16,7 @@ own, with the marks the reader goes by and no word of theirs."""
 
 from __future__ import annotations
 
+import json
 import unittest
 import urllib.error
 import urllib.parse
@@ -249,6 +250,34 @@ class TheReplyShowsEveryLink(_Searches):
         for output in ("", f"No results found for: {QUESTION}"):
             with self.subTest(output=output):
                 self.assertEqual(self.with_links("web_search", "Nothing.", output), "Nothing.")
+
+    def test_a_result_whose_address_opens_no_site_is_no_result(self):
+        """The first result's address is the source a reply names, and each further one's
+        stands in the list."""
+        for address in ("javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ftp://example.org/2",
+                        "//intergenos.org/2", "https://intergenos.org@evil.example/2", "https://@evil.example/2",
+                        "https:///2", "https://[x/2"):
+            for place, left in ((1, [2, 3]), (2, [1, 3])):
+                page = _results_page(3).replace(f'href="https://example.org/{place}"', f'href="{address}"')
+                with self.subTest(address=address, place=place), _site(200, page):
+                    answer = self.search()
+                    self.assertIn(f"\nSource: https://example.org/{left[0]}\n", answer.content)
+                    for words in (answer.content, answer.model_summary):
+                        self.assertNotIn(address, words)
+                        self.assertNotIn(f"Title {place}", words)
+                    self.assertEqual(self.with_links("web_search", "Done.", answer.content),
+                                     f"Done.\n\nMore results:\n- Title {left[1]}: https://example.org/{left[1]}")
+
+    def test_the_same_from_the_service_with_a_key(self):
+        rows = [{"title": f"Title {n}", "link": link, "snippet": "A line."} for n, link in enumerate(
+            ("https://intergenos.org@evil.example/", "https://example.org/2", None, "https://example.org/4"), 1)]
+        with _site(200, json.dumps({"organic": rows})):
+            answer = WebSearchTool()._search_serper(QUESTION, 2, "key")
+            self.assertIn("\nSource: https://example.org/2\n", answer.content)
+            self.assertIn("2. Title 4\n   https://example.org/4\n", answer.content)
+            self.assertNotIn("evil.example", answer.content)
+        with _site(200, json.dumps({"organic": rows[:1]})):
+            self.assertIsNone(WebSearchTool()._search_serper(QUESTION, 2, "key"))
 
     @staticmethod
     def with_links(tool: str, text: str, output: str) -> str:

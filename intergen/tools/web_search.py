@@ -256,6 +256,17 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
     raise ValueError("page redirect limit reached")
 
 
+def _names_a_site(url: str) -> bool:
+    """An address that opens a site, and the one it reads as: http or https, a host,
+    and no name before it ("https://intergenos.org@elsewhere" opens the other). A
+    result without one is no result: a person reads and opens its address."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and "@" not in parsed.netloc
+
+
 def _on_one_line(field: Any) -> str:
     """A result's title or snippet, on one line."""
     return " ".join(_CONTROLS.sub(" ", str(field or "")).split())
@@ -419,16 +430,15 @@ class WebSearchTool(BaseTool):
                     req, timeout=_SEARCH_REQUEST_TIMEOUT, deadline=deadline) as resp:
                 result = json.loads(resp.read())
 
-            organic = result.get("organic", [])
-            if not organic:
+            results = [
+                (_on_one_line(item.get("title")), link,
+                 _on_one_line(item.get("snippet")))
+                for item in result.get("organic", [])
+                if _names_a_site(link := _CONTROLS.sub("", str(item.get("link") or "")))
+            ][:num]
+            if not results:
                 return None
 
-            results = [
-                (_on_one_line(item.get("title")),
-                 _CONTROLS.sub("", str(item.get("link") or "")),
-                 _on_one_line(item.get("snippet")))
-                for item in organic[:num]
-            ]
             content, model_summary = self._render_with_page(query, results,
                                                             deadline=deadline)
             return ToolResult(
@@ -585,7 +595,7 @@ class WebSearchTool(BaseTool):
                 if match:
                     url = _CONTROLS.sub("", urllib.parse.unquote(match.group(1)))
 
-            if title and url:
+            if title and _names_a_site(url):
                 results.append((title, url, snippet))
 
         return results[:num]

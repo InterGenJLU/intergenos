@@ -245,7 +245,9 @@ class SearchPageEvidenceTests(unittest.TestCase):
                 result = WebSearchTool().execute({"query": "latest headline"})
                 network[1].assert_not_called()
                 network[2].assert_not_called()
-                self.assertIn("did not provide readable text", result.content)
+                # Its address opens no site, so it is no result either.
+                self.assertIn("a page that holds no results I can read", result.content)
+                self.assertNotIn(source, result.content)
 
     def test_a_dynamic_page_does_not_turn_its_title_or_script_into_an_answer(self):
         with self._network(b"<html><head><title>News</title></head>"
