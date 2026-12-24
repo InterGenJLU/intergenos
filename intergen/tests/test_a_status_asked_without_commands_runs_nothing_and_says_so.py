@@ -52,6 +52,8 @@ def started(monkeypatch):
         return subprocess.CompletedProcess(stages[-1], 0, stdout="", stderr="")
 
     monkeypatch.setattr(sc.StateCache, "_run_pipeline", staticmethod(record))
+    # A busy machine's poll is paused by its load (StateCache.refresh_dynamic): the load of a quiet one stands here.
+    monkeypatch.setattr(sc.os, "getloadavg", lambda: (0.1, 0.1, 0.1))
     return runs
 
 
