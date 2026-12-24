@@ -90,31 +90,34 @@ A reviewer can confirm this architecture end-to-end without trusting our documen
 ```
 # Per D-016, scratch artifacts live under ~/tmp/<workflow>/, not /tmp.
 mkdir -p ~/tmp/kernel-builtin-keys-inspect
+cd ~/tmp/kernel-builtin-keys-inspect
 
-# Extract the signing pubkey embedded in the kernel image.
-extract-vmlinux /boot/vmlinuz-<version>-igos-<release> > ~/tmp/kernel-builtin-keys-inspect/vmlinux.elf
-objcopy --dump-section .builtin_trusted_keys=~/tmp/kernel-builtin-keys-inspect/builtin.keys ~/tmp/kernel-builtin-keys-inspect/vmlinux.elf
+# Unpack the kernel image; both scripts come with the kernel's source.
+/usr/src/linux-<version>/scripts/extract-vmlinux /boot/vmlinuz-<version>-igos-<release> > vmlinux.elf
 
-# Dump the embedded keyring.
-openssl x509 -in ~/tmp/kernel-builtin-keys-inspect/builtin.keys -noout -text -inform DER
+# Take the certificate that is built into it.
+perl /usr/src/linux-<version>/scripts/extract-sys-certs.pl -s /boot/System.map-<version>-igos-<release> vmlinux.elf builtin.der
+
+# Show its name and its serial number.
+openssl x509 -in builtin.der -inform DER -noout -subject -serial
 ```
 
 ### Verify a shipped module was signed by that pubkey
 
 ```
 # Show the signature block of a kernel module.
-modinfo -F signer /lib/modules/<version>-igos-<release>/kernel/fs/ext4/ext4.ko
-modinfo -F sig_key /lib/modules/<version>-igos-<release>/kernel/fs/ext4/ext4.ko
+modinfo -F signer /lib/modules/<version>-igos-<release>/kernel/fs/binfmt_misc.ko.gz
+modinfo -F sig_key /lib/modules/<version>-igos-<release>/kernel/fs/binfmt_misc.ko.gz
 
-# These should match the CN and fingerprint of the pubkey embedded
-# in the kernel image above.
+# The signer is the CN above, and sig_key the serial number above
+# (modinfo prints it with colons).
 ```
 
 ### Verify enforcement at runtime
 
 ```
-cat /proc/sys/kernel/module_sig_enforce
-# 1
+cat /sys/module/module/parameters/sig_enforce
+# Y
 
 sysctl kernel.modules_disabled
 # 0
