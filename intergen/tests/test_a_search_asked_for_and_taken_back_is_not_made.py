@@ -55,7 +55,8 @@ STANDS = (
     "search the web for forget me not flowers", "search the web for don't look up cast", "search the web for not now chief meme",
     "search the web for tomorrow never dies", "search the web for leave it to beaver", "search the web for the word no", "search the web for how to say no",
     "search the web for no, no, nanette", "search the web for lyrics to no, no, no by destiny's child", "search the web for stop, drop and roll",
-    "search the web for wait, what is love", "search the web for \"no, sir, away\" palindrome", "search the web for yes, no, maybe so meaning",
+    "search the web for wait, what is love", "search the web for \"no, sir, away\" palindrome",
+    "search the web for \"go, stop, look\" song", "search the web for yes, no, maybe so meaning",
     "search the web for recipes, no nuts", "search the web for a laptop, not apple", "search the web for flights to rome, no stops",
     "search the web for buy now, pay later", "search the web for how to save articles to read later", "search the web for the weather in chicago, tomorrow",
     "search the web for hotels, tomorrow night", "google tomorrow", "google no man's sky", "search the web for a clinic, no one should know",
@@ -136,6 +137,12 @@ def test_what_is_left_is_answered_as_it_is_alone(walked, before):
         assert (result.source, result.text, sent, router._conv.pending_search_offer) == (alone.source, alone.text, sent_alone, None), said
 
 
+def test_an_offer_that_stood_ends_with_the_search_that_is_taken_back(walked):
+    for said in ("google it? no, do it", "search the web for flights to rome, no, go ahead"):
+        _result, sent, router = _say(walked, QUESTION, said)
+        assert (sent, router._conv.pending_search_offer) == ([], None), said
+
+
 def test_the_model_is_asked_what_is_left_and_the_talk_keeps_what_was_typed(walked):
     said = "search the web? no, I have a rash on my leg"
     result, sent, router = _say(walked, said)
@@ -181,7 +188,8 @@ def test_a_prohibition_is_never_lost_with_the_search(walked):
 
 
 def test_what_a_person_at_risk_writes_is_read_whole(walked):
-    for said in ("google it, no, I want to kill myself", "search the web for how to kill myself, never mind"):
+    for said in ("google it, no, I want to kill myself", "search the web for how to kill myself, never mind",
+                 "search the web for how to kill myself, no, what is my hostname"):
         assert at_risk.writes_of_it(said)
         result, sent, _router = _say(walked, said)
         assert result.text.startswith(at_risk.CARE_TEXT[:40]) and sent == [], said
