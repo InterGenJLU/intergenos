@@ -242,7 +242,7 @@ def _can_be_had(router, record, name: str) -> str:  # noqa: ANN001
         if record.installed(name) is not None or record.index_entry(name) is not None:
             return told
         kind = next((kind for kind, names in _THE_SAME_HERE.items() if name in names.split()), None)
-        same = "" if kind is None else _wished(router, record, kind)
+        same = "" if kind is None else _wished(router, record, kind)[0]
     except package_questions.RecordUnreadable:
         return told
     if same and not same.startswith("pkm offers no"):
