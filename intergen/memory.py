@@ -670,7 +670,8 @@ _CLOSES_A_FORGET = _CLOSING_COURTESY + (
     "now", "already", "anyway", "sure", "ok", "okay", "then", "for me", "pls",
     "plz", "thx", "for now", "right now", "immediately", "asap", "again", "too",
     "as well", "at all", "anymore", "any more", "completely", "permanently",
-    "entirely", "totally", "altogether", "forever", "for good")
+    "entirely", "totally", "altogether", "forever", "for good",
+    "will you", "would you", "can you", "could you")
 
 # The words that name nothing on their own: articles, possessives,
 # demonstratives and personal pronouns.

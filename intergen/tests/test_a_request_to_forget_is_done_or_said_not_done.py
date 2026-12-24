@@ -269,7 +269,8 @@ def test_everything_about_one_thing_removes_that_thing_alone(h, monkeypatch, tmp
 @pytest.mark.parametrize("text", (
     "forget my car then", "ok forget my car then", "forget my car, then.", "forget about my car, ok", "forget my car now",
     "forget my car again", "forget my car completely", "forget my car for good", "forget my car as well",
-    "delete the fact about my car permanently", "forget that my car is a blue honda then", "don't remember my car anymore"))
+    "delete the fact about my car permanently", "forget that my car is a blue honda then", "don't remember my car anymore",
+    "forget my car, will you?", "forget my car, would you please", "forget my car could you"))
 def test_a_closing_word_is_no_part_of_the_thing_to_forget(h, monkeypatch, tmp_path, text):
     removed, result, _store = _asked(h, monkeypatch, tmp_path, text)
     assert removed == CAR, (text, removed, result.text)
