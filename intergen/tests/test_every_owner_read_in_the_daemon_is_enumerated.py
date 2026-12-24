@@ -139,6 +139,8 @@ _LOOKUPS = {
     # The group a question names: whether it exists is all that is read, and no
     # right follows from it for anybody.
     ("router.py", "_a_group_of_this_machine", "grp.getgrnam"),
+    # Whose login among those of the record is the person's own: it names it "you".
+    ("class_routes/this_system.py", "_logins", "pwd.getpwuid"),
     ("setup.py", "_invoking_user", "pwd.getpwuid"),
     ("setup.py", "_invoking_user", "pwd.getpwnam"),
     ("tool_process.py", "tool_environment", "pwd.getpwuid"),
