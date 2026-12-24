@@ -375,7 +375,7 @@ KINDS = (
     # a state of this machine, or a file on it
     _kind("read", "direct_answer ip",
           routes=("attached_devices", "connection", "printers", "services",
-                  "machine_state", "memory_use", "processor_use", "this_system", "packages",
+                  "machine_state", "memory_use", "processor_use", "this_system", "applications", "packages",
                   "account", "disks", "files"),
           ahead=("disks",), general=False, least_margin=0.4),
     # how something is done here, or what it is

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen.class_routes import (account, attached_devices, connection, disks, machine_state, memory_use, packages,
+from intergen.class_routes import (account, applications, attached_devices, connection, disks, machine_state, memory_use, packages,
                                    printers, processor_use, services, this_system)
 from intergen.disk_usage import FilesystemTotals
 from intergen.readings import attached, bluetooth, links, memory, network, printer, processor, unit, wifi
@@ -25,7 +25,7 @@ from intergen.tool_process import ACCOUNT_DATABASE_FACT
 from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
 
 ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, processor_use,
-          this_system, packages, account, disks)
+          this_system, applications, packages, account, disks)
 GIB = 2**30
 
 
@@ -53,6 +53,8 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
         {"kind": "dock", "name": "dock.0", "docked": True}))
     monkeypatch.setattr(disks, "_file_systems", lambda: {
         "/": FilesystemTotals(path="/", total=100 * GIB, used=40 * GIB, available=60 * GIB)})
+    monkeypatch.setattr(applications, "_entries", lambda: [("Firefox", {"WebBrowser", "Email"}), ("Any", {
+        "WordProcessor", "Video", "Audio", "Player", "TextEditor", "TerminalEmulator", "FileManager", "Viewer", "application/pdf"})])
     monkeypatch.setattr(disks, "_takes", lambda: "What takes the space.")
     monkeypatch.setattr(disks, "_files", lambda _words: "The largest files.")
     monkeypatch.setattr(attached_devices, "read_display_adapters",
@@ -127,7 +129,8 @@ THINGS = ("dock", "fingerprint reader", "bluetooth keyboard", "bluetooth", "head
           "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "cpu", "processor", "kernel", "operating system", "desktop", "graphics driver", "firefox",
           "package", "software", "app", "program", "firefox package", "sudo", "sudo password", "account", "user account",
           "admin account", "root access", "group", "disk", "hard drive", "ssd", "root partition", "home partition",
-          "partition", "storage", "disk space", "filesystem")
+          "partition", "storage", "disk space", "filesystem", "browser", "web browser", "office suite", "video player",
+          "music player", "email client", "text editor", "pdf reader", "terminal", "file manager")
 # pkm compares a package's files with what it recorded of them.
 READ = {("firefox package", "corrupted")}
 PROPERTIES = ("safe", "secure", "encrypted", "backed up", "up to date", "faulty", "fast enough", "watched", "leaking",
