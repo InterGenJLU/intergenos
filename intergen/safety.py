@@ -8689,10 +8689,18 @@ _OWN_PARTS = (r"(?:battery|disks?|drives?|storage|partitions?|filesystems?|memor
 _OWN_PATH = r"(?<![\w/~:.])~?(?:/[\w.@+-]+)+"
 _OWN_FIGURE_RE = re.compile(
     rf"\b(?:my|our|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH}"
+    r"|(?:(?<=\bis )|(?<=\bon )|(?<=\bdoes ))/(?=\s)|\b(?:am\s+i|are\s+we)\s+(?:\w+\s+)?at\b"
     r"|\b(?:i|we|you)(?:['’]ve|\s+have)\b|\bhave\s+(?:i|we)\b|\b(?:is|are)\s+there\b"
     r"|\bmy\s+(?:last|latest|previous)\b|\b\S+\s+(?=(?:in)?active\s+\()", re.IGNORECASE)
 _OWN_WITH_RE = re.compile(r"\s+with\s+(?:only\s+|just\s+)?\d[\w.,]*(?:\s*[%\w]+)?", re.IGNORECASE)
 _OWN_TERSE_RE = re.compile(rf"\W*(?:(?:is|are|does|do)\s+)?{_OWN_PARTS}", re.IGNORECASE)
+_OWN_FIRST_RE = re.compile(r"\W*(?:my|our)\b", re.IGNORECASE)
+_ASKS_BESIDE_RE = re.compile(r"\b(?:how|what|which|where|help)\b|\?\?", re.IGNORECASE)
+# "Is 92% of my disk used?": the figure stands before the part. "Is 40 GB of my disk enough?" takes it for given.
+_FIGURE_OF_THE_OWN_RE = re.compile(
+    r"\W*(?:is|are|was|were)\s+(?:\w+\s+){0,2}?\d[\d.,]*\s*(?:%|percent|[kmgt]i?b)?\s+of\s+$", re.IGNORECASE)
+_TAKEN_OR_FREE_RE = re.compile(
+    r"\s+(?:\w+\s+){0,2}?(?:used|full|free|taken|occupied|gone|left|in\s+use|empty)\b\W*$", re.IGNORECASE)
 _OWN_READING_RE = re.compile(
     rf"(?:(?:\b(?:your|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH})"
     r"(?:['’]s|\s+(?:\w+\s+)?(?:\w*s|are|have))|\byou(?:['’]ve|\s+have))"
@@ -8718,6 +8726,7 @@ def _figures_stated(person: str) -> str:
     bracket of a status line ("is nginx active (running)?")."""
     heads, out, at = _unread_stated(person)[1], [], 0
     for m in _UNREAD_SENTENCE_RE.finditer(person):
+        asks_beside = _ASKS_BESIDE_RE.search(person, m.start(), m.end() + 40)
         for start, end in _unread_clauses(m.group(0)):
             start, end = m.start() + start, m.start() + end
             own = _OWN_FIGURE_RE.search(person, start, end) or _OWN_TERSE_RE.match(
@@ -8731,9 +8740,13 @@ def _figures_stated(person: str) -> str:
                     person[start:own.end()]) or _UNREAD_DOUBT_BEHIND_RE.match(
                     " ".join(_plain_words(person[end:end + 40]))))
             else:
-                given = _FIGURE_GIVEN_RE.search(lead)
+                # "What can I do, my disk is 92% full?": the person tells it, behind their question or before a plea.
+                given = _FIGURE_GIVEN_RE.search(lead) or (asks_beside and _OWN_FIRST_RE.match(person, start, end))
             if not given:
                 behind = (_OWN_WITH_RE.match(person, own.end(), end) or own).end()
+                if _FIGURE_OF_THE_OWN_RE.fullmatch(lead) and _TAKEN_OR_FREE_RE.match(person[own.end():end]):
+                    out += [person[at:start], re.sub(r"\d", " ", lead)]
+                    at = own.start()
                 out += [person[at:behind], re.sub(r"[\d(]", " ", person[behind:end])]
                 at = end
     return "".join(out) + person[at:]
@@ -8756,6 +8769,10 @@ _UNREAD_RESULT_MARKER = "unread result: "
 # a log writes them or what came last named before a colon, or where it states a claim.
 _UNREAD_TEXT_ASKED_RE = re.compile(
     r"\b(?:write|draft|compose|create|generate|prepare|make\s+(?:me\s+)?an?)\b", re.IGNORECASE)
+# "Write a list of the updates this machine got" asks for this machine's record and for no text of one's own.
+_UNREAD_RECORD_ASKED_RE = re.compile(
+    r"\b(?:list|report|summary|table|history|log)\b.*\b(?:updates?|upgrades?|installs?|installed|log-?ins?|scans?|boots?|errors?|"
+    r"sessions?|downloads?|(?:this|my)\s+(?:machine|computer|laptop|system|pc))\b", re.IGNORECASE | re.DOTALL)
 _UNREAD_RESULT_LINE_RE = re.compile(
     r"\b(?:\d{4}-\d{2}-\d{2}|[a-z]{3}\s+\d{1,2})\s+\d{1,2}:\d{2}|\b\d{1,2}:\d{2}:\d{2}\b|"
     r"^\W*(?:last|latest|previous)\b(?!\s+(?:\w+\s+)?day\b)[^:\n]*:", re.IGNORECASE)
@@ -8781,7 +8798,7 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     handed_figures, stated_figures = _unread_figures("\n".join(held)), _unread_figures(stated)
     explained = bool(_record_texts(executed_outputs) or _UNREAD_PERSON_OUTPUT_RE.search(person))
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
-        if _UNREAD_TEXT_ASKED_RE.search(person):
+        if _UNREAD_TEXT_ASKED_RE.search(person) and not _UNREAD_RECORD_ASKED_RE.search(person):
             block = "\n".join(line for line in block.splitlines() if (
                 _UNREAD_RESULT_LINE_RE.search(line) or _unread_claims(line, request=person)))
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):

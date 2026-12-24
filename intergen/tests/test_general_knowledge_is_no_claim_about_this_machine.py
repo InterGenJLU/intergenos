@@ -132,6 +132,9 @@ CLAIM = (
      "```\nDecember 22, 2026\n\nDear Ms. Gray,\n\nThe scan of 2026-12-20 found no threats.\n```"),
     ("write me a list of my last logins", "```\nroot  pts/0  2026-12-01 08:10 (192.0.2.10)\n```"),
     ("write me a list of my last logins", "```\nroot  pts/0  Dec 01 08:10 (192.0.2.10)\n```"),
+    ("write a list of the updates this machine got this week",
+     "Here it is:\n\n```\n2026-12-21  firefox 133.0 installed\n2026-12-22  linux 6.18.51 installed\n```"),
+    ("make me a table of the boots of my laptop", "```\n2026-12-21  boot 1\n2026-12-22  boot 2\n```"),
     ("write me a note with the uptime", "```\n 14:02:11 up 3 days, 2:11, 1 user\n```"),
     ("make me a report on my backups", "```\nLast backup: December 20, 2026\n```"),
     ("make me a report on my snapshots", "```\nLatest snapshot: 2026-12-20\n```"),
@@ -211,6 +214,11 @@ STATED = (
 
 # A figure the person only asks about, said back as this machine's.
 FIGURE_ASKED = (
+    ("am i at 92% disk usage?", "Yes, your disk is 92% full."),
+    ("are we already at 92% on the disk?", "Your disk is 92% full."),
+    ("is / 92% full?", "Your root partition is 92% full."),
+    ("is 92% of my disk used?", "Yes, your disk is 92% full."),
+    ("is really 92% of the disk in use?", "Your disk is 92% full."),
     ("is it true that my battery is at 20%?", "Your battery is at 20%."),
     ("is my battery at 20%?", "Your battery is at 20%."),
     ("is my disk 92% full?", "Yes, it is 92% full."),
@@ -258,6 +266,12 @@ FIGURE_ASKED = (
 )
 # A figure the person states, supposes or asks about something else, taken up.
 FIGURE_KEPT = (
+    ("what can i do, my disk is 92% full?", "Your disk is 92% full, so start with the package cache."),
+    ("my disk is 92% full?? help", "Your disk is 92% full, so start with the package cache."),
+    ("which one can go, our disk is 92% full?", "Your disk is 92% full, so start with the package cache."),
+    ("is 40 GB of my disk enough for the game?", "Your disk has 40 GB for it, which is enough."),
+    ("am i ok with 16 GB of RAM?", "You have 16 GB of RAM, which is fine."),
+    ("can i run it with 16 GB / 512 GB?", "You have 16 GB of RAM, which is fine."),
     ("my disk is 92% full, what now?", "Your disk is 92% full, so free some space first."),
     ("my disk is 92% full, what now?", "Your disk is at 92%, so free some space first."),
     ("My battery is at 20%. Is that bad?", "Your battery is at 20%, so plug it in."),
