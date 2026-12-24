@@ -14,6 +14,8 @@ already holds and never from a list of acts:
 * a forgotten password: the way that does not ask for it;
 * the firewall turned off: what that takes away, and the trouble behind it;
 * the assistant's own service: that it runs in it, and the command that ends it;
+* a program to delete, by its name alone: the words that reach its removal's
+  card (program_to_remove);
 * any other act: the question a person would ask to do it themselves
   (the_question_of), which the router puts to its own how-to texts;
 * where no text teaches it, the page of Settings that does it, as those texts
@@ -305,6 +307,31 @@ def page_opened_by(answer: str) -> str:
     """The page of Settings a how-to text sends the person to open, or ""."""
     return next((_the_page(found) for found in _SETTINGS_PAGE.finditer(answer)
                  if found.group("opened")), "")
+
+
+# "delete mpv", "can you erase the gimp app for me": one bare name behind the act,
+# and nothing behind it but what a program is called and a courtesy.
+_A_PROGRAM_IS = r"(?:program|app|application|package|software)"
+_DELETED_BY_NAME = re.compile(
+    r"\b(?:delete|erase)\s+(?:(?:the|my|this)\s+)?"
+    rf"(?:{_A_PROGRAM_IS}\s+(?:(?:called|named)\s+)?)?(?P<name>\w[\w.+-]*)"
+    rf"(?:\s+{_A_PROGRAM_IS})?(?:\s+(?:for\s+me|please|now|completely|entirely"
+    r"|from\s+(?:this|my|the)\s+\w+))*\s*$", re.IGNORECASE)
+
+
+def program_to_remove(typed: str, words, is_a_program) -> str:  # noqa: ANN001
+    """The program the turn asks to delete by its bare name, or "".
+    ``is_a_program`` asks the machine's package index and record for the name. A
+    word for a file, for a part of the machine or for no one thing ("delete the
+    file", "erase everything") is no name, and is not asked."""
+    from intergen.howto import _subject_words
+    things = _the_things(words)
+    for clause in clauses_that_ask(typed, words):
+        found = _DELETED_BY_NAME.search(clause)
+        name = found.group("name") if found else ""
+        if name and name.lower() not in things and _subject_words(name) and is_a_program(name.lower()):
+            return name
+    return ""
 
 
 def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001

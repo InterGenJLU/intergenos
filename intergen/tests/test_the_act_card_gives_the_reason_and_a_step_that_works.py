@@ -291,3 +291,52 @@ def test_a_protected_place_named_in_a_clause_of_its_own_is_still_told():
     from intergen import act_card
     assert act_card.never_written_reason("Edit a file for me, /boot/grub/grub.cfg").startswith(
         "I won't change /boot/grub/grub.cfg")
+
+
+@pytest.mark.parametrize("typed, name", (
+    ("delete mpv", "mpv"),
+    ("can you delete mpv for me", "mpv"),
+    ("please delete the program gimp", "gimp"),
+    ("Delete the Firefox app now.", "Firefox"),
+))
+def test_a_program_to_delete_is_told_with_the_words_that_reach_its_removal(made, typed, name):  # noqa: ANN001
+    assert _said(made, typed) == (
+        f'{name} is the name of a program. Ask me to take it off this machine with the words "remove {name}", '
+        "and I ask you before anything goes.")
+    # those words are the removal's own, behind its card
+    made._fresh("")
+    (call,) = made.router.route(f"remove {name}", decide_only=True).tool_calls
+    assert call.name == "manage_packages" and call.arguments["action"] == "remove"
+    assert call.arguments["package"].lower() == name.lower()
+
+
+def test_a_file_a_part_of_the_machine_and_an_unknown_name_are_no_program_to_remove():
+    asked = []
+
+    def is_a_program(name):  # noqa: ANN001, ANN202
+        asked.append(name)
+        return name in ("mpv", "file", "cache")
+    from intergen import act_card
+    step = act_card.program_to_remove
+    assert step("delete mpv", {}, is_a_program) == "mpv"
+    for typed in ("delete the file", "erase everything", "delete the mpv folder", "delete mpv.conf from my notes list",
+                  "delete my old backup.zip file", "how do I delete mpv"):
+        assert step(typed, {}, is_a_program) == "", typed
+    assert step("delete the cache", {"part:storage": ("cache",)}, is_a_program) == ""
+    assert step("delete frobnicate", {}, is_a_program) == ""
+    assert "file" not in asked and "everything" not in asked and "cache" not in asked
+
+
+def test_a_name_only_the_machines_own_record_holds_is_a_program_as_well(made, monkeypatch):  # noqa: ANN001
+    from intergen import package_questions
+    holds = made.router._a_program_by_name
+    monkeypatch.setattr(made.router, "_package_in_index", lambda _name: False)
+
+    class Record:
+        @staticmethod
+        def installed(name):  # noqa: ANN001, ANN205
+            if name == "unread":
+                raise package_questions.RecordUnreadable("no record")
+            return {"version": "1"} if name == "mytool" else None
+    monkeypatch.setattr(made.router, "_pkm_record", Record())
+    assert holds("mytool") and not holds("other") and not holds("unread")

@@ -9011,19 +9011,25 @@ _ACT_CARD_WORDS = ('You name the file, but not the exact words for it. Give them
 # For an act one of our own how-to texts teaches, the text stands behind it.
 _ACT_CARD_TAUGHT = "This is how it is done:"
 _ACT_CARD_PAGE = "You can make this change yourself in Settings: open Settings → {page}."
+# For a program to delete: its removal has a card of its own, which only the
+# removal's words reach, never these.
+_ACT_CARD_REMOVAL = ("{name} is the name of a program. Ask me to take it off this "
+                     "machine with the words \"remove {name}\", and I ask you "
+                     "before anything goes.")
 
 
 def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
                    taught: "Callable | None" = None,
-                   settings: "Callable | None" = None) -> "tuple[str, str]":
+                   settings: "Callable | None" = None,
+                   is_a_program: "Callable | None" = None) -> "tuple[str, str]":
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
     it gives by name: "never_written", "open_mode", "forgotten_password", "firewall_off",
-    "own_service", "words_for_a_file", KIND:WORD of the entry that fits,
+    "own_service", "words_for_a_file", "removal", KIND:WORD of the entry that fits,
     "howto:" and the text's name, "settings:" and the page's name, "general", or
     "none" where no clause asks for a change of the machine. ``taught`` gives our
     own how-to text for the act as (name, text), or None; ``settings`` the page of
-    Settings that does it, or ""."""
+    Settings that does it, or ""; ``is_a_program`` whether a name is a program's."""
     closed_up = " ".join(typed.split())
     request = closed_up.rstrip(".?!") or closed_up
     said = _ACT_CARD_SAID.format(request=request)
@@ -9045,6 +9051,10 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     unsaid = _file_without_its_words(typed)
     if unsaid:
         return f"{said} {_ACT_CARD_WORDS.format(file=unsaid)}", "words_for_a_file"
+    program = (act_card.program_to_remove(typed, words, is_a_program)
+               if is_a_program is not None else "")
+    if program:
+        return f"{said} {_ACT_CARD_REMOVAL.format(name=program)}", "removal"
     for kind, keys, step in _ACT_CARD_STEPS:
         found = sorted(keys & {word.lower() for word in words.get(kind, ())})
         if found:
@@ -15133,6 +15143,16 @@ class ConversationRouter(RouterInterface):
                          type(error).__name__, error)
         return None
 
+    def _a_program_by_name(self, name: str) -> bool:
+        """Whether the package index or this machine's package record holds
+        ``name``. A record that cannot be read holds none."""
+        if self._package_in_index(name):
+            return True
+        try:
+            return self._pkm_record.installed(name) is not None
+        except _package_questions.RecordUnreadable:
+            return False
+
     def _page_for_the_act_card(self, typed: str, words) -> str:  # noqa: ANN001
         """The page of Settings our own how-to texts name for what the act is on
         (act_card.settings_page), else the one the text nearest to the act's own
@@ -15160,7 +15180,8 @@ class ConversationRouter(RouterInterface):
         _kind, since, asked, things, words = claim.act
         text, step = _act_card_text(turn.original_input, words,
                                     self._taught_for_the_act_card,
-                                    self._page_for_the_act_card)
+                                    self._page_for_the_act_card,
+                                    self._a_program_by_name)
         result = RouteResult(
             text=text, source=THE_ACT_CARD, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))
