@@ -28668,7 +28668,12 @@ class ConversationRouter(RouterInterface):
         to RECITE the command ("please run lpstat -p") instead of calling a tool,
         and the bare facts alone lost to keyword pull ("list" -> manage_packages,
         observed on the printer query). The tool framing instead tells the model
-        to EXECUTE the listed command via run_command and report the result."""
+        to EXECUTE the listed command via run_command and report the result.
+
+        A command stands in the facts as a person types it, "sudo pkm install
+        <name>". A call has none of its own sudo: the approval gives the rights,
+        and a call that brings one is refused. The tool framing gives the
+        command as a call has it and says how the person types it."""
         # getattr guard: grounding is now consulted on the tool path too, which
         # some lightweight router constructions (tests via __new__) reach without
         # an initialized reference index. Degrade gracefully — grounding is an
@@ -28686,7 +28691,10 @@ class ConversationRouter(RouterInterface):
         facts = reference.lookup(user_input)
         if not facts:
             return None
+        notes = f"{reference.conventions()}\n\n{facts}"
         if for_tools:
+            as_typed = "sudo pkm " in notes
+            notes = notes.replace("sudo pkm ", "pkm ")
             return (
                 "You have the true facts below about THIS machine, AND you have "
                 "tools — including run_command, which runs a shell command and "
@@ -28695,16 +28703,19 @@ class ConversationRouter(RouterInterface):
                 "and report the result in your own words. NEVER tell the user to "
                 "run it themselves. Do NOT pick an unrelated tool (listing the "
                 "user's PRINTERS is not the same as listing installed PACKAGES). "
-                "Do not invent commands that are not listed.\n\n"
-                f"{reference.conventions()}\n\n{facts}"
+                "Do not invent commands that are not listed."
+                + (" When you TELL the user a pkm command that installs, removes "
+                   "or updates, write it with sudo in front, as they type it in a "
+                   "terminal: `sudo pkm install <name>`. In a call it stands "
+                   "without sudo." if as_typed else "")
+                + f"\n\n{notes}"
             )
         return (
             "You have the true facts below about THIS machine. Use them to HELP "
             "the user directly, in your own natural words. Do not invent tools "
             "or commands that are not listed. Do NOT open by saying what you "
             "cannot do, and do not recite or mention these notes — just give the "
-            "helpful answer.\n\n"
-            f"{reference.conventions()}\n\n{facts}"
+            f"helpful answer.\n\n{notes}"
         )
 
     def _append_history(self, user_input: str, response: str, *,

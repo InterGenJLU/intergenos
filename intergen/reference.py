@@ -107,9 +107,11 @@ PKG_MANAGER = "pkm"
 WRONG_PKG_MANAGERS = ("apt", "apt-get", "dnf", "yum", "pacman", "zypper",
                       "flatpak", "snap", "brew", "emerge")
 
-# Always-true conventions the model defaults wrongly on without grounding.
+# Always-true conventions the model defaults wrongly on without grounding. A
+# command stands here as a person types it: pkm refuses one that changes the
+# system to an account without administrator rights.
 CONVENTIONS = (
-    "Package manager: pkm — install with `pkm install <name>` "
+    "Package manager: pkm — install with `sudo pkm install <name>` "
     "(never apt/dnf/yum/pacman/flatpak/snap). User-space conversions and media "
     "playback need no sudo. If the user says 'this' file without giving a path, "
     "ask which file they mean."
@@ -213,8 +215,9 @@ _CAPABILITIES: tuple[Capability, ...] = (
         keywords=("install", "uninstall", "remove package", "add program",
                   "get the app", "set up app"),
         candidates=("pkm",),
-        how="pkm install <name>   |   remove: pkm remove <name>   "
-            "(NEVER apt/dnf/flatpak/snap — they are not the package manager here)",
+        how="sudo pkm install <name>   |   remove: sudo pkm remove <name>   "
+            "(both need administrator rights; NEVER apt/dnf/flatpak/snap — they "
+            "are not the package manager here)",
         pointer="man pkm",
     ),
     Capability(

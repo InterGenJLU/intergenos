@@ -33,7 +33,7 @@ PINS = {
     "FREEFORM_STATE_GUARD":
         "7106b1443bc64cd472be1c73ae1642a9920c693057474455dd5bbdf6be054c55",  # sha256 of the carried instruction text
     "SYSTEM_CAPABILITY_GUARD":
-        "d27e1f97918ba04568bb237c867a7dd68ebcb1131a1779c2cfdafc2d96a05eed",  # sha256 of the carried instruction text
+        "0cdf9912584f71e8013ba5c9ac1aa834616b83d49d30dcaa4cb9f89910381911",  # sha256 of the carried instruction text
     "_PREVENTIVE_GROUNDING_NOTE":
         "b9a3201e4806dbb04c57d7a6fb90bf22ba5b75c823f9f04872ccd1158326d888",  # sha256 of the carried instruction text
     "_regenerate_without_claim":
