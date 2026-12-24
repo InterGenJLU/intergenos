@@ -227,12 +227,19 @@ def test_the_page_the_model_was_given_is_named(asked, gone, rest, destroys):
     "If you have files on it, let me know first.", "Let me know if you need the files on it.",
     "If you have anything on the stick you need to keep, let me know before you run this.",
     "Let me know before you run this if there are files on it."])
-def test_a_closing_sentence_stays_behind_a_command_that_destroys(closing):
+def test_a_closing_sentence_that_asks_for_something_first_stays_behind_any_command(closing):
     assert LLMRouter._strip_filler(f"{MKFS} {closing}") == f"{MKFS} {closing}"
-    assert LLMRouter._strip_filler(f"List the disks with `lsblk -f`. {closing}") == "List the disks with `lsblk -f`."
+    assert LLMRouter._strip_filler(f"List the disks with `lsblk -f`. {closing}") == f"List the disks with `lsblk -f`. {closing}"
     router = _router()
     end, _prompt = _web_turn(router, f"{MKFS} {closing}", user="how do I turn my usb stick into ext4?")
     assert end["full_response"].endswith(closing)
+
+
+def test_a_warning_told_in_plain_words_stays_in_the_browser():
+    """No command stands in it, so no reader of commands could have kept the sentence."""
+    said = "Reset the phone from its own settings menu. If you have photos on it, let me know first."
+    end, _prompt = _web_turn(_router(), said, user="how do I reset my phone?")
+    assert end["full_response"] == said
 
 
 def test_a_denial_that_holds_the_command_itself_leaves_nothing_that_destroys():

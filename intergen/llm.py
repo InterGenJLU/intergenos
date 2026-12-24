@@ -41,7 +41,6 @@ from intergen.interfaces.types import (
     EscalationMode, LLMResponse, Message, MessageRole, ToolCall, ToolSchema,
 )
 from intergen.interfaces.provenance import Provenance
-from intergen.wrong_command_trim import destroys
 
 logger = logging.getLogger(__name__)
 
@@ -794,6 +793,20 @@ class ModelSlotNotFreed(Exception):
     a generation holding the slot past the request timeout is a defect of its
     own, so the request that waited is recorded as a call that got no
     response, and nothing is sent."""
+
+
+# A clause that only closes a reply politely (LLMRouter._strip_filler): one of these openings, and behind it
+# nothing but words of this list. The list names no thing and points at none (no "it", "the", "your", "on"):
+# a sentence that says what is lost, or what to do first, holds a word that is not here.
+_COURTESY_RE = re.compile(
+    r"(?:(?:please )?(?:feel free|let me know)|don't hesitate|if you (?:have|need)|i(?:'m| am) here|happy to help"
+    r"|is there anything|(?:do you )?need (?:anything|something) else|what else (?:can|may|would) (?:i|you)"
+    r"|how (?:can|may) i (?:assist|help) you(?=\s))(?:\s+(?:%s)\b)*[.!?\"')\]]*" % "|".join(
+        "to ask reach out contact me let know please anytime if you you'd i i'm can may could would do how what there's have need want like "
+        "encounter help assist assistance support information info detail details guidance clarification instruction instructions step steps "
+        "command commands example examples explanation question questions issue issues problem problems request requests task tasks topic "
+        "anything something else any some other another more further additional specific particular different today with about of for or "
+        "and a an".split()), re.IGNORECASE)
 
 
 def _numbered(rules: tuple[str, ...]) -> str:
@@ -3608,36 +3621,23 @@ class LLMRouter(LLMInterface):
         """Strip trailing filler from responses (safety net for prompt rules).
 
         Only whole sentences at the END of the text are removed, from the last
-        one back: a sentence goes when every clause of it opens with one of the
-        patterns below and it carries no code, address, path or number. The
-        first sentence that does not, and everything before it, stays, so a
-        filler phrase earlier in the text, or a sentence that says something
-        after its phrase, is left where it is.
+        one back: a sentence goes when every clause of it is a courtesy and
+        nothing else (_COURTESY_RE, a closed list). The first sentence that is
+        not, and everything before it, stays, so a courtesy earlier in the text,
+        or a sentence that says something after its phrase, is left where it is.
+        What the list does not know stays: a courtesy more costs a line, and the
+        last sentence can be the warning, worn as one ("If you have files on it,
+        let me know first.").
 
-        The patterns used to delete from the FIRST phrase anywhere in the text
+        The strip used to delete from the FIRST phrase anywhere in the text
         to its end: an answer opening "I'm here to help" was delivered empty,
         and "If you need more room, run du -sh ~/* ..." lost the command after
         it (the captured 2B runs of 2026-11-02: 18 of 160 completions lost more
         than a closing line, 10 of them everything). A text whose every
-        sentence is filler is returned as it came: the delivery screens judge
+        sentence is a courtesy is returned as it came: the delivery screens judge
         a reply, and this strip never makes a non-empty answer empty.
-
-        A text that destroys (wrong_command_trim.destroys) keeps every sentence: its
-        last one can be the warning, worn as a courtesy ("format it with `sudo
-        mkfs.ext4 /dev/sdb1`. If you have files on it, let me know first.").
         """
-        filler = [
-            r"\s*(?:(?:Please )?[Ff]eel free|[Dd]on't hesitate|"
-            r"(?:Please )?[Ll]et me know|[Ii]f you (?:have|need)|"
-            r"I(?:'m| am) here|[Hh]appy to help|[Ii]s there anything|"
-            r"(?:Do you )?[Nn]eed (?:anything|something) else|"
-            r"[Ww]hat else (?:can|may|would) (?:I|you)|"
-            r"[Ff]eel free to reach out|"
-            r"[Hh]ow (?:can|may) I (?:assist|help) you (?:further|more|today)?).*$",
-        ]
         body = text.rstrip()
-        if not body or destroys(body):
-            return body
         # A sentence ends at a terminal mark (with any closing quote or
         # bracket) and a space, or at a line break; a clause at a comma,
         # semicolon or colon and a space, or at a spaced dash.
@@ -3646,13 +3646,8 @@ class LLMRouter(LLMInterface):
         end = len(body)
         for start in reversed(starts):
             sentence = body[start:end].strip()
-            clauses = [c for c in re.split(r"\s*[,;:]\s+|\s+[-–—]\s+", sentence)
-                       if c.strip()]
-            wholly_filler = bool(clauses) and not re.search(
-                r"`|https?://|(?:^|\s)[~/][\w./~*-]|\d", sentence) and all(
-                any(re.match(p, c, re.IGNORECASE | re.DOTALL) for p in filler)
-                for c in clauses)
-            if not wholly_filler:
+            clauses = re.split(r"\s*[,;:]\s+|\s+[-–—]\s+", sentence)
+            if not all(_COURTESY_RE.fullmatch(clause.strip()) for clause in clauses):
                 return body[:end].rstrip()
             end = start
         return text

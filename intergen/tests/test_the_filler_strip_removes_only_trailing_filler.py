@@ -12,12 +12,15 @@ on a CPU-only server (2026-11-02), 18 lost more than a closing line and 10
 of them were delivered empty; read sentence by sentence, 9 more lost a
 closing sentence that carried something after its phrase.
 
-The strip now removes whole sentences from the end only, each one wholly
-filler (every clause opens with one of its patterns, and it carries no
-code, address, path or number), and a text whose every sentence is filler
-comes back as it was. filler_strip_completions.json holds those captured
-completions with what the strip delivered before and what it delivers now,
-and the closing lines it strips today and still strips.
+The strip now removes whole sentences from the end only, each one a courtesy
+and nothing else (every clause opens as one, and every word behind the
+opening stands on a closed list), and a text whose every sentence is one
+comes back as it was. What the list does not know stays: the last sentence
+can be the warning, worn as a courtesy, and a warning nobody thought of was
+lost while the strip asked for what carries something instead.
+filler_strip_completions.json holds those captured completions with what the
+strip delivered before and what it delivers now, the closing lines it
+stripped and still strips, and the ones that stay since the list is closed.
 """
 from __future__ import annotations
 
@@ -89,18 +92,62 @@ class TheFourShapesTests(unittest.TestCase):
                 self.assertEqual(strip(text), kept)
 
 
+#: An answer in plain words, and a closing sentence that says what is lost by it, or what to do first.
+WARNINGS_WORN_AS_COURTESIES = (
+    ("Reset the phone from its own settings menu.", "If you have photos on it, let me know first."),
+    ("Hold the button at the back until the light blinks.", "If you need the old settings, let me know before you do."),
+    ("Put the new disk into the second bay.", "Let me know before you pull the old one out."),
+    ("Open the backup tool and pick the folder.", "Feel free to skip this if you have only one disk."),
+    ("Sign out and in again.", "If you have unsaved work, let me know."),
+    ("Close the lid and wait.", "I'm here if the screen stays black."),
+    ("Empty the trash in Files.", "If you need it, let me know."),
+    ("Take the old account away in Settings.", "If you have anything in there, let me know."),
+    ("Take the old account away in Settings.", "If you need your information, let me know."),
+    ("Setze das Telefon in den Einstellungen zurück.", "Let me know if you need die Fotos."),
+)
+#: The same, behind a command that takes nothing away itself.
+BEHIND_A_COMMAND = ("Look at the stick with `lsblk -f`.", "If you have files on it, let me know first.")
+
+
+class ALastSentenceThatSaysSomethingStays(unittest.TestCase):
+
+    def test_a_warning_worn_as_a_courtesy_stays(self):
+        for answer, closing in (*WARNINGS_WORN_AS_COURTESIES, BEHIND_A_COMMAND):
+            with self.subTest(closing=closing):
+                self.assertEqual(strip(f"{answer} {closing}"), f"{answer} {closing}")
+                self.assertEqual(strip(f"{answer} {closing} Let me know if you need anything else!"), f"{answer} {closing}")
+
+    def test_a_plain_courtesy_goes_behind_any_command(self):
+        for answer in ("Format it with `sudo mkfs.ext4 /dev/sdb1`.", "Send it with `git push --force origin main`.", "Look with `ls`."):
+            for closing in ("Let me know if you need anything else!", "If you have any other questions or need help with something "
+                            "else, feel free to ask!", "Is there anything else I can do for you?", "I'm here to help."):
+                with self.subTest(answer=answer, closing=closing):
+                    self.assertEqual(strip(f"{answer} {closing}"), answer)
+
+    def test_a_greeting_keeps_its_question(self):
+        self.assertEqual(strip("Hello! How can I help you?"), "Hello! How can I help you?")
+
+    def test_the_list_names_no_thing_and_points_at_none(self):
+        for word in ("it", "this", "that", "these", "those", "them", "the", "your", "my", "there", "here", "on", "in", "from", "first",
+                     "before", "not", "no", "only", "until", "unless", "still", "files", "file", "data", "disk", "copy", "backup"):
+            with self.subTest(word=word):
+                self.assertEqual(strip(f"Do that. Let me know if you need {word}."), f"Do that. Let me know if you need {word}.")
+
+
 class TheCapturedCompletionsTests(unittest.TestCase):
     """Every captured completion the strip changes, as the client hands it to
-    the strip: the closing lines it strips today and still strips, and the
-    answers it shortened beyond them, each delivered whole now."""
+    the strip: the closing lines it stripped and still strips, the ones that
+    stay since the list is closed, and the answers it shortened beyond them,
+    each delivered whole now."""
 
     def test_the_captured_set_is_the_measured_one(self):
         kinds = {}
         for row in ROWS:
             kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
-        self.assertEqual(kinds, {"strips today": 51, "emptied": 10, "cut": 8,
+        self.assertEqual(kinds, {"strips today": 37, "stays on a closed list": 14,
+                                 "emptied": 10, "cut": 8,
                                  "content after the phrase": 9})
-        self.assertEqual(sum(row["all_filler"] for row in ROWS), 5)
+        self.assertEqual(sum(row["all_filler"] for row in ROWS), 3)
 
     def test_each_completion_is_delivered_as_expected(self):
         for n, row in enumerate(ROWS):
