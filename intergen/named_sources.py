@@ -84,7 +84,8 @@ _EXAMPLE_HOST_RE = re.compile(
     r"|^\d{1,3}(?:\.\d{1,3}){3}$"
     r"|[{}<>$%]|^[^.]+$"
     r"|(?:^|[.-])(?:your|my)(?:-[a-z0-9-]+|\.?(?:domain|(?:web)?site|server|host(?:name)?"
-    r"|company|org|app|(?:user)?name|user|project|bank|isp|provider|router))\.",
+    r"|company|org(?:ani[sz]ation)?|app|(?:user)?name|user|project|bank|isp|provider|router|subdomain"
+    r"|tenant)(?:name|url)?)\.",
     re.IGNORECASE)
 _CALLS_IT_AN_EXAMPLE_RE = re.compile(
     r"\b(?:examples?|placeholders?|template)\b|\be\.g\.", re.IGNORECASE)

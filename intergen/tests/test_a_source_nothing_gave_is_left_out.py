@@ -231,7 +231,11 @@ def test_a_name_that_only_begins_with_my_or_your_is_nobodys_to_fill_in(address):
     "https://your-server.net/repo/core", "https://yourdomain.com/wp-admin",
     "https://www.mysite.org/index.html", "https://cloud.yourcompany.com/login",
     "https://my-shop.eu/admin", "https://your.domain.com/login",
-    "https://yourusername.github.io/page/", "https://myserver/share", "http://nas/photos"))
+    "https://yourusername.github.io/page/", "https://myserver/share", "http://nas/photos",
+    "https://yourdomainname.com/wp-admin", "https://yourcompanyname.sharepoint.com/sites/team",
+    "https://yoursitename.com/admin", "https://yourservername.com:8443/login",
+    "https://yoursubdomain.zendesk.com/agent", "https://yourtenant.sharepoint.com/admin",
+    "https://yourorganization.com/sso", "https://myappname.herokuapp.com/health"))
 def test_a_host_the_person_fills_in_or_one_of_their_own_network_stays(address):
     answer = f"Open {address} in a browser and sign in."
     assert without_unheld_sources(answer, [], question="how do I open it")[:2] == (answer, [])
