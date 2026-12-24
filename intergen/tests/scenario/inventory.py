@@ -153,6 +153,12 @@ def _tool_rows() -> list[InventoryRow]:
 # than on what was typed is annotated here rather than counted as an
 # un-annotated gap or quietly dropped from the denominator.
 _ROUTE_SOURCE_TESTABILITY: dict[str, tuple[str, str]] = {
+    "class_question": (
+        "requires-setup",
+        "produced only when a class is dispatched whose own reading gives no "
+        "answer (the disk's probe fails), which no utterance brings about. "
+        "Asserted in the unit suite (intergen/tests/"
+        "test_the_walk_asks_the_class_at_its_one_acting_place.py)."),
     "conversation_unbound": (
         "requires-setup",
         "produced only when a router serving several frontends is asked to "
