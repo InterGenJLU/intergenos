@@ -345,7 +345,7 @@ ON_THE_LIST = (
     "sudo timedatectl set-timezone Europe/Berlin", "wget https://example.org/a.iso", "curl -s https://example.org/status", "power on", "scan on",
     "SELECT name FROM shops;", "resolvectl status", "sudo systemctl enable --now cups",
     "sudo -u postgres psql -l", "LANG=C df -h", "time ls ~", "$ ls ~", "watch -n 5 free -h", "sudo fdisk -l | grep sdb",
-    "/usr/bin/journalctl -b", "/bin/ls -l ~", "for f in ~/*.jpg; do file \"$f\"; done", "if [ -d ~/old ]; then ls ~/old; fi", "D=$(date +%F)", "echo \"today is $(date +%F)\"",
+    "/usr/bin/journalctl -b", "/bin/ls -l ~", "sudo", "sudo <command>", "for f in ~/*.jpg; do file \"$f\"; done", "if [ -d ~/old ]; then ls ~/old; fi", "D=$(date +%F)", "echo \"today is $(date +%F)\"",
 )
 # On no list: each counts as one that may destroy, and none is told of by the list of those that do.
 ON_NO_LIST = (

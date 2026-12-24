@@ -139,6 +139,8 @@ _TAKES_NOTHING_RE = re.compile(r"""(?:
     # the shell's own words, and a value that is given a name
     | \[\[?\s.* | for\s+\w+\s+in\b.* | case\s.* | read(?:\s.*)? | exit(?:\s+\d+)? | set\s+-\w+(?:\s+\w+)? | (?:function\s+)?[\w-]+\s*\(\)\s*\{?
     | (?:else|fi|do|done|then|esac|true|false|break|continue|return|wait|EOF|:|[{}()]) | \w+=\S*
+    # no command is named: `sudo` alone, or a <command> to fill in
+    | sudo | NAME
     )""", re.VERBOSE)
 # A disk, a partition or a volume: whatever stands in /dev and is none of the devices that hold no files.
 _DISK_RE = re.compile(r"/dev/(?!(?:null|zero|full|u?random|tty\w*|pts|ptmx|std\w+|fd|shm|dri|snd|video\d*|input|kvm|fuse|"
