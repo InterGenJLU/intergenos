@@ -8045,7 +8045,7 @@ _UNREAD_ADVERBS = (r"(?:\s+(?:currently|now|already|still|not|actively|fully|bei
 _UNREAD_STATE_RE = re.compile(
     _UNREAD_BE + _UNREAD_ADVERBS + r"\s+(?P<state>running|active|inactive|enabled|"
     # "on" ends its phrase: "is on the default PATH" and "you're on InterGenOS"
-    # say where something is; "open-source" is a licence.
+    # say where something is; "open-source" is a license.
     r"disabled|installed|on(?=\s*(?:$|[^\s\w`\"'/~]|(?:right|now|currently|at|and|or|by|"
     r"for|in|as|again|too|with|while|so)\b))|off|open(?!-)|closed|connected|mounted|"
     r"loaded|healthy|idle|"

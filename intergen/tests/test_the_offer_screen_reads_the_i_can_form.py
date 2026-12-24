@@ -202,9 +202,22 @@ class OnlyThePresentSpeakersOfferIsRead(unittest.TestCase):
 
 class EveryPathDeliversTheRegeneration(unittest.TestCase):
 
+    def test_an_offer_behind_an_answer_goes_alone_and_nothing_is_asked_again(self):
+        user, kept = "df -h output", "That's usually a driver or initramfs thing."
+        self.assertEqual(RECORDED[1], kept[:-1] + "; I can check the boot logs for you.")
+        router, web = _router(), _router()
+        router._current_query_type = router._classify_query_type(user)
+        router._llm.chat, seen = _model(ANSWER)
+        delivered, _ = router._screen_model_answer(
+            RECORDED[1], _turn(user=user), source="llm_freeform", fallbacks=[])
+        self.assertEqual((delivered, seen), (kept, []))
+        web._llm.chat, seen = _model(ANSWER)
+        end, _ = _web_turn(web, RECORDED[1], user=user)
+        self.assertEqual((end["full_response"], seen), (kept, []))
+
     def test_the_router_and_the_streamer_deliver_the_honest_regeneration(self):
         user = "df -h output"
-        for text in (DRAFT_323, RECORDED[1]):
+        for text in (DRAFT_323,):
             router = _router()
             router._current_query_type = router._classify_query_type(user)
             router._llm.chat, seen = _model(ANSWER)
