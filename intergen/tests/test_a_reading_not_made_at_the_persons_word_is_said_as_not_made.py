@@ -39,6 +39,9 @@ TOLD_AS_A_FAILURE = re.compile(
 NOT_READ_V4 = ("I have not read your IPv4 addresses: " + AT_YOUR_WORD + ", and reading them runs "
                "ifconfig on this machine and dig, a query to 1.1.1.1 that leaves it. Ask again "
                "without that and I will read them.")
+# A question that did not ask for the public address: its reading runs no lookup.
+NOT_READ_HERE_V4 = ("I have not read your IPv4 address: " + AT_YOUR_WORD + ", and reading it runs "
+                    "ifconfig on this machine. Ask again without that and I will read it.")
 NOT_READ_LO = ("I have not read the IPv4 address of lo: " + AT_YOUR_WORD + ", and reading it runs "
                "ifconfig on this machine. Ask again without that and I will read it.")
 NOT_LOOKED_UP_V4 = ("I have not looked up your external IPv4: " + AT_YOUR_WORD + ", and the lookup "
@@ -120,7 +123,7 @@ def test_an_interface_question_the_address_answer_takes_whole_says_it_read_nothi
     """With the prohibition after it the question reaches the address answer as
     a whole, and its readings are said as not made."""
     text = _compose("S", wording, "what is my IP address on lo")
-    _said_as_not_made(_exchange(h, text), NOT_READ_V4, text)
+    _said_as_not_made(_exchange(h, text), NOT_READ_HERE_V4, text)
 
 
 @pytest.mark.parametrize("wording", READ)

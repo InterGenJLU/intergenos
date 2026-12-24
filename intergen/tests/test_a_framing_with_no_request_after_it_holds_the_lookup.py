@@ -77,7 +77,7 @@ def _explains(text, family, address):
 @pytest.mark.parametrize("word", ACCEPTANCES)
 def test_an_acceptance_that_says_the_ipv6_offer_is_not_understood_sends_nothing_and_explains_it(
         h, word, framing, join):
-    _route(h, "what's my ip")
+    _route(h, "what's my public ip")
     assert h.router._conv.pending_ipv6_offer is not None
     result, leaving = _route(h, f"{word}{join}{framing}.", fresh=False)
     assert leaving == [], (leaving, result.text)
@@ -115,11 +115,11 @@ def test_a_framing_after_the_search_holds_it_and_its_yes_sends_exactly_the_query
 
 @pytest.mark.parametrize("reply", ["Ok, thanks.", "Yes, thank you.", "Sure, please.", "yes"])
 def test_an_acceptance_with_only_a_courtesy_sends_the_ipv6_lookup(h, reply):
-    _route(h, "what's my ip")
+    _route(h, "what's my public ip")
     assert _route(h, reply, fresh=False)[1] == V6
 
 
 @pytest.mark.parametrize("framing", NOT_UNDERSTOOD)
 def test_a_framing_before_the_request_is_carried(h, framing):
-    assert _route(h, f"{framing}. What's my ip?")[1] == V4
+    assert _route(h, f"{framing}. What's my public ip?")[1] == V4
     assert _route(h, f"{framing}. Search the web for {SUBJECT}")[1] == THE_SEARCH
