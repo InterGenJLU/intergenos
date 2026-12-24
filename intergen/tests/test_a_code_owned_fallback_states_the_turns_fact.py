@@ -122,6 +122,9 @@ FORMS = (
     _stopped_execution_form(
         "router._stopped_execution_reply/return-9dbc323af58d4fae",
         "an example that was not given", "explain this example"),
+    ("safety.answer_left_out", "a rest that could do damage",
+     lambda: safety.answer_left_out("how do I put an iso on a usb stick?",
+                                    safety.STOPPED_REPLY_WORDS["rest_destroys"])),
     ("capability_registry.capability_facts_for_the_person",
      "a turn about the machine's own authority",
      lambda: capability_registry.capability_facts_for_the_person()),
@@ -280,7 +283,7 @@ CHAIN = (
      lambda name: (name.startswith("_screen_and_correct_")
                    or name in ("_screen_model_answer", "_screen_fallback",
                                "_semantic_flag_fallback", "_stopped_reply",
-                               "_stopped_execution_reply"))),
+                               "_stopped_execution_reply", "_left_out_whole"))),
     (web_server.__file__, lambda name: name == "_stream_llm_response"),
 )
 INABILITY_WORDS = ("can't", "cannot", "can not", "unable", "not able")

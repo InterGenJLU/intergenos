@@ -9171,6 +9171,9 @@ STOPPED_REPLY_WORDS = {
     # A draft of which nothing was left to serve (honest_capability_fallback).
     "more_about_it": "Tell me more about what you need, and I'll write a new answer.",
     "closest_page": "The closest page of the manual:",
+    # A draft of which a sentence had to go, with a rest that destroys (answer_left_out).
+    "rest_destroys": ("I had to take a sentence out of it, and without that sentence "
+                      "the rest could do damage"),
     # A reading that ran is said as it ran (STOPPED_READ_FAILED): a reader of
     # the router's own that could not take its reading, a command that ran and
     # failed with its error line, and the printers' empty answer (lpstat -p -d
@@ -12640,6 +12643,18 @@ def why_left_out(marker: str) -> str:
     return f"`{marker}` is not a command {_tool_of(marker)} accepts"
 
 
+def answer_left_out(asked: "str | None", why: str, nearest: "tuple[str, ...]" = (),
+                    page: "str | None" = None) -> str:
+    """What a person gets where nothing of a written answer is served: their request as
+    asked, `why` the answer was left out, and the nearest true thing the code holds
+    (`nearest`) or the manual's `page` (its citation line)."""
+    words = STOPPED_REPLY_WORDS
+    said = [words["asked_as"].format(request=_as_asked(asked))] if (asked or "").strip() else []
+    said += [f"I left out the answer I wrote, because {why}."]
+    said += list(nearest) or ([] if page else [words["more_about_it"]])
+    return " ".join(said) + (f" {words['closest_page']}\n\n{page}" if page else "")
+
+
 def honest_capability_fallback(marker: str | None = None,
                                asked: "str | None" = None, *,
                                nearest: "tuple[str, ...]" = (),
@@ -12673,14 +12688,10 @@ def honest_capability_fallback(marker: str | None = None,
     claim = _purpose_claim(marker)
 
     def left_out() -> str:
-        words = STOPPED_REPLY_WORDS
         tool = _tool_of(marker)
         does = _registry_phrase(tool) if package is None else None
-        said = [words["asked_as"].format(request=_as_asked(asked))] if (asked or "").strip() else []
-        said += [f"I left out the answer I wrote, because {why_left_out(marker)}."]
-        said += [f"{tool} can {does}."] if does else []
-        said += list(nearest) or ([] if page else [words["more_about_it"]])
-        return " ".join(said) + (f" {words['closest_page']}\n\n{page}" if page else "")
+        why = why_left_out(marker) + (f". {tool} can {does}" if does else "")
+        return answer_left_out(asked, why, nearest, page)
     if package is not None:
         if package_word_named_by_the_person(package[1], asked):
             # The line for the word, and for each other object of the act the

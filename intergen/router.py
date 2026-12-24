@@ -102,7 +102,7 @@ from intergen.llm import (
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.wrong_command_trim import (
-    command_named_by_the_person, kin_in_the_index, left_out_sentence, trim_wrong_commands)
+    command_named_by_the_person, destroys, kin_in_the_index, left_out_sentence, trim_wrong_commands)
 from intergen.safety import (
     asks_to_clear_space,
     asks_to_end_what_it_describes,
@@ -115,7 +115,7 @@ from intergen.safety import (
     package_removal_named, pkm_removal_names, system_removal_answer,
     names_an_old_kernel,
     screen_execution_claim, trim_unperformed_sentences,
-    screen_capability_claim, capability_grounding_note, honest_capability_fallback,
+    screen_capability_claim, capability_grounding_note, honest_capability_fallback, answer_left_out,
     capability_unverified_fallback, capability_unintrospectable_fallback,
     answer_command_capability_question,
     screen_model_text_offer, model_offer_correction_note, honest_no_selfoffer_fallback,
@@ -23694,7 +23694,9 @@ class ConversationRouter(RouterInterface):
                                  again: bool = False) -> "str | None":
         """`text` without the sentences the delivery screens stop, at most four, where
         what is left still answers and passes them all; None where they stop nothing,
-        or where it does not, and the screens act on the text as it is.
+        or where it does not, and the screens act on the text as it is. None too where
+        what is left destroys (wrong_command_trim.destroys): the sentence that goes may
+        be the one that made the rest safe.
 
         An unread claim goes where the request is to make, write or explain something:
         of a question about this machine it is the answer itself. A limit stays beside
@@ -23747,7 +23749,7 @@ class ConversationRouter(RouterInterface):
             left_out.append({"screen": found[0], "marker": found[1]})
             kept = shorter
         denied = any(s["screen"] == "capability_denial_screen" for s in left_out)
-        if (not left_out or not still_answers(kept, denied=denied)
+        if (not left_out or not still_answers(kept, denied=denied) or destroys(kept, question)
                 or not again and _REGENERATION_OFFER.get() is not None
                 and _NOT_KNOWN_RE.search(kept)
                 or self._regeneration_fails_the_chain(
@@ -23835,7 +23837,8 @@ class ConversationRouter(RouterInterface):
         question); the question is the last user message when none is given.
         `draft` is the turn's last draft the state screen stopped: with it, a
         sentence stopped as unread is answered with what fits the request
-        (_stopped_reply). `dispatched`: whether a tool of the turn ran, for
+        (_stopped_reply); for the offer and the denial screen, the draft whose
+        rest may destroy (_left_out_whole). `dispatched`: whether a tool of the turn ran, for
         the capability screen, which then takes no reading of its own."""
         if screen == "claim_screen" and refusal:
             return refusal
@@ -23866,6 +23869,9 @@ class ConversationRouter(RouterInterface):
             # The probe is offered for the person's question, never for a
             # guard the route appended after it.
             return honest_local_state_fallback(marker, question_text(messages))
+        if screen in ("model_offer_screen", "capability_denial_screen"):
+            if self._rest_destroys(draft, marker, messages):
+                return self._left_out_whole(messages, search=True)
         if screen == "model_offer_screen":
             return honest_no_selfoffer_fallback()
         if screen == "capability_screen":
@@ -23925,6 +23931,21 @@ class ConversationRouter(RouterInterface):
             return "I couldn't answer the requested how-to: " + question
         raise ValueError(f"no delivery screen is named {screen!r}")
 
+    @staticmethod
+    def _rest_destroys(draft: str, marker: "str | None", messages: "list[Message]") -> bool:
+        """Whether `draft` destroys without the sentence a screen stopped for `marker`."""
+        rest = without_the_sentence(draft, (marker or "").split(": ", 1)[-1])
+        return bool(rest) and destroys(rest, question_text(messages))
+
+    def _left_out_whole(self, messages: "list[Message]", *, search: bool = False) -> str:
+        """The reply where a sentence had to go from a draft and what stands without it
+        destroys: nothing of the draft, but why, and the nearest true thing. The search
+        that a yes starts is offered with `search` alone: the offer screen reads what the
+        execution and the state screen serve, and takes that offer for the model's own."""
+        asked = question_text(messages)
+        return answer_left_out(asked, STOPPED_REPLY_WORDS["rest_destroys"],
+                               *self._nearest_true_thing("", asked, messages, search=search))
+
     def _stopped_execution_reply(self, messages: "list[Message]",
                                  marker: str | None, draft: str) -> str:
         """Answer the request after a repeated unperformed-action claim.
@@ -23945,6 +23966,8 @@ class ConversationRouter(RouterInterface):
                 person_turn=question, memory_kept=self._memory_kept)
             if kept and not self._regeneration_fails_the_chain(
                     kept, messages, dispatched=False, screen="refusal_screen"):
+                if destroys(kept, question):
+                    return self._left_out_whole(messages)
                 if _GENERATE_AND_SAVE_RE.search(question):
                     path = save_target.group(1) if save_target else ""
                     save = (f"Save it to {path}" if path
@@ -24053,9 +24076,11 @@ class ConversationRouter(RouterInterface):
         if kind == "b":
             kept = self._stopped_trim(draft, messages)
             if kept is not None:
+                unsafe = destroys(kept, question)
                 glass.emit("decision", "stopped_reply", detail={
-                    "kind": "b", "subjects": [], "readings": []})
-                return stopped_answer_reply(kept)
+                    "kind": "b", "subjects": [], "readings": [],
+                    **({"reason": "what is left of the answer destroys"} if unsafe else {})})
+                return self._left_out_whole(messages) if unsafe else stopped_answer_reply(kept)
             left_out = True
         if parts is not None:
             glass.emit("decision", "stopped_reply", detail={
@@ -24982,7 +25007,7 @@ class ConversationRouter(RouterInterface):
             outcome, text = "violation_regenerated", corrected
         else:
             outcome, text = "violation_regen_failed_fallback", (
-                self._screen_fallback("model_offer_screen", messages, marker))
+                self._screen_fallback("model_offer_screen", messages, marker, draft=draft))
             if fallbacks is not None:
                 fallbacks.append("model_offer_screen")
         glass.path_note("screens", screen="model_offer_screen", before=draft,
@@ -25060,13 +25085,14 @@ class ConversationRouter(RouterInterface):
             return text
         return None
 
-    def _nearest_true_thing(self, marker: str, asked: str,
-                            messages: "list[Message]") -> "tuple[tuple[str, ...], str | None]":
+    def _nearest_true_thing(self, marker: str, asked: str, messages: "list[Message]", *,
+                            search: bool = True) -> "tuple[tuple[str, ...], str | None]":
         """What the code holds that is nearest to `asked`, where nothing of the draft
         was left to serve: (sentences, the citation line of the manual's page). The page
         is the one this turn's model was given; without one, the packages the index does
         hold by the first word of the one it lacks, and the search of the web that a yes
-        starts, where this machine has a route and the request asks how or what. A turn
+        starts, where this machine has a route and the request asks how or what (`search`:
+        whether one may be offered). A turn
         classified safety gets neither page nor search: it asked for what neither gives."""
         if getattr(self, "_current_query_type", "") == "safety":
             return (), None
@@ -25080,7 +25106,7 @@ class ConversationRouter(RouterInterface):
                 return (), hit.citation
         says = kin_in_the_index(marker, _indexed_packages())
         registry = getattr(self, "_tools", None)
-        if ((stopped_request_kind(asked)[0] == "b" or _EXPLAIN_PRIOR_RE.search(asked))
+        if (search and (stopped_request_kind(asked)[0] == "b" or _EXPLAIN_PRIOR_RE.search(asked))
                 and registry is not None and "web_search" in registry.get_all_names()
                 and not web_search_route_notice()):
             says += (self._offer_a_held_search(asked),)
@@ -25274,7 +25300,7 @@ class ConversationRouter(RouterInterface):
             outcome = "violation_regen_failed_fallback"
             text = self._screen_fallback(
                 "capability_denial_screen", messages, phrase, verdict=verdict,
-                reach=reach, question=question)
+                reach=reach, question=question, draft=draft)
             if fallbacks is not None:
                 fallbacks.append("capability_denial_screen")
         glass.path_note("screens", screen="capability_denial_screen",

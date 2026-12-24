@@ -4190,7 +4190,7 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "model_offer_screen",
-                        messages, _off_marker, turn=route_result)
+                        messages, _off_marker, draft=_before, turn=route_result)
                     _code_owned.append("model_offer_screen")
                     _off_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
@@ -4336,7 +4336,8 @@ class WebServer:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback,
                         "capability_denial_screen", messages, _den_phrase,
-                        verdict=_den_verdict, reach=_reach, question=user_msg, turn=route_result)
+                        verdict=_den_verdict, reach=_reach, question=user_msg,
+                        draft=_before, turn=route_result)
                     _code_owned.append("capability_denial_screen")
                     _den_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
