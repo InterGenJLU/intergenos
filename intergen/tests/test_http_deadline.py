@@ -31,7 +31,7 @@ def peer(kind, phase):
         def do_POST(self):
             self.rfile.read(int(self.headers.get('Content-Length', '0')))
             body = (json.dumps({'choices': [{'message': {'content': 'Read complete.'}}]}).encode()
-                    if kind == 'analysis' else b'<html>No result links.</html>')
+                    if kind == 'analysis' else b'<html><div class="serp__results">No result links.</div></html>')
             try:
                 if phase == 'headers':
                     self.wfile.write(b'HTTP/1.0 200 OK\r\nX-Wait: ')

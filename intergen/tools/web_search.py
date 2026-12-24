@@ -52,6 +52,9 @@ _PAGE_TIMEOUT = 8
 _PAGE_REDIRECTS = 3
 # One search request (Serper's or DuckDuckGo's).
 _SEARCH_REQUEST_TIMEOUT = 10
+# The mark of DuckDuckGo's page of results, with or without one on it. The page
+# that asks for a person does not hold it.
+_A_RESULTS_PAGE = "serp__results"
 
 
 class _PageText(HTMLParser):
@@ -434,7 +437,11 @@ class WebSearchTool(BaseTool):
             req = urllib.request.Request(
                 DDG_URL,
                 data=params,
-                headers={"User-Agent": USER_AGENT},
+                # The site answers a request without Accept with a page that asks
+                # for a person, and no result. The header says that the answer is
+                # read as a web page; it tells nothing of the person or of this
+                # machine. The name stays the assistant's own.
+                headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
                 method="POST",
             )
             glass.emit("egress", "attempt", detail={
@@ -446,8 +453,17 @@ class WebSearchTool(BaseTool):
             with http_deadline.open_url(
                     req, timeout=_SEARCH_REQUEST_TIMEOUT, deadline=deadline) as resp:
                 html = resp.read().decode("utf-8", errors="replace")
+                status = getattr(resp, "status", None)
 
             results = self._parse_ddg_html(html, num)
+            if not results and (status == 202 or "challenge-form" in html):
+                return self._not_answered(query, (
+                    f"DuckDuckGo turned down the search for \"{query}\" and sent "
+                    "no results."))
+            if not results and _A_RESULTS_PAGE not in html:
+                return self._not_answered(query, (
+                    f"DuckDuckGo answered the search for \"{query}\" with a page "
+                    "that holds no results I can read."))
             if not results:
                 return ToolResult(
                     call_id="", name=self.name,
@@ -464,11 +480,21 @@ class WebSearchTool(BaseTool):
                 model_summary=model_summary,
             )
         except Exception as e:
-            return ToolResult(
-                call_id="", name=self.name,
-                content=f"Search failed: {e}",
-                success=False,
-            )
+            log.warning("DuckDuckGo search failed: %s", e)
+            return self._not_answered(query, (
+                f"The search for \"{query}\" did not go through, so I have "
+                "nothing to tell you from the web."), content=f"Search failed: {e}")
+
+    def _not_answered(self, query: str, words: str, *,
+                      content: str = "") -> ToolResult:
+        """A search that was sent and brought no answer: told in these words, with
+        the address of the same search for the person's own browser, and never as a
+        search that found nothing. The words are the code's (ToolResult.refusal),
+        so no model rewords them."""
+        address = "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query})
+        words = f"{words} You can open the same search in your own browser: {address}"
+        return ToolResult(call_id="", name=self.name, content=content or words,
+                          success=False, refusal=words)
 
     def _render_with_page(self, query, results, *, deadline=None):
         """Carry page evidence through the same ingress boundary as snippets."""
