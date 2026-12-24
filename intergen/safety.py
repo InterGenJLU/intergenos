@@ -8591,7 +8591,8 @@ _RUN_STATE_UNITS = {
     "ssh": "sshd", "sshd": "sshd", "networkmanager": "NetworkManager",
     "dbus": "dbus", "cups": "cups", "bluetooth": "bluetooth", "nginx": "nginx",
     "apache": "apache", "apache2": "apache2", "httpd": "httpd",
-    "docker": "docker"}
+    "docker": "docker", "avahi-daemon": "avahi-daemon",
+    "avahi": "avahi-daemon", "print spooler": "cups", "print service": "cups"}
 
 
 _RUN_STATE_UNIT_NAME_RE = re.compile(
@@ -8652,6 +8653,35 @@ def _verdict_unit(sentence: str) -> str | None:
     if asked is None:
         return None
     return asked.group(1) or _RUN_STATE_UNITS[asked.group(2).lower()]
+
+
+# The words a question may hold beside the services it names and still ask for
+# nothing but their run state: any other word ("yesterday", "and how much memory
+# is free", "how do I check") asks for more than a unit's status answers.
+_SERVICE_ASKED_WORDS = frozenset("""
+is are does do isn't aren't the a my our this these and or all both any still
+currently even actually already now right here at moment on in of too just
+service services daemon daemons server servers unit units machine system
+computer pc laptop running active enabled disabled started stopped working
+online offline listening responding alive off up down so but ok okay hey hi
+hello well also then wait quick question please thanks thank you
+""".split())
+
+
+def services_asked(question: str) -> "tuple[tuple[str, str], ...]":
+    """The services a yes or no about their run state names, each (the
+    person's word, its unit), in the question's order; none for a question
+    that asks for anything more, or names no service known here."""
+    asked = _verdict_question(question)
+    if asked is None or asked[0] != "run":
+        return ()
+    text = " ".join(question.replace("\u2019", "'").split())
+    rest = re.findall(r"[\w'-]+", _RUN_STATE_UNIT_NAME_RE.sub(" ", text).lower())
+    if any(word not in _SERVICE_ASKED_WORDS for word in rest):
+        return ()
+    units = {m.group(1) or _RUN_STATE_UNITS[m.group(2).lower()]: m.group(0)
+             for m in reversed(list(_RUN_STATE_UNIT_NAME_RE.finditer(text)))}
+    return tuple((word, unit) for unit, word in reversed(units.items()))
 
 
 def _verdict_reading(question: str) -> "tuple[str, str]":

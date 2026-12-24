@@ -2776,7 +2776,7 @@ class ExecutedResultTests(unittest.TestCase):
         self.assertEqual(sorted(site[:2] for site in sites), [
             ("router.py", "_execute_the_models_call"),
             ("router.py", "_execute_tool_for_intent"),
-            ("router.py", "_run_fixed_command"),
+            ("router.py", "_run_code_call"),
             ("router.py", "_run_staged_action"),
             ("web_server.py", "_process_llm_stream"),
             ("web_server.py", "_run_user_invoked_tool")])

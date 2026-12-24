@@ -43,7 +43,10 @@ def regenerate(router, function, marker, question, text, *, code_owned=""):
         args.append(marker)
     if function == "_regenerate_without_selfoffer":
         args.append("Want me to restart nginx for you?")
-    return getattr(router, function)(*args, fallbacks=[])
+    # A service's state is read before any second answer is asked for; these
+    # cases are about the second answer, so nothing could be read here.
+    with mock.patch.object(router, "_services_read_now", return_value=None):
+        return getattr(router, function)(*args, fallbacks=[])
 
 
 # The package index the cases are read against: the suite names the

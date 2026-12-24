@@ -4074,6 +4074,7 @@ class WebServer:
                 # The regeneration it does not accept is the turn's last draft,
                 # which a request to make something is answered from.
                 _st_stopped: "list[str]" = []
+                _st_owned = len(_code_owned)
                 _st_corrected = await loop.run_in_executor(
                     None,
                     lambda: _state_ctx.run(
@@ -4083,10 +4084,15 @@ class WebServer:
                         dispatched=_dispatched, stopped=_st_stopped, turn=route_result))
                 if _st_corrected is not None:
                     full_response = _st_corrected
-                    _st_outcome = "violation_regenerated"
-                    kept_answer_reasons.append(self._rewritten_reason(
-                        ctx, "the answer stated readings of this machine that "
-                        "were never taken", _code_owned))
+                    _st_read = _code_owned[_st_owned:] == ["state_claim_screen"]
+                    _st_outcome = ("violation_read_now" if _st_read
+                                   else "violation_regenerated")
+                    kept_answer_reasons.append(
+                        "the answer gave a service's state that had not been "
+                        "read for it, so the service was read now" if _st_read
+                        else self._rewritten_reason(
+                            ctx, "the answer stated readings of this machine "
+                            "that were never taken", _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "state_claim_screen",

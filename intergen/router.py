@@ -125,7 +125,7 @@ from intergen.safety import (
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
     STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _STOPPED_SUBJECTS, _as_asked,
-    _indexed_packages,
+    _indexed_packages, services_asked,
     is_unread_claim_marker,
     capability_claim_is_the_drafts_own, _no_package_claim,
     stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
@@ -19061,6 +19061,13 @@ class ConversationRouter(RouterInterface):
         call = ToolCall(name="run_command", arguments={"command": command},
                         call_id=uuid.uuid4().hex[:16],
                         source_of_request=Provenance.USER_DIRECT)
+        return self._run_code_call(call, keep_failed=keep_failed, failures=failures)
+
+    def _run_code_call(self, call: ToolCall, *, keep_failed: bool = False,
+                       failures: "list[str] | None" = None) -> str | None:
+        """What a call the code built returned, run through the dispatch gate
+        and kept on the record of what ran; its keep_failed, its failures and
+        its None are _run_fixed_command's."""
         # A direct-answer attempt keeps every probe it runs (_try_direct_answer
         # opens the record), so the run is on its answer and its row.
         runs = getattr(self, "_probe_runs", None)
@@ -19074,7 +19081,8 @@ class ConversationRouter(RouterInterface):
                 origin=CallOrigin.CODE)
             self._conv.record_execution(tr, call)
         except Exception as e:  # noqa: BLE001 — a probe failure must not crash the turn
-            logger.error("IP-handler command failed (%s): %s", command, e)
+            logger.error("a call the code built failed (%s %s): %s",
+                         call.name, call.arguments, e)
             if runs is not None:
                 runs.append((call, None))
             return None
@@ -23585,10 +23593,19 @@ class ConversationRouter(RouterInterface):
         what fits the request, _stopped_reply). A regeneration not accepted is
         kept on `stopped`, the last draft of the turn, which a request to make
         something is answered from. getattr-safe for the web path's executor
-        thread, like the other regenerations."""
+        thread, like the other regenerations.
+
+        A question for nothing but a service's run state is not asked of the
+        model again: the service is read now (_services_read_now), and that
+        text is code's, named on `fallbacks` as this screen's own."""
         context = [m.content for m in messages]
         # The note names the person's question, not a guard appended after it.
         question = question_text(messages)
+        read = None if dispatched else self._services_read_now(question)
+        if read is not None:
+            if fallbacks is not None:
+                fallbacks.append("state_claim_screen")
+            return read
         corrective = Message(role=MessageRole.USER,
                              content=local_state_correction_note(marker, question))
         # The note for a regeneration asked with the turn's tools.
@@ -23619,6 +23636,35 @@ class ConversationRouter(RouterInterface):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
+    def _services_read_now(self, question: str) -> "str | None":
+        """The run state of each service a yes or no asks about and nothing
+        else (safety.services_asked), read now by the service tool and said in
+        the service manager's own words (_unit_status_sentence); None where
+        the question asks for more or about another place, the turn forbids a
+        run, or a state could not be read.
+
+        The model answers such a question from the list of running units,
+        which may be older than a stop and holds no stopped unit. Its "Yes,
+        sshd is running" was stopped as unread, and the person who had asked
+        was told to ask for `systemctl status sshd`."""
+        asked = services_asked(question)
+        if (not asked or getattr(self, "_turn_forbids_tools", False)
+                or getattr(self, "_tools", None) is None
+                or another_place_named(question) is not None):
+            return None
+        said = []
+        for word, unit in asked:
+            stated = self._unit_status_sentence(self._run_code_call(ToolCall(
+                name="manage_services", arguments={"action": "status", "service": unit},
+                call_id=uuid.uuid4().hex[:16],
+                source_of_request=Provenance.USER_DIRECT)) or "")
+            if stated is None:
+                return None
+            # An everyday name is told with the service it stands for.
+            said.append(f"The {word.lower()} is the service {unit}. {stated}"
+                        if " " in word else stated)
+        return "\n\n".join(said)
+
     def _screen_and_correct_local_state(self, draft: str, messages: "list[Message]",
                                         *, dispatched: bool, source: str,
                                         fallbacks: "list[str] | None" = None,
@@ -23639,8 +23685,10 @@ class ConversationRouter(RouterInterface):
                 "source": source})
             return draft
         stopped: "list[str]" = []
+        owned = fallbacks if fallbacks is not None else []
+        before = len(owned)
         corrected = (None if dispatched else self._regenerate_without_state_claim(
-            messages, marker, fallbacks=fallbacks, dispatched=dispatched,
+            messages, marker, fallbacks=owned, dispatched=dispatched,
             stopped=stopped))
         if dispatched:
             outcome = "violation_tool_output"
@@ -23649,7 +23697,9 @@ class ConversationRouter(RouterInterface):
             if fallbacks is not None:
                 fallbacks.append("state_claim_screen")
         elif corrected is not None:
-            outcome, text = "violation_regenerated", corrected
+            outcome, text = ("violation_read_now"
+                             if owned[before:] == ["state_claim_screen"]
+                             else "violation_regenerated"), corrected
         else:
             outcome = "violation_regen_failed_fallback"
             text = self._screen_fallback("state_claim_screen", messages, marker,
