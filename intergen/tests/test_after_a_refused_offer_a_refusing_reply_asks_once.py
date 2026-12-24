@@ -10,8 +10,10 @@ negation check guarded only the live offer.
 These tests hold, on both floors, over the four action offers: after a no or
 a thanks, such a reply dispatches nothing, stages the refused offer again
 exactly as shown and asks once naming it, and a yes on the next turn runs
-it; the act asked for in plain words after a no still runs. The dispatch is
-captured at the registry; the model is never called.
+it; the act asked for in plain words after a no still runs. A "why" after the
+no asks for the reason: it is told, nothing is offered again, and a yes behind
+it runs nothing. The dispatch is captured at the registry; the model is never
+called.
 """
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ def _offer(router, kind):
 VERB = {"install": ("install", "installed"), "remove": ("remove", "removed"),
         "update": ("update", "updated"), "command": ("run", "run")}
 AFTER_NO = ["you didn't {v} it", "i didn't ask you to {v} it",
-            "you still haven't {p} it", "why would you {v} it?"]
+            "you still haven't {p} it"]
 AFTER_THANKS = ["you didn't {v} it", "i didn't ask you to {v} it"]
 CASES = [("no", r) for r in AFTER_NO] + [("thanks", r) for r in AFTER_THANKS]
 
@@ -71,6 +73,24 @@ def test_a_reply_refusing_the_refused_act_again_asks_once(locked, kind, first, r
     assert router._conv.pending_action_offer is not None
     router.route("yes", decide_only=True)
     assert staged in calls, calls
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("kind", list(VERB))
+@pytest.mark.parametrize("why", ["why would you {v} it?", "why would you {v} it"])
+def test_a_why_after_a_no_is_told_and_nothing_is_offered_again(locked, kind, why):
+    router = _router(locked=locked)
+    calls = capture(router)
+    _offer(router, kind)
+    command = router._conv.pending_action_offer[0]
+    calls.clear()
+    router.route("no", decide_only=True)
+    result = router.route(why.format(v=VERB[kind][0]), decide_only=True)
+    assert result.source == "refused_offer_explained", (result.source, result.text)
+    assert command in result.text and "I have not run it" in result.text, result.text
+    assert router._conv.pending_action_offer is None
+    router.route("yes", decide_only=True)
+    assert calls == [], calls
 
 
 @pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
