@@ -115,17 +115,18 @@ EOF
     # server is enabled (the enable decision is now Forge-opt-in per
     # D-019; this drop-in defines what the SSH server looks like once
     # turned on). Mozilla Modern crypto profile + brute-force / DoS
-    # mitigations + 10-minute idle-session timeout. Source-of-truth
-    # references: wiki.mozilla.org/Security/Guidelines/OpenSSH (Modern
-    # server profile, captures the curated crypto-algorithm set); the
+    # mitigations + the closing of sessions whose computer is gone.
+    # Source-of-truth references: wiki.mozilla.org/Security/Guidelines/OpenSSH
+    # (Modern server profile, captures the curated crypto-algorithm set); the
     # non-crypto values were decided 2026-05-22 on usability grounds
-    # (ClientAliveInterval 600 / MaxAuthTries 3 / LoginGraceTime 30 /
-    # no AllowUsers whitelist).
+    # (MaxAuthTries 3 / LoginGraceTime 30 / no AllowUsers whitelist), the
+    # ClientAlive values 2026-12-24.
     cat > "${DESTDIR}/etc/ssh/sshd_config.d/01-intergenos-hardening.conf" << "EOF"
 # InterGenOS — SSH hardening profile
 # Source-of-truth: Mozilla Modern OpenSSH server guidelines
 #   (wiki.mozilla.org/Security/Guidelines/OpenSSH)
-# The non-crypto values were decided 2026-05-22 on usability grounds.
+# The non-crypto values were decided 2026-05-22 on usability grounds;
+# the two ClientAlive values are of 2026-12-24.
 #
 # Lands alongside 00-intergenos-d007.conf (PermitRootLogin no). Both
 # drop-ins ship in /etc/ssh/sshd_config.d/ and take effect via the
@@ -169,14 +170,17 @@ LoginGraceTime 30
 AllowTcpForwarding no
 AllowAgentForwarding no
 
-# Idle-session timeout. ClientAliveInterval sends a no-op keepalive
-# probe every 600s (10 minutes); ClientAliveCountMax 0 means a single
-# missed probe disconnects. Effective behavior: an SSH session with
-# zero activity for 10 minutes gets dropped. Tradeoff: prevents
-# walked-away-from-terminal session-takeover risk, occasional friction
-# for users who keep SSH sessions open while doing other things.
-ClientAliveInterval 600
-ClientAliveCountMax 0
+# Closing a session whose computer is gone. After 300s without a word
+# from the client the server asks whether it is still there, and asks
+# again every 300s; ClientAliveCountMax 2 lets two questions go
+# unanswered and closes the session when the third interval ends.
+# Effective behavior: a computer that goes to sleep, loses its network
+# or is switched off loses its session ten to fifteen minutes later. A
+# computer that is there answers by itself, so a session where nobody
+# types stays open: this is no idle timeout. A count of 0 would switch
+# the closing off altogether (sshd_config(5)).
+ClientAliveInterval 300
+ClientAliveCountMax 2
 
 # Mozilla Modern crypto profile. Drops legacy algorithms (SHA-1 MACs,
 # CBC-mode ciphers, RSA-SHA1 host keys, etc.) while keeping everything
