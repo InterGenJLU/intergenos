@@ -339,7 +339,7 @@ ON_THE_LIST = (
     "ssh-copy-id anna@server", "nano ~/notes.txt", "vim ~/notes.txt", "xdg-open ~/film.mkv", "sudo visudo", "lp ~/letter.pdf",
     "ssh-keygen -t ed25519", "sudo cryptsetup luksDump /dev/sda3", "sudo usermod -aG docker $USER", "sudo gpasswd -a anna wheel", "sudo sysctl -p",
     "sudo btrfs subvolume snapshot / /snap", "chmod 600 ~/.ssh/config", "chmod u+w ~/notes.txt", "sudo cp /etc/fstab /etc/fstab.bak",
-    "cp -a ~/Documents /mnt/backup", "tar -tf ~/home.tar.gz", "echo '192.168.1.5:/data /mnt/share nfs defaults 0 0' | sudo tee -a /etc/fstab",
+    "cp -a ~/Documents /mnt/backup", "tar -tf ~/home.tar.gz", "echo 'nas:/data /mnt/share nfs defaults 0 0' | sudo tee -a /etc/fstab",
     "docker ps", "docker pull nginx", "npm install", "pip install --user httpie", "flatpak install org.gimp.GIMP", "nmcli connection up home",
     "gsettings set org.gnome.desktop.interface color-scheme prefer-dark", "sudo hostnamectl set-hostname den", "ssh anna@server -p 22",
     "sudo timedatectl set-timezone Europe/Berlin", "wget https://example.org/a.iso", "curl -s https://example.org/status", "power on", "scan on",
