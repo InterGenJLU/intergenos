@@ -8749,6 +8749,14 @@ def _figures_backing(clause: str, whole, stated):
 # (_unread_claim_line).
 _UNREAD_CLAIM_MARKER = "unread claim: "
 _UNREAD_RESULT_MARKER = "unread result: "
+# A text the person asked for holds dates of its own ("Please repair the heater by
+# January 7, 2027."). A line of it is a result by its form, a date with its clock time as
+# a log writes them or what came last named before a colon, or where it states a claim.
+_UNREAD_TEXT_ASKED_RE = re.compile(
+    r"\b(?:write|draft|compose|create|generate|prepare|make\s+(?:me\s+)?an?)\b", re.IGNORECASE)
+_UNREAD_RESULT_LINE_RE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|[a-z]{3}\s+\d{1,2})\s+\d{1,2}:\d{2}|\b\d{1,2}:\d{2}:\d{2}\b|"
+    r"^\W*(?:last|latest|previous)\b(?!\s+(?:\w+\s+)?day\b)[^:\n]*:", re.IGNORECASE)
 
 
 def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str | None":
@@ -8772,6 +8780,9 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     stated_figures = _unread_figures("\n".join(held[:-1] + [_figures_stated(person)]))
     explained = bool(_record_texts(executed_outputs) or _UNREAD_PERSON_OUTPUT_RE.search(person))
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
+        if _UNREAD_TEXT_ASKED_RE.search(person):
+            block = "\n".join(line for line in block.splitlines() if (
+                _UNREAD_RESULT_LINE_RE.search(line) or _unread_claims(line, request=person)))
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
             return _UNREAD_RESULT_MARKER + block.strip("`\n ")[:200]
     prose = _UNREAD_FENCE_RE.sub(" ", draft or "")
