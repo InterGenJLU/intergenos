@@ -278,8 +278,8 @@ def test_the_errors_of_the_log_are_told_once_each_with_their_time():
     typed = "Show me recent errors on this machine."
     told = machine_state.answer(router, SimpleNamespace(user_input=typed, t0=0.0), typed)
     assert told == ("The last 3 errors in this machine's log, the newest first:\n"
-                    "- Dec 23, 18:44, systemd-coredump: `Process 12 (python3) of user 1000 dumped core.` (2 times)\n"
-                    "- Dec 23, 18:44, kernel: `usb 1-2: device not accepting address`")
+                    "- Dec 23, 18:44, `systemd-coredump`: `Process 12 (python3) of user 1000 dumped core.` (2 times)\n"
+                    "- Dec 23, 18:44, `kernel`: `usb 1-2: device not accepting address`")
     assert router.ran == ["journalctl -p err -n 30 -r --no-pager -o short-iso"]
     assert _tell(machine_state, typed, log="-- No entries --\n").startswith("I found no error in the part")
     assert _tell(machine_state, typed, log="something else") is None
@@ -292,9 +292,11 @@ def test_a_message_of_the_log_is_drawn_as_it_stands_there(name):
     message = f"error: PAM: User not known for illegal user {name} from 192.0.2.7"
     told = _tell(machine_state, "are there any recent errors on this machine?", log=(
         f"2026-12-23T18:44:56-06:00 host sshd-session[9]: {message}\n"
-        f"2026-12-23T18:44:50-06:00 host sshd-session[7]: {name}\n"))
+        f"2026-12-23T18:44:50-06:00 host sshd-session[7]: {name}\n"
+        "2026-12-23T18:44:50-06:00 host [my bank](evil.example)[8]: a message\n"))
     shown = drawn(told)
     assert f"sshd-session: {message}" in shown and f"sshd-session: {name}" in shown
+    assert "[my bank](evil.example): a message" in shown  # what logs a line names itself
 
 
 @pytest.mark.parametrize("typed", [

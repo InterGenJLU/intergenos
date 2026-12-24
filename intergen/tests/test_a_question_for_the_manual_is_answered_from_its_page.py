@@ -11,6 +11,7 @@ import pytest
 
 from intergen import route_dispatch as rd
 from intergen import router
+from intergen.class_routes import manual_page
 from intergen.llm import LLMResponse
 from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import (  # noqa: F401
     ON, _kinds, _namer, rows, walked)
@@ -26,6 +27,7 @@ class _Manual:
     """An installed manual that has the one page, or none."""
 
     available = True
+    pages = ("assistant/teaching-mode.html", "desktop/gaming-steam.html", "install/recovery.html", "security/kernel-hardening.html")
 
     def __init__(self, has_the_page: bool = True) -> None:
         self.has_the_page, self.asked = has_the_page, []
@@ -36,7 +38,7 @@ class _Manual:
 
 
 @pytest.fixture
-def named_manual(walked, monkeypatch):  # noqa: F811
+def named_manual(walked, monkeypatch, tmp_path):  # noqa: F811
     """The router on a turn that is named manual, with the one page, with notes
     on installed tools that speak to every request, and the requests that the
     model was handed."""
@@ -44,6 +46,14 @@ def named_manual(walked, monkeypatch):  # noqa: F811
     _kinds(monkeypatch, "manual", **ON)
     _namer(monkeypatch, rd.Named("manual", 0.9))
     monkeypatch.setattr(walker, "_wiki_retrieval", _Manual(), raising=False)
+    # the programs of this machine, constructed: steam, gaming and screen are such names and subjects as well
+    monkeypatch.setattr(walker._pkm_record, "index_entry",
+                        lambda name: {"name": name} if name in ("git", "nginx", "python", "steam", "gaming", "screen") else None)
+    monkeypatch.setattr(walker._pkm_record, "installed", lambda _name: None)
+    for page in ("man1/grep.1", "man1/rsync.1", "man1/tar.1", "man8/sshd.8", "man1/screen.1"):
+        (tmp_path / page).parent.mkdir(exist_ok=True)
+        (tmp_path / page).touch()
+    monkeypatch.setattr(manual_page, "_MAN", tmp_path, raising=False)
     monkeypatch.setattr(walker, "_reference", SimpleNamespace(lookup=lambda _text: NOTES, conventions=lambda: ""), raising=False)
 
     def chat(messages, **_fields):  # noqa: ANN001, ANN003, ANN202
@@ -117,7 +127,10 @@ def test_a_request_that_names_the_manual_is_told_that_no_page_was_found(named_ma
     "what does the Arch wiki say about hooks?", "what do the python docs say about generators?",
     "what does nginx's documentation say about workers?", "what is a good style guide for python code?",
     "what does my router manual say about port forwarding?", "where can I find the user manual for my printer?",
-    "which page of the printer's manual shows the error lights?"])
+    "which page of the printer's manual shows the error lights?", "show me the grep manual page", "what does man grep say",
+    "what does man 8 sshd say?", "what does the manual for my printer say", "where can I read the docs of rsync?",
+    "what is in Linus's manual?", "what do the git rebase docs say?", "where is the documentation for nginx workers?",
+    "what does the Debian wiki say about sudo?"])
 def test_another_manual_is_not_taken_for_ours(named_manual, rows, text, has_the_page):  # noqa: F811
     named_manual.manual.has_the_page = has_the_page
     result = named_manual.walker.route(text, decide_only=True)
@@ -133,7 +146,16 @@ def test_another_manual_is_not_taken_for_ours(named_manual, rows, text, has_the_
     "Which file does the first-checks guide read to confirm module signatures?", "which manual page covers hibernation?",
     "What package supplies the local copy of the full manual for offline use?", "search the manual for hibernation",
     "check the wiki for hibernating a laptop", "what does the pkm manual say about hibernation?",
-    "where does the installation documentation cover hibernation?"])
+    "where does the installation documentation cover hibernation?",
+    # a subject before the word, or behind it, says what ours is asked about
+    "what does the firewall documentation say about opening a port", "what does the encryption documentation say about the recovery key",
+    "how do I recover my machine according to the recovery manual", "what does the steam manual say",
+    "where is the gaming documentation", "what do the bluetooth docs say about pairing", "what does the disk encryption manual say",
+    "check the Forge manual for dual boot", "what does the kernel hardening documentation say",
+    "what does the Chronicle manual say about restores", "what does the manual say about wifi", "where is the user guide",
+    "what does the audio documentation say about no sound", "how do the offline docs say to update without internet",
+    "what does the update documentation say", "look in the manual for backups", "where is the documentation for the firewall?",
+    "what does the manual for backups say?", "where are the docs for the login screen?", "which guide of the wiki is for gaming with steam?"])
 @pytest.mark.parametrize("has_the_page", [True, False])
 def test_our_own_manual_is_known_by_its_names(named_manual, rows, text, has_the_page):  # noqa: F811
     named_manual.manual.has_the_page = has_the_page

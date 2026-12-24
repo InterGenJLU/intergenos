@@ -238,13 +238,14 @@ def _holds(router, found: re.Match, listing: bool) -> "str | None":  # noqa: ANN
 def _starts(folder: Path) -> list[Path]:
     """Where a search of a folder begins: there, and for the home folder also at
     each folder of it that is a link to another place, a second disk above all,
-    since find follows a link only where it begins."""
+    since find follows a link only where it begins. Of two that lead one into the
+    other the outer one holds both."""
     real, more = folder.resolve(), {}
     for entry in _in(folder) if folder == Path.home() else ():
         to = entry.resolve()
         if entry.is_symlink() and not (to.is_relative_to(real) or real.is_relative_to(to) or _leads_to_hidden(entry)):
             more.setdefault(to, entry)
-    return [folder, *more.values()]
+    return [folder, *(entry for to, entry in more.items() if not any(other in to.parents for other in more))]
 
 
 def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool, str] | str | None":  # noqa: ANN001

@@ -797,6 +797,11 @@ class WikiRetrieval:
 
     # ── index ────────────────────────────────────────────────────────────────
 
+    @property
+    def pages(self) -> "tuple[str, ...]":
+        """The pages of the manual it reads, each by its path there."""
+        return tuple(dict.fromkeys(chunk.rel_html for chunk in self._chunks))
+
     def _build_index(self) -> None:
         """Read every VERIFIED page, extract body text, chunk it, and (if an
         embedder is available) embed the chunks. Fail-closed: a page that does not

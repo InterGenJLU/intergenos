@@ -173,6 +173,15 @@ def test_a_folder_that_is_a_link_to_another_disk_is_looked_through(home):
     assert _tell("which files in my papers folder have not been opened for 3 months").endswith("\n- `~/Papers/a.pdf`")
 
 
+def test_two_links_of_which_one_leads_into_the_other_are_searched_once(home):
+    disk = home.parent / "disk"
+    (disk / "Papers").mkdir(parents=True)
+    (disk / "Papers/a.pdf").write_text("x")
+    for name, to in (("Archive", disk / "Papers"), ("Disk", disk), ("Papers", disk / "Papers")):
+        (home / name).symlink_to(to)
+    assert _tell("Find any PDF files on my computer").count("a.pdf") == 1
+
+
 @pytest.mark.parametrize("typed", [
     "list the files in my keys folder", "how many files are in ~/keys", "find pdf files in my keys folder", "how many words are in ~/keys/id",
     "what's the last line of ~/seen.txt"])
