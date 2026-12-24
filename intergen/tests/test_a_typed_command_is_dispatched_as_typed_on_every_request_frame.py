@@ -168,9 +168,10 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # check reads the cut's note of it. Beside them the floor on a call that
         # leaves the machine reads it, and only as the argument of clause_residue,
         # _asked_clauses or turn_clauses (whether a call is held, where a held search's own
-        # target ends, and which typed clauses a follow-up's reader read whole)
-        # or of offered_tool_schemas: a check that holds a call, never the text
-        # a call is built from. The offer of a call the model made reads it too,
+        # target ends, which typed clauses a follow-up's reader read whole, and
+        # whether an address question says more than the question, which its
+        # offer goes by) or of offered_tool_schemas: a check that holds a call,
+        # never the text a call is built from. The offer of a call the model made reads it too,
         # for the words it is told in (offer_a_held_model_call).
         source = inspect.getsource(router_module)
         uses, through_a_check = {}, {}
@@ -194,7 +195,8 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                          {"_claim_llm_tools", "_run_staged_action", "_run_fixed_command",
                           "_execute_tool_for_intent", "_offer_the_held_call", "_try_llm_tools",
                           "_turn_reach", "_act_referent_gap_resolved", "_act_pro_verb_resolved",
-                          "_act_typed_command_re_entry", "_act_follow_up_re_entry"})
+                          "_act_typed_command_re_entry", "_act_follow_up_re_entry",
+                          "_address_read_here"})
         self.assertEqual(uses, {"_ladder_opening": {"write"}, "_act_llm_tools_route": {"read"},
                                 "_typed_command": {"read"},
                                 "_typed_arguments": {"read"}, "_typed_search": {"read"},

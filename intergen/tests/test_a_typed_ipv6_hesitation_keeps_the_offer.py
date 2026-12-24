@@ -16,9 +16,9 @@ def test_not_now_keeps_the_address_offer_for_the_next_yes(locked, monkeypatch):
     monkeypatch.setattr("intergen.net_diagnostics.has_default_route", lambda: True)
     router = _router(locked=locked)
     calls = capture(router)
-    offered = router.route("what is my IP address")
+    offered = router.route("what is my public IP address")
     assert router._conv.pending_ipv6_offer is not None, offered.text
-    print("EXCHANGE " + json.dumps({"ask": "what is my IP address",
+    print("EXCHANGE " + json.dumps({"ask": "what is my public IP address",
                                     "offer": offered.text, "calls": list(calls)}))
     calls.clear()
     reply = router.route("yes, not now")
@@ -41,7 +41,7 @@ def test_the_offer_reader_can_read_a_reply_before_later_turn_preparation(locked,
     monkeypatch.setattr("intergen.net_diagnostics.has_default_route", lambda: True)
     router = _router(locked=locked)
     calls = capture(router)
-    offered = router.route("what is my IP address")
+    offered = router.route("what is my public IP address")
     assert router._conv.pending_ipv6_offer is not None, offered.text
     calls.clear()
     reply = "tell me about triangles"
