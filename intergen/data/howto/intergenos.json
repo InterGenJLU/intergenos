@@ -147,5 +147,35 @@
     "answer": "You can turn me off yourself, and the rest of this machine works without me.\n\n- **With a switch:** open **Enable InterGen AI** from your apps and switch it off. I stop, and I don't start again until you switch it back on.\n- **In a terminal:** `systemctl --user mask --now intergen.service` does the same, and `systemctl --user unmask intergen.service` lets me start again at your next login. `systemctl --user stop intergen.service` only stops me for now, and `systemctl --user restart intergen.service` starts me afresh.\n- **For good:** `sudo pkm remove intergen intergen-toggle` takes me and that switch off this machine.\n\nYour desktop, your files, your other programs and pkm stay as they are.",
     "doc_source": "docs/users/intergen.md; packages/desktop/intergen-toggle",
     "requires": []
+  },
+  {
+    "id": "igos-timer",
+    "domain": "intergenos",
+    "triggers": [
+      "set a timer for 10 minutes",
+      "remind me to call mom at 5",
+      "set an alarm for 6:30",
+      "wake me up at 7",
+      "can you set a reminder"
+    ],
+    "answer": "I can't set a timer, an alarm or a reminder, so none is set. The **Clocks** app on this machine does it: open it, then choose **Timer** for a countdown, or **Alarms** and the **+** button for a time of day. An alarm takes a name, so it can say what it reminds you of. It rings while you stay logged in.",
+    "doc_source": "gnome-clocks 50, its window",
+    "requires": [
+      "gnome-clocks"
+    ]
+  },
+  {
+    "id": "igos-calendar-entry",
+    "domain": "intergenos",
+    "triggers": [
+      "add a meeting to my calendar for friday at 3",
+      "put dentist on my calendar for monday",
+      "schedule a meeting"
+    ],
+    "answer": "I can't write to your calendar, so nothing is added. The **Calendar** app on this machine does it: open it, press **+** and give the event its day and time. **Add Reminder** in the same window makes it remind you.",
+    "doc_source": "gnome-calendar 49, its window and event editor",
+    "requires": [
+      "gnome-calendar"
+    ]
   }
 ]

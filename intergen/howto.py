@@ -30,7 +30,7 @@ import logging
 import os
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -285,7 +285,35 @@ _POWERS_THE_COMPUTER = re.compile(
 
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
-NAMED_ONLY = frozenset({"igos-assistant-off"})
+NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry"})
+# WHAT AN APP OF THE DESKTOP DOES AND THE ASSISTANT DOES NOT: a timer, an alarm,
+# a reminder, an entry in the calendar. One model promised to remind the person,
+# another tried a command, "start a 5 minute timer" was asked which service it
+# meant. A timer of the system ("start the backup timer", "a timer that runs my
+# script") is none of these, and a request with another beside it is split first.
+_LEAD = (r"(?:(?:please|hey|hi|ok|okay|just|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|i'd\s+like\s+you\s+to)[\s,]+)*")
+_REST = r"(?:[^.?!]|\.(?=\S))"
+_SPAN = r"(?:\d+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty[ -]?five|half\s+an)[\s-]*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)"
+_MAKES = r"(?:set|start|create|make|add|give|put|schedule)(?:\s+(?:up|me|us))?\s+(?:(?:an?|another|my|some)\s+)?"
+_SETS_A_TIMER = re.compile(
+    rf"{_LEAD}(?:remind\s+(?:me|us)\s+(?!(?:what|how|who|whom|whose|where|which|why|when|whether|if|of|again)\b){_REST}+"
+    rf"|wake\s+me(?:\s+up)?\b{_REST}*"
+    rf"|{_MAKES}(?:{_SPAN}\s+)?(?:(?:kitchen|egg|countdown)\s+)?(?:timers?|countdowns?|stopwatch)(?:\s+(?:for|of|in|now|please)\b{_REST}*)?"
+    rf"|{_MAKES}(?:{_SPAN}\s+)?(?:new\s+)?(?:alarms?|reminders?)(?:\s+(?:for|at|to|in|on|about|that|tomorrow|tonight|every|now|please)\b{_REST}*)?)"
+    r"\s*[.?!]*", re.IGNORECASE)
+_ADDS_TO_THE_CALENDAR = re.compile(
+    rf"{_LEAD}(?:(?:add|put|enter|write|save)\s+{_REST}+\s+(?:to|on|in|into)\s+(?:my|the|our)\s+calendar\b{_REST}*"
+    rf"|(?:schedule|book|plan|set\s+up|create|make|add)\s+(?:me\s+)?(?:an?|my|the)\s+(?:\w+\s+){{0,2}}"
+    rf"(?:meeting|appointment|calendar\s+(?:entry|event))\b{_REST}*)\s*[.?!]*", re.IGNORECASE)
+_AND_ANOTHER = re.compile(
+    r"(?:,|;|\band\b|\bthen\b)\s*(?:then\s+|also\s+)?(?:tell|show|look|check|open|what|what's|how|who|where|when|why|is|are|do|does|can"
+    r"|could|give|list|find|turn|set|start|stop|install|update|remind|play|search|explain)\b", re.IGNORECASE)
+_WITHOUT_ITS_APP = {
+    "igos-timer": ("I can't set a timer, an alarm or a reminder, so none is set and nothing will remind you. The app that does it, "
+                   "**Clocks**, isn't installed here: say \"install gnome-clocks\", and I ask you before anything is installed."),
+    "igos-calendar-entry": ("I can't write to a calendar, so nothing is added. The app that does it, **Calendar**, isn't installed here: "
+                            "say \"install gnome-calendar\", and I ask you before anything is installed."),
+}
 # A question that only points at its thing ("how do I turn it off") asks about
 # what was spoken of before, and not about the computer's power.
 _ONLY_POINTS = re.compile(r"\b(?:it|that|this|them|these|those)\b(?!\s+(?:computer|pc|machine|laptop|system)\b)", re.IGNORECASE)
@@ -297,6 +325,11 @@ def named_outright(query: str) -> str:
     said = " ".join(query.replace("\u2019", "'").split())
     if _POWERS_THE_COMPUTER.fullmatch(said):
         return "desktop-power-off"
+    if not _AND_ANOTHER.search(said):
+        if _SETS_A_TIMER.fullmatch(said):
+            return "igos-timer"
+        if _ADDS_TO_THE_CALENDAR.fullmatch(said):
+            return "igos-calendar-entry"
     found = _ENDS_ITSELF.search(said)
     if found is None:
         return ""
@@ -588,6 +621,8 @@ class HowtoCorpus:
             return None, 0.0
         outright = named_outright(query)
         named = next((entry for entry in self._entries if entry.id == outright), None)
+        if named is not None and outright in _WITHOUT_ITS_APP and not self._eligible(named):
+            named = replace(named, answer=_WITHOUT_ITS_APP[outright], requires=())
         if named is not None and self._eligible(named):
             if explain is not None:
                 explain.update(backend="named", threshold=1.0, strong=strong, best_score=1.0,

@@ -272,6 +272,48 @@ def test_a_question_that_only_points_gets_neither_text(asked, monkeypatch):
     assert corpus.retrieve("how do I turn this computer off at night")[0] is power
 
 
+TIMER = "igos-timer"
+CALENDAR = "igos-calendar-entry"
+
+
+@pytest.mark.parametrize("asked, entry", [
+    ("remind me to call mom at 5", TIMER), ("set a timer for 10 minutes", TIMER), ("start a 5 minute timer", TIMER),
+    ("can you remind me to take my pills at 8", TIMER), ("set an alarm for 6.30", TIMER), ("wake me up at 7", TIMER),
+    ("create a reminder to water the plants", TIMER), ("set a reminder for tomorrow morning", TIMER), ("can you set timers?", TIMER),
+    ("remind me about the milk and the eggs", TIMER),
+    ("add a meeting to my calendar for friday at 3", CALENDAR), ("put dentist on my calendar for monday", CALENDAR),
+    ("schedule an appointment with the bank", CALENDAR),
+])
+def test_what_an_app_does_is_told_as_not_done_with_the_app_that_does_it(both_floors, asked, entry):
+    app = {TIMER: "**Clocks** app on this machine", CALENDAR: "**Calendar** app on this machine"}[entry]
+    for router in both_floors:
+        router.reset_conversation_state()
+        result = router.route(asked)
+        assert result.source == "explain" and result.text.startswith("I can't ") and app in result.text, (asked, result.source, result.text[:200])
+        assert ("so none is set" in result.text) != ("so nothing is added" in result.text) and not result.tool_calls
+
+
+def test_the_app_is_named_only_where_it_is_installed():
+    from types import SimpleNamespace
+    for asked, package in (("remind me to call mom at 5", "gnome-clocks"), ("schedule a meeting", "gnome-calendar")):
+        bare = HowtoCorpus(data_dir=DATA, reference=SimpleNamespace(is_installed=lambda _name: False))
+        found, score = bare.retrieve(asked)
+        assert score == 1.0 and found.answer.startswith("I can't ") and "on this machine does it" not in found.answer
+        assert "isn't installed here" in found.answer and f'say "install {package}"' in found.answer
+
+
+@pytest.mark.parametrize("asked", [
+    "remind me what my dog is called", "remind me how to mount a disk", "remind me to buy milk and tell me the time in yarlbury",
+    "look at the fan speed and remind me to buy milk for the party", "set up a timer that runs my backup every night",
+    "start the backup timer", "enable the fstrim timer", "how do I write a systemd timer", "set a timer to run the backup at 3",
+    "what is the name of the daily timer that checks for upgrades", "set the time", "what's on my calendar", "schedule a reboot for tonight",
+    "help me find the instruction sheet for the home alarm system", "what does wake me up mean",
+])
+def test_a_timer_of_the_system_and_a_question_are_none_of_these(asked):
+    from intergen.howto import named_outright
+    assert named_outright(asked) == "", asked
+
+
 def test_the_text_on_the_assistant_gives_the_steps_that_hold():
     (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == OFF]
     # The unit is enabled for every account, so a "disable" in one does not hold; a mask does.
