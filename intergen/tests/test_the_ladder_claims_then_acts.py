@@ -514,7 +514,7 @@ PHRASINGS = (
     ("take a screenshot", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("is sshd running on the server", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("can you take a screenshot?", "keyword", "keyword", ["direct_answer", "keyword"], ""),
-    ("can you restart the bluetooth service?", "capability_question", "capability_question",
+    ("can you restart services?", "capability_question", "capability_question",
      ["capability_question"], ""),
     ("what time is it and how much memory do i have", "decomposed", "decomposed", ["decomposed"], ""),
     ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform",
@@ -2383,6 +2383,8 @@ def test_a_re_entry_no_route_acts_on_is_noted_declined_then_its_carried_subject_
         h, monkeypatch, earlier, text, resolved, origin, carried, answered):
     _the_follow_up_entry_is_separated()
     router = h.router
+    # A manager that does not answer: a service it does not know is told by the keyword stage, which then acts.
+    monkeypatch.setattr(router, "_read_service_unit", lambda *_a, **_k: ("unreadable", "", "no answer"), raising=False)
     notes: list = []
     written: list = []
     acted: list = []
@@ -3763,6 +3765,8 @@ def test_what_the_capability_entrys_keyword_question_owes_is_written_by_the_walk
     written, claims, after = [], [], []
     _said_before(h)
     _the_walk_at(h, monkeypatch, "_claim_capability_question", written, claims, after)
+    # Constructed: the keyword stage tells of a service this machine lacks; here it does not, and the entry answers.
+    monkeypatch.setattr(h.router, "_no_such_service_told", lambda: None)
     result = h.router.route(A_QUESTION_ABOUT_A_UNIT_NOBODY_KNOWS, decide_only=True)
     (claim, again, nothing_written, stood), = claims
     assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
@@ -3799,6 +3803,8 @@ def test_the_tool_capability_reading_writes_nothing_and_the_kept_helper_writes_w
     before = _said_before(h)
     _the_walk_at(h, monkeypatch, "_claim_capability_question", written, claims, after)
     asked: list = []
+    # Constructed: the keyword stage tells of a service this machine lacks; here it does not, and the entry answers.
+    monkeypatch.setattr(h.router, "_no_such_service_told", lambda: None)
     reading = router._tool_capability_reading(A_QUESTION_ABOUT_A_UNIT_NOBODY_KNOWS, asked)
     (records, notes), = asked
     assert reading[0] == "answers" and [r[:2] for r in records] == [REJECTED, DECLINED_ELSEWHERE], (reading, records)

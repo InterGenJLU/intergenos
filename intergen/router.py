@@ -24888,7 +24888,8 @@ class ConversationRouter(RouterInterface):
         # read (a referent that named nothing, a unit the manager does not
         # know) stays the normalized text's.
         self._referent_gap = gap
-        self._no_such_service = unknown
+        if self._no_such_service is not unknown:
+            self._no_such_service = unknown
         self._last_dispatch_decline_reason = decline
         readings = frozenset(readings)
         self._typed_storage().read = {
@@ -25532,7 +25533,8 @@ class ConversationRouter(RouterInterface):
         self._referent_gap = ""
         self._install_not_held = None
         request_text = user_input
-        self._no_such_service = None
+        if self._no_such_service is not None:
+            self._no_such_service = None
         if tool_name in ("run_command", "manage_services") and asks_to_end_what_it_describes(user_input):
             # A program named by what it uses: no command and no service
             # (_ENDING_A_PROGRAM_ANSWER is what is said).
@@ -26129,7 +26131,8 @@ class ConversationRouter(RouterInterface):
                     break
             if state == "known":
                 return {"action": action, "service": unit}
-            self._no_such_service = called
+            if called is not None:
+                self._no_such_service = called
         reason = {"unreadable": "service_manager_unreadable",
                   "unnamed": "service_not_named",
                   "elsewhere": "another_place"}.get(state, "service_unit_not_known")
