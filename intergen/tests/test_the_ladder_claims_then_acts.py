@@ -120,6 +120,24 @@ def h():
         made.close()
 
 
+@pytest.fixture(autouse=True)
+def _without_the_record_of_the_class(monkeypatch):
+    """The dispatch asks the class of a turn before its first act and writes one record of what the classifier said,
+    classifier_choice. Its own cases hold that record (test_the_walk_asks_the_class_at_its_one_acting_place.py). The
+    cases here hold what the walk and each entry write, whole and in order: the class is asked as ever, and that one
+    record is left out of what they see."""
+    asks = ConversationRouter._class_of_the_turn
+
+    def ask(self, turn, dispatch):
+        write = router_mod.glass.emit
+        with pytest.MonkeyPatch.context() as meanwhile:
+            meanwhile.setattr(router_mod.glass, "emit", lambda *a, **kw: (
+                None if a[:2] == ("decision", "classifier_choice") else write(*a, **kw)))
+            return asks(self, turn, dispatch)
+
+    monkeypatch.setattr(ConversationRouter, "_class_of_the_turn", ask)
+
+
 def _canon(value, depth=0):
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -4309,7 +4327,8 @@ def test_a_split_request_is_claimed_conditionally_and_the_act_hands_its_clauses_
     assert result.handled and result.source == DECOMPOSED, result
     assert ("path_stage", (DECOMPOSED, "matched")) in [w[:2] for w in written[at_the_act:]]
     ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
-    assert ending[:3] == [("trail", (DECOMPOSED, "won")), ("path_stage", (DECOMPOSED, "matched")),
+    assert ending[:4] == [("emit", ("decision", "history_write")), ("trail", (DECOMPOSED, "won")),
+                          ("path_stage", (DECOMPOSED, "matched")),
                           ("record", (DECOMPOSED,))], ending            # the act's own writes, in the step's order
 
 
@@ -4467,6 +4486,18 @@ def test_a_request_the_keyword_route_is_not_asked_is_skipped_with_the_route_trai
     assert own == [KEYWORD_REJECTED + (dict([noted]),), ("path_stage", (KEYWORD, "skipped"), None)], own
 
 
+# The record of a request no rule claims: what was asked, the words read and every rule tried.
+NO_RULE = ("emit", ("decision", "keyword_no_match"))
+
+
+def _short(rows: list) -> list:
+    """The rows with NO_RULE's long detail cut to what was asked, once it was seen to hold the rules and the words."""
+    for row in rows:
+        assert row[:2] != NO_RULE or (row[2]["outcome"], bool(row[2]["rules_tried"]), bool(row[2]["words_read"])) == (
+            "no_match", True, True), row
+    return [row[:2] + ({"asked": row[2]["asked"]},) if row[:2] == NO_RULE else row for row in rows]
+
+
 def test_a_request_no_keyword_rule_claims_is_declined_by_the_claim_and_the_route_is_not_run(h, monkeypatch):
     written, claims, after, handed, returned, notes = [], [], [], [], [], []
     _said_before(h)
@@ -4482,10 +4513,11 @@ def test_a_request_no_keyword_rule_claims_is_declined_by_the_claim_and_the_route
     assert (claim.why[0], claim.why[2]) == (
         "declined", (("decline_reason", "no_intent"), ("reason", NO_RULE_ANSWERED))), claim.why
     assert _timeless(again) == _timeless(claim)
-    assert claim.notes == (KEYWORD_REJECTED + ((("matched", False),),),), claim.notes
+    assert [n[:2] for n in claim.notes] == [NO_RULE, KEYWORD_REJECTED], claim.notes
+    assert claim.notes[1] == KEYWORD_REJECTED + ((("matched", False),),), claim.notes
     assert claim.declining == () and turn.system_noun_teach is False, claim.declining
-    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
-    assert own == [NOT_MATCHED, KEYWORD_DECLINED], own
+    own = _short([w for w in written[stood:reached] if w[:2] != LADDER_ENTRY])
+    assert own == [NO_RULE + ({"asked": NO_RULES_REQUEST},), NOT_MATCHED, KEYWORD_DECLINED], own
     word, fields = _the_keyword_note(notes)
     assert word == "declined" and [name for name, _value in fields] == ["decline_reason", "reason", "dur_ms"], fields
 
@@ -4504,11 +4536,11 @@ def test_a_plain_form_no_rule_claims_rides_the_claim_with_the_two_records_the_ro
     claim, again, nothing_written, stood = claims[0]
     assert nothing_written and (claim.outcome, claim.why[0]) == ("none", "declined"), claim
     assert _timeless(again) == _timeless(claim)
-    assert [n[:2] for n in claim.notes] == [SET_ASIDE, ("trail", (KEYWORD, "info")), KEYWORD_REJECTED], claim.notes
+    assert [n[:2] for n in claim.notes] == [SET_ASIDE, ("trail", (KEYWORD, "info")), NO_RULE, KEYWORD_REJECTED], claim.notes
     aside = [SET_ASIDE + ({"asked": asked, "plain": NO_RULES_REQUEST},),
              ("trail", (KEYWORD, "info"), {"set_aside": "urgency_and_tone", "plain": NO_RULES_REQUEST})]
-    own = [w for w in written[stood:after[0][0]] if w[:2] != LADDER_ENTRY]
-    assert own == aside + [NOT_MATCHED, KEYWORD_DECLINED], own
+    own = _short([w for w in written[stood:after[0][0]] if w[:2] != LADDER_ENTRY])
+    assert own == aside + [NO_RULE + ({"asked": asked},), NOT_MATCHED, KEYWORD_DECLINED], own
     del written[:]
     assert not router._try_keyword_match(asked).handled
     assert written == aside, written                                    # the route's own two, where it is asked
@@ -4561,10 +4593,11 @@ def test_what_the_rule_reading_owed_and_set_rides_a_declining_claim_and_the_walk
     owed = ("emit", ("decision", "stand_in"))
     assert nothing_written and claim.outcome == "none", claim
     assert _timeless(again) == _timeless(claim)
-    assert [n[:2] for n in claim.notes] == [owed, KEYWORD_REJECTED], claim.notes
+    assert [n[:2] for n in claim.notes] == [owed, NO_RULE, KEYWORD_REJECTED], claim.notes
     assert claim.declining == (("note:_referent_gap", "package"),), claim.declining
-    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
-    assert own == [owed + ({"asked": NO_RULES_REQUEST},), NOT_MATCHED, KEYWORD_DECLINED], own
+    own = _short([w for w in written[stood:reached] if w[:2] != LADDER_ENTRY])
+    assert own == [owed + ({"asked": NO_RULES_REQUEST},), NO_RULE + ({"asked": NO_RULES_REQUEST},), NOT_MATCHED,
+                   KEYWORD_DECLINED], own
     assert turn_notes.get("_referent_gap") == "package"                 # the walk committed the note
 
 
