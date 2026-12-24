@@ -5,8 +5,8 @@
 SINCE 2026-12-23 the refusal screen reads one reason alone, the system's scope, and
 the drafts below give it. A bare refusal stands: nothing in its words tells an owed one
 from one that is not, and of 159 the screen had taken in 5,129 recorded answers 131
-were owed (test_a_refusal_of_the_models_own_reaches_the_person.py). The three asks
-below were answered without a refusal on every model size there.
+were owed (test_a_refusal_of_the_models_own_reaches_the_person.py). Of the three asks
+below that run held the banana bread, answered without a refusal on every model size.
 
 THE OBSERVED FAILURES (whole-battery run 2026-08-26, 2B tier, dev 601b2f790):
 

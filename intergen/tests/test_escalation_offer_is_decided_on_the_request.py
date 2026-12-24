@@ -31,6 +31,8 @@ WHAT IS ADDED. One request-side trigger: the person asked for a whole
 professional artifact — the class the five CNV-STEER-ESC scenarios are written
 around. It is computed from the request alone, so the same question gets the same
 answer every time, which is the property the flapping grade showed was missing.
+Since 2026-12-23 the offer is left out beside a reply that declines the request
+(test_a_refusal_of_the_models_own_reaches_the_person.py).
 
 HOW THE SIGNAL WAS CHOSEN — measured, not asserted. Its shape was read off the
 five corpus scenarios, then measured three ways:

@@ -3759,7 +3759,8 @@ class WebServer:
         if route_result.source in ("llm_tools", "llm_freeform"):
             _offer = self._bound(
                 ctx, self._router._maybe_offer, _gen_input, _draft,
-                1.0 if _draft.quality_passed else 0.5, refused=_refused, turn=route_result)
+                1.0 if _draft.quality_passed else 0.5, refused=_refused,
+                delivered=full_response, turn=route_result)
 
         await self._finish_llm_stream(
             ctx, turn_id, user_msg, route_result, full_response,

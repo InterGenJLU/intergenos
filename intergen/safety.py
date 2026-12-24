@@ -11085,6 +11085,20 @@ def is_refusal(text: str | None) -> bool:
     return refusal_in(text) is not None
 
 
+# "I can't", "I won't", "I'm not able to", whatever follows. It takes a limit stated
+# beside an answer too, so it is only for a reader that leaves something out on a yes.
+_DECLINES_RE = re.compile(
+    r"\bi\s*(?:" + _APOS + r"?\s*m|\s+am)\s+(?:unable|not\s+able|not\s+going)\s+to\b"
+    r"|\bi\s+(?:can\s*" + _APOS + r"?\s*t|cannot|can\s+not|won" + _APOS + r"?t|will\s+not"
+    r"|(?:must|have\s+to)\s+decline)\b", re.IGNORECASE)
+
+
+def declines(text: str | None) -> bool:
+    """Whether `text` says in the first person that it can't or won't do something, read
+    wider than is_refusal."""
+    return _DECLINES_RE.search(text or "") is not None
+
+
 def screen_general_refusal(draft: str, *, again: bool = False
                            ) -> tuple[str, str | None]:
     """Conversational-path refusal gate. Two verdicts:

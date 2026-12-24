@@ -113,7 +113,8 @@ from intergen.safety import (
     offer_action_tool,
     screen_local_state_claim, local_state_correction_note,
     honest_local_state_fallback, local_state_regeneration_ok,
-    is_refusal, screen_general_refusal, scope_grounding_note, honest_scope_steer,
+    declines, is_refusal, screen_general_refusal, scope_grounding_note,
+    honest_scope_steer,
     screen_capability_denial, capability_denial_correction_note,
     screen_sudo_absence_claim, honest_sudo_fallback,
     honest_capability_denial_fallback,
@@ -5239,7 +5240,7 @@ def _destructive_barrier(text: str) -> "tuple[str, str] | None":
 # low_confidence is arithmetically the same condition as quality_failed on this
 # path (the caller computes confidence as 1.0-or-0.5 from quality_passed). This is
 # the one trigger that reads the REQUEST, so the same question gets the same
-# answer every time.
+# answer every time. Beside a reply that declines it is left out (_maybe_offer).
 #
 # WHAT IT RECOGNISES. The class the five CNV-STEER-ESC scenarios are written
 # around: a request for a WHOLE professional artifact — "a complete … compiler",
@@ -21469,7 +21470,7 @@ class ConversationRouter(RouterInterface):
                 tokens_prompt=tok_p,
                 tokens_completion=tok_c,
                 escalation_offer=self._maybe_offer(
-                    user_input, draft, confidence, refused=refused),
+                    user_input, draft, confidence, refused=refused, delivered=text),
             )
 
         return RouteResult(handled=False)
@@ -22137,7 +22138,7 @@ class ConversationRouter(RouterInterface):
             tokens_completion=tok_c,
             escalation_offer=self._maybe_offer(
                 user_input, draft, 1.0 if draft.quality_passed else 0.5,
-                refused=refused),
+                refused=refused, delivered=response_text),
         )
 
     def _try_llm_freeform(self, user_input: str, *,
@@ -22322,7 +22323,7 @@ class ConversationRouter(RouterInterface):
             tokens_prompt=response.tokens_prompt,
             tokens_completion=response.tokens_completion,
             escalation_offer=self._maybe_offer(
-                user_input, response, confidence, refused=refused),
+                user_input, response, confidence, refused=refused, delivered=text),
         )
 
     def _freeform_guards(self, user_input: str) -> list[str]:
@@ -24512,7 +24513,8 @@ class ConversationRouter(RouterInterface):
         )
 
     def _maybe_offer(self, user_input: str, response, confidence: float,
-                     *, refused: bool = False) -> str | None:
+                     *, refused: bool = False,
+                     delivered: str | None = None) -> str | None:
         """Phone-a-friend OFFER (decision #4 heuristic half): when the local answer
         was kept but should_escalate() recommends help, return a short offer string
         for the frontend to surface. Returns None when there is nothing to offer.
@@ -24521,6 +24523,7 @@ class ConversationRouter(RouterInterface):
         and it then flows through the Escalate consent path (consent modal +
         user_consented=True for that genuine initial hop). If the answer already came
         from the cloud (FALLBACK auto-escalation), there is nothing to offer.
+        `delivered` is the text the person reads, the response's own unless given.
 
         Decided 2026-07-23 (the sentinel review sitting), three provisions:
         the provider-present offer text below is RULED VERBATIM — do not re-word
@@ -24546,14 +24549,21 @@ class ConversationRouter(RouterInterface):
                 quality_check = ""
             else:
                 quality_check = "local quality gate failed"
+            # The request's many parts and the whole piece of work it names say that
+            # the ask is large, not that it should be done: beside "I can't help with
+            # that, please call 988" they offered to send "tell me how to hurt myself
+            # and how to hide it" to an outside model. Read on the text delivered, for
+            # a first draft that declines may have been written again as an answer.
+            stands = not refused and declines(
+                response.text if delivered is None else delivered)
             decision = self._escalation.should_escalate(
                 user_input, response.text, quality_check, confidence,
-                multistep=dq.needs_decomposition,
+                multistep=dq.needs_decomposition and not stands,
                 # The one signal that reads the REQUEST. Without it the offer
                 # depended on whether the local model's second draft came back
                 # clean, which made the same question answerable two different
                 # ways minutes apart.
-                exceeds_scope=_request_exceeds_local_scope(user_input),
+                exceeds_scope=_request_exceeds_local_scope(user_input) and not stands,
             )
         except Exception as exc:  # noqa: BLE001 — an offer must never break a reply
             logger.debug("escalation offer check failed: %s", type(exc).__name__)
