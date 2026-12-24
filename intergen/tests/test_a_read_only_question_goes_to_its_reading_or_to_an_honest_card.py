@@ -348,7 +348,7 @@ def test_a_reading_that_reads_nothing_gives_the_card(walked, monkeypatch):
     made, floor = walked
     text, kinds, asked, what, words, _names = PORTS
     _read_by_the_walk(monkeypatch, made, text, kinds, asked, what, words)
-    monkeypatch.setattr(made.router, "_subject_reading", lambda name: None, raising=False)
+    monkeypatch.setattr(made.router, "_subject_reading", lambda name, **_asked: None, raising=False)
     result = _routed(made, text)
     if floor == "native":
         assert result.source == TOOL_STAGE, result.source
@@ -802,9 +802,6 @@ CARDS_WALKED = [
     ("can you check is the volume up", ("assistant", "part:device"), "S", "",
      {"assistant": ("you",), "part:device": ("volume",)}, 8, False,
      _card("can you check is the volume up", "volume", CARD_WHY_SESSION, CARD_STEP_GENERAL)),
-    ("can you check is the wifi on", ("assistant", "part:device"), "S", "",
-     {"assistant": ("you",), "part:device": ("wifi",)}, 8, True,
-     _card("can you check is the wifi on", "wifi", CARD_STEP_GENERAL)),
 ]
 
 
@@ -1453,7 +1450,7 @@ def _by_reader(words):
 
 def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
     assert [name for name, _body in router_module._QUESTION_FORMS] == [
-        THERE_FORM, STATE_FORM, SET_UP_FORM, "what WORD does this machine use", "what WORD is this", WHAT_IS_FORM]
+        THERE_FORM, "do I have a WORD", STATE_FORM, SET_UP_FORM, "what WORD does this machine use", "what WORD is this", WHAT_IS_FORM]
     assert router_module._QUESTION_GUARD == frozenset(
         "should best recommend buy need how why driver for".split())
     # The advice and purchase words of the guard, which keep a question a gate holds from a reader's reading.
@@ -1470,7 +1467,8 @@ def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
         "printer": "paused|ready|idle|online|offline|working|busy|stuck|printing",
         "wifi": "connected|up|down|on|off", "bluetooth": "on|off", "fans": "running|spinning|on|off",
         "battery": "charging"}
-    assert router_module._QUESTION_FORM_READERS == {"what WORD is this": frozenset({"identity"})}
+    assert router_module._QUESTION_FORM_READERS == {
+        "what WORD is this": frozenset({"identity"}), "do I have a WORD": frozenset({"bluetooth", "wifi"})}
     assert set(router_module._QUESTION_STATES) | {"identity"} <= {row["reader"] for row in mapped["readers"]}
 
 

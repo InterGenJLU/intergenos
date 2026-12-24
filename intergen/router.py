@@ -6098,7 +6098,10 @@ _QUESTION_STATES = {
 # which one of the part this session runs, and only identity's reader reads
 # that (the login shell, the desktop session); the wifi's reads its
 # interfaces and no network's name (which wifi is this).
-_QUESTION_FORM_READERS = {"what WORD is this": frozenset({"identity"})}
+# "do I have a WORD" asks whether the machine has the part, and only the
+# readers of _READER_ADAPTERS read a list that answers it.
+_QUESTION_FORM_READERS = {"what WORD is this": frozenset({"identity"}),
+                          "do I have a WORD": frozenset({"bluetooth", "wifi"})}
 # "connected" is a state too: it stands in "is there a WORD connected" only
 # for a reader whose states hold it (CONNECTED), and in no what or which
 # question, which asks which network or device is connected and no reader
@@ -6107,6 +6110,10 @@ _QUESTION_FORMS = (
     ("is there a WORD",
      "is there (?:a|an|any) WORD"
      "(?: (?:here|on this machine|CONNECTED|set up|installed))?"),
+    ("do I have a WORD",
+     "(?:do (?:i|we)|does (?:this|my) (?:machine|computer|laptop|pc)) have "
+     "(?:(?:a|an|any) )?WORD(?: (?:card|adapter))?"
+     "(?: (?:here|(?:on|in) (?:this|my) (?:machine|computer|laptop|pc)))?"),
     ("is the WORD in a state",
      "(?:is|are) (?:(?:my|the) )?WORD (?:still )?(?:STATES)"),
     ("what WORD is set up",
@@ -6261,13 +6268,15 @@ def _question_form(text: str, words: "dict[str, frozenset[str]]",
     return ""
 
 
-def _reader_reading(name: str) -> "str | None":
+def _reader_reading(name: str, *, whether: bool = False) -> "str | None":
     """A reader under intergen/readings, read under / as its interface states
     (_READER_STATUSES): each reading a line (_reader_line), and a line more
     where some of its sources could not be read. None where the reader is
     named by no module name, is not in this tree, gives no reading, or gives
     what its interface does not, with the reason in the log; what it raises
-    is its caller's to hold."""
+    is its caller's to hold. A reader of _READER_ADAPTERS that finds none says
+    so; ``whether``: the person asked whether there is one, and the reading
+    opens with the answer to that."""
     if not _READER_NAME_RE.fullmatch(name):
         logger.error("the reader %r is named by no module name and reads "
                      "nothing", name)
@@ -6292,9 +6301,26 @@ def _reader_reading(name: str) -> "str | None":
         logger.warning("the reader %s could not read %d of its sources: %s",
                        name, len(errors), errors)
     lines = [line for line in map(_reader_line, result["readings"]) if line]
+    kind, part = _READER_ADAPTERS.get(name, ("", ""))
+    found = [str(reading.get("name")) for reading in result["readings"]
+             if part and reading.get("kind") == kind]
+    if found and whether:
+        lines.insert(0, f"The system finds a {part} on this machine: "
+                        f"{', '.join(found)}.")
+    elif part and result["status"] == "not present":
+        lines = [f"The system finds no {part} on this machine."]
     if not lines:
         return None
     return "\n".join(lines + ([_READER_SOME_UNREAD] if errors else []))
+
+
+# THE READERS WHOSE SOURCE LISTS EVERY ADAPTER the running system knows, each
+# with the kind of reading that is one and its name in words. Where the list
+# was read whole and holds none, that is the answer; a question whether there
+# is one is answered in those words first. No other reader's empty reading
+# says that the machine has no such part (a fan with no sensor is a fan).
+_READER_ADAPTERS = {"bluetooth": ("controller", "Bluetooth adapter"),
+                    "wifi": ("interface", "Wi-Fi adapter")}
 
 
 def _reader_line(reading: dict) -> str:
@@ -14584,7 +14610,8 @@ class ConversationRouter(RouterInterface):
                 self._stage("subject_reading", "matched", since, result,
                             route=route, **shown)
                 return result
-        read = [(name, self._subject_reading(name)) for name in readings]
+        read = [(name, self._subject_reading(
+            name, whether=form == "do I have a WORD")) for name in readings]
         lines = [text for _name, text in read if text]
         if lines:
             result = RouteResult(
@@ -14607,15 +14634,17 @@ class ConversationRouter(RouterInterface):
         self._record(result, turn.t0, THE_SUBJECTS_READING)
         return result
 
-    def _subject_reading(self, name: str) -> "str | None":
+    def _subject_reading(self, name: str, *, whether: bool = False
+                         ) -> "str | None":
         """One of SUBJECT_READINGS, run as its own stage runs it: a posture
         reading by its own reader, a local probe by its fixed command and its
         renderer; or a reader under intergen/readings (reader:NAME,
-        _reader_reading). None where it reads nothing or its reader raises,
-        with the failure in the log."""
+        _reader_reading, which ``whether`` is for). None where it reads
+        nothing or its reader raises, with the failure in the log."""
         if name.startswith("reader:"):
             try:
-                return _reader_reading(name.removeprefix("reader:"))
+                return _reader_reading(name.removeprefix("reader:"),
+                                       whether=whether)
             except Exception as error:  # noqa: BLE001 - a reader that raises reads nothing
                 logger.error("the reader %s raised and reads nothing: %s: %s",
                              name, type(error).__name__, error)

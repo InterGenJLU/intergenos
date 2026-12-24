@@ -28,6 +28,7 @@ route() on both floors, the default route present, on a fixed machine
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from intergen.tests.fixed_machine import BLUETOOTH, FAN, WIFI, FixedMachine
 from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _exchange
@@ -122,6 +123,10 @@ class TheControllerIsNeverGivenAsThePairedDevices(unittest.TestCase):
                     self.assertNotIn("hci0", text)
 
 
+HAVE = {"wifi": "Do I have a wifi card in this machine?", "bluetooth": "Do I have bluetooth on this machine?"}
+HAVE_MORE = {"wifi": ("does this laptop have wifi?",), "bluetooth": ("do we have a bluetooth adapter here?",)}
+
+
 class TheWifiAndBluetoothThisMachineReadsAreSaid(unittest.TestCase):
 
     def test_on_a_machine_with_the_device_both_floors_say_its_reading(self):
@@ -138,21 +143,45 @@ class TheWifiAndBluetoothThisMachineReadsAreSaid(unittest.TestCase):
                                          f"{ASKED_AS.format(q=question.rstrip('?'))}\n\n{read}")
                         self.assertNotIn("I can't read", text)
 
-    def test_on_a_machine_without_it_nothing_is_said_read(self):
-        for subject, _part, draft, word, _read, questions, _beside, _gets_beside in SUBJECTS:
-            ack = "The wifi networks" if subject == "wifi" else "The bluetooth devices"
-            command = "nmcli device wifi list" if subject == "wifi" else "bluetoothctl devices"
-            for question in questions:
+    def test_on_a_machine_without_it_the_person_is_told_there_is_none(self):
+        """The reader read the whole list and found none: that is the answer, not that there is no reading."""
+        for subject, _part, draft, _word, _read, questions, _beside, _gets_beside in SUBJECTS:
+            none = ("The system finds no " + ("Wi-Fi" if subject == "wifi" else "Bluetooth")
+                    + " adapter on this machine.")
+            for question in questions + (HAVE[subject],):
                 for locked in (True, False):
                     with self.subTest(subject=subject, question=question,
                                       floor="locked" if locked else "native"):
                         with FixedMachine():
                             text = _gets(question, draft, locked=locked)
                         asked = question.rstrip("?")
-                        self.assertEqual(text, SUBJECT_CARD.format(q=asked, word=word(question))
-                                         if locked else
-                                         f"{ASKED_AS.format(q=asked)}\n\n{ack}: {UNREAD} In a "
-                                         f"terminal, this command shows them: `{command}`")
+                        self.assertEqual(text, none if locked else
+                                         f"{ASKED_AS.format(q=asked)}\n\n{none}")
+
+    def test_whether_the_machine_has_one_is_answered_in_words_first(self):
+        for subject, part, draft, _word, read, _questions, _beside, _gets_beside in SUBJECTS:
+            adapter = "Wi-Fi adapter" if subject == "wifi" else "Bluetooth adapter"
+            for question in (HAVE[subject],) + HAVE_MORE[subject]:
+                with self.subTest(subject=subject, question=question), FixedMachine(part):
+                    text = _gets(question, draft, locked=True)
+                    lead, _, rest = text.partition("\n")
+                    self.assertRegex(lead, rf"^The system finds a {adapter} on this machine: \w+\.$")
+                    self.assertEqual(rest, read)
+
+    def test_a_list_that_could_not_be_read_is_never_told_as_none(self):
+        from intergen import router as router_module
+        from intergen.readings import bluetooth, wifi
+        unread = {"status": "unavailable", "readings": [],
+                  "errors": [{"path": "sys/class/net", "error": "permission denied"}]}
+        for name, module in (("wifi", wifi), ("bluetooth", bluetooth)):
+            with self.subTest(reader=name), mock.patch.object(module, "read", return_value=unread):
+                self.assertIsNone(router_module._reader_reading(name, whether=True))
+
+    def test_a_thing_beside_the_adapter_is_no_question_whether_there_is_one(self):
+        for question in ("do I have a wifi password?", "do I have bluetooth headphones?",
+                         "do I need a wifi card?", "does my neighbour have wifi?"):
+            with self.subTest(question=question), FixedMachine(WIFI):
+                self.assertNotIn("The system finds", _gets(question, WIFI_DRAFT, locked=True))
 
     def test_a_thing_the_reader_does_not_read_is_never_given_its_reading(self):
         for subject, part, draft, _word, read, _questions, beside, gets in SUBJECTS:
