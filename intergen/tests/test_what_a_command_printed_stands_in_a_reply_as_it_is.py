@@ -213,6 +213,19 @@ def test_a_failed_probe_is_told_in_the_tools_words_and_kept_whole():
     assert line.endswith(": (stderr) lsblk: cannot open the (device)(http:evil.example) (exit code: 1)"), line
 
 
+def test_both_streams_of_a_failed_command_are_told():
+    """The error stream alone was told: a locale's warning, and not the script's
+    own line on the ordinary stream that says what went wrong."""
+    warning = "bash: warning: setlocale: LC_ALL: cannot change locale (de_DE.UTF-8)"
+    said = f"ERROR: the backup disk is full, nothing was copied\n[stderr]\n{warning}\n[exit code: 1]"
+    told = _failed("run_command", said, command="mkdir /srv/one")
+    assert told.endswith(f"```\nERROR: the backup disk is full, nothing was copied\n{warning}\n```"), told
+    # Of a long run the end is told, and the error stream stands there.
+    long = "\n".join(f"copied {n}" for n in range(60))
+    told = _failed("run_command", f"{long}\n[stderr]\ncp: disk full\n[exit code: 1]", command="mkdir /srv/one")
+    assert "The end of what it reported:" in told and told.endswith("copied 59\ncp: disk full\n```"), told
+
+
 def test_the_one_function_in_its_three_forms():
     assert block(["a"]) == "```\na\n```"
     assert block(["a ```` b", "```"]) == "`````\na ```` b\n```\n`````"

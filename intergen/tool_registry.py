@@ -1699,7 +1699,10 @@ def _why_it_failed(tool_name: str, content: str) -> tuple[str, str]:
                 if said.startswith(words):
                     return told, ""
             content = said
-    words = _EXIT_STATUS_RE.sub("", _ERROR_STREAM_RE.split(content)[-1]).strip()
+    # A command says why on either stream, pkm on its error stream alone.
+    said = (_ERROR_STREAM_RE.sub("", content) if tool_name == "run_command"
+            else _ERROR_STREAM_RE.split(content)[-1])
+    words = _EXIT_STATUS_RE.sub("", said).strip()
     return "", "" if words == "(no output)" else words
 
 
