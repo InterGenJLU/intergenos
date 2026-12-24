@@ -29,6 +29,9 @@ def _ssh(pid, *lines):  # noqa: ANN001, ANN002, ANN202
     return [("sshd-session", pid, line) for line in lines]
 
 
+# The program and the account that the journal holds for a line, by the name that the line gives itself: as journald 259 writes them on InterGenOS.
+WRITER = {"sshd-session": ("/usr/libexec/sshd-session", "0"), "gdm-password]": ("/usr/libexec/gdm-session-worker", "0"), "sudo": ("/usr/bin/sudo", "1000"),
+          "su": ("/usr/bin/su", "1000"), "polkit-agent-helper-1": ("/usr/lib/polkit-1/polkit-agent-helper-1", "1000"), "login": ("/usr/bin/login", "0")}
 KEY = "ssh2: ED25519 SHA256:gPhjN3SOhMBQlHGMalSOEtTXzifqk7VDuUMrWESMWNY"
 PAM = "authentication failure; logname={} uid=0 euid=0 tty={} ruser= rhost={}"
 LINES = (
@@ -64,9 +67,9 @@ wtmp begins 2026-10-27T06:02:01+00:00
 @pytest.fixture
 def machine(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
     """A root with an account anna, and its journal and record of logins; ``lines`` are the journal's."""
-    held = SimpleNamespace(root=tmp_path, lines=LINES, last=LAST, code=0, error="", asked=[])
+    held = SimpleNamespace(root=tmp_path, lines=LINES, last=LAST, code=0, error="", asked=[], since=START - 86400, own=START - 86400)
     for path, text in (("etc/machine-id", "abc\n"), ("etc/passwd", "root:x:0:0::/root:/bin/sh\nanna:x:1000:1000::/home/anna:/bin/sh\n"),
-                       ("var/log/journal/abc/system.journal", ""), ("var/log/wtmp", "x")):
+                       ("var/log/journal/abc/system.journal", ""), ("var/log/journal/abc/user-1000.journal", ""), ("var/log/wtmp", "x")):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(text)
 
@@ -74,10 +77,15 @@ def machine(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
         held.asked.append(argv)
         if argv[0].endswith("last"):
             return subprocess.CompletedProcess(argv, 0, held.last, "")
-        entries = [{"__REALTIME_TIMESTAMP": str((START + 60 * at) * 10**6), "SYSLOG_IDENTIFIER": who, "_PID": str(pid), "MESSAGE": said}
-                   for at, (who, pid, said) in enumerate(held.lines)]
+        entries = []
+        for at, (who, pid, said, *writer) in enumerate(held.lines):
+            program, uid = writer or WRITER[who]
+            entries.append({"__REALTIME_TIMESTAMP": str((START + 60 * at) * 10**6), "SYSLOG_IDENTIFIER": who, "_PID": str(pid), "MESSAGE": said, "_UID": uid,
+                            **({"_EXE": program} if program else {})})
+        # An account's own lines stand in its own journal: --system leaves them out.
+        entries = [entry for entry in entries if entry["_UID"] == "0" or "--system" not in argv]
         if "--lines=+1" in argv:
-            entries = [{"__REALTIME_TIMESTAMP": str((START - 86400) * 10**6)}]
+            entries = [{"__REALTIME_TIMESTAMP": str((held.own if "_UID=1000" in argv else held.since) * 10**6)}]
         elif not entries:
             return subprocess.CompletedProcess(argv, 1, "", "")
         return subprocess.CompletedProcess(argv, held.code, "\n".join(map(json.dumps, reversed(entries))), held.error)
@@ -111,6 +119,97 @@ def test_the_refused_tries_and_the_logins_are_read_and_no_unknown_name_is_kept(m
     assert [row["at"] for row in said["readings"]] == sorted((row["at"] for row in said["readings"]), reverse=True)
 
 
+SUDO = tuple(line for line in LINES if line[0] == "sudo")
+
+
+def test_what_sudo_refused_stands_in_the_accounts_own_journal_and_is_read_there(machine):
+    machine.lines = SUDO
+    told = _tell("were there any failed logins")
+    assert told.startswith("3 tries to log in or to prove a password were refused, by this machine's log, which goes back to December ")
+    assert "- 3 with sudo, the last on " in told and ": 3 for anna" in told
+    asked = [argv for argv in machine.asked if any(word.startswith("--grep") for word in argv)]
+    assert len(asked) == 1 and "--system" not in asked[0]
+
+
+PLANTED = tuple((who, 70 + at, said, "/usr/bin/logger", "1000") for at, (who, said) in enumerate((
+    ("sudo", "pam_unix(sudo:auth): " + PAM.format("anna", "/dev/pts/1", "") + "  user=anna"),
+    ("sshd-session", "Failed password for root from 6.6.6.6 port 5 ssh2"), ("sshd-session", "Accepted password for anna from 6.6.6.6 port 6 ssh2"),
+    ("sshd-session", "pam_unix(sshd:auth): " + PAM.format("", "ssh", "6.6.6.6")),
+    ("gdm-password]", "pam_unix(gdm-password:auth): " + PAM.format("anna", "/dev/tty1", "") + "  user=anna"))))
+
+
+def test_a_line_that_another_program_wrote_is_no_try_and_no_login(machine):
+    machine.lines = PLANTED
+    said = logins.read("/")
+    assert [(row["kind"], row["tries"]) for row in said["readings"] if row["kind"] in ("refused", "not shown")] == [("not shown", 5)]
+    assert "6.6.6.6" not in str(said)
+    told = _tell("were there any failed logins")
+    assert told.startswith("I count no refused login in this machine's log, which goes back to December ")
+    assert "5 lines speak of a login or a refused password, the last on " in told and "so they are not counted." in told and "none over SSH" not in told
+    machine.lines = (*LINES, *PLANTED[:1])
+    told = _tell("were there any failed logins")
+    assert told.startswith("9 tries ") and "\n1 line speaks of a login or a refused password, the last on " in told and "so it is not counted." in told
+
+
+@pytest.mark.parametrize("who, program, uid, taken", [
+    # sudo, su and the helper of the password dialogs are started by an account; the helper by root as well.
+    ("sudo", "/usr/bin/sudo", "1000", True), ("su", "/usr/bin/su", "1000", True), ("polkit-1", "/usr/lib/polkit-1/polkit-agent-helper-1", "1000", True),
+    ("polkit-1", "/usr/lib/polkit-1/polkit-agent-helper-1", "0", True), ("login", "/usr/bin/login", "0", True),
+    ("gdm-password", "/usr/libexec/gdm-session-worker", "0", True), ("cups", "/usr/sbin/cupsd", "0", True),
+    # Only root's word, where the program had ended before the journal looked; nobody else's.
+    ("gdm-password", None, "0", True), ("sudo", None, "1000", False), ("login", None, "1000", False),
+    # A program that says another's door, and one that an account runs by itself.
+    ("sudo", "/usr/bin/su", "1000", False), ("login", "/usr/bin/sudo", "1000", False), ("gdm-password", "/usr/libexec/gdm-session-worker", "1000", False),
+    ("cups", "/usr/sbin/cupsd", "1000", False), ("login", "/usr/bin/conmon", "0", False), ("sudo", "/home/anna/sudo", "1000", False)])
+def test_a_line_counts_for_the_door_whose_own_program_wrote_it(machine, who, program, uid, taken):
+    machine.lines = ((who, 40, f"pam_unix({who}:auth): " + PAM.format("anna", "/dev/pts/1", "") + "  user=anna", program, uid),)
+    rows = [(row["kind"], row["door"]) for row in logins.read("/")["readings"] if row["kind"] in ("refused", "not shown")]
+    assert rows == [("refused", who) if taken else ("not shown", "")]
+
+
+@pytest.mark.parametrize("program, uid, taken", [("/usr/libexec/sshd-session", "0", True), ("/usr/sbin/sshd", "0", True), ("/usr/libexec/sshd-auth", "0", True),
+                                                 (None, "0", True), ("/usr/libexec/sshd-session", "1000", False), (None, "1000", False),
+                                                 ("/usr/sbin/rsyslogd", "0", False)])
+def test_sshds_lines_are_sshds_own(machine, program, uid, taken):
+    machine.lines = (("sshd-session", 41, "Failed password for anna from 198.51.100.9 port 40002 ssh2", program, uid),)
+    assert [row["kind"] for row in logins.read("/")["readings"] if row["kind"] in ("refused", "not shown")] == ["refused" if taken else "not shown"]
+
+
+def test_another_accounts_own_journal_that_may_not_be_read_is_told(machine, monkeypatch):
+    (machine.root / "var/log/journal/abc/user-1001.journal").write_text("")
+    (machine.root / "var/log/journal/abc/user-1001@0123-45.journal").write_text("")
+    machine.lines = ()
+    assert "none over SSH, at the login screen, on a text console, with sudo or su" in _tell("were there any failed logins")
+    monkeypatch.setattr(logins.os, "access", lambda path, _mode: "user-1001" not in str(path))
+    said = logins.read("/")
+    assert said["status"] == "unavailable" and [row["path"] for row in said["errors"]] == ["var/log/journal/user-1001.journal"]
+    told = _tell("were there any failed logins")
+    assert "The own log of another account this account may not read, so what sudo refused there I have not read." in told
+    assert "with sudo" not in told and told.startswith("I count no refused login ")
+
+
+def test_the_reach_is_the_later_beginning_or_each(machine):
+    machine.lines = ()
+    machine.own = START - 90000
+    assert "which goes back to December 21 at " in _tell("were there any failed logins")
+    machine.own = START - 40 * 86400
+    told = _tell("were there any failed logins")
+    assert "goes back to December 21 at " in told and " for SSH, the login screen and the password dialogs and to November 12 at " in told
+    assert " for sudo and su: none over SSH" in told
+
+
+def test_one_login_over_ssh_is_told_once(machine):
+    """sshd says it in the journal, and the terminal that it opens is recorded in wtmp a second later."""
+    machine.lines = _ssh(15, "Accepted publickey for anna from 198.51.100.9 port 40004 " + KEY)
+    at = "2026-12-23T04:26:41+00:00"
+    machine.last = (f"anna     pts/0        {at}   still logged in                        198.51.100.9\n"
+                    "anna     pts/1        2026-12-20T10:00:00+00:00 - 2026-12-20T11:00:00+00:00  (01:00)     198.51.100.9\n"
+                    f"bert     pts/2        {at}   still logged in                        198.51.100.9\n")
+    rows = [(row["account"], row["at"]) for row in logins.read("/")["readings"] if row["kind"] == "let in"]
+    assert rows == [("bert", at), ("anna", "2026-12-23T04:26:40+00:00"), ("anna", "2026-12-20T10:00:00+00:00")]
+    assert "- anna, over SSH from `198.51.100.9`, on December " in _tell("who logged in last") and "and 1 more since December 20 at " in _tell("who logged in last")
+
+
 def test_a_journal_that_was_not_read_is_never_no_try(machine, monkeypatch):
     monkeypatch.setattr(logins.os, "access", lambda _path, _mode: False)
     said = logins.read("/")
@@ -139,10 +238,12 @@ REFUSED = ("has anyone tried to log in to my computer", "were there any failed l
            "failed password attempts", "who tried to log in", "who tried to log in to my computer",
            "any suspicious logins", "any unauthorized access", "is someone trying to log into my computer", "check for failed login attempts",
            "has somebody tried to sign in", "were there any login attempts last night",
-           "wrong password attempts")
+           "wrong password attempts", "were there any failed sudo attempts", "did my sudo password fail", "failed sudo", "did sudo fail",
+           "was my password rejected", "did anyone try to log into my computer")
 WHO_WAS_LAST = ("who logged in last", "last logins", "who was the last to log in", "when was the last login", "when did i last log in",
                 "who logged in yesterday", "who logged in today", "show login history", "did anyone log in while i was away",
-                "has someone logged into my computer", "has anyone else logged in", "who has logged in to this computer", "show recent logins")
+                "has someone logged into my computer", "has anyone else logged in", "who has logged in to this computer", "show recent logins",
+                "did someone log into my computer", "did anyone log into my laptop yesterday")
 GOT_IN = ("is my computer being hacked", "have i been hacked", "am i being hacked", "is someone hacking me", "is someone hacking my computer",
           "did someone hack my computer", "has my computer been hacked", "is my computer hacked", "Have I been hacked?", "was i hacked",
           "is anyone trying to break in", "is somebody trying to get into my computer", "did anyone try to get into my computer",
@@ -163,13 +264,14 @@ NONE_OF_IT = (
     # Who is in now is told by another route, and more than was asked is not told.
     "who is logged in", "who's logged in", "is anyone logged in", "who is using this computer", "am i logged in",
     "is my computer being hacked and how do i stop it", "why did my login fail", "delete the failed logins", "block failed logins",
+    "why did my sudo password fail", "how do i log into my computer", "log into my computer", "who can log into my computer", "sudo", "reset my sudo password",
 )
 
 
 @pytest.mark.parametrize("typed", REFUSED)
 def test_the_refused_tries_are_told_by_door_account_and_address(machine, typed):
     told = _tell(typed)
-    assert told.startswith("9 tries to log in or to prove a password were refused, by the system's log, which goes back to December ")
+    assert told.startswith("9 tries to log in or to prove a password were refused, by this machine's log, which goes back to December ")
     assert "- 4 over SSH from `203.0.113.7` and `198.51.100.9`, the last on " in told
     assert ": 1 for anna, 1 for root and 2 for names that are no account here" in told
     assert "- 3 with sudo, the last on " in told and "- 2 at the login screen or the lock screen, the last on " in told
@@ -184,7 +286,7 @@ def test_a_log_that_holds_none_is_told_with_its_reach(machine, monkeypatch):
     monkeypatch.setattr(route.unit, "read", lambda _root, _name: {"status": "ok", "errors": [], "readings": [{"active_state": "inactive"}]})
     monkeypatch.setattr(route.ssh, "read", lambda _root: {"status": "ok", "errors": [], "readings": [{"listeners": []}]})
     told = _tell("were there any failed logins")
-    assert told.startswith("No refused login stands in the system's log, which goes back to December ")
+    assert told.startswith("No refused login stands in this machine's log, which goes back to December ")
     assert "SSH is off: no login comes in over it. No TCP port waits for other machines." in told
 
 

@@ -29,13 +29,14 @@ _TO_LOG_IN = ("log in", "log into", "login", "log on", "sign in", "sign into", "
               "connect")
 _REFUSED = (*(f"{what} {login}" for what in ("failed", "refused", "rejected", "denied", "unsuccessful", "bad", "invalid", "wrong", "suspicious",
                                              "unauthorized", "unauthorised", "unknown", "strange")
-              for login in ("login", "log in", "logon", "sign in", "ssh", "password", "access", "attempt", "authentication")),
-            "login attempt", "log in attempt", "password attempt", "break in attempt", "login failure", "authentication failure", "login failed",
-            "logins failed",
+              for login in ("login", "log in", "logon", "sign in", "ssh", "sudo", "password", "access", "attempt", "authentication")),
+            "login attempt", "log in attempt", "password attempt", "break in attempt", "login failure", "authentication failure", "sudo failure",
+            "logins failed", *(f"{what} {how}" for what in ("login", "password", "sudo") for how in ("fail", "failed", "refused", "rejected", "denied")),
             *(f"{tried} to {act}" for tried in ("tried", "trying", "try", "attempted", "attempting") for act in _TO_LOG_IN))
 _SUBJECTS = (
     ("refused", _REFUSED, _BESIDE),
-    ("last", ("logged in", "logged into", "logged on", "signed in", "signed into", "log in", "login", "logon", "sign in", "login history", "log in history"),
+    ("last", ("logged in", "logged into", "logged on", "signed in", "signed into", "log in", "log into", "login", "logon", "log on", "sign in", "sign into",
+              "login history", "log in history"),
      _BESIDE + " history first other every everyone while i was away gone out asleep sleeping work"),
 )
 # "Who is logged in" asks of now, which this_system tells; "log in" alone asks for a deed, and "what is my login" for a name.
@@ -86,19 +87,36 @@ def _tries(rows: list[dict]) -> str:
     return "\n".join(lines) + (_NOT_REPEATED if unknown else "")
 
 
+def _reach(since: dict[str, datetime]) -> str:
+    """How far back the log goes: to the later of its two beginnings, or to
+    each where they are more than a day apart."""
+    system, own = since["system"], since.get("accounts", since["system"])
+    if abs(system - own) > timedelta(days=1):
+        return f"goes back to {_at(system)} for SSH, the login screen and the password dialogs and to {_at(own)} for sudo and su"
+    return f"goes back to {_at(max(system, own))}"
+
+
 def _refused(read: dict) -> str:
     """What was refused, since when, or that nothing was, or not read."""
-    since = next((row for row in read["readings"] if row["kind"] == "since"), None)
-    if since is None:
-        why = next((row["error"] for row in read["errors"] if "journal" in row["path"]), "the system's log gave no answer")
+    since = {row["door"]: _when(row) for row in read["readings"] if row["kind"] == "since"}
+    if "system" not in since:
+        why = next((row["error"] for row in read["errors"] if row["path"] == "var/log/journal"), "the system's log gave no answer")
         return _NOT_READ.format(why if why.startswith(("this account", "no journal")) else "the system's log could not be read")
     rows = [row for row in read["readings"] if row["kind"] == "refused"]
+    # What keeps "none" from being said: lines that nobody vouches for, and a log that was not read.
+    beside = [f"{row['tries']} {'line speaks' if row['tries'] == 1 else 'lines speak'} of a login or a refused password, the last on {_at(_when(row))}, and "
+              f"the log does not show that a program that checks passwords wrote {'it, so it is' if row['tries'] == 1 else 'them, so they are'} not counted."
+              for row in read["readings"] if row["kind"] == "not shown"]
+    shut = sum("/user-" in row["path"] for row in read["errors"])
+    beside += [f"The own log of {'another account' if shut == 1 else f'{shut} other accounts'} this account may not read, so what sudo refused there I have "
+               "not read."] if shut else []
     if not rows:
-        return (f"No refused login stands in the system's log, which goes back to {_at(_when(since))}: none over SSH, at the login screen, with sudo or at "
-                "another password check.")
+        return " ".join([f"No refused login stands in this machine's log, which {_reach(since)}: none over SSH, at the login screen, on a text console, with "
+                         "sudo or su, or in a password dialog."] if not beside else
+                        [f"I count no refused login in this machine's log, which {_reach(since)}.", *beside])
     count = sum(row["tries"] for row in rows)
-    return (f"{count} {'try' if count == 1 else 'tries'} to log in or to prove a password {'was' if count == 1 else 'were'} refused, by the system's log, "
-            f"which goes back to {_at(_when(since))}:\n{_tries(rows)}")
+    return "\n".join([f"{count} {'try' if count == 1 else 'tries'} to log in or to prove a password {'was' if count == 1 else 'were'} refused, by this "
+                      f"machine's log, which {_reach(since)}:\n{_tries(rows)}", *beside])
 
 
 def _logins(read: dict, words: str) -> str | None:

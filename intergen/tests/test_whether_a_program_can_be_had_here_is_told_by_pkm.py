@@ -85,6 +85,7 @@ def test_a_kind_of_program_is_answered_by_those_that_fit(typed):
     "is there hope", "is there life on mars", "does this have a fan", "does this laptop have thunderbolt", "does intergenos have telemetry",
     # Whether harm is here is no question of a package.
     "can i get a virus here", "can i get viruses on this computer", "can i get malware here", "can i get hacked here", "do i have spyware",
+    "is update available", "is firewall available", "is vpn available", "is hibernation available", "can i get updates here",
     "do i have a virus", "is spyware available", "is there malware on this", "is there a virus on this computer",
     # More is asked than whether it can be had.
     "is vlc available and safe", "is vlc available for my phone", "can i get vlc here without sudo", "is vlc available in germany",

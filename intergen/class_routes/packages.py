@@ -109,7 +109,8 @@ _NO_NAME = frozenset(
     "processor graphics microphone mic speaker speakers headphones headset earbuds keyboard mouse touchpad touchscreen printer monitor phone tablet "
     "battery power storage space room electricity telemetry tracking privacy security encryption warranty documentation docs manual guide tutorial "
     "virus viruses malware spyware ransomware adware trojan trojans rootkit rootkits keylogger hacker hackers money cash credit food coffee tea water "
-    "service services delivery shipping parking tickets time hope life love pregnant sick rich".split())
+    "service services delivery shipping parking tickets time hope life love pregnant sick rich "
+    "update updates upgrade upgrades firewall vpn hibernation hibernate suspend sleep".split())
 # What may stand before such a form, beside the words that only ask.
 _BEFORE = "what what's which checking see"
 _SUBJECTS = (
