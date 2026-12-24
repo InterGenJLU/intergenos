@@ -107,6 +107,49 @@ def test_a_request_that_names_the_manual_is_told_that_no_page_was_found(named_ma
     assert _routes(rows) == [("kind_route_answered", "manual_page")]
 
 
+@pytest.mark.parametrize("has_the_page", [True, False])
+@pytest.mark.parametrize("text", [
+    # a program's own man page
+    "what does the manual page for grep say about -r?", "how do I read the manual page of rsync?",
+    "what does the man page for tar say about --exclude?", "what does the rsync manual page say about -a?",
+    # the manual of another program, project or device
+    "where do I find the docs for the nginx config file?", "can you show me the docs for git rebase?",
+    "what does the Arch wiki say about hooks?", "what do the python docs say about generators?",
+    "what does nginx's documentation say about workers?", "what is a good style guide for python code?",
+    "what does my router manual say about port forwarding?", "where can I find the user manual for my printer?",
+    "which page of the printer's manual shows the error lights?"])
+def test_another_manual_is_not_taken_for_ours(named_manual, rows, text, has_the_page):  # noqa: F811
+    named_manual.manual.has_the_page = has_the_page
+    result = named_manual.walker.route(text, decide_only=True)
+    assert "searched the installed manual" not in (result.text or "")
+    assert ("kind_route_answered", "manual_page") not in _routes(rows)
+
+
+@pytest.mark.parametrize("text", [
+    "what does the manual say about hibernation?", "What's the manual say about hibernation?", "does the InterGenOS wiki cover hibernation?",
+    "according to the documentation, how do I hibernate?", "can you check the manual for me: how do I hibernate?",
+    "could you look in the local manual for how to hibernate?", "what do your docs say about hibernation?",
+    "what does this system's manual say about hibernation?", "Which InterGenOS wiki page covers how to feed a sourdough starter?",
+    "Which file does the first-checks guide read to confirm module signatures?", "which manual page covers hibernation?",
+    "What package supplies the local copy of the full manual for offline use?", "search the manual for hibernation",
+    "check the wiki for hibernating a laptop", "what does the pkm manual say about hibernation?",
+    "where does the installation documentation cover hibernation?"])
+@pytest.mark.parametrize("has_the_page", [True, False])
+def test_our_own_manual_is_known_by_its_names(named_manual, rows, text, has_the_page):  # noqa: F811
+    named_manual.manual.has_the_page = has_the_page
+    result = named_manual.walker.route(text, decide_only=True)
+    assert _routes(rows) == [("kind_route_answered", "manual_page")]
+    assert has_the_page or result.text.startswith("I searched the installed manual and found no page")
+
+
+@pytest.mark.parametrize("text", ["how do I do manual partitioning?", "how do I switch the fan to manual?", "is a manual install harder?"])
+def test_what_is_done_by_hand_names_no_manual(named_manual, rows, text):  # noqa: F811
+    named_manual.manual.has_the_page = False
+    result = named_manual.walker.route(text, decide_only=True)
+    assert "searched the installed manual" not in (result.text or "")
+    assert ("kind_route_answered", "manual_page") not in _routes(rows)
+
+
 @pytest.mark.parametrize("gone", ["none installed", "not verified", "asked by no search"])
 def test_a_search_that_was_not_made_is_not_told_as_one(named_manual, monkeypatch, rows, gone):  # noqa: F811
     walker, manual = named_manual.walker, named_manual.manual

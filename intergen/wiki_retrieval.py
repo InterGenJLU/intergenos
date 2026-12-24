@@ -86,7 +86,7 @@ _JOINED_BY_RANK = 60
 # The first is on its cosine; the second is the part of the request's words, by
 # weight, that stands on its page. Measured 2026-12-23 on the 131 requests of a
 # full run that are the manual's to answer, each passage read against the
-# request (the manual holds the answer to 95): 57 got the right passage and 17 a
+# request (the manual holds the answer to 95): 57 got the right passage and 18 a
 # page about something else, where the cosine alone at its floor of 0.62 gave 47
 # and 21. Only the right passage helps: of the answers written with it 128 of 181
 # were right, with another passage of its page 1 of 30, with a wrong page 5 of 74.

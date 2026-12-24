@@ -13,7 +13,8 @@ more. It needs no model and no library, so it is there on every machine.
 share() is the second question of the search: how much of what the request
 asks for, by the same weights, stands anywhere on a passage's page. A word that
 the manual uses nowhere weighs most, so a question about something the manual
-does not know keeps a small share however near its meaning is.
+does not know keeps a small share however near its meaning is. What only the way
+of typing adds to a request is no such word (_asked_for).
 """
 
 from __future__ import annotations
@@ -32,7 +33,19 @@ if in into is it its me my of on or our should so some that the their them then
 there these they this to up us was we were what when where which who why will
 with would you your about am any please tell want need use using make get doesn
 don t dont im m id ive intergenos intergen
+isnt arent wasnt werent hasnt havent hadnt didnt doesnt couldnt wouldnt
+shouldnt wont cant youre youve youll theyre theyve theyll weve itll whats thats
+hows wheres whos theres heres
 """.split())
+# What only the way of typing adds to a request: a contraction, its apostrophe
+# straight or curly (isn't, I've, what's), greetings, thanks and fillers.
+_ADDED_RE = re.compile(
+    r"\b[a-z]+n['’]t\b|(?<=[a-z0-9])['’](?:ve|ll|re|d|s|m)\b"
+    r"|(?<![\w./-])(?:hello|hi|hey|thanks|thank you|thx|sorry|ok|okay|yes|yep|yeah|nope|huh|ugh|pls|plz|kindly|basically"
+    r"|actually|seriously|maybe|myself)(?![\w/-]|\.\w)")
+# Words joined by a hyphen that can as well stand apart: tpm-based, two-factor,
+# 64-bit. A path, a version, a file's or a device's name is none.
+_COMPOUND_RE = re.compile(r"(?:[a-z]+|[0-9]+)(?:-[a-z]+)+")
 # A word, with what is written together kept together: a path, an option, a
 # version. Its parts count beside it.
 _WORD_RE = re.compile(r"[a-z0-9]+(?:[.\-_/][a-z0-9]+)*")
@@ -89,11 +102,22 @@ class PassageWords:
         """The weight of a word that ``holding`` of the passages hold."""
         return math.log(1 + (passages - holding + 0.5) / (holding + 0.5))
 
+    def _asked_for(self, request: str) -> dict[str, float]:
+        """The words that a typed request asks by, each with its weight.
+
+        A word that no passage holds weighs most, since the manual does not know
+        what it names. That is not so of the halves of a contraction ("isn't" is
+        no word "isn"), of a greeting, and of the whole of a compound that no
+        passage writes together, whose parts count on their own."""
+        return {word: self._weight.get(word, self._weight_of_none)
+                for word in asked_words(_ADDED_RE.sub(" ", request.lower()))
+                if word in self._weight or not _COMPOUND_RE.fullmatch(word)}
+
     def ranked(self, request: str) -> list[int]:
         """The passages that hold a word of the request, best first; those of
         one score stand in the passages' order."""
         scores: Counter[int] = Counter()
-        for word in set(asked_words(request)):
+        for word in self._asked_for(request):
             for at, adds in self._adds.get(word, ()):
                 scores[at] += adds
         return sorted(scores, key=lambda at: (-scores[at], at))
@@ -101,8 +125,7 @@ class PassageWords:
     def share(self, request: str, page: str) -> float:
         """How much of the request's words, by weight, stands on the page:
         from 0 to 1, and 0 for a request that names nothing."""
-        words = {word: self._weight.get(word, self._weight_of_none)
-                 for word in set(asked_words(request))}
+        words = self._asked_for(request)
         on_page = self._on_page.get(page, frozenset())
         return (sum(weight for word, weight in words.items() if word in on_page)
                 / sum(words.values())) if words else 0.0

@@ -4,6 +4,7 @@ meaning, and holding enough of what the request asks for."""
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -91,3 +92,38 @@ def test_a_rare_word_weighs_more_and_a_word_of_no_passage_weighs_most():
     assert words.share("disk telescope", "a") < words.share("disk timer", "a") < 0.5
     assert words.share("what is it?", "a") == 0.0
     assert PassageWords(()).ranked("disk") == [] and PassageWords([("a", "")]).share("disk", "a") == 0.0
+
+
+UNLOCKED = PassageWords([
+    ("keys", "An encrypted disk is unlocked by the TPM or by its recovery key."),
+    ("timer", "The timer of the updates runs at night, and an update waits for its hour.")])
+
+
+@pytest.mark.parametrize("typed, plain", [
+    ("how do I set up TPM-based auto-unlock for my encrypted disk", "how do I set up TPM based auto unlock for my encrypted disk"),
+    ("how do I turn on two-factor unlocking of the disk?", "how do I turn on two factor unlocking of the disk?"),
+    ("I've forgotten the recovery key", "I have forgotten the recovery key"),
+    ("I’ve forgotten the recovery key", "I have forgotten the recovery key"),
+    ("why isn't the disk encrypted?", "why is the disk encrypted?"),
+    ("why isnt the disk encrypted", "why is the disk encrypted"),
+    ("why won’t the disk unlock?", "why will the disk unlock?"),
+    ("they'll ask what's on the disk", "they will ask what is on the disk"),
+    ("whats the disk's recovery key", "what is the recovery key of the disk"),
+    ("hello, sorry, how do I unlock the disk? thanks", "how do I unlock the disk?")])
+def test_a_request_weighs_the_same_whichever_way_it_is_typed(typed, plain):
+    assert UNLOCKED.ranked(typed) == UNLOCKED.ranked(plain) != []
+    assert UNLOCKED.share(typed, "keys") == pytest.approx(UNLOCKED.share(plain, "keys"))
+
+
+@pytest.mark.parametrize("name", ["/mnt/my-disk", "draft_old.txt", "GuestNet-2.4", "hl-l2350dw", "r9.9"])
+def test_a_name_that_the_manual_does_not_know_counts_whole_against_a_page(name):
+    apart = " ".join(re.split(r"[^A-Za-z0-9]+", name))
+    assert UNLOCKED.share(f"unlock the disk {name}", "keys") < UNLOCKED.share(f"unlock the disk {apart}", "keys")
+
+
+def test_a_greeting_names_nothing_and_a_thank_you_note_is_none():
+    assert UNLOCKED.ranked("hello, thanks!") == [] and UNLOCKED.share("hello, thanks!", "keys") == 0.0
+    assert UNLOCKED.share("thank you, now unlock the disk", "keys") == UNLOCKED.share("now unlock the disk", "keys")
+    for named, plain in (("a thank-you note on the disk", "a note on the disk"), ("sorry.txt on the disk", "txt on the disk"),
+                         ("the folder /srv/hello on the disk", "the folder /srv on the disk")):
+        assert UNLOCKED.share(named, "keys") < UNLOCKED.share(plain, "keys")

@@ -85,13 +85,16 @@ returns `None`.
 - `LEAST_SHARE = 1/3`: the part of the request's words that stands on the page. A
   word weighs more the fewer passages hold it, and most where none does, so a
   question about something the manual does not know gets no page however near its
-  meaning is.
+  meaning is. What only the way of typing adds is no such word: a contraction
+  ("isn't"), a greeting, and the whole of a compound that the manual does not
+  write together ("tpm-based"), whose parts count on their own. A path, a version
+  or a file's or a device's name does count whole.
 - Keyword fallback `KEYWORD_THRESHOLD = 0.45` (a coarser signal wants a stronger
   overlap before it grounds an answer), where the embedder is down.
 
 Measured on 131 requests that are the manual's to answer, each passage read
 against its request (the manual holds the answer to 95): 57 got the right passage
-and 17 a page about something else. By the cosine alone at a floor of 0.62 it was
+and 18 a page about something else. By the cosine alone at a floor of 0.62 it was
 47 and 21.
 
 ## Router wiring
@@ -108,7 +111,8 @@ nothing; the model answers as it otherwise would.
 The route of the kind `manual` (`intergen/class_routes/manual_page.py`) hands the
 model the same passage where a turn is named a question for the manual, with
 nothing in front of it: no installed-tool facts, no reading of this machine, no
-tool. A curated how-to still comes first.
+tool. A curated how-to still comes first. A request that names another manual (a
+program's man page, another project's docs, a device's handbook) is none of its.
 
 ## Scoping surfaced for the reconcile
 
