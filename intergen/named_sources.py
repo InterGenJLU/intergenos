@@ -124,34 +124,49 @@ _RIGHT_AT_IT_RE = re.compile(
     r"(?: (?:it|this|that|these|those|them|info|information|details))?(?: (?:also|here|there|online|below|above|at|on|in|from|by))*")
 #: A clause ends at a mark, or at the word that joins the next verb of looking to it.
 _CLAUSE_END_RE = re.compile(
-    r"[,;:()–—]+|\b(?:and|or|but|then|so)\b(?=\s+(?:(?:also|then|please|you|we|can|could|may|might)\s+)*(?:"
+    r"[,;:()–—…]+|\s[-/]+\s|\.\.+|\b(?:and|or|but|then|so)\b(?=\s+(?:(?:also|then|please|you|we|can|could|may|might)\s+)*(?:"
     + "|".join(sorted(_LOOKING)) + r")\b)", re.IGNORECASE)
-#: "See that it is the official site": a verb of looking that tells what to check.
+#: "See that it is the official site", "look at where it is from": a verb of looking that tells what to check.
 _A_CHECK_RE = re.compile(
+    r"\b(?:" + "|".join(sorted(_LOOKING)) + r") (?:\w+ )*(?:is|are|points|comes)\b|"
     r"\b(?:" + "|".join(sorted(_LOOKING)) + r")(?: (?:also|here|to it|for yourself))* (?:that (?:it|the|this|these|those|you|your|its|a|an|there|we)|if|where it|what it)\b")
 #: A noun of the list that is a verb in front of its object ("Study the manual", "Source it from the official site").
 _TELLS_RE = re.compile(
     r"^(?:(?:and|or|but|then|so|also|please|you can|you could|you may|you might|we can|let's) )*"
     r"(?:study|research|source|reference|cite|link|book|guide|page|text|address|document|background|state)"
-    r" (?:the|it|this|that|these|those|your|a|an|its)\b")
+    r" (?:the|it|this|that|these|those|your|a|an|its|where|what|who|if|whether|how)\b")
 #: What leads to the item behind it: a line that ends in a colon, or a heading.
 _LEADS_RE = re.compile(r":[\s*_`]*$|^\s*#{1,6}\s|^\s*\*\*[^*]+\*\*\s*$")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
-_OPENS = r"^\W*(?:sure|of course|certainly|absolutely|yes|okay|ok|got it|no problem|here you go|here it is|there you go)\b"
-#: Words of courtesy that say nothing about the matter.
-_COURTESY_RE = re.compile(
-    r"^\W*(?:(?:i['’]m |i am )?(?:always |glad |more than )?happy to help|(?:i )?hope (?:this|that|it) helps)\b[^.!?:\d]{0,40}[.!?:]*\W*$",
-    re.IGNORECASE)
-#: An opener is the answer itself where the question can be answered by yes ("Yes, see <address>").
-_YES_RE = re.compile(r"\W*(yes|sure|of course|certainly|absolutely|okay|ok)\b", re.IGNORECASE)
+_OPENS = r"^\W*(?:sure(?: thing)?|of course|certainly|absolutely|yes|okay|ok|got it|no problem|here you go|here it is|there you go)\b"
+#: Words that say nothing about the matter: an opener or a courtesy. What stands behind them is asked by itself.
+_SAYS_NOTHING_RE = re.compile(
+    _OPENS + r"|^\W*(?:(?:i['’]m |i am |i['’]d be |i would be )?(?:always |only |more than )*(?:happy|glad) to help"
+    r"|(?:i )?hope (?:this|that|it) helps)\b(?: you\b)?(?: out\b)?(?: with (?:this|that|it)\b)?", re.IGNORECASE)
+#: A yes is the answer itself, but where a source was asked for, or how or what in one clause; the other openers are
+#: one where the question can be answered by yes ("Sure, see <address>").
+_YES_RE = re.compile(r"\W*(yes|no problem|sure|of course|certainly|absolutely|okay|ok)\b", re.IGNORECASE)
+_ONE_QUESTION_WORD_RE = re.compile(
+    r"\W*(?:(?:so|and|but|ok|okay|hey|hi|well)\W+)*(?:how|what|where|when|who|whom|whose|why|which)\b[^,;:.?!]*(?:[?!.]\W*)?", re.IGNORECASE)
 _YES_OR_NO_RE = re.compile(
     r"(?=.*\?\W*$)(?!.*\b(?:how|what|where|when|who|whom|whose|why|which)\b)|.*\b(?:tell me|know|check|say) (?:if|whether)\b"
     r"|\W*(?:(?:so|and|but|ok|okay|hey|hi|well)\W+)*(?:is|are|am|was|were|can|could|should|shall|do|does|did|will|would|may|might|must"
     r"|has|have|had|isn['’]t|aren['’]t|can['’]t|don['’]t|doesn['’]t|didn['’]t|won['’]t|shouldn['’]t)\b", re.IGNORECASE | re.DOTALL)
+#: "Is there a study that shows it?", "do you have a link?", "any docs on this?": a yes there says only that a source
+#: is, and goes with it.
+_ASKS_IF_THERE_IS_ONE_RE = re.compile(
+    r"(?:^\W*(?:(?:and|so|but|ok|okay|hey|hi|well|please|also|then)\W+)*(?:(?:have )?(?:you |we )?got )?"
+    r"|\b(?:is|are) there |\bdo(?:es)? (?:you|we|they|it|anyone|anybody) (?:have|know(?: of)?) "
+    r"|\b(?:have|has) (?:you|we|they|it|anyone|anybody) got |\b(?:can|could|may) (?:i|we) (?:see|have|get) )"
+    r"(?:(?:a|an|any|some|the|your|its|that|more|another|other|good|better|proper|real|recent|official|online|public|scientific) )*"
+    r"(?:links?|urls?|address(?:es)?|(?:web ?)?(?:pages?|sites?)|sources?|references?|citations?|stud(?:y|ies)|research|papers?|articles?"
+    r"|guides?|tutorials?|docs?|documents?|documentation|manuals?|books?)"
+    r"(?= (?:for|on|about|of|behind|that|which|to|with|from|where|i|you|we|please|somewhere|anywhere|online|here)\b|\W*$)"
+    r"|\b(?:is|are) (?:this|that|it|these|those) (?:\w+ )?documented\b", re.IGNORECASE)
 #: A short answer with nothing of a source in it: "It is.", "You can't."
 _SHORT_ANSWER_RE = re.compile(
     r"\W*(?:it|this|that|you|they|these|those|there|we|i) (?:is|are|was|were|can|could|may|might|will|would|do|does|did|should|must|has|have)"
-    r"(?:n['’]t|not| not)?\W*", re.IGNORECASE)
+    r"(n['’]t|not| not)?\W*", re.IGNORECASE)
 #: A number says something ("It is 42"), but for the one of a source ("Source 2", "[1]").
 _OF_A_SOURCE_RE = re.compile(
     r"\[\d+\]|\b((?:sources?|links?|urls?|references?|citations?|articles?|papers?|stud(?:y|ies)|pages?) )\d+\b", re.IGNORECASE)
@@ -268,15 +283,18 @@ def _only_points(sentence: str) -> bool:
     return True
 
 
-def _says_nothing(sentence: str) -> bool:
-    """Whether a sentence of what is left is no answer: it only points, or it is an
-    opener or a courtesy with nothing behind it. "Certainly not." is an answer."""
-    if _SHORT_ANSWER_RE.fullmatch(sentence):
-        return False
+def _says_nothing(sentence: str, a_source: bool = False) -> bool:
+    """Whether a sentence of what is left is no answer: behind its opener and its
+    courtesy it only points, or nothing stands there. "Certainly not." is an answer,
+    and so is "Happy to help, but unmount it first.". `a_source`: whether there is one
+    was asked, so "There is." says that and no more."""
+    short = _SHORT_ANSWER_RE.fullmatch(sentence)
+    if short:
+        return a_source and not short[1]
     rest = sentence.replace(THE_ITEM_LEFT_OUT, " ")
-    while (behind := re.sub(_OPENS, "", rest, flags=re.IGNORECASE)) != rest:
+    while (behind := _SAYS_NOTHING_RE.sub("", rest)) != rest:
         rest = behind
-    return _only_points(rest) or _COURTESY_RE.match(rest) is not None
+    return _only_points(rest)
 
 
 def _the_item_alone(line: str) -> str:
@@ -399,11 +417,13 @@ def without_unheld_sources(
     if gap:
         close_a_lead()
     rest = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    yes = _YES_RE.match(text) if _YES_OR_NO_RE.match(question or "") and not asks_for_a_source(question) else None
-    if yes:
+    asked = question or ""
+    a_source = asks_for_a_source(asked) or _ASKS_IF_THERE_IS_ONE_RE.search(asked) is not None
+    yes = None if a_source else _YES_RE.match(text)
+    if yes and (yes[1].lower() == "yes" and not _ONE_QUESTION_WORD_RE.fullmatch(asked) or _YES_OR_NO_RE.match(asked)):
         rest = rest if re.match(r"\W*" + yes[1], rest, re.IGNORECASE) else f"{yes[1].capitalize()}. {rest}".strip()
         return rest + "\n\n" + NO_SOURCE, taken, True
     # A short answer is one all the same ("No, never do that: <address>").
-    if all(_says_nothing(s) for l in rest.split("\n") for s in _sentences(_LIST_ITEM_RE.sub("", l, count=1))):
+    if all(_says_nothing(s, a_source) for l in rest.split("\n") for s in _sentences(_LIST_ITEM_RE.sub("", l, count=1))):
         return NO_SOURCE, taken, True
     return rest + "\n\n" + NO_SOURCE, taken, True

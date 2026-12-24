@@ -278,7 +278,7 @@ def test_a_reading_that_raises_is_told_and_the_turn_goes_on_as_without_it(walked
 
 # What a person asks behind a talk, of what the talk was about, and names no thing.
 OF_THE_TALK = ("any errors?", "what failed?", "is anything broken", "anything wrong?", "is everything okay", "What's running?",
-               "why is everything so slow today", "are there any problems?", "did anything fail?", "Who is logged in?")
+               "why is everything so slow today", "are there any problems?", "did anything fail?")
 A_TALK = ("can you check my python script for mistakes", "The loop in your script never ends, and line 4 has a typo.")
 A_FILE = ("read ~/notes/todo.txt", "It holds three lines: buy milk, call the bank, and fix the backup script.")
 
@@ -307,7 +307,8 @@ def test_behind_a_talk_a_question_that_names_nothing_is_of_the_talk(walked, monk
 
 
 @pytest.mark.parametrize("text", ["what services have failed", "is anything wrong with my computer", "why is my laptop so slow",
-                                  "how much memory do i have", "when was the last update"])
+                                  "how much memory do i have", "when was the last update", "Who is logged in?", "is anyone else logged in?",
+                                  "who is signed in?"])
 def test_a_question_that_names_its_thing_is_read_behind_a_talk_too(walked, monkeypatch, text):
     asked = _routes(monkeypatch, made_up=_answer("the route's"))
     _kinds(monkeypatch, "read", routes=("made_up",), ahead=("made_up",), **ON)
@@ -325,7 +326,7 @@ THINGS = frozenset(
     "camera webcam scanner card disk drive ssd usb plugged sound graphics gpu video memory microsd sd "
     "dns nameserver server resolver vpn tunnel wireguard wifi wireless ethernet lan cable wired network online "
     "system computer laptop machine pc service services unit swap ram printer print cpu resource process processes daemon "
-    "driver graphic desktop gnome wayland x11 xorg distribution distro intergenos kernel os version release installed".split())
+    "driver graphic desktop gnome wayland x11 xorg distribution distro intergenos kernel os version release installed logged signed".split())
 
 
 def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
@@ -345,7 +346,7 @@ def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
                     assert names_nothing_of_its_own(phrase), (route, row, phrase)
     assert len(named) > 200
     assert sorted(loose) == [("connection", "online"), ("machine_state", "errors"), ("machine_state", "failed"), ("machine_state", "state"),
-                             ("processor_use", "slow"), ("services", "everything"), ("this_system", "logins")]
+                             ("processor_use", "slow"), ("services", "everything")]
 
 
 @pytest.mark.parametrize("says", [

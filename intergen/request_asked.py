@@ -160,7 +160,7 @@ _NAMES_NO_THING = frozenset(
     "problem problems issue issues trouble troubles bug bugs warning warnings crash crashes crashed crashing "
     "slow slower slowly slowed slowing sluggish lag lags laggy lagging crawling hot loud stuck frozen hanging busy "
     "running run runs happening happened happen happens occur occurs occurred going go went gone on up down working works work doing "
-    "smoothly properly correctly changed change changes connected logged signed "
+    "smoothly properly correctly changed change changes connected "
     "status state health healthy overview summary report log logs full quick short brief general overall".split())
 
 

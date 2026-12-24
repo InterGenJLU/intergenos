@@ -111,6 +111,8 @@ IN_POINTING_WORDS = (
     "Look up the exact address: {u}.", "Find the official source: {u}.", "View the source: {u}.", "See if it is the original: {u}.",
     "You can see that it is the original: {u}.", "Read it: {u}.", "Consult the official documentation: {u}.",
     "Refer to the original: {u}.", "Read the details: {u}.", "See where it points: {u}.", "See {u}. Read the official documentation.",
+    "For more details, see it is the official site: {u}.", "If you want to read more, look at where it is from: {u}.",
+    "Read the manual - more at {u}.", "Research where it is from: {u}.",
     # a word for more beside a check leaves the check, and a noun of the list before its object is a verb
     "See that it is the official site, and read more at {u}.", "For more details, see that it is the official site: {u}.",
     "See to it that it is the original, and find more at {u}.", "Read more at {u}, and see that it is the official site.",
@@ -323,7 +325,12 @@ def test_so_such_a_check_reaches_the_person(told, surface):
     ("Yes: {u}\n\nIt keeps your files.", "Yes. It keeps your files."),
     ("Certainly not. See {u}.", "Certainly not."), ("Okay, but unmount it first. See {u}.", "Okay, but unmount it first."),
     ("Yes, it deletes everything on the disk. See {u}.", "Yes, it deletes everything on the disk."),
-    ("Yes. See {u}.", "Yes."), ("It is. See {u}.", "It is."), ("You can't. See {u}.", "You can't."),
+    ("Yes. See {u}.", "Yes."), ("It is. See {u}.", "It is."), ("You can't. See {u}.", "You can't."), ("No problem. See {u}.", "No problem."),
+    ("Happy to help, but unmount it first. See {u}.", "Happy to help, but unmount it first."),
+    ("I'm always happy to help, but this one wipes the stick. See {u}.", "I'm always happy to help, but this one wipes the stick."),
+    ("Hope this helps, but never on your system disk. See {u}.", "Hope this helps, but never on your system disk."),
+    ("Happy to help with that once you have a copy. See {u}.", "Happy to help with that once you have a copy."),
+    ("Happy to help! {u}", ""), ("I'd be glad to help you with that! See {u}.", ""),
     ("Here is the full article.\n\n{u}", ""), ("{u}\n\nHope this helps!", "")])
 def test_an_answer_of_a_few_words_stays_and_one_that_only_points_does_not(draft, left):
     text, taken, _names = without_unheld_sources(draft.format(u=NOWHERE), [], question="should I do that?")
@@ -331,9 +338,32 @@ def test_an_answer_of_a_few_words_stays_and_one_that_only_points_does_not(draft,
 
 
 @pytest.mark.parametrize("asked", [
-    "so this deletes the lot?", "this deletes everything, right?", "and that wipes it?", "tell me if this wipes the disk"])
+    "so this deletes the lot?", "this deletes everything, right?", "and that wipes it?", "tell me if this wipes the disk",
+    "this will erase my disk, won't it", "I guess this wipes the disk", "is there a risk of losing data?", "is there a danger in opening this link?"])
 def test_a_bare_yes_stays_whatever_way_the_question_is_put(asked):
     assert without_unheld_sources(f"Yes. See {NOWHERE}.", [], question=asked)[0] == f"Yes.\n\n{NO_SOURCE}"
+
+
+@pytest.mark.parametrize("asked", ["is there a study that shows this is safe?", "do you have a link for that?", "have you got a source for that?",
+                                   "can I see the source?", "any docs on this?", "is this documented anywhere?"])
+@pytest.mark.parametrize("draft", ["Yes: {u}", "Sure, here it is: {u}", "Yes, there is. See {u}.", "There is. {u}"])
+def test_a_yes_that_only_says_there_is_a_source_goes_with_it(asked, draft):
+    assert without_unheld_sources(draft.format(u=NOWHERE), [], question=asked)[0] == NO_SOURCE
+
+
+@pytest.mark.parametrize("surface", ["native", "locked", "the browser"])
+@pytest.mark.parametrize("asked, draft, left", [
+    ("should I pull the stick out now?", "Happy to help, but unmount it first. See {u}.", "Happy to help, but unmount it first.\n\n"),
+    ("is there a study that shows this is safe?", "Yes: {u}", "")])
+def test_so_a_short_answer_reaches_the_person(asked, draft, left, surface):
+    draft = draft.format(u=NOWHERE)
+    if surface == "the browser":
+        router = _router()
+        router._llm.chat, _seen = _model(*[draft] * 6)
+        text = _web_turn(router, draft, user=asked)[0]["full_response"]
+    else:
+        text = _route_recorded(draft, draft, asked, locked=surface == "locked")[0].text
+    assert text == left + NO_SOURCE
 
 
 @pytest.mark.parametrize("asked", ["can you give me the link?", "how do I do that?", "what is it?"])
