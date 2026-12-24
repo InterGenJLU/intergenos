@@ -55,7 +55,7 @@ LEAF = "verb_forms.py"
 REGISTRIES = ("LEADING_FORMS", "READ_FORMS")
 # The tables of the leaf that map a verb to its forms; every other table maps
 # a form to its verb, and a registry names it.
-BY_VERB = ("ACTION_VERB_FORMS",)
+BY_VERB = ("ACTION_VERB_FORMS", "ERASURE_VERB_FORMS")
 CONTAINERS = (ast.Dict, ast.List, ast.Tuple, ast.Set)
 FATES = ("moves", "stays", "undecided")
 
@@ -116,6 +116,11 @@ OUTSIDE_THE_LEAF = {
         "D M", "stays",
         "the labels of a what question's frame: doing and do name kinds of "
         "question, not forms handed to a verb reader"),
+    ("router.py", "_ACTION_NOUN_VERB", "-"): (
+        "D", "stays",
+        "the nouns that point at an act already named (that install, the "
+        "removal), each read as the action asked of a tool: uninstall is remove "
+        "there, so it is no mapping of a form to its verb"),
     ("router.py", "_GENERIC_ACTION_OBJECTS", "-"): (
         "D M", "stays",
         "generic object words: the beside thing reads as a word and its -ing "
@@ -182,7 +187,7 @@ OUTSIDE_THE_LEAF = {
         "auxiliaries that identify a finite clause at the subject boundary, "
         "including does and did, with no mapping to an action"),
     ("safety.py", "_ERASE_GERUND", "-"): (
-        "M", "stays",
+        "D M", "stays",
         "display labels for disk erasure, keyed by stems and including "
         "different verbs for the same wording"),
     ("safety.py", "_REMOVAL_GERUND", "-"): (

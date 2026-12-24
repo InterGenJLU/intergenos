@@ -26983,8 +26983,10 @@ class ConversationRouter(RouterInterface):
         # drive was neither declined nor named. Asked here, once, the request
         # goes on down the ladder to the barrier, which declines it, or carries
         # the removal of a package the index holds, with nothing high-stakes
-        # named beside it, to the package route itself (barrier_read).
-        if (tool_name == "manage_packages" and not barrier_read
+        # named beside it, to the package route itself (barrier_read). So with a
+        # service act: "start wiping my disk" was read as the start of a service
+        # named "wiping", and that none is known was the answer.
+        if (tool_name in ("manage_packages", "manage_services") and not barrier_read
                 and _destructive_barrier(user_input) is not None):
             self._last_dispatch_decline_reason = "destructive_barrier"
             self._trail_note("dispatch", "rejected", tool=tool_name,

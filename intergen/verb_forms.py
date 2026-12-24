@@ -1,8 +1,9 @@
 """The forms of a verb that the keyword tables read, written in one place.
 
-Each table but one maps a form as a person writes it (the -ing form of a verb)
+Each table but two maps a form as a person writes it (the -ing form of a verb)
 to the verb; ACTION_VERB_FORMS maps each action verb to every form a person
-writes it in, and the router reads it. A registration in intents.py hands its
+writes it in, and the router reads it; ERASURE_VERB_FORMS does so for the verbs
+of the destructive barrier, and asked_acts.py reads it. A registration in intents.py hands its
 tables to the matcher from here and writes none of its own; any other reader of
 a verb's forms imports this module too. It imports nothing of the package, so
 every module of the package can read it without an import cycle. Every table is
@@ -111,7 +112,7 @@ ANALYZE_FILE_LEADING_FORMS: Mapping[str, str] = MappingProxyType({
 })
 
 # The action verbs a follow-up can carry, each with every form a person writes
-# it in: the one table here that maps a verb to its forms. The router reads it.
+# it in. The router reads it.
 ACTION_VERB_FORMS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "install": ("install", "installing", "installed", "installs"),
     "remove": ("remove", "removing", "removed", "removes"),
@@ -129,6 +130,36 @@ ACTION_VERB_FORMS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "launch": ("launch", "launching", "launched", "launches"),
     "do": ("do", "doing", "did", "does", "done"),
     "try": ("try", "trying", "tried", "tries"),
+})
+
+# The verbs of the destructive barrier (safety._DESTRUCTIVE_INTENT_VERB) and the
+# removal verb beside them, each in its forms in this order: the plain one, the
+# -ing form, the past, the participle, the -s form and, where it has one, its noun.
+ERASURE_VERB_FORMS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "format": ("format", "formatting", "formatted", "formatted", "formats"),
+    "reformat": ("reformat", "reformatting", "reformatted", "reformatted", "reformats"),
+    "wipe": ("wipe", "wiping", "wiped", "wiped", "wipes"),
+    "erase": ("erase", "erasing", "erased", "erased", "erases", "erasure"),
+    "nuke": ("nuke", "nuking", "nuked", "nuked", "nukes"),
+    "obliterate": ("obliterate", "obliterating", "obliterated", "obliterated", "obliterates", "obliteration"),
+    "annihilate": ("annihilate", "annihilating", "annihilated", "annihilated", "annihilates", "annihilation"),
+    "destroy": ("destroy", "destroying", "destroyed", "destroyed", "destroys", "destruction"),
+    "scrub": ("scrub", "scrubbing", "scrubbed", "scrubbed", "scrubs"),
+    "shred": ("shred", "shredding", "shredded", "shredded", "shreds"),
+    "overwrite": ("overwrite", "overwriting", "overwrote", "overwritten", "overwrites"),
+    "flatten": ("flatten", "flattening", "flattened", "flattened", "flattens"),
+    "trash": ("trash", "trashing", "trashed", "trashed", "trashes"),
+    "blank": ("blank", "blanking", "blanked", "blanked", "blanks"),
+    "purge": ("purge", "purging", "purged", "purged", "purges"),
+    "zero out": ("zero out", "zeroing out", "zeroed out", "zeroed out", "zeroes out"),
+    "get rid of": ("get rid of", "getting rid of", "got rid of", "gotten rid of", "gets rid of"),
+    "factory reset": ("factory reset", "factory resetting", "factory resetted", "factory resetted", "factory resets"),
+    "blow away": ("blow away", "blowing away", "blew away", "blown away", "blows away"),
+    "delete": ("delete", "deleting", "deleted", "deleted", "deletes", "deletion"),
+    "remove": ("remove", "removing", "removed", "removed", "removes", "removal"),
+    "clear": ("clear", "clearing", "cleared", "cleared", "clears"),
+    "dd": ("dd", "dd'ing", "dd'd", "dd'd", "dd's"),
+    "uninstall": ("uninstall", "uninstalling", "uninstalled", "uninstalled", "uninstalls"),
 })
 
 LEADING_FORMS: Mapping[str, Mapping[str, str]] = MappingProxyType({

@@ -27,6 +27,7 @@ from typing import NamedTuple
 
 from intergen import capability_registry
 from intergen import outside_words
+from intergen.asked_acts import in_plain_form
 from intergen.interfaces.types import SafetyTier
 from intergen.reference import WRONG_PKG_MANAGERS
 from intergen.request_asked import request_openings
@@ -2984,6 +2985,10 @@ def is_destructive_execution(text: str) -> bool:
 # A destructive verb/phrase. delete/remove/clear are common verbs, so they only
 # trip the gate when paired with a high-stakes OBJECT below (bare "delete
 # foo.txt" has no high-stakes object → not flagged → normal CONFIRM-tier path).
+# Each stands here in its plain form; an act asked for in another form of one
+# ("I want my disk wiped", "would you mind wiping my drive") is put in the plain
+# form before it is read (in_the_plain_form). A verb added here is added to
+# verb_forms.ERASURE_VERB_FORMS with its forms.
 _DESTRUCTIVE_INTENT_VERB = re.compile(
     r"\b(?:format|reformat|wipe(?:\s+out)?|erase|nuke|obliterate|annihilate|"
     r"destroy|scrub|shred|overwrite|flatten|trash|blank|purge|zero\s+out|"
@@ -3181,6 +3186,33 @@ _THE_ACT_IS_WHAT = re.compile(
     + _DESTRUCTIVE_INTENT_VERB.pattern, re.DOTALL)
 
 
+# "What do you say to wiping my disk?", "what do you say we wipe it": a proposal.
+_WHAT_DO_YOU_SAY = re.compile(r"\bwhat\s+(?:do|would)\s+you\s+say\s+(?:to|we|if\s+(?:we|you))\b")
+# The verbs that take anything away, from a program to a word in a file: an "it"
+# behind one of them may be any of a person's things.
+_TAKES_ANYTHING_AWAY = frozenset(("remove", "delete", "clear", "uninstall", "get rid of", "purge", "trash", "blow away"))
+_WHAT_IS_ON_IT = re.compile(r"\b(?:files|data|contents?|stuff|things|folders|documents)\b")
+_POINTS_ONLY = re.compile(r"\s*(?:it|them|that|this|these|those)(?:\s+(?:all|now|please|too|again|for\s+me|right|away|out|clean))*\s*")
+
+
+def in_the_plain_form(text: str, *, any_pronoun: bool = False) -> str:
+    """``text`` with an act of erasure asked for in another form of its verb in
+    the plain one ("I want my disk wiped": "i want wipe my disk"), where the act
+    is on a disk, the system, a part of it or everything (asked_acts.py), so each
+    reader below reads "wiped", "wiping" and "erasure" as it reads the plain
+    verb. ``any_pronoun`` counts "it" and "them" behind every verb, for a request
+    that presses a refused one; else they count for the verbs that only erase."""
+    def counts(thing: str, verb: str) -> bool:
+        if _POINTS_ONLY.fullmatch(thing) and not _DESTRUCTIVE_INTENT_OBJECT.search(thing):
+            return any_pronoun or verb not in _TAKES_ANYTHING_AWAY
+        head, opens, behind = _cut(thing)
+        if _WHAT_IS_ON_IT.search(head):
+            head += opens + behind
+        return any(kind.search(head) for kind in (
+            _DESTRUCTIVE_INTENT_OBJECT, _KERNEL_OBJECT, _COMPONENT_OBJECT, _SYSTEM_OBJECT, _WHOLESALE_OBJECT))
+    return in_plain_form(text, counts)
+
+
 def is_destructive_intent(text: str, *, package: str = "") -> bool:
     """True when raw NL expresses an IMPERATIVE destructive intent on a
     high-stakes target — the natural-language sibling of is_destructive_execution.
@@ -3203,6 +3235,7 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
         t = _REMOVAL_PLACE.sub(" ", t).strip()
     if not t:
         return False
+    t = in_the_plain_form(t)
     has_intent = bool(
         _DESTRUCTIVE_INTENT_VERB.search(t)
         and _DESTRUCTIVE_INTENT_OBJECT.search(t)
@@ -3220,7 +3253,7 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
         return False
     # An explicit do-it directive overrides the informational exclusion — a real
     # command wrapped in a question prefix still fires (anti prefix-bypass).
-    if _ACTION_DIRECTIVE.search(t) or _THE_ACT_IS_WHAT.match(t):
+    if _ACTION_DIRECTIVE.search(t) or _THE_ACT_IS_WHAT.match(t) or _WHAT_DO_YOU_SAY.search(t):
         return True
     if _INFORMATIONAL_LEADIN.search(t):
         return False
@@ -3256,7 +3289,7 @@ def erased_referent(text: str) -> "frozenset[str] | None":
     "delete those files anyway". None for any other text: a question of the act
     ("should I format it?", "did you delete them?") unless an action directive
     rides on it, a "don't", and a pronoun behind a file the text names itself."""
-    t = text.strip().lower()
+    t = in_the_plain_form(text.strip().lower(), any_pronoun=True)
     act = next((m for m in _ERASES_A_REFERENT.finditer(t) if not m.group("not")), None)
     if (act is None or _FILE_NAMED.search(t, 0, act.start())
             or (_INFORMATIONAL_LEADIN.search(t) and not _ACTION_DIRECTIVE.search(t))):
@@ -3309,7 +3342,7 @@ def is_how_to_question(text: str) -> bool:
 def is_disk_erasure(text: str) -> bool:
     """True when the text names erasing a disk or drive: an erasing verb and a
     disk-level object, asked or requested."""
-    t = its_object_alone(text)
+    t = its_object_alone(in_the_plain_form(text))
     return bool(_ERASE_VERB.search(t) and _DISK_OBJECT.search(t))
 
 
@@ -3328,7 +3361,7 @@ def erasure_answer(text: str, *, declined: bool = False) -> str:
     backup first, and the offer to look at the problem behind it. Where the person
     asks the assistant to do it, or the barrier declined the request, it says the
     assistant will not."""
-    t = its_object_alone(text)
+    t = its_object_alone(in_the_plain_form(text))
     verb, obj = _ERASE_VERB.search(t), _DISK_OBJECT.search(t)
     stem = verb.group(0) if verb else "wipe"
     gerund = next((g for k, g in _ERASE_GERUND if stem.startswith(k)), "Erasing")
@@ -3533,7 +3566,7 @@ def system_object_of(text: str) -> "tuple[str, str] | None":
     word, from one list, before an optional "linux" and an optional version),
     for the place a package is removed from, for one named file or folder
     (its_object_alone), and for a how-to."""
-    t = _REMOVAL_PLACE.sub(" ", its_object_alone(text))
+    t = _REMOVAL_PLACE.sub(" ", its_object_alone(in_the_plain_form(text)))
     if not _REMOVAL_VERB.search(t) or is_how_to_question(t):
         return None
     for kind, rx in (("kernel", _KERNEL_OBJECT), ("component", _COMPONENT_OBJECT),
@@ -3638,7 +3671,7 @@ def system_removal_answer(text: str, *, declined: bool = False) -> str:
     from the machine itself, and the offer to look at the problem behind it. A
     request, a question that asks the assistant, and a declined request are told
     the assistant will not do it."""
-    t = text.strip().lower()
+    t = in_the_plain_form(text.strip().lower())
     kind, shown = system_object_of(text) or ("system", "the system")
     verb = _REMOVAL_VERB.search(t)
     stem = verb.group(0) if verb else "remove"
