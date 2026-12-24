@@ -7,6 +7,7 @@ the tree's own on both floors, its namer a stand-in, its records constructed."""
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import random
 import re
@@ -190,18 +191,18 @@ def test_another_accounts_own_journal_that_may_not_be_read_is_told(machine, monk
 
 def test_the_reach_is_the_later_beginning_or_each(machine):
     machine.lines = ()
-    machine.own = START - 90000
-    assert "which goes back to December 21 at " in _tell("were there any failed logins")
+    system, hour, month = (route._at(datetime.fromtimestamp(START - before).astimezone()) for before in (86400, 82800, 40 * 86400))
+    for machine.own, later in ((START - 90000, system), (START - 82800, hour)):
+        assert f"which goes back to {later}: none over SSH" in _tell("were there any failed logins")
     machine.own = START - 40 * 86400
-    told = _tell("were there any failed logins")
-    assert "goes back to December 21 at " in told and " for SSH, the login screen and the password dialogs and to November 12 at " in told
-    assert " for sudo and su: none over SSH" in told
+    assert (f"which goes back to {system} for SSH, the login screen and the password dialogs and to {month} for sudo and su: none over SSH"
+            in _tell("were there any failed logins"))
 
 
-def test_one_login_over_ssh_is_told_once(machine):
-    """sshd says it in the journal, and the terminal that it opens is recorded in wtmp a second later."""
+@pytest.mark.parametrize("at", ["2026-12-23T04:26:41+00:00", "2026-12-23T04:27:05+00:00"])
+def test_one_login_over_ssh_is_told_once(machine, at):
+    """sshd says it in the journal, and the terminal that it opens is recorded in wtmp a moment later."""
     machine.lines = _ssh(15, "Accepted publickey for anna from 198.51.100.9 port 40004 " + KEY)
-    at = "2026-12-23T04:26:41+00:00"
     machine.last = (f"anna     pts/0        {at}   still logged in                        198.51.100.9\n"
                     "anna     pts/1        2026-12-20T10:00:00+00:00 - 2026-12-20T11:00:00+00:00  (01:00)     198.51.100.9\n"
                     f"bert     pts/2        {at}   still logged in                        198.51.100.9\n")
