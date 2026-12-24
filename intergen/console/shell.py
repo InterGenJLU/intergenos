@@ -45,6 +45,7 @@ from prompt_toolkit.history import FileHistory
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 from prompt_toolkit.output import ColorDepth
 
+from markdown_it.token import Token
 from rich.cells import chop_cells
 from rich.console import Console as RichConsole
 from rich.panel import Panel
@@ -123,11 +124,19 @@ def _every_word_of(answer: str) -> Markdown:
     Markdown takes a word in angle brackets outside code for a mark of a web
     page, and a terminal draws nothing for one: "pkm install <package>" was read
     as "pkm install". Here it is a word like any other, and a block of such
-    marks is drawn as the code it is."""
-    body = Markdown(answer)
+    marks is a paragraph of such words, line by line. It is no command block:
+    the words of a site stand in such a block too."""
+    body, drawn = Markdown(answer), []
     for token in body.parsed:
-        for part in (token, *(token.children or ())):
-            part.type = {"html_inline": "text", "html_block": "code_block"}.get(part.type, part.type)
+        for part in token.children or ():
+            part.type = "text" if part.type == "html_inline" else part.type
+        if token.type != "html_block":
+            drawn.append(token)
+            continue
+        words = [part for line in token.content.strip("\n").split("\n")
+                 for part in (Token("text", "", 0, content=line), Token("hardbreak", "br", 0))][:-1]
+        drawn += [Token("paragraph_open", "p", 1), Token("inline", "", 0, children=words), Token("paragraph_close", "p", -1)]
+    body.parsed = drawn
     return body
 
 

@@ -13,6 +13,8 @@ import re
 
 import pytest
 
+from intergen.console.shell import _every_word_of
+
 from intergen.tests.test_zz192_p2_01 import _new_shell
 
 ANSWERS = [  # the answer, what the person reads of it
@@ -46,6 +48,11 @@ def _drawn(answer: str) -> str:
 @pytest.mark.parametrize("answer, read", ANSWERS + AS_BEFORE)
 def test_every_word_of_an_answer_is_drawn(answer, read):
     assert read in _drawn(answer)
+
+
+def test_a_block_of_such_marks_is_words_and_no_command_block():
+    body = _every_word_of("Read:\n\n<title>My Site</title>\nsudo reboot\n\nand <so> on.")
+    assert not [token for token in body.parsed if token.type in ("code_block", "fence", "html_block")]
 
 
 def test_an_escape_in_an_answer_is_still_taken_out():
