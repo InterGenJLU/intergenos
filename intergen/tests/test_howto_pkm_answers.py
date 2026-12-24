@@ -6,11 +6,12 @@ import re
 
 import pytest
 
-from intergen.tests.howto_content_helpers import answer, commands, entry
+from intergen.howto import HowtoCorpus
+from intergen.tests.howto_content_helpers import DATA, answer, commands, entry
 
 
 def test_uninstall_keeps_orphan_removal_a_separate_explicit_action():
-    text = answer("pkm-how-do-i-uninstall-a-program")
+    text = answer("pkm-remove")
     examples = commands(text)
     assert ["sudo", "pkm", "remove", "<name>"] in examples
     assert ["pkm", "autoremove", "--dry-run"] in examples
@@ -83,3 +84,20 @@ def test_verification_describes_its_limited_coverage():
     assert "existence-only" in text.lower()
     assert "undetermined" in text.lower()
     assert "re-hashes the files each package owns" not in text
+
+
+@pytest.mark.parametrize("question", [
+    "how do I uninstall software", "how do I remove software",
+    "how do I uninstall a program", "how do I get rid of an app",
+    "what command removes packages I no longer need?",
+    "how do I remove packages I no longer need",
+])
+def test_every_removal_question_gets_the_one_text_with_the_rights_it_needs(question):
+    found, _score = HowtoCorpus(data_dir=DATA, embedder=None).retrieve(question)
+    assert found is not None and found.id == "pkm-remove"
+    # Typed as an ordinary user, a removal without sudo is refused.
+    for example in commands(found.answer):
+        if example[:2] != ["pkm", "autoremove"]:
+            assert example[0] == "sudo", example
+    assert ["sudo", "pkm", "autoremove"] in commands(found.answer)
+    assert not re.search(r"`pkm (?:remove|uninstall)", found.answer)
