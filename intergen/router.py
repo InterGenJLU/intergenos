@@ -140,7 +140,7 @@ from intergen.safety import (
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import (
     command_frame_matches, command_frame_sub, named_after_its_kind, path_named,
-    read_file_path, read_request_frame, strip_command_frame,
+    read_file_path, read_request_frame, request_phrase, strip_command_frame,
     without_the_result_clause)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
@@ -8789,9 +8789,6 @@ def _decline_answer(reason: str,
 #: The most a typed command's output is told as printed. A longer one the model
 #: still sums up, and the whole of it stays beside the answer either way.
 _PRINTED_LINES, _PRINTED_CHARACTERS = 40, 2000
-_WHAT_A_COMMAND_PRINTS_RE = re.compile(
-    r"what\s+(?:does|did|will|would)\s+(?P<command>.+?)\s+(?:print|output|return)"
-    r"(?:\s+(?:out|here|on\s+this\s+machine))?[\s?.!]*", re.IGNORECASE | re.DOTALL)
 
 
 def _without_its_quotes(command: str) -> str:
@@ -8801,14 +8798,18 @@ def _without_its_quotes(command: str) -> str:
 
 def _the_command_is_the_request(text: str, command: str) -> bool:
     """Whether a person asked for `command` itself, as they typed it: "run X",
-    "$ X" (ConversationRouter._typed_run_read), "what does X print?". The words
-    of a request come with their spaces closed up, the command keeps them."""
+    "$ X", "what does X print?", and whatever stands around it ("run this for me:
+    X", 'run "X" and show me the output'), in the reading such a request is run by
+    (read_request_frame, then ConversationRouter._typed_run_read). A summary of
+    its output is asked of the model, and so is a reply in words of the person's
+    own ("run X, then reply with ..."). The words of a request come with their
+    spaces closed up, the command keeps them."""
     def plain(words: str) -> str:
-        return " ".join(_without_its_quotes(words.rstrip(".?! ")).split())
-    typed = ConversationRouter._typed_run_read(text)
-    if typed is None:
-        asked = _WHAT_A_COMMAND_PRINTS_RE.fullmatch(_without_courtesy(text).strip())
-        typed = asked["command"] if asked else ""
+        return " ".join(words.rstrip(".?! ").split())
+    if (re.match(r"(?:summarize|interpret)\b", request_phrase(text), re.IGNORECASE)
+            or re.search(r",\s+then\s", re.sub(r"\"[^\"]*\"|'[^']*'", "", command))):
+        return False
+    typed = ConversationRouter._typed_run_read(read_request_frame(text).text) or ""
     return bool(plain(command)) and plain(typed) == plain(command)
 
 

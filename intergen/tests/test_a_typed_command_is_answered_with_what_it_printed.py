@@ -21,13 +21,13 @@ from unittest import mock
 
 import pytest
 
-from intergen.interfaces.types import LLMResponse
 from intergen import router as router_module
+from intergen.interfaces.types import LLMResponse, Message, MessageRole, ToolResult
 from intergen.tests.test_a_failed_act_is_told_from_its_own_result import _failed
 from intergen.tests.test_a_tools_success_is_told_from_its_own_result import (
     _no_wiki_index, _stood_in, home)  # noqa: F401
 from intergen.tests.test_truth_screens import _router
-from intergen.interfaces.types import ToolResult
+from intergen.tests.test_what_stands_around_a_command_is_not_part_of_it import RUNS
 
 DF = ("Filesystem      Size  Used Avail Use% Mounted on\n"
       "/dev/nvme0n1p3  502G   77G  400G  15% /home")
@@ -48,12 +48,16 @@ TYPED = [
     ("$ uname -r", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
     ("what does uname -r print", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
     ("run ls -l /srv for me please", "ls -l /srv", "total 0", "The folder is empty."),
+    ("run `uname -r`", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
+    ("please run the command uname -r", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
+    ("what does the command uname -r print?", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
 ]
 
 
-def _asked(text: str, printed: str, said: str):
+def _asked(text: str, printed: str, said: str, before: str = ""):
     """(the answer, the commands that ran, how often the model was asked)."""
     router = _router(locked=True)
+    router._conv.history[:] = [Message(role=MessageRole.ASSISTANT, content=before)] if before else []
     calls = _stood_in(router, printed)
     reply = LLMResponse(text=said, model="local", local=True, quality_passed=True)
     router._llm.chat = mock.Mock(return_value=reply)
@@ -69,6 +73,17 @@ def test_a_typed_command_is_answered_with_what_it_printed(home, text, command, p
     assert ran == [command], ran
     assert told == f"`{command}` printed:\n\n```\n{printed}\n```", told
     assert asked == 0
+
+
+@pytest.mark.parametrize("text,before,commands", RUNS, ids=[f"{r[0]}{' (after another)' if r[1] else ''}" for r in RUNS])
+def test_every_wording_that_runs_a_command_is_answered_with_what_it_printed(home, text, before, commands):
+    """What stands around a command is no part of it, for its answer too: each
+    wording the tree runs a command for, with quotes, a colon, or the wish to see
+    the result."""
+    told, ran, asked = _asked(text, "6.18.51-igos-11", "You run kernel 6.18.", before)
+    assert (ran, asked) == (commands, 0), told
+    blocks = [f"`{command}` printed:\n\n```\n6.18.51-igos-11\n```" for command in commands]
+    assert told == blocks[0] if len(blocks) == 1 else all(block in told for block in blocks), told
 
 
 def test_a_typed_command_beside_another_ask_is_told_the_same(home):
@@ -96,6 +111,10 @@ def test_the_block_holds_whatever_the_command_printed():
 @pytest.mark.parametrize("text,command,asked", [
     ("what does `uname -r` print?", "`uname -r`", True), ("what does uname print?", "uname -r", False),
     ("run uname", "uname -r", False), ("what does the disk hold?", "df -h", False), ("run the disk check", "", False),
+    ("Run this for me: uname -r", "uname -r", True), ("summarize the output of uname -r", "uname -r", False),
+    ("could you interpret the output of uname -r?", "uname -r", False),
+    ("run free -h, then reply with one word", "free -h, then reply with one word", False),
+    ("run echo 'a, then b'", "echo 'a, then b'", True), ('run echo "a, then b"', 'echo "a, then b"', True),
 ])
 def test_only_the_command_itself_is_such_a_request(text, command, asked):
     assert router_module._the_command_is_the_request(text, command) is asked
