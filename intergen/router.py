@@ -79,6 +79,7 @@ from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
 from intergen.named_sources import asks_for_a_source, without_unheld_sources
 from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
+from intergen.request_asked import asks_to_look_again
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
@@ -2010,6 +2011,11 @@ class HeldByTheDispatchGate(Exception):
     def __init__(self, result: "RouteResult") -> None:
         super().__init__(result.text)
         self.result = result
+
+
+class NoLook(Exception):
+    """A question taken once more came to what is no look at this machine
+    (ACTS_THAT_LOOK, TOOLS_THAT_LOOK): it was not run, and that walk ends."""
 
 
 # The arguments that name what a structured call acts on.
@@ -9036,7 +9042,8 @@ LADDER_ACTS = (
     "search_offer_declined", "search_offer_ask_once", "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
-    "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
+    "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "look_taken_again",
+    "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_ask_once",
     "follow_up_question", "asked_act_changed",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
@@ -9069,6 +9076,23 @@ ACTS_THAT_ANSWER_SOMETHING_ELSE = (
 TOOLS_ASKED_BY_NAME = ("open_application", "take_screenshot", "read_file")
 #: How long the model may take to answer such a person before the text is said.
 FIRST_ANSWER_S = 15.0
+
+# WHILE A QUESTION IS TAKEN ONCE MORE ("check that again", _act_look_taken_again)
+# the walk does two things and nothing beside them: it runs an act that reads
+# this machine, at its one acting place, and hands over a call that reads, at
+# the dispatch gate. Both lists are closed. Whatever is not on them ends that
+# walk, neither run nor offered (NoLook), so no act is done twice:
+# neither one the person asked for nor one a model would choose.
+ACTS_THAT_LOOK = (
+    "direct_answer_attempt", "ip_answer", "state_cache_answer", "keyword_route",
+    "semantic_route", "system_map_answer", "state_question_run", "kind_route",
+)
+TOOLS_THAT_LOOK = ("run_command", "manage_services", "manage_packages", "read_file")
+#: What a turn's opening takes from the conversation, beside the turn's notes.
+_TAKEN_AT_THE_OPENING = (
+    "pending_referent_gap", "refused_offer", "last_lapsed_offer", "acts_not_run",
+    "action_offer_ttl", "offer_in_recent_history", "offer_topic_terms",
+)
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
 # turn's own prohibition of tools, the destructive barrier, and the registry's
@@ -10128,6 +10152,8 @@ class ConversationRouter(RouterInterface):
     # route() returns. None outside a turn being routed: a reader called
     # then reads its own text as written.
     _turn_asks_back = _TurnNote(default=None)
+    # The turn's question is one asked before, taken once more (_act_look_taken_again).
+    _turn_looks_again = _TurnNote(default=False)
     _turn_accepted = _TurnNote(default=None)
     _turn_previous_ask = _TurnNote(default="")
     # Set at the top of every turn (_route_impl) and read until then with each
@@ -11316,6 +11342,8 @@ class ConversationRouter(RouterInterface):
                    else "no gate its act passes"))
         if turn.at_risk is not None and not self._answers_something_else(turn, claim):
             return turn.at_risk(turn, "written behind it")
+        if self._turn_looks_again and kind not in ACTS_THAT_LOOK:
+            raise NoLook(kind)
         result = getattr(self, ("_act_" if kind in LADDER_ACTS
                                 else "_dispatch_act_") + kind)(turn, claim)
         if result is None and claim.outcome != "conditional":
@@ -12594,13 +12622,21 @@ class ConversationRouter(RouterInterface):
         re-entering the code-owned ladder with that ask. The re-entry may
         handle nothing, so the claim is conditional and the ladder then
         resumes at the next entry. The claim reads the conversation and
-        changes nothing in it."""
+        changes nothing in it.
+
+        "Check that again" is its sibling for a LOOK: the question before it is
+        taken once more, and no act ever is."""
         # "do it", "go ahead", "can YOU do it for me?" with NOTHING staged is
         # the person asking for what they asked last turn to be DONE (turn 7 of
         # the same session, after "please update this system" was only talked
         # about). It is not a bare affirmative with nothing to confirm.
         _s = time.monotonic()
         _has_history = bool(self._conv.history)
+        question = self._the_question_to_look_at_again(turn)
+        if question:
+            return Claim("pro_verb_follow_up", "conditional", answerer="re-entry",
+                         arguments=(("text", question),), gates=LADDER_GATES,
+                         act=("look_taken_again", _s, question))
         _nothing_staged = self._conv.pending_action_offer is None
         if not (_has_history and _nothing_staged
                 and _PRO_VERB_AFFIRMATIVE_RE.match(turn.user_input)):
@@ -12664,6 +12700,66 @@ class ConversationRouter(RouterInterface):
                     pattern="_PRO_VERB_AFFIRMATIVE_RE",
                     reason="the previous ask was not acted on")
         return None
+
+    def _the_question_to_look_at_again(self, turn: "_LadderTurn") -> str:
+        """The question a reply that asks to look once more is about: the
+        person's last message that asks for no second look itself. "" where the
+        reply names a thing of its own, and where the answer to that message
+        was an act, a card or a search that still waits for a yes, or a card
+        left without one (turn.asked_act): the reply takes nothing up there.
+        Whether the question was a look is the walk's to say (NoLook)."""
+        if (not asks_to_look_again(turn.original_input) or turn.asked_act is not None
+                or "search" in dict(self._turn_held_objects)):
+            return ""
+        return next((m.content for m in reversed(self._the_talk())
+                     if m.role == MessageRole.USER and not asks_to_look_again(m.content)), "")
+
+    def _the_turn_as_opened(self) -> "Callable[[], None]":
+        """What puts the turn back as it stands now, for a second opening whose
+        walk answers nothing: the notes on the conversation, the request's own
+        and this thread's, and what an opening takes from the conversation."""
+        conv, typed = self._conv, self._typed_storage()
+        kept = ((conv.turn, dict(conv.turn)), (vars(typed), dict(vars(typed))))
+        named = [(holder, name, getattr(holder, name)) for holder, names in (
+            (self, (*_REQUEST_READINGS, "_turn_forbids_tools", "_turn_search_ask",
+                    "_turn_embedding_answers")),
+            (conv, _TAKEN_AT_THE_OPENING)) for name in names]
+
+        def put_back() -> None:
+            for now, before in kept:
+                now.clear()
+                now.update(before)
+            for holder, name, value in named:
+                setattr(holder, name, value)
+        return put_back
+
+    def _act_look_taken_again(self, turn: "_LadderTurn", claim: "Claim"
+                              ) -> "RouteResult | None":
+        """The pro_verb_follow_up entry's act for a second look: the question
+        goes through the whole walk as when it was asked, so it gets the
+        reading it got, taken now. Where that walk comes to what is no look
+        (NoLook) it is not run, and the turn goes on at the next entry, on the
+        person's own words, as if the question had not been asked again."""
+        _kind, since, question = claim.act
+        opened, put_back = self._turn_exchanges, self._the_turn_as_opened()
+        if self._state_cache is not None and self._state_cache.matches_state_keyword(question):
+            self._state_cache.refresh_dynamic()  # a value held since then is no second look
+        self._turn_looks_again = True
+        try:
+            done = self._route_impl(question, decide_only=turn.decide_only,
+                                    review_callback=turn.review_callback)
+        except NoLook as other:
+            put_back()
+            self._stage("pro_verb_follow_up", "declined", since, resolved=question,
+                        reason=f"the question before it was no look at this machine: {other}")
+            return None
+        finally:
+            self._turn_looks_again = False
+        self._turn_exchanges = opened  # the message this turn delivers is the person's own
+        if not done.handled and getattr(self, "_effective_input", None) is None:
+            self._effective_input = question
+        self._stage("pro_verb_follow_up", "matched", since, done, resolved=question)
+        return done
 
     def _claim_bare_affirmative_guard(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's bare_affirmative_guard entry: a bare yes, no or thanks
@@ -17405,6 +17501,8 @@ class ConversationRouter(RouterInterface):
             self._direct_declined({"class": "external", "kinds": list(named),
                                    "verdict": "declined_this_machine"})
             return None
+        if self._turn_looks_again:
+            raise NoLook("a question about the world outside")
         web = self._web_search_available()
         loc = self._location_available()
         if loc:
@@ -19875,6 +19973,9 @@ class ConversationRouter(RouterInterface):
         once. None: the call goes on to the registry and its own gate."""
         conv = self._conv
         notes = conv.turn if notes is None else notes
+        if (notes or {}).get("_turn_looks_again") and not (
+                call.name in TOOLS_THAT_LOOK and self._tools.only_reads(call)):
+            raise NoLook(call.name)
         declined = self._a_system_object_removal_held(call, notes or {})
         if declined is not None:
             glass.emit("decision", "dispatch_held", detail={

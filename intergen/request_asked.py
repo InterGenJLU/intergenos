@@ -118,6 +118,33 @@ def asks_for_a_look(text: str) -> bool:
     return bool(_LOOK.fullmatch(" ".join(_TOKEN.findall(text.lower().replace("’", "'")))))
 
 
+# A reply that asks for one thing alone, to look once more at what was asked
+# before it ("are you sure? double-check that", "really? go check again").
+# Every word of the reply stands in this list, so one that names a thing of its
+# own ("check the printer again", "look that up again") is none: that names
+# where to look. The part that asks for the look holds no negation.
+_TO_LOOK_AGAIN = frozenset(
+    "hey hi hm hmm um oh so ok okay well and but no nope yes yeah please just kindly thanks can can't could would "
+    "will you go i i'm am are is isn't that that's this it them those these a the same wrong right correct true sure "
+    "certain really seriously not don't think believe be to make at me for now double doublecheck re recheck check "
+    "look verify take have another second one once more time twice again".split())
+_LOOKS = re.compile(r"\b(?:check|recheck|doublecheck|look|verify)\b")
+_ONCE_MORE = re.compile(
+    r"\b(?:again|twice|double check|doublecheck|re check|recheck|once more|one more (?:time|look)|"
+    r"another (?:time|look)|second (?:time|look)|sure|certain|really|seriously)\b")
+_NOT_ASKED = frozenset("no nope not don't can't isn't".split())
+
+
+def asks_to_look_again(text: str) -> bool:
+    """True where the whole of ``text`` asks to look once more at what was
+    asked before it, and names nothing of its own."""
+    parts = [_TOKEN.findall(part) for part in _PARTS.split(text.lower().replace("’", "'"))]
+    said = " ".join(word for words in parts for word in words)
+    return (all(word in _TO_LOOK_AGAIN for word in said.split())
+            and _ONCE_MORE.search(said) is not None
+            and any(_LOOKS.search(" ".join(words)) and not _NOT_ASKED & set(words) for words in parts))
+
+
 # Whether the person who types may use sudo here. Every word of the request
 # stands in this list, so nothing beside the question passes for it; it names
 # sudo or root's rights, and the person or their account as the one who has them.

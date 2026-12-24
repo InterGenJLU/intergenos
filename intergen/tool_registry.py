@@ -4683,6 +4683,13 @@ class ToolRegistry:
                 schemas.append(tool.schema.to_openai())
         return schemas
 
+    def only_reads(self, call: ToolCall) -> bool:
+        """Whether a call is one of a tool held here that reads this machine:
+        nothing is changed, nothing leaves it (ToolRiskTier.READ_ONLY)."""
+        tool = self.get_tool(call.name)
+        return tool is not None and _classify_risk_tier(
+            tool, call.arguments, call.name) is ToolRiskTier.READ_ONLY
+
     def get_tool_schemas(self, names: set[str] | None = None) -> list[ToolSchema]:
         """Get ToolSchema objects for the given tools (or all).
 
