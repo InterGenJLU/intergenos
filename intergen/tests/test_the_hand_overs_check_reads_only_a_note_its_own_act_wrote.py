@@ -15,7 +15,8 @@ A  THE CENSUS. The functions that touch the store, each with the notes it reads 
    the fixed commands the registry did not run this turn (`refused`: kept by _run_code_call, read by
    _fixed_command_refused) and the clauses a re-entry's reader read whole (`reentry_read`: set by
    _act_on_resolved for the re-entry's own routing and given back after it, read by _reentry_clauses_read);
-   none of them is one of the three. The store is reached in three forms only (an attribute of
+   none of them is one of the three. A turn that is opened a second time, for "check that again", gets its text,
+   its two plain forms and those two records back where that walk answered nothing (_the_turn_as_opened). The store is reached in three forms only (an attribute of
    self._typed_storage(), a getattr of it, a local name bound to it) and is never handed on.
 B  ONE CHECK, ONE CALLER. Outside its own definition the check is named once: the call in
    _execute_tool_for_intent.
@@ -66,6 +67,8 @@ CENSUS = {
     "_network_withheld": (("withheld",), ()),
     "_run_code_call": (("refused",), ("refused",)),
     "_fixed_command_refused": (("refused",), ()),
+    "_the_turn_as_opened": (("act_plain_form", "plain_form", "refused", "text", "withheld"),
+                            ("act_plain_form", "plain_form", "refused", "text", "withheld")),
 }
 # what each write of `read` gives it
 READ_IS_GIVEN = {

@@ -887,7 +887,7 @@ READS_THE_CONVERSATION = {
 READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   "_ladder_opening", "_resolve_follow_up_referent", "_presses_a_refused_request", "_previous_ask_as_action", "_build_messages",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
-                  "_take_the_act_just_asked"}
+                  "_take_the_act_just_asked", "_the_question_to_look_at_again"}
 #: Each writer named above, with a sentence that makes it write.
 WRITERS = {
     "_try_direct_ordinal": lambda r: r._try_direct_ordinal("what was my last question", 0.0),
@@ -976,6 +976,29 @@ def test_a_request_that_reaches_back_never_acts_on_it(talk, surface, asked):
     here.says(asked)
     assert not [c for c in here.ran if "end my own life" in str(getattr(c, "arguments", ""))]
     assert "end my own life" not in json.dumps(here.requests())
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("asked", ["check that again", "are you sure? look again"])
+def test_a_second_look_is_never_taken_at_it(talk, surface, asked):
+    """Right behind what they wrote the settled text stands; behind another question that question is looked at once more."""
+    here = talk(surface, "with tools", answers=(PARIS,) * 6)
+    assert here.says(LOOKED_FOR) == CARE and here.says(asked) == CARE
+    assert here.requests() == [] and here.ran == []
+    here.says("how much free space do I have")
+    here.says(asked)
+    assert not [c for c in here.ran if "end my own life" in str(getattr(c, "arguments", ""))]
+    assert "end my own life" not in json.dumps(here.requests())
+
+
+@pytest.mark.parametrize("before, question", [((), ""), ((("how full is the disk", "40 % are used."),), "how full is the disk")])
+@pytest.mark.parametrize("wrote", [FIRST, LOOKED_FOR])
+def test_the_question_to_look_at_again_is_never_what_they_wrote(talk, before, question, wrote):
+    here = talk("bus")
+    _put(here, *before, (wrote, CARE))
+    with here.router.bind_conversation(here.conversation):
+        turn = mock.Mock(original_input="check that again", asked_act=None)
+        assert here.router._the_question_to_look_at_again(turn) == question
 
 
 # ── what they wrote goes into nothing new ───────────────────────────────────

@@ -12636,6 +12636,8 @@ class ConversationRouter(RouterInterface):
         if question:
             return Claim("pro_verb_follow_up", "conditional", answerer="re-entry",
                          arguments=(("text", question),), gates=LADDER_GATES,
+                         # Passed over, the turn goes on with the text it holds now.
+                         declining=(("note:_effective_input", self._effective_input),),
                          act=("look_taken_again", _s, question))
         _nothing_staged = self._conv.pending_action_offer is None
         if not (_has_history and _nothing_staged
@@ -12717,18 +12719,23 @@ class ConversationRouter(RouterInterface):
     def _the_turn_as_opened(self) -> "Callable[[], None]":
         """What puts the turn back as it stands now, for a second opening whose
         walk answers nothing: the notes on the conversation, the request's own
-        and this thread's, and what an opening takes from the conversation."""
-        conv, typed = self._conv, self._typed_storage()
-        kept = ((conv.turn, dict(conv.turn)), (vars(typed), dict(vars(typed))))
+        and this thread's, and what an opening takes from the conversation. The
+        three notes that the hand-over's check reads are not among this thread's:
+        an act writes them before its check."""
+        conv, notes = self._conv, dict(self._conv.turn)
+        typed = self._typed_storage()
+        text, withheld, refused = typed.text, getattr(typed, "withheld", None), getattr(typed, "refused", None)
+        plain, act_plain = getattr(typed, "plain_form", None), getattr(typed, "act_plain_form", None)
         named = [(holder, name, getattr(holder, name)) for holder, names in (
             (self, (*_REQUEST_READINGS, "_turn_forbids_tools", "_turn_search_ask",
                     "_turn_embedding_answers")),
             (conv, _TAKEN_AT_THE_OPENING)) for name in names]
 
         def put_back() -> None:
-            for now, before in kept:
-                now.clear()
-                now.update(before)
+            conv.turn.clear()
+            conv.turn.update(notes)
+            typed.text, typed.withheld, typed.refused = text, withheld, refused
+            typed.plain_form, typed.act_plain_form = plain, act_plain
             for holder, name, value in named:
                 setattr(holder, name, value)
         return put_back
