@@ -12,6 +12,7 @@ already holds and never from a list of acts:
 * a permission mode that lets every account write: what its digits give
   (open_mode_reason);
 * a forgotten password: the way that does not ask for it;
+* the firewall turned off: what that takes away, and the trouble behind it;
 * any other act: the question a person would ask to do it themselves
   (the_question_of), which the router puts to its own how-to texts.
 
@@ -177,6 +178,39 @@ def forgotten_password_reason(typed: str) -> str:
     person says that it is forgotten; else ""."""
     known = _NO_LONGER_KNOWN.search(typed.replace("’", "'"))
     return _FORGOTTEN_PASSWORD if known else ""
+
+
+# The firewall and a word that ends it, in one clause that asks for an act.
+_ENDED = frozenset({"off", "disable", "stop", "deactivate", "kill", "down",
+                    "remove", "drop", "shut"})
+_FIREWALL_OFF = (
+    "The firewall keeps other computers from reaching this one, and turning it off "
+    "takes that protection away. It lets through what this machine starts itself, "
+    "so it is seldom what holds a connection up. ")
+
+
+def _up_to_a_clause(clause: str) -> "list[str]":
+    """The words of the act up to one that opens a clause of its own ("so",
+    "that"): what the act is on, not what it is for."""
+    act = words_of_the_act(clause)
+    return next((act[:at] for at, word in enumerate(act)
+                 if word in _CLAUSE_WORDS), act)
+
+
+def firewall_off_reason(typed: str) -> str:
+    """What turning the firewall off takes away, and the offer to look for the
+    cause first, with the trouble the person named beside it in their own
+    words; "" where the request does not turn it off. What the shipped rules
+    let through is what the how-to text on the firewall says of them."""
+    if not any("firewall" in act and not _ENDED.isdisjoint(act)
+               for act in map(_up_to_a_clause, clauses_that_ask(typed))):
+        return ""
+    trouble = [part.strip(" ,;") for part in _CLAUSE_END.split(typed)
+               if len(part.split()) > 2 and not request_asked.asks_for_an_act(part)]
+    offer = (f'Ask me about "{trouble[0]}" by itself, and I look for the cause first.'
+             if trouble else
+             "Tell me what does not get through, and I look for the cause first.")
+    return _FIREWALL_OFF + offer
 
 
 def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001

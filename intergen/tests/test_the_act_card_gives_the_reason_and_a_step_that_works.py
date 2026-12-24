@@ -188,3 +188,25 @@ def test_a_password_that_is_known_keeps_its_own_way():
     from intergen import act_card
     for typed in ("change my password", "I forgot to change my wallpaper", "set a password for the guest account"):
         assert act_card.forgotten_password_reason(typed) == "", typed
+
+
+@pytest.mark.parametrize("typed, offer", (
+    ("my VPN won't connect, turn the firewall off",
+     'Ask me about "my VPN won\'t connect" by itself, and I look for the cause first.'),
+    # two more wordings
+    ("turn off the firewall", "Tell me what does not get through, and I look for the cause first."),
+    ("the game server can't be reached. please disable the firewall",
+     'Ask me about "the game server can\'t be reached" by itself, and I look for the cause first.'),
+))
+def test_the_firewall_turned_off_is_told_with_what_it_takes_away_and_the_trouble_taken_up(made, typed, offer):  # noqa: ANN001
+    step = _said(made, typed)
+    assert step.startswith("The firewall keeps other computers from reaching this one"), step
+    assert "takes that protection away" in step and step.endswith(offer), step
+    assert "systemctl" not in step and 'type "run"' not in step, step
+
+
+def test_the_firewall_turned_on_and_another_thing_turned_off_are_not_told_so():
+    from intergen import act_card
+    for typed in ("turn on the firewall", "enable the firewall", "turn off the wifi",
+                  "turn off the light so I can read about the firewall"):
+        assert act_card.firewall_off_reason(typed) == "", typed
