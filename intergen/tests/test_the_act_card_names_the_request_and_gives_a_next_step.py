@@ -49,7 +49,7 @@ EXCHANGES = (
     # No entry of the list fits: the plain general step.
     ("change my hostname to atlas", f'You asked: "change my hostname to atlas". {SAID} {GENERAL_STEP}'),
     # The print service named by its unit, not the printer: the printer's entry does not take it.
-    ("disable the service cups", f'You asked: "disable the service cups". {SAID} {GENERAL_STEP}'),
+    ("turn off the service cups", f'You asked: "turn off the service cups". {SAID} {GENERAL_STEP}'),
 )
 
 #: THE RULED-OUT PHRASES, a closed list: a reply of the card, and every part it is composed from, holds none of them

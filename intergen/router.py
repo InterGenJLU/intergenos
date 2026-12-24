@@ -25516,12 +25516,12 @@ class ConversationRouter(RouterInterface):
         (_build_arguments)."""
         self._referent_gap = ""
         self._install_not_held = None
+        request_text = user_input
         self._no_such_service = None
         if tool_name in ("run_command", "manage_services") and asks_to_end_what_it_describes(user_input):
             # A program named by what it uses: no command and no service
             # (_ENDING_A_PROGRAM_ANSWER is what is said).
             return None
-        request_text = user_input
         # A leading -ing form that the tool's own keyword table lists is read
         # as its verb, as the keyword stage read it to claim the request:
         # "executing uname -r" is handed uname -r, as "execute uname -r" is.
