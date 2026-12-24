@@ -80,6 +80,9 @@ class _Record:
 
     all_offered = all_installed
 
+    def compared_files(self, _name):  # noqa: ANN001, ANN201
+        return 37, 0, 2
+
 
 class _Router:
     _turn_forbids_tools = False
@@ -195,7 +198,7 @@ def test_what_no_reading_holds_goes_on(typed):
     ("how much ram is firefox using", "memory_use", "firefox holds 1.0 GiB of memory."),
     ("list my installed packages", "packages", "2 packages are installed on this machine, among them firefox and gimp."),
     ("what's installed on this computer", "packages", "2 packages are installed on this machine"),
-    ("is my firefox package corrupted?", "packages", "firefox 1.0-1 is intact: pkm compared its 39 files with what it"),
+    ("is my firefox package corrupted?", "packages", "pkm compared 37 files of firefox 1.0-1 with what it recorded when"),
     ("which version of gimp is installed here", "packages", "gimp 1.0-1 is installed on this machine."),
     ("find me a pdf editor", "packages", "2 packages fit “pdf editor”, by its name and description:"),
     ("does my user have sudo?", "account", "Your account can use sudo: the account database lists you in the wheel group"),

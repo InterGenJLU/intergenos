@@ -241,6 +241,32 @@ class PackageRecord:
         finally:
             db.close()
 
+    def compared_files(self, name: str) -> "tuple[int, int, int]":
+        """Of the files of an installed package that are there: how many
+        ``pkm verify`` compares with what it recorded, how many are its
+        configuration, which it does not, and how many others it does not (a
+        link, a file made anew on this machine), by the conditions of
+        pkm.database.PackageDB.verify_package on the same rows."""
+        db = self._database()
+        try:
+            from pkm.database import GENERATED_VERIFY_EXEMPT
+            made = "is_generated" if "is_generated" in db._files_cols else "0"
+            compared = settings = others = 0
+            for path, is_config, is_made, recorded in db.conn.execute(
+                    f"SELECT path, is_config, {made}, files.checksum FROM files JOIN installed "
+                    "ON installed.id = files.package_id WHERE installed.name = ? AND is_dir = 0", (name,)):
+                if not os.path.lexists(db.root / path):
+                    continue
+                if is_config:
+                    settings += 1
+                elif is_made or path in GENERATED_VERIFY_EXEMPT or not recorded:
+                    others += 1
+                else:
+                    compared += 1
+            return compared, settings, others
+        finally:
+            db.close()
+
     def all_offered(self) -> "list[dict[str, Any]]":
         """The entry of every package of the index this machine last synced,
         by name. RecordUnreadable when pkm will not read the index at all."""

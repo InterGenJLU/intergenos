@@ -32,10 +32,11 @@ OFFERED = (*({**row, "application": None} for row in HERE), _row("handbrake", "V
 
 
 class _Record:
-    """pkm's record, constructed; ``unread`` is the part that cannot be read."""
+    """pkm's record, constructed; ``unread`` is the part that cannot be read,
+    ``by_check`` the files that pkm's check compares, and those it does not."""
 
-    def __init__(self, unread=""):  # noqa: ANN001
-        self._unread = unread
+    def __init__(self, unread="", by_check=(39, 0, 0)):  # noqa: ANN001
+        self._unread, self._by_check = unread, by_check
 
     def _all(self, rows, part):  # noqa: ANN001, ANN202
         if self._unread == part:
@@ -54,15 +55,18 @@ class _Record:
     def index_entry(self, name):  # noqa: ANN001, ANN201
         return next((row for row in self.all_offered() if row["name"] == name), None)
 
+    def compared_files(self, _name):  # noqa: ANN001, ANN201
+        return self._by_check
+
 
 class _Router:
     """Hands back what a route has the direct answer give, and runs nothing."""
 
     _summarize_own_account = staticmethod(router.ConversationRouter._summarize_own_account)
 
-    def __init__(self, said=None, failed="", forbids=False, unread=""):  # noqa: ANN001
+    def __init__(self, said=None, failed="", forbids=False, unread="", by_check=(39, 0, 0)):  # noqa: ANN001
         self._said, self._failed, self._turn_forbids_tools, self.ran = said, failed, forbids, []
-        self._pkm_record = _Record(unread)
+        self._pkm_record = _Record(unread, by_check)
 
     def _direct_answer_result(self, _typed, text, *_named, **_fields):  # noqa: ANN001, ANN002, ANN003, ANN202
         return text
@@ -113,7 +117,7 @@ def test_a_package_is_told_by_its_record(typed, told):
     "has the firefox package been tampered with?", "check the integrity of the firefox app",
 ])
 def test_the_files_of_a_package_are_checked_by_pkm_and_told_as_it_found_them(typed):
-    asked_of = _Router(said="✓ firefox: ok (39 files verified, 2 generated)\n")
+    asked_of = _Router(said="✓ firefox: ok (39 files verified)\n")
     turn = SimpleNamespace(user_input=typed, t0=0.0)
     assert packages.answer(asked_of, turn, typed) == (
         "firefox 140.9-2 is intact: pkm compared its 39 files with what it recorded when they were installed, and none is "
@@ -122,9 +126,85 @@ def test_the_files_of_a_package_are_checked_by_pkm_and_told_as_it_found_them(typ
     faulty = _tell(packages, typed, failed="missing (1):\n    /usr/bin/firefox\n[exit code: 1]")
     assert faulty == ("pkm checked the files of firefox 140.9-2 and not all is in order: missing (1): /usr/bin/firefox "
                       "`sudo pkm reinstall firefox` installs it anew.")
-    unread = _tell(packages, typed, failed="could not be checked (1):\n /etc/x\n[exit code: 3]")
-    assert unread.startswith("pkm found no fault in the files of firefox 140.9-2 that your account may read, and could not")
+    unread = _tell(packages, typed, failed="could not be checked — not readable by this user (1):\n /usr/x\n[exit code: 3]")
+    assert unread == ("pkm found no fault in the files of firefox 140.9-2 that it could check, and could not check all of "
+                      "them. `sudo pkm verify firefox` checks those that only root may read.")
     assert _tell(packages, typed) is None  # nothing came back: nothing is said
+
+
+SETTINGS = (" Its 8 configuration files under /etc were not compared: pkm sees that they are there, not whether they were "
+            "changed. `pkm files firefox` names them.")
+
+
+@pytest.mark.parametrize("by_check, left_out", [
+    ((170, 8, 0), SETTINGS),
+    ((170, 1, 0), " Its configuration file under /etc was not compared: pkm sees that it is there, not whether it was "
+                  "changed. `pkm files firefox` names it."),
+    ((170, 0, 1), " 1 more was not compared: a link, or a file that this machine writes anew by itself."),
+    ((170, 8, 35), SETTINGS + " 35 more were not compared either: links, or files that this machine writes anew by itself."),
+])
+def test_only_what_pkm_compared_is_told_as_unchanged(by_check, left_out):
+    """pkm looks whether a package's configuration files are there, and never
+    whether they were changed: no answer may pass that for a check of them."""
+    typed = "has the firefox package been tampered with?"
+    told = _tell(packages, typed, said="✓ firefox: ok (178 files verified)\n", by_check=by_check)
+    assert told == ("pkm compared 170 files of firefox 140.9-2 with what it recorded when they were installed, and none of "
+                    "them is missing or changed." + left_out)
+    assert "intact" not in told
+    for code, fault in ((1, "modified (1):\n    /usr/bin/firefox"), (3, "could not be checked — not readable by this user (1):")):
+        assert _tell(packages, typed, failed=f"{fault}\n[exit code: {code}]", by_check=by_check).endswith(left_out)
+
+
+@pytest.mark.parametrize("failed, why", [
+    ("Command timed out after 30 seconds: pkm verify firefox", "it was stopped after 30 seconds"),
+    ("[told to end at its limit of 30 seconds, and waited for until it had]", "it was stopped after 30 seconds"),
+    ("[stderr]\n✗ error: pkm's database could not be opened\n[exit code: 1]", "✗ error: pkm's database could not be opened"),
+    ("[stderr]\nTraceback (most recent call last):\nOSError: [Errno 5] Input/output error\n[exit code: 1]",
+     "Traceback (most recent call last): OSError: [Errno 5] Input/output error"),
+    ("Package 'firefox' is not installed\n[exit code: 4]", "Package 'firefox' is not installed"),
+    ("[ended by signal KILL]", "ended by signal KILL"),
+])
+def test_a_check_that_did_not_finish_is_never_told_as_damage(failed, why):
+    assert _tell(packages, "verify firefox", failed=failed) == (
+        f"The check of the files of firefox 140.9-2 did not finish: {why}. `pkm verify firefox` in a terminal runs it to its "
+        "end.")
+
+
+def test_a_package_that_another_took_the_place_of_is_told_as_not_compared():
+    said = "firefox 140.9 was superseded by firefox-esr on 2026-12-01. Run 'pkm verify firefox-esr' to verify the active state."
+    assert _tell(packages, "verify firefox", said=said) == f"Nothing was compared: {said}"
+
+
+def test_the_files_counted_as_compared_are_those_whose_change_pkm_sees(tmp_path):
+    """On a root of its own, with a database that pkm wrote: each file is
+    changed in turn, and the count is of those that pkm then names."""
+    from pkm.database import GENERATED_VERIFY_EXEMPT, PackageDB
+    files = {"usr/bin/thing", "usr/lib/libthing.so.1", "usr/share/thing/words", "usr/share/thing/made", "etc/thing.conf",
+             "etc/thing.d/10-own.conf", *GENERATED_VERIFY_EXEMPT}
+    for path in files:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(path)
+    (tmp_path / "usr/lib/libthing.so").symlink_to("nowhere-yet")
+    db = PackageDB(db_path=tmp_path / "pkm.db", root=tmp_path)
+    here = db.add_installed("thing", "1.0", release=1)
+    db.add_files(here, [*sorted(files), "usr/lib/libthing.so", "usr/share/doc/gone"])
+    db.mark_files_generated(here, ["usr/share/thing/made"])
+    (tmp_path / "usr/lib/libthing.so").unlink()
+    (tmp_path / "usr/lib/libthing.so").symlink_to("libthing.so.1")
+
+    class _Here(package_questions.PackageRecord):
+        def _database(self):  # noqa: ANN202
+            return PackageDB(db_path=tmp_path / "pkm.db", root=tmp_path, read_only=True)
+
+    seen, unseen = set(), set()
+    for path in sorted(files):
+        (tmp_path / path).write_text("changed")
+        (seen if path in db.verify_package("thing")["modified"] else unseen).add(path)
+        (tmp_path / path).write_text(path)
+    db.close()
+    settings = {path for path in unseen if path.startswith("etc/")}
+    assert _Here().compared_files("thing") == (len(seen), len(settings), len(unseen - settings) + 1)
+    assert (len(seen), settings) == (3, {"etc/thing.conf", "etc/thing.d/10-own.conf"})
 
 
 def test_nothing_is_checked_of_a_package_that_is_not_here():
@@ -220,7 +300,9 @@ def test_only_a_question_after_the_persons_own_right_is_read_as_one():
                   "how do I use sudo?", "why can't I use sudo?", "should I use sudo for this", "run this as root",
                   "give my user sudo rights", "can I give you sudo", "is root allowed to use sudo", "can I trust you with sudo",
                   "does my user have access", "do I have sudo on that server and can I reboot it",
-                  "can I run this without sudo", "am I running as root?", "can root access my files",
+                  "can I run this without sudo", "am I running as root?", "am I running this as root?",
+                  "have I been running commands as root?", "is something running with sudo on my account?",
+                  "am I using sudo right now", "can I do this without using sudo", "can root access my files",
                   "can root access my account", "is my sudo safe"):
         assert not asks_after_the_own_sudo(typed), typed
 

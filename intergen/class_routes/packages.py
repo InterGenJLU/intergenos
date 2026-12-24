@@ -119,26 +119,58 @@ def _about(router, record, name: str) -> str:  # noqa: ANN001
             + f" `pkm info {name}` shows the rest: its license, what it needs and its files.")
 
 
+def _left_out(name: str, settings: int, others: int) -> str:
+    """The files that pkm's check does not compare: it sees that they are there."""
+    told = ""
+    if settings:
+        its, were, they, them = ((f"{settings} configuration files", "were", "they are", "them") if settings > 1 else
+                                 ("configuration file", "was", "it is", "it"))
+        told = (f" Its {its} under /etc {were} not compared: pkm sees that {they} there, not whether "
+                f"{they.split()[0]} {were} changed. `pkm files {name}` names {them}.")
+    if others:
+        told += (f" {others} more {'were' if others > 1 else 'was'} not compared{' either' if settings else ''}: "
+                 f"{'links, or files' if others > 1 else 'a link, or a file'} that this machine writes anew by itself.")
+    return told
+
+
 def _checked(router, record, name: str) -> str | None:  # noqa: ANN001
-    """What pkm's check of a package's files found, in pkm's own lines."""
+    """What pkm's check of a package's files found: what it compared, what it
+    does not compare, and never a fault where it names none (its exit 1, with
+    the files on its output): a check that did not finish is told as that."""
     row = record.installed(name)
     if row is None:
         return f"Nothing was checked: {_is_it_there(router, record, name)}"
     failures: list[str] = []
     out = router._run_fixed_command(f"pkm verify {row['name']}", failures=failures)
-    found = " ".join((out or "".join(failures)).split())
-    if not found:
+    whole = " ".join((out or "".join(failures)).split())
+    if not whole:
         return None
-    good, named = re.search(r"ok \((\d+) files verified", found) if out else None, f"{row['name']} {_release(row)}"
-    if good:
-        return (f"{named} is intact: pkm compared its {good[1]} files with what it recorded when they were installed, "
+    name, named = row["name"], f"{row['name']} {_release(row)}"
+    said, ended = whole.partition("[stderr]")[0].partition("[exit code:")[0].strip(), re.search(r"\[exit code: (\d+)\]", whole)
+    ended = int(ended[1]) if ended else None
+    if out and not re.search(r"\bok \(\d+ files verified", said):
+        return f"Nothing was compared: {said}"
+    if not out and not (ended == 3 or (ended == 1 and said)):
+        limit = re.search(r"\b(?:timed out after|its limit of) (\S+ seconds)", whole)
+        why = f"it was stopped after {limit[1]}" if limit else (re.sub(
+            r"\[(ended by [^\]]+)\]", r"\1", re.sub(r"\[(?:stderr|exit code: \d+)\]", "", whole)).strip()
+            or "pkm ended without a result")
+        return (f"The check of the files of {named} did not finish: {why}. `pkm verify {name}` in a terminal runs it to "
+                "its end.")
+    compared, settings, others = record.compared_files(name)
+    left_out = _left_out(name, settings, others)
+    if ended == 1:
+        return (f"pkm checked the files of {named} and not all is in order: "
+                f"{said if len(said) <= 600 else said[:597] + '...'} `sudo pkm reinstall {name}` installs it anew.{left_out}")
+    if ended == 3:
+        return (f"pkm found no fault in the files of {named} that it could check, and could not check all of them. "
+                + (f"`sudo pkm verify {name}` checks those that only root may read." if "not readable by this user" in said
+                   else f"`pkm verify {name}` in a terminal names the others.") + left_out)
+    if not left_out:
+        return (f"{named} is intact: pkm compared its {compared} files with what it recorded when they were installed, "
                 "and none is missing or changed.")
-    if "[exit code: 3]" in found:
-        return (f"pkm found no fault in the files of {named} that your account may read, and could not check all of "
-                f"them. `sudo pkm verify {row['name']}` checks the rest too.")
-    found = re.sub(r"\[(?:stderr|exit code: \d+)\]", "", found).strip()
-    return (f"pkm checked the files of {named} and not all is in order: "
-            f"{found if len(found) <= 600 else found[:597] + '...'} `sudo pkm reinstall {row['name']}` installs it anew.")
+    return (f"pkm compared {compared} files of {named} with what it recorded when they were installed, and none of them "
+            f"is missing or changed.{left_out}")
 
 
 def _one(word: str) -> str:
