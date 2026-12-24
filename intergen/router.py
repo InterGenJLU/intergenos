@@ -12223,14 +12223,18 @@ class ConversationRouter(RouterInterface):
         a turn asks of the assistant itself. A name held back because the words
         are close to a request that is refused ("do you ever delete our
         conversations") counts, its first choice standing as the next one: what
-        follows is an answer, never an act. A request for an act, a split
+        follows is an answer, never an act. Where the namer wavers under that
+        margin between a reading of the machine and the assistant ("is this a
+        cloud service"), no reading is asked and the model answers: that turn is
+        of the assistant too. A request for an act, a split
         request, and one that asks of what was spoken of before ("who can see
         it?") are not of the assistant."""
         from intergen.request_asked import asks_for_an_act, names_this_talk
         typed = turn.dispatch.text
+        sure = named.margin >= route_dispatch.kind_named("read").least_margin
         return bool(
-            (named.kind or named.runner_up) == "self"
-            and named.margin >= route_dispatch.kind_named("read").least_margin
+            ((named.kind or named.runner_up) == "self" if sure
+             else (named.kind, named.runner_up) == ("read", "self"))
             and not turn.decomposition.needs_decomposition
             and not asks_for_an_act(typed)
             and (names_this_talk(typed)

@@ -398,6 +398,10 @@ REFUSED = rd.Named(None, 0.7, "self", "close to a request that is refused")
     # Grounded in the capability facts, and classified safety: no reading answers either.
     ("do other users get to look at our chats", SELF, "no other user of this machine"),
     ("do you ever delete our conversations", REFUSED, "Asked whether you delete it, say no"),
+    # The namer wavers between a reading of the machine and the assistant.
+    ("does this thing record me", rd.Named("read", 0.09, "self"), "You record, save, store, keep and archive every conversation"),
+    ("are my messages stored on this computer", rd.Named("read", 0.01, "self"), "You record, save, store, keep and archive every conversation"),
+    ("is this a cloud service", rd.Named("read", 0.28, "self"), "goes to no server and to no cloud service"),
 ])
 def test_a_model_asked_of_the_assistant_is_told_what_is_true_of_it(floors, monkeypatch, floor, text, says, fact):
     """"Do you hold on to my messages" was told that nothing is stored, and "do my messages go to a server" yes."""
@@ -413,10 +417,13 @@ def test_a_model_asked_of_the_assistant_is_told_what_is_true_of_it(floors, monke
 @pytest.mark.parametrize("text, says, talk", [
     ("do you hold on to my messages", rd.Named("self", 0.3, "memory"), ()),
     ("do you hold on to my messages", rd.Named("memory", 0.9, "self"), ()),
+    ("does this thing record me", rd.Named("read", 0.09, "memory"), ()),
+    ("does this thing record me", rd.Named("memory", 0.09, "self"), ()),
+    ("what happens if I have no internet", rd.Named(None, 0.01, "self", "close to a request that is refused"), ()),
     ("do you hold on to my messages", rd.Named(why="no embedding model"), ()),
     ("did you just change my audio settings", SELF, ()),
     ("are you saving this", SELF, A_TALK),
-], ids=["not sure", "sure of another", "not named", "touches no fact", "of the talk"])
+], ids=["not sure", "sure of another", "wavering, the assistant not the next", "wavering, no reading", "held back, not sure", "not named", "touches no fact", "of the talk"])
 def test_a_turn_that_is_not_surely_of_the_assistant_is_told_what_it_was_told(floors, monkeypatch, text, says, talk):
     for walker in floors.values():
         without = _told(walker, text, *talk)
