@@ -8667,15 +8667,20 @@ def _unread_said(words: str, person: str) -> bool:
 
 # A figure of the person's message backs an answer, but for one the person only asks
 # about as this machine's, where the answer says it back as this machine's: "is my
-# disk really 92% full?", told "Your disk is 92% full.". It is stated as the words of
-# a claim are (_unread_stated); a figure of something else ("does the game need 40
-# GB?") and an answer that states no reading ("a disk that is 92% full") stay.
+# disk really 92% full?", told "Your disk is 92% full.". A figure of something else
+# ("does the game need 40 GB?") and an answer that states no reading ("a disk that is
+# 92% full") stay. In a sentence that asks nothing the figure is the person's own,
+# whatever leads to it ("df says my disk is 92% full", a pasted row of df), but for a
+# doubt before or behind it. In a question it is only asked, but where the question
+# takes it for given ("is it normal that my CPU is at 90 degrees?").
 _OWN_PARTS = (r"(?:battery|disks?|drives?|storage|partitions?|filesystems?|memory|ram|swap|cpu|"
               r"processor|gpu|vram|space|laptop|computer|machine|pc|system)\b")
 _OWN_PATH = r"(?<![\w/~:.])~?(?:/[\w.@+-]+)+"
 _OWN_FIGURE_RE = re.compile(
     rf"\b(?:my|our|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH}"
-    r"|\b(?:i|we)(?:['’]ve|\s+have)\b|\bhave\s+(?:i|we)\b", re.IGNORECASE)
+    r"|\b(?:i|we|you)(?:['’]ve|\s+have)\b|\bhave\s+(?:i|we)\b|\b(?:is|are)\s+there\b",
+    re.IGNORECASE)
+_OWN_WITH_RE = re.compile(r"\s+with\s+(?:only\s+|just\s+)?\d[\w.,]*(?:\s*[%\w]+)?", re.IGNORECASE)
 _OWN_TERSE_RE = re.compile(rf"\W*(?:(?:is|are|does|do)\s+)?{_OWN_PARTS}", re.IGNORECASE)
 _OWN_READING_RE = re.compile(
     rf"(?:(?:\b(?:your|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH})"
@@ -8683,19 +8688,41 @@ _OWN_READING_RE = re.compile(
     r"\s+(?:[\w'’-]+\s+){0,3}?\d", re.IGNORECASE)
 
 
+# What stands before the words: a doubt or a request to look, and the verb a question
+# opens with where its mark is missing; and, in a question, what takes the rest for given.
+_FIGURE_DOUBTED_RE = re.compile(
+    r"^\W*(?:is|are|am|was|were|do|does|did|has|have|can|could|will|would|should)\b|"
+    rf"\b(?:{_UNREAD_DOUBT}|if|whether|told|say|check|confirm|verify|make\s+sure|wonder|not\s+sure|"
+    r"any\s+chance|might|supposedly|appears)\b", re.IGNORECASE)
+_FIGURE_GIVEN_RE = re.compile(
+    r"\b(?:how|what|which|where)\b(?!.*\b(?:if|whether)\b)|"
+    r"\bis\s+(?:it|that)\s+(?:a\s+)?(?!(?:true|right|correct|possible|likely)\b)[\w-]+"
+    r"\s+(?:that|for|when)\s*$|\b(?:matter|worry|worried)\s+(?:that\s+)?$", re.IGNORECASE)
+
+
 @functools.lru_cache(maxsize=8)
 def _figures_stated(person: str) -> str:
-    """The person's message with each figure blanked that it only asks about as a
-    reading of this machine."""
+    """The person's message with each figure blanked that it only asks about, or
+    doubts, as a reading of this machine."""
     heads, out, at = _unread_stated(person)[1], [], 0
     for m in _UNREAD_SENTENCE_RE.finditer(person):
         for start, end in _unread_clauses(m.group(0)):
             start, end = m.start() + start, m.start() + end
             own = _OWN_FIGURE_RE.search(person, start, end) or _OWN_TERSE_RE.match(
                 person, start, end)
-            if own and (own.start() not in heads or _UNREAD_DOUBT_BEHIND_RE.match(
-                    " ".join(_plain_words(person[end:end + 40])))):
-                out += [person[at:own.end()], re.sub(r"\d", " ", person[own.end():end])]
+            if not own:
+                continue
+            lead, head = person[start:own.start()], start + _UNREAD_LEAD_RE.match(
+                person[start:end]).end()
+            if re.compile(r"\w").search(person, own.start()).start() in heads or head in heads:
+                given = not (_FIGURE_DOUBTED_RE.search(lead) or _FIGURE_DOUBTED_RE.match(
+                    person[start:own.end()]) or _UNREAD_DOUBT_BEHIND_RE.match(
+                    " ".join(_plain_words(person[end:end + 40]))))
+            else:
+                given = _FIGURE_GIVEN_RE.search(lead)
+            if not given:
+                behind = (_OWN_WITH_RE.match(person, own.end(), end) or own).end()
+                out += [person[at:behind], re.sub(r"\d", " ", person[behind:end])]
                 at = end
     return "".join(out) + person[at:]
 

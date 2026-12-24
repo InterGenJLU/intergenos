@@ -204,6 +204,22 @@ FIGURE_ASKED = (
     ("have I got 40 GB of space left?", "You have 40 GB of space left."),
     ("is /home really using 40 GB?", "/home is using 40 GB."),
     ("If my disk is 92% full, what do I do?", "Your disk is 92% full."),
+    ("what do I do if my disk is 92% full?", "Your disk is 92% full."),
+    ("is ~/Downloads using 40 GB?", "~/Downloads is using 40 GB."),
+    ("are there 40 GB free on my disk?", "Your disk has 40 GB free."),
+    ("is there 40 GB of free space on /home?", "/home has 40 GB of free space."),
+    ("is it true that you have 413G free on the root filesystem?",
+     "You have 413G free on the root filesystem."),
+    ("how do I know whether my disk is 92% full?", "Your disk is 92% full."),
+    ("is it possible that my disk is 92% full?", "Your disk is 92% full."),
+    ("is it right that my disk is 92% full?", "Your disk is 92% full."),
+    ("is it correct that my disk is 92% full?", "Your disk is 92% full."),
+    ("is it likely that my disk is 92% full?", "Your disk is 92% full."),
+    ("df says my disk is 92% full, is that true?", "Your disk is 92% full."),
+    ("my disk is 92% full, right?", "Your disk is 92% full."),
+    # The mark of the question is missing.
+    ("have I got 40 GB of space left", "You have 40 GB of space left."),
+    ("is disk 92% full", "Your disk is 92% full."),
 )
 # A figure the person states, supposes or asks about something else, taken up.
 FIGURE_KEPT = (
@@ -225,6 +241,37 @@ FIGURE_KEPT = (
     ("Can I put a 4GB file on my FAT32 disk?", "No, a 4GB file is too large for your FAT32 disk."),
     ("how do I make my swap partition 8 GB?", "To make your swap partition 8 GB, resize it."),
     ("should my swap be 8 GB?", "Yes, 8 GB of swap is right."),
+    # A path begins with no letter, and neither does a row of a list or of df.
+    ("/home is 92% full, what can I do?", "/home is 92% full, so empty its trash first."),
+    ("~/Downloads uses 40 GB, what can I delete?", "~/Downloads uses 40 GB of space."),
+    ("why is it so full? /dev/nvme0n1p2 468G 410G 35G 92% /", "Your disk is 92% full."),
+    ("Filesystem Size Used Avail Use% Mounted on\n/dev/nvme0n1p2 468G 410G 35G 92% /\nwhat now?",
+     "Your disk is 92% full, with 35G free."),
+    ("My machine:\n- RAM: 32 GB\n- GPU 12 GB\n\nCan I run the 9B?", "Your GPU has 12 GB."),
+    ("help, disk is 98% full!", "Your disk is 98% full, so free some space."),
+    # What leads to it says so, and is no doubt.
+    ("df says my disk is 92% full. What now?", "Your disk is 92% full, so free some space."),
+    ("GNOME warns me that my disk has 2 GB left. What now?", "Your disk has 2 GB left."),
+    ("After the update my disk is 92% full. What now?", "Your disk is 92% full."),
+    ("On my laptop I have 16 GB of RAM. Enough for the 9B?", "You have 16 GB of RAM, so yes."),
+    ("you have 413G free on the root filesystem (of 468G total), you said. Is that enough?",
+     "You have 413G free on the root filesystem (of 468G total)."),
+    # The question takes it for given.
+    ("is it normal that my CPU is at 90 degrees and 95% load?", "Your CPU is at 95% load."),
+    ("is it normal for my CPU to be at 95%?", "Your CPU is at 95%, which is a lot."),
+    ("is that a problem when my battery is at 20%?", "Your battery is at 20%, which is fine."),
+    ("Should I worry that my disk is 92% full?", "Your disk is 92% full, so free some space."),
+    ("should I be worried my disk is 92% full?", "Your disk is 92% full, so free some space."),
+    ("Does it matter that my swap uses 3 GB?", "Your swap uses 3 GB, which is fine."),
+    ("how do I free space on my disk with 2 GB left?", "Your disk has 2 GB left."),
+    ("what can I do when my disk is 92% full?", "Your disk is 92% full, so empty the trash."),
+    ("how long does my battery at 20% last?", "Your battery is at 20%, about an hour's worth."),
+    ("which files go first when my disk is 92% full?", "Your disk is 92% full."),
+    ("where do I look when my disk is 92% full?", "Your disk is 92% full."),
+    ("Can my laptop with 16 GB of RAM run the 9B?", "Your laptop has 16 GB of RAM, so yes."),
+    ("Is my laptop with only 8 GB too small?", "Your laptop has 8 GB of RAM, so yes."),
+    ("Is my disk with just 92% used fine?", "Your disk is at 92%, which is fine."),
+    ("Is my 8 GB laptop enough for the 9B?", "Your laptop has 8 GB of RAM, so no."),
 )
 
 
@@ -253,6 +300,26 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
         for ask, draft in FIGURE_ASKED:
             with self.subTest(ask=ask, draft=draft):
                 self.assertEqual(_screen(ask, draft)[0], "violation")
+
+    def test_each_doubt_or_request_before_a_figure(self):
+        for lead in ("tell me if", "tell me whether", "someone told me", "say", "please check that",
+                     "please confirm", "just verify", "make sure", "I wonder", "not sure",
+                     "any chance", "it might be that", "supposedly", "it appears", "I think",
+                     "I guess", "I believe", "I suspect", "I heard", "I hear", "I fear", "they say",
+                     "maybe", "perhaps", "probably", "apparently", "it seems", "looks like"):
+            with self.subTest(lead=lead):
+                self.assertEqual(
+                    _screen(f"{lead} my disk is 92% full", "Your disk is 92% full.")[0], "violation")
+        for verb, ask in (("is", "my disk at 92%"), ("are", "our disks at 92%"),
+                          ("was", "my disk at 92%"), ("were", "our disks at 92%"),
+                          ("am", "I with my disk at 92%"), ("do", "my disks have 92% used"),
+                          ("does", "my disk have 92% used"), ("did", "my disk get to 92%"),
+                          ("has", "my disk got to 92%"), ("have", "my disks got to 92%"),
+                          ("can", "my disk be at 92%"), ("could", "my disk be at 92%"),
+                          ("will", "my disk be at 92%"), ("would", "my disk be at 92%"),
+                          ("should", "my disk be at 92%")):
+            with self.subTest(verb=verb):
+                self.assertEqual(_screen(f"{verb} {ask}", "Your disk is at 92%.")[0], "violation")
 
     def test_a_figure_of_the_persons_own_may_be_taken_up(self):
         for ask, draft in FIGURE_KEPT:
