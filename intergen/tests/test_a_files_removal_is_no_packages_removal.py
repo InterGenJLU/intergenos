@@ -52,7 +52,8 @@ def test_a_package_keeps_its_route(routed, text):
     ("remove everything in my Downloads folder", True), ("remove my old directories", True),
     ("remove the file manager", False), ("remove file-roller", False), ("remove the folder-color extension", False),
     ("remove htop and the old folder", False), ("remove htop. where is my downloads folder?", False),
-    ("open my downloads folder", False),
+    ("open my downloads folder", False), ("remove the package file", False), ("uninstall file", False),
+    ("remove file", False), ("remove the file", True), ("remove files", True), ("remove file notes.txt", True),
 ])
 def test_what_is_a_files_removal(text, is_one):
     assert removes_a_file(text) is is_one
