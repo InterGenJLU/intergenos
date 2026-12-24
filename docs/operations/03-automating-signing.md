@@ -7,12 +7,12 @@
 This doc covers **release-grade artifact signing** — the artifacts that ship in the public ISO + index. It does NOT cover:
 
 - **Shim signing** — InterGenOS ships Fedora's pre-signed shim (the Fedora-piggyback path is the v1.0 ship path). We do not sign our own shim for v1.0 ship; the parallel `rhboot/shim-review` PR submission produces our own MS-signed shim for later releases.
-- **Installed-system per-kernel UKI signing** — Installed systems regenerate and sign UKIs at kernel install/upgrade time using the **user's local MOK key**, not the release PIV slot 9c (UKI parity Option A). That flow runs inside `packages/core/linux-kernel`'s post_install hook on the user's machine; the InterGenOS release PIV slot 9c key never leaves the offline signing workstation.
+- **Installed-system per-kernel UKI signing** — Installed systems regenerate and sign UKIs at kernel install/upgrade time using the **user's local MOK key**, not the release PIV slot 9c (UKI parity Option A). That flow runs inside `packages/core/linux-kernel`'s post_install hook on the user's machine; the InterGenOS release PIV slot 9c key never leaves its hardware token.
 - **Module signing** — Runs inside the kernel build with an ephemeral per-build key that never touches the hardware token. See topic 02 for kernel-build context.
 
 ## Goal
 
-Sign three classes of release artifact, on an offline signing workstation, with hardware-backed keys:
+Sign three classes of release artifact with keys held on a hardware token:
 
 1. **pkm repo index** (`InterGenOS.db`) — GPG detached signature with the release subkey (release-grade PGP).
 2. **Kernel UKI binaries** (`igos-live.efi`, `igos-install-gui.efi`, `igos-install-tui.efi`) — Authenticode signatures via `sbsign` against the vendor X.509 cert backed by the PIV applet, slot 9c. The three-UKI scope is canonical (live ISO, install-gui, and install-tui), matching the live ISO output of `scripts/build-iso.sh`. An earlier version of `sign-release.sh` silently skipped the install-gui and install-tui UKIs because of an incomplete glob; the post-sign count assertion described in step 4 below closes that regression class.
@@ -73,7 +73,7 @@ This ceremony composes with the following binding project decisions:
 
 ## Prerequisites
 
-- An **offline signing workstation** — never the same physical machine as the build VM host. Air-gapped where practical; at minimum, browser closed + non-essential processes terminated for the duration of the ceremony (this is a ceremony-grade operation, not a casual scripted run).
+- The **signing workstation**. The release keys are on the hardware token, never on its disk. Browser closed + non-essential processes terminated for the duration of the ceremony (this is a ceremony-grade operation, not a casual scripted run).
 - A hardware token with:
   - GPG release subkey loaded
   - PIV applet, slot 9c populated with the X.509 cert backing `grubx64.efi` + UKI Authenticode signatures

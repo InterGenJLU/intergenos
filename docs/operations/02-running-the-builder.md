@@ -18,7 +18,7 @@ The canonical entry point is `scripts/build-intergenos.sh` running inside the bu
 - Sources are downloaded and mirrored — `python3 scripts/download-sources.py` (or the active mirror fetcher) has produced `build/sources/<tarball>` per the `source: url:` declarations in every `package.yml`.
 - Patches are available at `build/patches/` if any package recipe consumes one.
 - Disk free: at least 100GB for a fresh build, with 200GB more comfortable. The chroot, sources, logs, archives, and the final qcow2 image add up.
-- For signing-pipeline runs: an offline signing workstation is ready and the maintainer is available for the ceremony (topic 03).
+- For signing-pipeline runs: the hardware token is at hand and the maintainer is available for the ceremony (topic 03).
 
 ## Full-build invocation
 

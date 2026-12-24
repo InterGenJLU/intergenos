@@ -16,7 +16,7 @@ The docs are numbered in topical order, not strict procedural order. A first-tim
 |---|---|---|
 | [01](01-build-vm-setup.md) | Setting up and validating a build VM | Provision the libvirt-managed Ubuntu 24.04 build VM with cloud-init + virtiofs + apt-timer isolation |
 | [02](02-running-the-builder.md) | Running the builder | `scripts/build-intergenos.sh` flags, the 21-phase canonical order (plus the optional `publish` phase), targeted-rebuild invocations, graceful-halt mechanics |
-| [03](03-automating-signing.md) | Automating release signing | `scripts/sign-release.sh` workflow against the hardware token (GPG + PIV slot 9c) on the offline signing workstation |
+| [03](03-automating-signing.md) | Automating release signing | `scripts/sign-release.sh` workflow against the hardware token (GPG + PIV slot 9c) |
 | [04](04-generating-squashfs.md) | Generating the live-ISO squashfs | `scripts/build-squashfs.sh` step-by-step flow, the mirror-only prune and archive exclusion, the four fail-closed pre-seal gates (binary presence, verify_paths, install-set parseability, file ownership), and the dm-verity hashtree emit |
 | [05](05-creating-iso.md) | Creating the bootable ISO | `scripts/build-iso.sh` six-phase assembly of the hybrid ISO9660+GPT image from signed inputs; the trust-gap closure for the squashfs |
 | [06](06-test-vm-and-evaluation.md) | Test VM with the ISO + evaluation | virt-install of an OVMF-Secure-Boot test VM; smoke harness invocation; journalctl grep patterns |
