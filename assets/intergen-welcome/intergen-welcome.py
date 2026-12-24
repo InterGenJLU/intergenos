@@ -674,13 +674,13 @@ def wrap_with_background(content, css_class, scroll=False):
 #
 # The installer stages the machine's Machine Owner Key certificate at
 # /etc/intergenos/mok.der (world-readable; the certificate is public) and on
-# the boot partition at EFI/InterGenOS/mok.der. Enrolment happens in the
-# firmware's MokManager at the first Secure-Boot start and is easy to miss:
-# the prompt waits about 10 seconds and a sleeping monitor can hide it, after
-# which the queued request is gone. This card runs at the first login — the
-# moment a person is looking at the screen — and says, in plain words, what
-# state the key is in and what to do next. It only ever READS: the public
-# certificate, mokutil's listings (readable without privilege) and the
+# the boot partition at EFI/InterGenOS/mok.der. Enrolment happens in
+# MokManager at the first start after the install, with Secure Boot on or off,
+# and is easy to miss: the prompt waits 10 seconds and a sleeping monitor can
+# hide it, after which the queued request is gone. This card runs at the first
+# login — the moment a person is looking at the screen — and says, in plain
+# words, what state the key is in and what to do next. It only ever READS: the
+# public certificate, mokutil's listings (readable without privilege) and the
 # Secure Boot state. It is silent when there is nothing to say.
 # ---------------------------------------------------------------------------
 _MOK_PUBLIC_CERT = '/etc/intergenos/mok.der'
@@ -717,7 +717,7 @@ def _mok_enrolment_state(cert_path=_MOK_PUBLIC_CERT, mokutil=_mokutil_lines):
     was staged) — there is nothing to advise. Otherwise a dict:
         enrolled    True / False / None (mokutil unavailable)
         queued      True / False / None — an enrolment request still waits
-                    for the next Secure-Boot start
+                    for the next start
         secure_boot True / False / None — the firmware's current state
         fingerprint the certificate's SHA1, for the person to compare
     """
@@ -751,10 +751,10 @@ def _secure_boot_card_text(state):
     if state['queued']:
         body = ('This machine signs its own boot loader and kernels with a key '
                 'made during the install, and that key is not enrolled in the '
-                'firmware yet. The enrolment request is waiting for the next '
-                'start with Secure Boot on: MokManager will ask you to press a '
-                'key within about 10 seconds, then for the enrolment password '
-                'you set during the install.')
+                'firmware yet. At the next start, with Secure Boot on or off, a '
+                'blue screen (MokManager) offers to enrol it: press a key within '
+                '10 seconds, then type the enrolment password you set for the '
+                'request. If the 10 seconds pass, the request is gone.')
     else:
         body = ('This machine signs its own boot loader and kernels with a key '
                 'made during the install, and that key is not enrolled in the '
@@ -940,10 +940,10 @@ def _firmware_ca_line():
 # When a person asks during the install to retire the machine owner keys that
 # earlier installs left in the firmware, the installer writes each chosen
 # certificate to /var/lib/intergen/mok/enrolled/retire-<fingerprint>.der and
-# asks the firmware to delete it. The firmware does the deleting, at its own
-# prompt, on the next start with Secure Boot on — a prompt that waits about ten
-# seconds and is easy to miss, after which the request is dropped and the key
-# store is left exactly as it was. That is the safe direction, but it is silent:
+# asks for its deletion. MokManager does the deleting, at its own prompt, at the
+# next start, with Secure Boot on or off — a prompt that waits ten seconds and
+# is easy to miss, after which the request is dropped and the key store is left
+# exactly as it was. That is the safe direction, but it is silent:
 # without this card the person would believe old keys were retired while the
 # machine still trusts them. This card reads the request files, asks mokutil
 # what is enrolled and which deletions it still holds, and says which of the two
@@ -1069,15 +1069,17 @@ def _prior_key_card_text(state):
             # than file names it cannot vouch for.
             action = ('To ask again, in a terminal: mokutil --export writes '
                       'every trusted certificate to a file here, and sudo '
-                      'mokutil --delete <file> queues one for removal. Restart '
-                      'with Secure Boot on and confirm it with your enrolment '
-                      'password. The fingerprints still trusted:\n'
+                      'mokutil --delete <file> queues one for removal. Restart, '
+                      'press a key within 10 seconds on the blue screen, and '
+                      'confirm it with the password mokutil asked you to set. '
+                      'The fingerprints still trusted:\n'
                       + '\n'.join('  ' + ':'.join(f[i:i + 2]
                                                   for i in range(0, 40, 2))
                                    for f in missed))
         else:
-            action = ('To ask again, run this, restart with Secure Boot on, and '
-                      'confirm the removal with your enrolment password:\n'
+            action = ('To ask again, run this, restart, press a key within 10 '
+                      'seconds on the blue screen, and confirm the removal with '
+                      'the password mokutil asked you to set:\n'
                       'sudo mokutil --delete '
                       + ' '.join(os.path.join(_MOK_RETIRE_DIR,
                                               _MOK_RETIRE_PREFIX + f + _MOK_RETIRE_SUFFIX)
@@ -1089,10 +1091,10 @@ def _prior_key_card_text(state):
     body = ('During the install you asked to retire ' + asked + ' left in the '
             'firmware by earlier installs. The firmware still holds '
             + _count_words(len(waiting), 'request', 'requests')
-            + ': it carries them out at the next start with Secure Boot on, where '
-              'it asks you to confirm the removal with your enrolment password '
-              'within about 10 seconds. Until then the key stays trusted.')
-    action = ('Restart with Secure Boot on and answer that prompt. If you miss it, '
+            + ': the next start asks you, with Secure Boot on or off. Press a '
+              'key within 10 seconds on the blue screen, then confirm the removal '
+              'with your enrolment password. Until then the key stays trusted.')
+    action = ('Restart and answer that prompt. If you miss it, '
               'the request is dropped and this page will say so — nothing is '
               'removed without your answer.')
     return (title, body, action)

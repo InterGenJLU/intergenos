@@ -96,6 +96,23 @@ class TestCardWording(unittest.TestCase):
         self.assertIn("10 seconds", body)
         self.assertIn("enrolment password", body)
         self.assertIn("Enroll key from disk", action)
+        self.assertIn(FP_COLONS, action)
+
+    def test_queued_request_is_asked_at_the_next_start_in_either_state(self):
+        """Nothing waits for Secure Boot: shim opens MokManager at the first
+        start that finds a request, on or off, and drops it when no key is
+        pressed. A card that says otherwise lets a person miss it."""
+        for secure_boot in (True, False, None):
+            _title, body, _action = welcome._secure_boot_card_text(
+                self._state(queued=True, secure_boot=secure_boot))
+            self.assertIn("next start", body)
+            self.assertIn("with Secure Boot on or off", body)
+            self.assertNotIn("next start with Secure Boot on:", body)
+            self.assertIn("the request is gone", body)
+            self.assertIn("press a key within 10 seconds", body)
+
+    def test_the_card_of_a_queued_request_still_names_the_way_from_the_disk(self):
+        _title, _body, action = welcome._secure_boot_card_text(self._state(queued=True))
         self.assertIn("EFI > InterGenOS > mok.der", action)
         self.assertIn(FP_COLONS, action)
 

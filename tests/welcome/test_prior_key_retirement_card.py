@@ -1,8 +1,8 @@
 """The Welcomer says when a machine owner key retirement did not happen (R001.3 row 10).
 
 During the install a person can ask for the machine owner keys that earlier
-installs left in the firmware to be retired. The firmware does the removing, at
-its own prompt, on the next start with Secure Boot on; that prompt waits about
+installs left in the firmware to be retired. MokManager does the removing, at
+its own prompt, at the next start, with Secure Boot on or off; that prompt waits
 ten seconds and when it is missed the request is dropped and the key store is
 left exactly as it was. That is the safe direction and it is also silent, so
 this page reads the request files the installer wrote, asks mokutil what is
@@ -178,7 +178,30 @@ class TestRetirementCardText(unittest.TestCase):
             {"requested": [FP_A], "still_trusted": [], "waiting": [FP_A], "gone": []})
         self.assertIn("waiting for the firmware", title)
         self.assertIn("still holds", body)
-        self.assertIn("Restart with Secure Boot on", action)
+        self.assertIn("the next start asks you", body)
+        self.assertIn("with Secure Boot on or off", body)
+        self.assertIn("within 10 seconds", body)
+        self.assertIn("Restart and answer that prompt", action)
+
+    def test_no_text_makes_a_removal_wait_for_secure_boot(self):
+        """The removal is asked at the next start in either state, like the
+        enrolment (shim reads both requests in one place), and the password is
+        the one mokutil asked for when the request was made."""
+        for state in (
+            {"requested": [FP_A], "still_trusted": [FP_A], "waiting": [], "gone": []},
+            {"requested": [FP_A], "still_trusted": [FP_A], "waiting": [], "gone": [],
+             "from_record": True},
+            {"requested": [FP_A], "still_trusted": [], "waiting": [FP_A], "gone": []},
+        ):
+            words = " ".join(" ".join(welcome._prior_key_card_text(state)).split())
+            self.assertNotIn("estart with Secure Boot on", words)
+            self.assertNotIn("start with Secure Boot on,", words)
+        for from_record in (False, True):
+            _t, _b, action = welcome._prior_key_card_text(
+                {"requested": [FP_A], "still_trusted": [FP_A], "waiting": [],
+                 "gone": [], "from_record": from_record})
+            self.assertIn("within 10 seconds", action)
+            self.assertIn("the password mokutil asked you to set", action)
 
     def test_counts_read_as_words_for_the_numbers_a_person_will_see(self):
         self.assertEqual(welcome._count_words(1, "machine owner key"),
