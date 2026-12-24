@@ -7,9 +7,11 @@
       "how does Chronicle back up my files",
       "how does the backup system work",
       "where are my backups",
-      "how do I check whether my files are backed up"
+      "how do I check whether my files are backed up",
+      "how do I back up my files",
+      "how do I set up backups"
     ],
-    "answer": "**Chronicle** keeps a history in three layers: **config-state** for system configuration and package state, **user-data** for home-directory backups on an external target, and **restore-point** for the footprint of a package transaction before it changes.\n\nCheck what is actually available on this machine:\n```\nchronicle status\nchronicle list user-data\n```\nThe status shows target health and capture recency. User-data backups depend on a configured external target being present; a backup feature being installed does not prove that yesterday's files were captured. `chronicle list` requires a layer: use `config-state`, `user-data`, or `restore-point`.",
+    "answer": "Back up your files with **Chronicle**. It needs an external disk as its target; once one is set, it saves the home folders every hour while that disk is attached.\n\n1. Attach the disk. It needs a Linux filesystem such as ext4; a disk with FAT or exFAT must be reformatted first, which erases what is on it.\n2. Choose it in the **Chronicle** app, or in a terminal:\n\n```\nchronicle target scan                  # the disks that can be used\nchronicle target adopt <mountpoint>    # the folder the disk is mounted at\nchronicle capture user-data            # take a backup now\n```\n\n3. Check what is actually available on this machine:\n\n```\nchronicle status\nchronicle list user-data\n```\n\nThe status shows target health and capture recency; a backup feature being installed does not prove that yesterday's files were captured.\n\nChronicle keeps three layers, and `chronicle list` requires one of them: **config-state** for system configuration and package state, **user-data** for the home folders on the external target, and **restore-point** for what a package transaction is about to change.",
     "doc_source": "assets/intergenos-backup/man/chronicle.1",
     "requires": [
       "chronicle"

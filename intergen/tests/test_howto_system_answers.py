@@ -2,7 +2,10 @@
 # Copyright (C) 2026 InterGenJLU
 """Disk guidance uses packaged tools and describes cache retention accurately."""
 
-from intergen.tests.howto_content_helpers import answer, commands
+import pytest
+
+from intergen.howto import HowtoCorpus
+from intergen.tests.howto_content_helpers import DATA, answer, commands
 
 
 def test_large_file_guidance_does_not_invent_an_ncdu_package():
@@ -21,3 +24,19 @@ def test_cache_cleanup_retains_the_previous_release_and_separates_targets():
     assert "separate" in text.lower()
     assert "drop the rest" not in text.lower()
     assert "rollback snapshots too" not in text.lower()
+
+
+@pytest.mark.parametrize("question", [
+    "how do I back up my files", "how do I set up backups of my files?",
+    "how do I set up a backup", "how do I back up my home folder",
+])
+def test_the_backup_text_says_how_to_set_one_up(question):
+    found, _score = HowtoCorpus(data_dir=DATA, embedder=None).retrieve(question)
+    assert found is not None and found.id == "system-backups"
+    examples = commands(found.answer)
+    for step in (["chronicle", "target", "scan"],
+                 ["chronicle", "target", "adopt", "<mountpoint>"],
+                 ["chronicle", "capture", "user-data"], ["chronicle", "status"]):
+        assert step in examples, step
+    # A FAT disk is refused as a target, and making it usable erases it.
+    assert "FAT" in found.answer and "erases" in found.answer
