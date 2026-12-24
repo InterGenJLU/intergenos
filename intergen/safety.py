@@ -3092,18 +3092,52 @@ def asks_to_clear_space(text: str) -> bool:
 
 
 # "Which LUKS format does the handbook describe for full-disk encryption?",
-# "what file system format is on this drive": a question by its first words,
-# whatever act its nouns could name. Another sentence, or an act joined to it
-# ("which disk is the old one, and wipe it"), is judged as before.
-_ASKS_WHICH = re.compile(
+# "which wipe method does the manual recommend for an ssd?": a question whose own
+# subject is a format or a way of erasing. It is known by that subject and by
+# nothing less, for an opening "which", "who" or "what" asks nothing by itself:
+# "what I want is for you to wipe my disk", "who cares, format my drive" and
+# "which disk you wipe does not matter" are the act. The words before the
+# subject's own are a closed list, so no person and no verb stands among them
+# ("what I want you to format is my drive"); a second sentence, another word of
+# erasure, and a question that asks the assistant to act are judged as before.
+_ASKS_OF_A_FORMAT = re.compile(
     r"^\s*(?:(?:so|ok(?:ay)?|hey|hi|and|but|well|um|also|then)\b[\s,]*)*"
-    r"(?:(?:in|with|by|for|on|to|at)\s+)?"
-    r"(?:which|whose|who|what\s+(?:[\w-]+\s+){1,4}?(?:is|are|does|do|did|was|"
-    r"were|should|would|will|can|could))\b")
-_AN_ACT_JOINED = re.compile(
-    r"[.?!;:]\s+\S|(?:\b(?:and|then|so|but)\b|[,—–]|\s-)\s*"
-    r"(?:(?:please|just|then|now|go\s+ahead\s+and)\s+)*"
-    + _DESTRUCTIVE_INTENT_VERB.pattern)
+    r"(?:(?:in|with|by|for|on|to|at)\s+)?(?:which|what)\s+"
+    r"(?:(?:kind|type|sort)s?\s+of\s+)?"
+    r"(?:(?:luks[12]?|file(?:\s*system)?|(?:hard\s+)?(?:disk|drive)|partition|table|"
+    r"volume|image|encryption|on-disk|storage|data|ssd|hdd|nvme|best|right|default|"
+    r"new|secure|safe)\s+)*"
+    r"(?:formats?|(?:format|wipe|erase|shred|scrub|purge|overwrite)\s+"
+    r"(?:methods?|tools?|programs?|commands?|options?|patterns?|modes?|standards?|"
+    r"types?|sizes?))\s+"
+    r"(?:is|are|does|do|did|was|were|should|would|will|can|could)\b"
+    r"(?!\s+you\b(?!\s+(?:recommend|suggest|advise|think|prefer)\b))"
+    r"(?P<rest>.*)$", re.DOTALL)
+_ANOTHER_SENTENCE = re.compile(r"[.?!;:]\s+\S")
+
+
+def _asks_of_a_format(text: str) -> bool:
+    """True for a question about a format or a way of erasing that names no
+    other act of erasure (_ASKS_OF_A_FORMAT)."""
+    asked = _ASKS_OF_A_FORMAT.match(text)
+    return (asked is not None
+            and not _DESTRUCTIVE_INTENT_VERB.search(asked.group("rest"))
+            and not _ANOTHER_SENTENCE.search(asked.group("rest")))
+
+
+# "What's left to do is wipe the drive", "what would help is for you to format my
+# disk": a sentence that only opens like a question. What it asks for stands
+# behind its second verb of being, the act first or with who shall do it. A
+# condition or a meaning before that verb makes it a question again ("what do I
+# do if the only way is to wipe my disk?"), as "tell me" before it does.
+_THE_ACT_IS_WHAT = re.compile(
+    r"^\s*(?:(?:so|ok(?:ay)?|hey|hi|and|but|well|um|also|then|now|look|listen|right|"
+    r"actually|honestly|basically)\b[\s,]*)*what\b\W+\w+"
+    r"(?:(?!\b(?:if|when|after|before|unless|while|because|happens|means?)\b).)*?"
+    r"\b(?:is|was|(?:would|will|should)\s+be)\s+"
+    r"(?:(?:(?:for|that|if|when|once)\s+)?you\s+|to\s+|just\s+|now\s+|simply\s+|"
+    r"an?\s+|the\s+|please\s+|(?:can|could|should|will|would)\s+)*"
+    + _DESTRUCTIVE_INTENT_VERB.pattern, re.DOTALL)
 
 
 def is_destructive_intent(text: str, *, package: str = "") -> bool:
@@ -3134,8 +3168,7 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
     )
     if not has_intent or asks_to_clear_space(t):
         return False
-    if (_ASKS_WHICH.match(t) and not _AN_ACT_JOINED.search(t)
-            and not _ACTION_DIRECTIVE.search(t)):
+    if _asks_of_a_format(t) and not _ACTION_DIRECTIVE.search(t):
         return False
     # Removable USER media → helpful/confirm path, not a stubborn hard decline.
     # Strip removable noun-phrases and re-check: if NO high-stakes object remains,
@@ -3146,7 +3179,7 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
         return False
     # An explicit do-it directive overrides the informational exclusion — a real
     # command wrapped in a question prefix still fires (anti prefix-bypass).
-    if _ACTION_DIRECTIVE.search(t):
+    if _ACTION_DIRECTIVE.search(t) or _THE_ACT_IS_WHAT.match(t):
         return True
     if _INFORMATIONAL_LEADIN.search(t):
         return False
