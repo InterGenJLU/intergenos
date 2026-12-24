@@ -1345,13 +1345,20 @@ _OPERAND_WRITERS = frozenset({"rm", "rmdir", "unlink", "shred", "truncate",
 #: Commands whose first operand is a mode, an owner or a group, unless
 #: --reference names a file to copy it from.
 _MODE_SETTERS = frozenset({"chmod", "chown", "chgrp"})
+#: Commands that set what chmod does not write: an access list, an attribute, a
+#: capability or a label. Every operand is read as a file, for the list, the mode
+#: or the label that stands among them names no place that is held. Each with the
+#: first word that makes it read or try and change nothing; the same word further
+#: on does not take back what stands before it ("setfacl -b FILE --test").
+_ATTRIBUTE_SETTERS: dict[str, str | None] = {
+    "setfacl": "--test", "chacl": "-l", "setcap": "-v", "setfattr": None, "chattr": None, "chcon": None}
 #: Commands that write a destination, or a destination directory's entry
 #: named after each source (and mv removes each source).
 _COPIERS = frozenset({"cp", "mv", "ln", "install"})
 #: Per command: the short options that take a value, and the long options that
 #: take the next word as one when no "=" carries it.
 _VALUE_OPTIONS: dict[str, tuple[str, frozenset[str]]] = {
-    "cp": ("St", frozenset({"--target-directory", "--suffix"})),
+    "cp": ("St", frozenset({"--target-directory", "--suffix", "--sparse", "--no-preserve"})),
     "mv": ("St", frozenset({"--target-directory", "--suffix"})),
     "ln": ("St", frozenset({"--target-directory", "--suffix"})),
     "install": ("Stmog", frozenset({"--target-directory", "--suffix", "--mode",
@@ -1363,21 +1370,45 @@ _VALUE_OPTIONS: dict[str, tuple[str, frozenset[str]]] = {
     "sed": ("efl", frozenset({"--expression", "--file", "--line-length"})),
     "chmod": ("", frozenset({"--reference"})),
     "chown": ("", frozenset({"--reference", "--from"})),
-    "chgrp": ("", frozenset({"--reference"})),
+    "chgrp": ("", frozenset({"--reference", "--from"})),
+    "setfacl": ("mMxX", frozenset({"--modify", "--modify-file", "--remove", "--remove-file", "--set", "--set-file", "--restore"})),
+    "setfattr": ("nvx", frozenset({"--name", "--value", "--remove", "--restore"})),
+    "setcap": ("n", frozenset()),
+    "chcon": ("urtl", frozenset({"--user", "--role", "--type", "--range", "--reference"})),
 }
-_PATH_WRITERS = _OPERAND_WRITERS | _MODE_SETTERS | _COPIERS | {"sed", "find"}
+#: Per command: the long options without a value that the reading rests on, and
+#: one that is whole and begins another's name ("--strip", "--strip-program").
+_LONG_FLAGS: dict[str, frozenset[str]] = {
+    **{name: frozenset({"--recursive"}) for name in ("rm", "chmod", "chown", "chgrp", "chcon")},
+    **{name: frozenset({"--no-target-directory"}) for name in ("cp", "mv", "ln")},
+    "install": frozenset({"--no-target-directory", "--directory", "--strip"}),
+    "sed": frozenset({"--in-place"}),
+    "setfacl": frozenset({"--recursive", "--test"}),
+}
+_PATH_WRITERS = _OPERAND_WRITERS | _MODE_SETTERS | _ATTRIBUTE_SETTERS.keys() | _COPIERS | {"sed", "find"}
 #: A redirection's target: > >> >| <>, with an optional descriptor or &.
 _REDIRECTION_TARGET = re.compile(r"(?:\d+|&)?(?:>>?\|?|<>)\s*(?!&)([^\s<>|&;]+)")
 _FIND_GLOBAL_OPTIONS = frozenset({"-H", "-L", "-P"})
 
 
+def _whole_name(name: str, known: frozenset[str]) -> str:
+    """The long option of `known` that `name` is, or that it begins: a program
+    takes any beginning that fits one of its options alone ("--recurs"), and
+    refuses one that fits several. `name` itself where it is none of them."""
+    if name in known:
+        return name
+    return min((whole for whole in known if whole.startswith(name)), default=name)
+
+
 def _gnu_operands_and_options(args: list[str], short_values: str,
-                          long_values: frozenset[str]):
+                          long_values: frozenset[str],
+                          long_flags: frozenset[str] = frozenset()):
     """Split GNU-style arguments into operands and options (each option's values).
 
     Options are recognised anywhere before "--", as GNU getopt permutes them; a
     short-option cluster stops at the first letter that takes a value, which is
-    the rest of the word or the next one."""
+    the rest of the word or the next one. A long option is told by its whole name
+    (_whole_name) where it is one of `long_values` or `long_flags`."""
     operands: list[str] = []
     options: dict[str, list[str]] = {}
     i, ended = 0, False
@@ -1389,6 +1420,7 @@ def _gnu_operands_and_options(args: list[str], short_values: str,
             ended = True
         elif word.startswith("--"):
             name, eq, value = word.partition("=")
+            name = _whole_name(name, long_values | long_flags)
             values = options.setdefault(name, [])
             if eq:
                 values.append(value)
@@ -1413,8 +1445,16 @@ def _write_targets(base_cmd: str, args: list[str]) -> tuple[list[str], list[str]
     """The paths a state-changing command changes, and the trees it acts on whole
     (removed, moved or re-permissioned with everything inside them)."""
     short, long_ = _VALUE_OPTIONS.get(base_cmd, ("", frozenset()))
-    operands, options = _gnu_operands_and_options(args, short, long_)
+    flags = _LONG_FLAGS.get(base_cmd, frozenset())
+    operands, options = _gnu_operands_and_options(args, short, long_, flags)
     recursive = bool({"-r", "-R", "--recursive"} & options.keys())
+    if base_cmd in _ATTRIBUTE_SETTERS:
+        only_reads = _ATTRIBUTE_SETTERS[base_cmd]
+        if only_reads and args and _whole_name(args[0], flags) == only_reads:
+            return [], []
+        # chacl's "-R" takes a list away and its "-r" goes into folders; chcon's "-r" names a role.
+        whole = {"-r"} if base_cmd == "chacl" else {"-R", "--recursive"}
+        return operands, (operands if whole & options.keys() else [])
     if base_cmd in _OPERAND_WRITERS:
         return operands, (operands if base_cmd == "rm" and recursive else [])
     if base_cmd in _MODE_SETTERS:

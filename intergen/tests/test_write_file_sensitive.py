@@ -132,13 +132,13 @@ class AIImmutableConfigTests(unittest.TestCase):
                   os.path.expanduser("~/.config/intergen/dispatch-key")):
             self.assertEqual(_classify_path(Path(p)), SafetyTier.BLOCKED, p)
 
-    def test_system_intergen_stays_confirm_per_manifest(self):
-        # /etc/intergen/ is NOT in the signed manifest's system_ai (it relies on
-        # the /etc/ sensitive-prefix + root-side euid backstop) — must stay CONFIRM,
-        # not over-blocked.
-        self.assertEqual(
-            _classify_path(Path("/etc/intergen/config.yml")), SafetyTier.CONFIRM
-        )
+    def test_its_settings_for_the_whole_machine_are_blocked(self):
+        # The assistant does not change itself. The signed manifest does not name
+        # /etc/intergen/; write_file's own floor of kinds holds it beside that
+        # list, for the person to change by hand.
+        for p in ("/etc/intergen/config.yml", "/etc/intergen/governance.json",
+                  "/etc/intergen/mcp.yml", "/etc/intergen/mcp.d/x.yml", "/etc/intergen"):
+            self.assertEqual(_classify_path(Path(p)), SafetyTier.BLOCKED, p)
 
     def test_other_user_config_not_overblocked(self):
         # Only intergen's own config is immutable — a sibling app's config is not.

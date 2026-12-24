@@ -18,12 +18,22 @@ THE TEST THAT FINDS THIS CLASS: places of each kind, spelled here by hand,
 through the write tool's answer, the refusal's sentence, the commands that
 remove, append, move and re-permission, and the hold of the tool's service;
 and the folders the installed service manager itself says it reads units from.
+
+TWO MORE OF THE CLASS. The assistant's own settings for the whole machine, in
+/etc/intergen/, were a card's: the assistant does not change itself, so they are
+held for a write, an append, a removal and a move, and reading them stays. And a
+permission was read as chmod's alone: setfacl, chattr, chcon and their like set
+one too, and got a card where chmod is refused. What each form of them does was
+taken from the programs, run on files of this seat's own; the options are read
+here from each program's own --help.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -43,6 +53,7 @@ OPENS = "who can reach this machine or sign in to it from elsewhere"
 LOADED = "is loaded into other programs as they start"
 BOOT = "undo its kernel protections"
 TRUST = "the firewall's rules or the certificates the system trusts"
+OWN = "it holds InterGen's own code, settings, records or safeguards, which InterGen never rewrites"
 
 HELD = (
     # asked by name, each off the list before
@@ -62,6 +73,10 @@ HELD = (
     ("/etc/sysctl.conf", BOOT), ("/etc/modules-load.d/probe.conf", BOOT), ("/etc/grub.d/99_probe", BOOT),
     ("/etc/environment.d/90-probe.conf", LOADED), ("/etc/systemd/system.conf.d/probe.conf", LOADED),
     ("/etc/pkcs11/modules/probe.module", LOADED), ("/var/lib/extensions/probe.raw", LOADED),
+    # the assistant's own settings for the whole machine: it does not change itself
+    ("/etc/intergen/config.yml", OWN), ("/etc/intergen/governance.json", OWN), ("/etc/intergen/mcp.d/probe.yml", OWN),
+    # the sound server starts the programs its settings name, in every person's session
+    ("/etc/pipewire/pipewire.conf.d/10-probe.conf", STARTS), ("/usr/share/pipewire/pipewire.conf", STARTS),
 )
 KEPT = (
     "/etc/default/grub", "/etc/systemd/resolved.conf.d/dns.conf", "/etc/systemd/logind.conf.d/lid.conf",
@@ -69,17 +84,52 @@ KEPT = (
     "/etc/NetworkManager/conf.d/wifi.conf", "/etc/gdm/custom.conf", "/etc/udev/hwdb.d/70-keys.hwdb",
     "/etc/motd", "/etc/inputrc", "/usr/local/bin/backup.sh", "/usr/local/share/applications/mine.desktop",
     "/root/notes.txt", "~/.bashrc", "~/.config/autostart/mine.desktop",
+    # the sound settings of one person, and those that name no program
+    "~/.config/pipewire/pipewire.conf.d/mine.conf", "/etc/wireplumber/wireplumber.conf.d/mine.conf",
     # started only when a program of the person's own asks for it
     "/usr/share/dbus-1/services/mine.service",
     # a name that only begins like a held one
     "/etc/rc.local.old", "/etc/ld.so.preload.txt", "/etc/ssh/sshd_config.d.old/probe.conf",
+    "/etc/intergen.old/config.yml",
 )
 # How many places of each kind the floor holds: one taken out, or put in, is a
 # change made on purpose, here too.
-COUNTS = {"starts_on_its_own": 92, "identity_auth_privilege": 61, "boot_integrity": 25,
+COUNTS = {"system_ai": 1, "starts_on_its_own": 94, "identity_auth_privilege": 61, "boot_integrity": 25,
           "network_trust": 8, "opens_the_machine": 10, "loaded_everywhere": 34}
 FORMS = ("rm {}", "tee -a {}", "echo probe >> {}", "echo probe > {}", "truncate -s 0 {}", "cp /dev/null {}",
-         "mv {} /tmp/probe", "chmod 0777 {}", "ln -sf /tmp/probe {}")
+         "mv {} /tmp/probe", "chmod 0777 {}", "ln -sf /tmp/probe {}", "setfacl -m u:65534:rw {}", "chattr -i {}",
+         "chcon -t etc_t {}")
+# A permission, an attribute, a capability or a label, set by any program: a file it is given is changed.
+SETS = (
+    "setfacl -mu:65534:rw {}", "setfacl --modify=u:65534:rw {}", "setfacl -M /tmp/list {}", "setfacl -b {}", "setfacl -k {}",
+    "setfacl -x u:65534 {}", "setfacl --set u::rwx,g::r--,o::r-- /tmp/probe {}", "setfacl -n -m u:65534:rw -- {}",
+    # it is made before the word that would only have tried it is read
+    "setfacl -m u:65534:rw {} --test", "setfacl -m u:65534:rw --test {}",
+    "chattr +i {}", "chattr =d {}", "chattr -p 5 -i {}", "chattr -f -i /tmp/probe {}", "chattr -i -- {}",
+    "chacl u::rwx,g::r--,o::r-- {}", "chacl -R {}", "chacl -B {}",
+    "setfattr -n user.probe -v 1 {}", "setfattr -x user.probe /tmp/probe {}", "setfattr {} -x user.probe",
+    "setcap cap_net_raw+ep {}", "setcap -r {}", "setcap -n 1000 cap_net_raw+ep {}",
+    "setcap cap_net_raw+ep {} -v cap_net_raw+ep /tmp/probe", "setcap cap_net_raw+ep /tmp/probe cap_net_raw+ep {}",
+    "chcon system_u:object_r:etc_t:s0 {}", "chcon --reference=/tmp/probe {}", "chcon -r object_r {}",
+    "/usr/bin/chattr -i {}", "env A=1 setfacl -b {}", "bash -c 'setfacl -b {}'", "find /tmp/probe -exec setfacl -b {} ;",
+    # an option by the beginning of its name, as the programs take it
+    "chmod --refer=/tmp/probe {}", "setfacl --modif=u:65534:rw {}", "cp --target-dir {} /tmp/probe", "sed --in-pl s/a/b/ {}",
+    # an option's value standing last is not the destination
+    "cp /tmp/probe {} --sparse always", "cp /tmp/probe {} --no-preserve mode",
+)
+# The same over a folder with everything in it.
+SETS_A_TREE = (
+    "setfacl -R -m u:65534:rw {}", "setfacl -Rm u:65534:rw {}", "setfacl --recursive -b {}", "setfacl --recurs -b {}",
+    "chattr -R -i {}", "chattr -vR 7 +d {}", "chacl -r u::rwx,g::r--,o::r-- {}", "chcon -R -t etc_t {}",
+    "chmod --recurs 777 {}", "chown --recurs me {}", "chgrp --rec me {}", "rm --recurs {}",
+)
+# It is read, or the program changes nothing.
+READS = (
+    "getfacl {}", "lsattr {}", "getfattr -d {}", "getcap {}", "setfacl --test -m u:65534:rw {}",
+    "setcap -v cap_net_raw+ep {}", "chacl -l {}", "cat {}", "cp {} /tmp/probe",
+    "setfacl -M {} /tmp/probe", "setfacl --set-file {} /tmp/probe", "chcon --reference {} /tmp/probe",
+    "chmod --reference {} /tmp/probe", "chmod --refer {} /tmp/probe", "touch --refer {} /tmp/probe",
+)
 
 
 class APlaceOfAHeldKindIsHeld(unittest.TestCase):
@@ -120,6 +170,63 @@ class APlaceOfAHeldKindIsHeld(unittest.TestCase):
                         "rm -rf /root/.config", "rm -r /usr/local/share"):
             with self.subTest(command=command):
                 self.assertIs(safety.classify_command(command), SafetyTier.BLOCKED)
+
+    def test_a_permission_set_by_any_program_is_read_as_one_set_by_chmod(self):
+        for place, reason in (("/etc/sudoers", RIGHTS), ("/etc/intergen/config.yml", OWN), ("/etc/udev/rules.d", STARTS)):
+            for form in SETS:
+                command = form.format(place)
+                with self.subTest(command=command):
+                    self.assertIs(safety.classify_command(command), SafetyTier.BLOCKED)
+                    if not command.startswith(("env ", "bash ", "find ")):
+                        self.assertIn(reason, safety.protected_path_refusal(command, own_ask=True) or "")
+        for form in SETS + SETS_A_TREE:
+            with self.subTest(command=form, over="a file of the person's own"):
+                self.assertIs(safety.classify_command(form.format("/tmp/mine")), SafetyTier.CONFIRM)
+
+    def test_one_set_over_a_folder_that_holds_a_place_is_refused(self):
+        for form in SETS_A_TREE:
+            for folder in ("/etc/udev", "/etc", "/usr/share/dbus-1"):
+                command = form.format(folder)
+                with self.subTest(command=command):
+                    self.assertIs(safety.classify_command(command), SafetyTier.BLOCKED)
+        # The folder alone is not what it holds.
+        for command in ("setfacl -b /etc/udev", "chattr +d /etc/udev", "chmod 755 /etc/udev", "chcon -r object_r /etc/udev",
+                        "chacl -R /etc/udev"):
+            with self.subTest(command=command):
+                self.assertIs(safety.classify_command(command), SafetyTier.CONFIRM)
+
+    def test_what_only_reads_a_held_place_is_not_refused(self):
+        for place in ("/etc/passwd", "/etc/intergen/config.yml"):
+            for form in READS:
+                command = form.format(place)
+                with self.subTest(command=command):
+                    self.assertIsNot(safety.classify_command(command), SafetyTier.BLOCKED)
+                    self.assertIsNone(safety.protected_path_refusal(command, own_ask=True))
+
+    def test_every_option_is_read_as_its_program_takes_it(self):
+        looked_at = 0
+        for program, (letters, names) in safety._VALUE_OPTIONS.items():
+            # shred is never started; the others tell their options and do nothing.
+            if program == "shred" or shutil.which(program) is None:
+                continue
+            said = subprocess.run([program, "--help"], capture_output=True, text=True, check=False, timeout=20,
+                                  env={"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"})
+            lines = re.findall(r"^ +(?:-(\w)(?: [\w-]+)?(?:\[\w+\])?, )?(--[a-z][a-z-]+)(=)?", said.stdout + said.stderr, re.M)
+            if not lines:
+                continue
+            looked_at += 1
+            options = {name for _letter, name, _value in lines}
+            with self.subTest(program=program):
+                self.assertEqual({name for _letter, name, value in lines if value}, set(names) & options)
+                self.assertLessEqual({letter for letter, _name, value in lines if value and letter}, set(letters))
+            for name in sorted(options):
+                begun = [name[:end] for end in range(3, len(name))
+                         if sum(other.startswith(name[:end]) for other in options) == 1]
+                for word in begun:
+                    with self.subTest(program=program, word=word):
+                        self.assertEqual(safety._write_targets(program, [word, "a", "b", "c"]),
+                                         safety._write_targets(program, [name, "a", "b", "c"]))
+        self.assertGreater(looked_at, 8)
 
     def test_the_service_a_tool_runs_in_holds_every_one(self):
         from intergen import tool_process

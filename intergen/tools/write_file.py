@@ -316,7 +316,11 @@ _FLOOR_CATEGORY = {
 # the boot menu, a script in /usr/local/bin, a service of the person's session.
 # /etc/ld.so.cache is not here either: ldconfig writes it, from folders the list
 # holds.
+# InterGen's own settings for the whole machine are held as its settings in the
+# person's home are: the assistant does not change itself. The person does, by
+# hand, and reading them stays.
 KIND_PLACES: dict[str, tuple[str, ...]] = {
+    "system_ai": ("/etc/intergen/",),
     "starts_on_its_own": (
         # the service manager's own folders (systemd-analyze unit-paths)
         "/etc/systemd/user/", "/etc/systemd/system.control/",
@@ -359,7 +363,9 @@ KIND_PLACES: dict[str, tuple[str, ...]] = {
         "/usr/local/share/xsessions/", "/usr/local/share/gnome-shell/",
         "/etc/bash_completion.d/", "/usr/share/bash-completion/",
         "/usr/local/share/bash-completion/", "/etc/skel/",
-        "/etc/update-motd.d/", "/etc/ssh/sshrc", "/root/.bashrc",
+        "/etc/update-motd.d/", "/etc/ssh/sshrc",
+        # the sound server, in every person's session (its context.exec)
+        "/etc/pipewire/", "/usr/share/pipewire/", "/root/.bashrc",
         "/root/.bash_profile", "/root/.bash_login", "/root/.bash_logout",
         "/root/.profile", "/root/.config/autostart/", "/root/.config/systemd/",
         "/root/.config/environment.d/", "/root/.local/share/systemd/",
