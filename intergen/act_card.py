@@ -112,10 +112,14 @@ def words_of_the_act(clause: str) -> "list[str]":
 
 def paths_changed(typed: str) -> "list[str]":
     """The paths ``typed`` names as what the act changes, as written: each
-    path but one the request only copies from."""
+    path but one the request only copies from. Where a clause that asks for an
+    act names a path itself, a path in the rest of the turn is not the act's
+    ("write hello to ~/a", and a line below it that names another file)."""
     text = typed.replace("’", "'")
-    return [found.group(0).rstrip(".?!:") for found in _PATH.finditer(text)
-            if not _ONLY_READ.search(text[:found.start()])]
+    asking = [clause for clause in clauses_that_ask(text) if _PATH.search(clause)]
+    return [found.group(0).rstrip(".?!:") for part in asking or [text]
+            for found in _PATH.finditer(part)
+            if not _ONLY_READ.search(part[:found.start()])]
 
 
 def never_written_reason(typed: str) -> str:

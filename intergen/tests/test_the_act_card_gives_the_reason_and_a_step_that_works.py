@@ -277,3 +277,17 @@ def test_the_page_of_the_nearest_text_is_told_where_it_is_on_the_same_thing(made
     page = made.router._page_for_the_act_card
     assert page("save that my timezone is Pacific", {}) == "System → Date & Time"
     assert page("save that my hat is red", {}) == ""
+
+
+@pytest.mark.parametrize("typed", (
+    "write hello to ~/a\nCommand: /usr/bin/true.txt",
+    "Rename ~/a.txt to ~/b.txt. I read about it in /usr/share/doc/coreutils/README.",
+))
+def test_a_place_only_named_beside_the_act_is_not_told_as_refused(made, typed):  # noqa: ANN001
+    assert "I won't change" not in _said(made, typed)
+
+
+def test_a_protected_place_named_in_a_clause_of_its_own_is_still_told():
+    from intergen import act_card
+    assert act_card.never_written_reason("Edit a file for me, /boot/grub/grub.cfg").startswith(
+        "I won't change /boot/grub/grub.cfg")
