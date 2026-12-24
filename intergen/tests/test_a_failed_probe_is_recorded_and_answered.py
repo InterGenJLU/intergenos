@@ -112,7 +112,7 @@ def test_a_failed_probe_is_recorded_and_answered(surface, locked,
             problems.append(f"the {name} row ({row.get('outcome')}) names no call: {row.get('reason')!r}")
         if "resolved no" in (row.get("reason") or ""):
             problems.append(f"the {name} row denies the command it ran: {row.get('reason')!r}")
-    if "No destinations added" not in (got.answer or ""):
+    if "no printer is set up" not in (got.answer or ""):
         problems.append(f"the answer ({got.source}) omits the probe's own result: {got.answer!r}")
     assert not problems, "\n".join(problems)
 
@@ -156,7 +156,7 @@ def test_the_control_a_probe_that_succeeds_is_matched_with_its_call(
 # The same checks over the stage's own branch: the run is on the row that holds
 # it, that row does not deny it, and the answer carries the run's own result.
 
-def _problems(got, path, ran, said="No destinations added"):
+def _problems(got, path, ran, said="no printer is set up"):
     problems = []
     if not ran:
         problems.append("the probe never ran (the case did not reach the class)")
@@ -231,7 +231,7 @@ def test_a_compound_clause_answers_with_the_run_its_guard_made(
     for r in clause:
         if "resolved no" in (r.get("reason") or ""):
             problems.append(f"the clause's {r.get('stage')} row denies the run")
-    if "No destinations added" not in (got.answer or ""):
+    if "no printer is set up" not in (got.answer or ""):
         problems.append(f"the answer ({got.source}) omits the probe's own result: {got.answer!r}")
     assert not problems, "\n".join(problems)
 

@@ -9,8 +9,8 @@ import subprocess
 
 # lpstat's words where the scheduler cannot be reached (printing not turned on: cups.socket is off by default), and what
 # the reader says then: the print service's state and the switch that turns printing on.
-_NOT_RUNNING = "lpstat: Scheduler is not running."
-_NOT_RUNNING_MESSAGE = ("The print service is not running, so no printer could be read. Enable Print Services on the "
+NOT_RUNNING = "lpstat: Scheduler is not running."
+NOT_RUNNING_MESSAGE = ("The print service is not running, so no printer could be read. Enable Print Services on the "
                         "Enable Services page of the InterGenOS Welcomer app turns printing on.")
 
 
@@ -44,11 +44,11 @@ def parse(stdout: str, stderr: str = "", returncode: int = 0) -> dict:
         else:
             errors.append({"path": "lpstat", "error": "unrecognized output: " + line})
     reason = stderr.strip()
-    if reason == _NOT_RUNNING and not readings:
+    if reason == NOT_RUNNING and not readings:
         # lpstat prints its default-destination line without reaching the scheduler: that line is no reading. The
         # one reading is the print service's own state, with where printing is turned on.
         return {"status": "unavailable", "errors": [],
-                "readings": [{"label": "Print service", "message": _NOT_RUNNING_MESSAGE}]}
+                "readings": [{"label": "Print service", "message": NOT_RUNNING_MESSAGE}]}
     empty_notice = reason == "lpstat: No destinations added." and not readings
     if reason and not empty_notice:
         errors.append({"path": "lpstat", "error": reason})

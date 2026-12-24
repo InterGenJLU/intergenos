@@ -8484,6 +8484,38 @@ def _clarify_for_referent_gap(gap: str) -> "RouteResult | None":
     )
 
 
+def _failed_run_told(tool_call: "ToolCall | None", output: str) -> str:
+    """What a person reads for a command that ran and brought back nothing but an error:
+    what the error means where the code knows it, else that it failed, its error line,
+    and one next step. `output` unchanged for everything else: a tool's own words, and a
+    command that printed something before it ended with an error."""
+    command = (str((tool_call.arguments or {}).get("command", "") or "").strip()
+               if tool_call is not None and tool_call.name == "run_command" else "")
+    if not command:
+        return output
+    if command.split()[0] == "lpstat":
+        words = STOPPED_REPLY_WORDS
+        if _lpstat_no_destinations(output):
+            return " ".join((words["no_printer"].format(command=command), words["add_printer"]))
+        from intergen.readings import printer
+        if printer.NOT_RUNNING in output:
+            return printer.NOT_RUNNING_MESSAGE
+    if command == "lsusb":
+        from intergen.readings import usb
+        read_here = usb.told()
+        if read_here:
+            return read_here
+    printed = output.split("[stderr]", 1)[0].strip()
+    if not any(line.startswith(_FAILED_RUN_MARKS) for line in output.splitlines()) or (
+            printed and not printed.startswith(_FAILED_RUN_MARKS)):
+        return output
+    error = _failed_run_line(output)
+    what = ("it printed nothing and ended with an error" if error.startswith(_FAILED_RUN_MARKS)
+            else f"it failed: `{error}`")
+    return (f"I ran `{command.replace('`', chr(39))}`, and {what}. Run it yourself in a "
+            "terminal to see whether it works there.")
+
+
 def _decline_answer(reason: str,
                     tool_result: "ToolResult | None",
                     tool_call: "ToolCall | None" = None,
@@ -8569,9 +8601,17 @@ def _decline_answer(reason: str,
                 renderer="gate_refusal",
             ),
         )
-    text = (getattr(tool_result, "content", "") or "").strip()
-    if not text:
+    output = (getattr(tool_result, "content", "") or "").strip()
+    if not output:
         return None
+    text = _failed_run_told(tool_call, output)
+    if text != output:
+        # The words are the code's; what the command printed stays beside them.
+        return RouteResult(
+            text=text, source="keyword", handled=True, full_output=output, used_llm=False,
+            answer_linkage=AnswerLinkage(
+                kind="code", tool=getattr(tool_result, "name", "") or "",
+                call_id=getattr(tool_result, "call_id", "") or "", renderer="failed_run"))
     return RouteResult(
         text=text,
         source="keyword",
