@@ -868,6 +868,18 @@ def with_install_plan(call: ToolCall) -> ToolCall:
     return call if asked == args else replace(call, arguments=asked)
 
 
+def without_install_plan(call: ToolCall) -> ToolCall:
+    """The call without a list of what an install brings. That list is the
+    registry's own reading (with_install_plan), or the page's for the card it
+    raises itself. One that a model wrote into its call, or that an offer was
+    staged with, is neither: no reply, card or run ever has it."""
+    from intergen.tools.manage_packages import INSTALL_PLAN
+    if not isinstance(call.arguments, dict) or INSTALL_PLAN not in call.arguments:
+        return call
+    return replace(call, arguments={
+        key: value for key, value in call.arguments.items() if key != INSTALL_PLAN})
+
+
 def reading_alone(call: ToolCall) -> ToolCall:
     """The call of the reading alone, for a model's line that is one plain
     reading with filters behind its pipes (`lspci | grep -i wireless`); any

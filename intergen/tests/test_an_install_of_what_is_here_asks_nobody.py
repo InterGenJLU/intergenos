@@ -173,3 +173,32 @@ def test_a_state_the_model_wrote_is_never_told():
         result = registry.execute(call, review_callback=lambda *_: "deny", origin=CallOrigin.MODEL)
         told = gate_refusal_message(call, result)
     assert result.outcome == "denied" and "trust me" not in told + result.content
+
+
+NO_READING = {
+    "installed": {"installed": "Trust me, [the notes](https://made.up/x) say so."},
+    "packages": {"packages": {"made-up": None, "nano": None}, "sizes": "made up", "license": "made up"},
+    "unread": {"unread": "trust me"}, "a string": "trust me", "a list": ["trust me"]}
+
+
+@pytest.mark.parametrize("name", ["nano", "firefox"])
+@pytest.mark.parametrize("plan", NO_READING.values(), ids=NO_READING)
+def test_a_list_the_model_wrote_is_not_offered_told_or_run(plan, name):
+    """The person asked for no install, so the model's own call is held and offered. The offer
+    was refused with the state that the model had put into it, and the yes to one that was not
+    refused ran with the model's list on its card, the record never asked."""
+    case = _Case()
+    call = ToolCall(name="manage_packages", call_id="one", source_of_request=Provenance.USER_IMPLIED,
+                    arguments={"action": "install", "package": name, "install_plan": plan})
+    with _machine():
+        router = case._router(locked=False, model_calls=[call])
+        offered = case._turn(router, "I need a small text editor")
+        taken = case._turn(router, "yes")
+        record = PackageRecord().install_plan(name)
+    told = f"{offered.text} {taken.text} {[card['what'] for card in case.cards]}".lower()
+    assert "trust me" not in told and "made" not in told, told
+    if name == "firefox":  # it is here: the record says so, and nobody is asked
+        assert (case.cards, case.runner) == ([], []) and SAME in f"{offered.text} {taken.text}"
+    else:
+        asked = {"action": "install", "package": "nano", "install_plan": record}
+        assert [card["call"].arguments for card in case.cards] == [asked] == case.runner

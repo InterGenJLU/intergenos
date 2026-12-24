@@ -151,7 +151,7 @@ from intergen.request_frames import (
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
-    reading_alone,
+    reading_alone, without_install_plan,
 )
 # The service tool's own alias map ("ssh" is the unit sshd), imported rather
 # than re-listed so the unit the manager is asked about is by construction the
@@ -19571,9 +19571,11 @@ class ConversationRouter(RouterInterface):
             # The structured action the offer staged, through the tool's own
             # path: the package manager's privileged dispatcher asks for the
             # authorization; a shell line with sudo never reaches it. A pkm
-            # offer showed this call's builder's command line (_offer_act).
-            return (ToolCall(name=tool, arguments=dict(args),
-                             source_of_request=Provenance.USER_DIRECT),
+            # offer showed this call's builder's command line (_offer_act). What
+            # an install brings is read at the yes, never kept from the offer.
+            return (without_install_plan(ToolCall(
+                        name=tool, arguments=dict(args),
+                        source_of_request=Provenance.USER_DIRECT)),
                     command)
         if tool == "web_search" and args:
             # A search the user asked for and then accepted. It goes out through
@@ -21182,7 +21184,9 @@ class ConversationRouter(RouterInterface):
         behind it is made alone (tool_registry.reading_alone), unless the person
         typed that line: theirs is refused with its reason, as it was. A package
         call without its object takes the one the person named
-        (ground_package_call)."""
+        (ground_package_call). A list of what an install brings that the model
+        wrote is dropped (tool_registry.without_install_plan)."""
+        call = without_install_plan(call)
         made = reading_alone(call)
         if made is not call:
             line = call.arguments["command"]
