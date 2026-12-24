@@ -40,6 +40,14 @@ class AReplyBesideAKeptOfferMakesNoneOfItsOwn(unittest.TestCase):
                 self.assertIn(REMINDER, result.text)
                 self.assertEqual(router._conv.pending_action_offer[0], "systemctl --failed")
 
+    def test_an_offer_our_own_code_makes_this_turn_is_no_kept_one(self):
+        _result, _calls, router = beside("Good to know.")
+        kept = router._conv.pending_action_offer
+        router._turn_held_objects = (("offer", kept),)
+        self.assertFalse(router._code_offer_staged())
+        router._conv.pending_action_offer = ("lpstat -p", "run_command", "is my printer there?")
+        self.assertTrue(router._code_offer_staged())
+
     def test_an_answer_without_an_offer_stands_as_the_model_wrote_it(self):
         told = "Good to know: an HP LaserJet is set up in Settings, under Printers."
         self.assertIn(told, beside(told)[0].text)

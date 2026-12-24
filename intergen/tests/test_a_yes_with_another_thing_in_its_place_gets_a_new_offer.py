@@ -18,6 +18,10 @@ CHANGED = (
     ("what is the weather in Paris tomorrow?", "yes but for London instead", "weather in London tomorrow"),
     ("what are gas prices in Millbrook, AL at the moment?", "ok but in Montgomery", "gas prices in Montgomery at the moment"),
     ("what is the price of gold today?", "yes but of silver instead", "price of silver today"),
+    # a place named in the yes, where the question names none and where it names another
+    ("how much does a tesla cost now?", "yes, in Germany", "how much does a tesla cost now in Germany"),
+    ("how much is a gallon of gas right now?", "yes, near reno please", "how much is a gallon of gas right now near reno"),
+    ("what is the weather in Paris tomorrow?", "yes, in london", "weather in london tomorrow"),
 )
 
 
@@ -45,6 +49,21 @@ class AYesWithAnotherThingInItsPlaceGetsANewOffer(unittest.TestCase):
         self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
         self.assertIn('"the nasdaq"', result.text)
         self.assertIn("I have not searched", result.text)
+
+    def test_a_thing_is_not_put_where_the_place_stands(self):
+        result, calls, router = talk("what are gas prices in Millbrook, AL at the moment?", "yes but for diesel instead")
+        self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
+        self.assertIn('"diesel"', result.text)
+
+    def test_a_yes_that_names_the_questions_own_place_changes_nothing(self):
+        _result, calls, _router = talk("what is the weather in Paris tomorrow?", "yes, in Paris")
+        self.assertEqual(calls, [("web_search", {"query": "weather in Paris tomorrow"})])
+
+    def test_an_in_that_names_no_place_builds_no_search(self):
+        for reply in ("yes, in a minute", "yes, in that case", "yes, at once", "yes, for sure"):
+            with self.subTest(reply):
+                result, _calls, _router = talk("how much does a tesla cost now?", reply)
+                self.assertNotEqual(result.source, "search_offer_changed")
 
     def test_a_request_behind_the_yes_is_no_thing_in_its_place(self):
         for reply in ("yes but tell me the time instead", "yes, but not now", "yes, what is my hostname"):

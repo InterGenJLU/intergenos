@@ -4115,6 +4115,10 @@ _WEB_SEARCH_REFERENCE_RE = re.compile(
     r"|google\s+(?:it|that|this)"
     r"|(?:web\s*search|search\s+(?:the\s+)?(?:web|internet))"
     r"(?:\s+for)?\s+(?:it|that|this))\s*[?!.]*", re.IGNORECASE)
+# A search asked for with nothing named ("search the web", "do a web search"):
+# behind an offer it is the offered one, and its words are no query.
+_WEB_SEARCH_ALONE_RE = re.compile(
+    r"(?:" + _WEB_SEARCH_PHRASES + r"|(?:web\s+)?search|google|(?:go|look|check)\s+online)\s*[?!.]*", re.IGNORECASE)
 
 
 # A search to check what was said before ("search the web to check that claim")
@@ -4133,11 +4137,11 @@ _WHERE_IT_WAS_HEARD_RE = re.compile(
 
 
 def _the_claim_made(text: str) -> str:
-    """The claim a message makes, to be shown before it is looked for; empty
-    where the message asks, or says nothing to look for."""
-    said = _WHERE_IT_WAS_HEARD_RE.sub("", " ".join((text or "").split()), count=1).strip(" .!,;:")
-    asks = (text or "").rstrip().endswith("?") or _the_asking_part(said)
-    return _EarlierSearchToShow("" if asks or not _content_words(said) else said)
+    """The question a message asks (_search_of_an_earlier_message) or the claim
+    it makes, to be shown before it is looked for; empty where it says nothing
+    to look for."""
+    said = _WHERE_IT_WAS_HEARD_RE.sub("", " ".join((text or "").split()), count=1).strip(" .?!,;:")
+    return _EarlierSearchToShow(_search_of_an_earlier_message(text) or (said if _content_words(said) else ""))
 
 
 _WEB_SEARCH_SENTENCE_RE = re.compile(
@@ -4397,6 +4401,10 @@ _ANOTHER_IN_ITS_PLACE_RE = re.compile(
     r"(?:(?P<but>but|only|just)\s+)?(?:make\s+(?:it|that)\s+)?"
     r"(?:(?P<how>for|about|in|near|at|on|of|with)\s+|(?=(?:a|an|the|my|our)\s))"
     r"(?P<other>[^,;:.!?]{2,60}?)(?P<instead>\s+instead)?", re.IGNORECASE)
+# A place and nothing else beside the yes ("in Germany", "near reno").
+_A_PLACE_ALONE_RE = re.compile(
+    r"(?i:in|near|at|around)\s+(?!(?i:an?|the|my|your|our|this|that|it|once|least|all|last|general|fact|advance|time|total|short|full|private|detail|order|any)\b)"
+    r"[\w.'’-]+(?:\s+[\w.'’-]+){0,3}|(?i:for)\s+[A-Z][\w.'’-]*(?:\s+[\w.'’-]+){0,3}")
 # Where the thing a question asks about stands in it: the place it names, what
 # its "of" names, and what stands between its "does" and its verb.
 _THE_THING_ASKED_ABOUT = (
@@ -4408,14 +4416,20 @@ _THE_THING_ASKED_ABOUT = (
 def _another_in_its_place(offered: str, tail: str) -> "tuple[str, str | None] | None":
     """What a yes puts in the place of the offered question's own thing, and the
     question with it there: ("a chest freezer", "how much does a chest freezer
-    cost"). The question is None where its own thing cannot be told; None in
+    cost"); or the place it names for a question that names none ("yes, in
+    Germany"). The question is None where its own thing cannot be told; None in
     all where the reply changes nothing."""
-    read = _ANOTHER_IN_ITS_PLACE_RE.fullmatch(tail.strip(" \t\n.,;:!?"))
-    if read is None or not (read["but"] or read["instead"]):
+    read = _ANOTHER_IN_ITS_PLACE_RE.fullmatch(_WEB_SEARCH_TAIL_RE.sub("", tail.strip()).strip(" \t\n.,;:!?"))
+    if read is None:
         return None
     other, question = read["other"].strip(), offered.strip().rstrip("?.! ")
+    if not (read["but"] or read["instead"]):
+        if _A_PLACE_ALONE_RE.fullmatch(f"{read['how']} {other}") is None or other.lower() in question.lower():
+            return None
+        if _NAMED_PLACE_RE.search(question) is None:
+            return other, f"{question} {read['how']} {other}"
     place = _NAMED_PLACE_RE.search(question)
-    if place is not None and other[:1].isupper():
+    if place is not None and (other[:1].isupper() or not (read["but"] or read["instead"])):
         return other, question[:place.start(1)] + other + question[place.end(1):]
     for form in _THE_THING_ASKED_ABOUT:
         thing = form.search(question)
@@ -4436,14 +4450,47 @@ def _holds_only_the_question_shown(text: str, query: str) -> bool:
     return bool(said) and said <= shown
 
 
+def _points_to_the_offered_search(text: str) -> bool:
+    """Whether ``text`` asks for a search and names nothing to look for but what
+    was just offered ("google it", "search the web", "search the web to check that")."""
+    asked = _web_request_text(text).strip()
+    return any(form.fullmatch(asked) for form in (
+        _WEB_SEARCH_REFERENCE_RE, _WEB_SEARCH_ALONE_RE, _CHECKS_AN_EARLIER_CLAIM_RE))
+
+
+# What may stand between two yeses, the "do" of "please do" among it.
+_BETWEEN_YESES_RE = re.compile(r"^[\s,.;:!–—-]*(?:(?:and|but|then|so|do(?!\s+(?:it|so)\b)|thanks?(?:\s+you)?)\b[\s,.;:!–—-]*)*", re.IGNORECASE)
+
+
+def _nothing_but_yes(text: str) -> bool:
+    """Whether ``text`` is a yes and nothing else, however often it is said
+    ("ok yes", "yes, and that would be great, thanks")."""
+    rest, yes = _BETWEEN_YESES_RE.sub("", text or ""), False
+    while MemoryManager.is_affirmative(rest):
+        rest, yes = _BETWEEN_YESES_RE.sub("", MemoryManager.strip_affirmative_prefix(rest)), True
+    return yes and not rest
+
+
+def _says_yes_to_the_offered_search(text: str, query: str) -> bool:
+    """Whether a clause of a reply says yes or points to the offered search, and
+    none names another search ("ok, thank you", "look it up; yes", "search the
+    web, thanks"). What the reply says beside it is the floor's to read
+    (clause_residue): the search is then shown again and nothing is sent."""
+    clauses = turn_clauses(text or "")
+    accepted = _search_acceptance_clauses_read(clauses, query)
+    return (any(_points_to_the_offered_search(clause) or _nothing_but_yes(clause) for clause in clauses)
+            and not any(clause not in accepted and _web_search_target(SemanticMatcher._normalize_input(clause)) for clause in clauses))
+
+
 def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[str, ...]":
     """The reply clauses that accept only the staged search's own target."""
     def reads(clause):
+        clause = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", re.sub(r"^\s*(?:and|then|so)\s+", "", clause, flags=re.IGNORECASE))
         bare = _clause_key(_without_search_courtesy(clause))
-        if (_WEB_SEARCH_REFERENCE_RE.fullmatch(_web_request_text(bare))
+        if (_points_to_the_offered_search(bare)
                 or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" and " + clause.strip())):
             return True
-        if MemoryManager.is_bare_affirmative(clause) or MemoryManager.is_acceptance_restating_tail(bare):
+        if _nothing_but_yes(clause) or MemoryManager.is_acceptance_restating_tail(bare):
             return True
         lookup = re.fullmatch(
             r"(?:search(?:\s+(?:the\s+)?(?:web|internet))?(?:\s+for)?|look\s+up)\s+(.+)",
@@ -5157,8 +5204,8 @@ _ONE_AND_MANY = {"does": "do", "is": "are", "was": "were"}
 _WHAT_IT_COSTS_RE = re.compile(
     r"\b(?P<how>how\s+much|what)\s+(?:it|one|that|they|these|those)\s+(?P<often>(?:usually|typically|normally|generally)\s+)?costs?\b",
     re.IGNORECASE)
-# An act asked for as a question ("could you install htop").
-_POLITE_REQUEST_RE = re.compile(r"\s*(?:please\s+)?(?:can|could|would|will)\s+you\b", re.IGNORECASE)
+# A question about the person or the machine they sit at ("why is my computer slow").
+_OF_THE_PERSONS_OWN_RE = re.compile(r"\b(?:my|mine|i|me|we|our|this)\b", re.IGNORECASE)
 
 
 def _two_questions_about_one_thing(text: str) -> "list[str]":
@@ -5169,7 +5216,7 @@ def _two_questions_about_one_thing(text: str) -> "list[str]":
     first, *later = [clause.rstrip("?!. ") for clause in _question_clauses(
         _IN_FRONT_OF_A_QUESTION_RE.sub("", text or "", count=1))] or [""]
     asked = _ASKS_WHAT_A_THING_IS_RE.fullmatch(first)
-    if asked is None or not all(_is_asked(clause) and len(clause.split()) > 2 and not negated_spans(clause) for clause in later):
+    if asked is None or not all(len(clause.split()) > 2 and not negated_spans(clause) for clause in later):
         return []
     thing = asked["thing"] or asked["told"]
     many = (asked["be"] or asked["told_be"]).strip().lower() == "are"
@@ -10411,8 +10458,8 @@ class ConversationRouter(RouterInterface):
     # What opened the request and no part of it holds, as typed: the model is
     # asked a part with it in front (_with_its_opening).
     _compound_opening = _TurnNote(default="")
-    # The offers that stood before a split request's parts were answered: a reply
-    # holds one offer (_another_part_offers).
+    # The offers that stood before a split request's parts were answered
+    # (_handle_parts, _a_yes_is_spoken_for); None outside of one.
     _compound_offers_before = _TurnNote(default=None)
     # Per-turn semantic-match confidence (cosine score). None until a route()
     # turn reaches P2 semantic matching; reset to None at the top of each
@@ -13166,16 +13213,15 @@ class ConversationRouter(RouterInterface):
         """Whether one of ``parts`` asks for live data and each other one is a
         question with an answer of its own: each then gets its own route, the
         live one its offer (_route_single). Taken whole, the one was answered and
-        the other dropped. A request, and a question about this machine that no
-        route of a part reads, stay beside the offer, which names them: the
-        model would tell a state nothing had read."""
+        the other dropped. A bare request, and a question about the person's own
+        machine that no route of a part reads, stay beside the offer, which names
+        them: the model would tell a state nothing had read."""
         def has_its_answer(part: str) -> bool:
-            if _ASKS_WHAT_A_THING_IS_RE.fullmatch(part.rstrip("?!. ")) is None and (
-                    not _is_asked(part) or _POLITE_REQUEST_RE.match(part)):
+            what_it_is = _ASKS_WHAT_A_THING_IS_RE.fullmatch(part.rstrip("?!. ")) is not None
+            if not (what_it_is or _is_asked(part)):
                 return False
-            return (not (_asks_about_this_machine(part) or self._this_machine_read(part)[0])
-                    or _is_ip_query(part) or _system_reading_query(part) is not None
-                    or self._asked_as_a_reading(self._keyword_stage_carries, part)[0])
+            return (not (not what_it_is and _OF_THE_PERSONS_OWN_RE.search(part) or self._this_machine_read(part)[0])
+                    or _is_ip_query(part) or self._asked_as_a_reading(self._keyword_stage_carries, part)[0])
 
         others = [part for part in parts if self._live_reading_of_a_part(part) is None]
         return 0 < len(others) < len(parts) and all(map(has_its_answer, others))
@@ -17099,8 +17145,14 @@ class ConversationRouter(RouterInterface):
                                  ) -> "RouteResult":
         """Make the offer a current-data reading holds: the offer slot, the decision
         record, the exchange and the turn's record, in that order. ``t0`` is None for
-        a part of a split request, whose turn is recorded by the compound's owner."""
+        a part of a split request, whose turn is recorded by the compound's owner.
+        Where a yes would answer another offer, the search is told, not offered."""
         _word, _why, answer, staged, detail = reading
+        if staged and staged[0] and self._a_yes_is_spoken_for():
+            answer = ("That's live data I can't know from memory, and I have not searched for "
+                      f"\"{_the_query_a_yes_sends(staged[0])}\": one thing at a time. "
+                      "Ask for the search on its own and I will run it.")
+            staged = ()
         if staged:
             self._conv.pending_search_offer = staged[0]
         glass.emit("decision", "current_data_offer", detail=_as_written(detail))
@@ -17152,7 +17204,7 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "held_search_unavailable", detail={
                 "reason": "no_default_route", "named": named})
             return f'Nothing has been searched for "{named}". {notice}'
-        if self._another_part_offers():
+        if self._a_yes_is_spoken_for():
             shown = _without_its_limits(str(query)) if query and str(query).strip() else named
             return (f"I can search the web for \"{shown}\" too: nothing has been searched yet. "
                     "Ask for it on its own and I will run it.")
@@ -19189,26 +19241,14 @@ class ConversationRouter(RouterInterface):
         return (conv.pending_action_offer, conv.pending_ipv6_offer,
                 conv.pending_memory_offer, conv.pending_search_offer)
 
-    def _another_part_offers(self) -> bool:
-        """Whether a part of the request being answered has made an offer that
-        stands: a reply holds one, for its yes can answer one."""
-        before = self._compound_offers_before
-        return before is not None and any(
-            now is not None and now is not was for now, was in zip(self._standing_offers(), before))
-
-    def _offer_for_a_live_part(self, part: str) -> "RouteResult | None":
-        """The live-data offer for a part of a split request, as the ladder makes
-        it for a turn of its own, or None where the part asks for no live data.
-        Where another part offers something, this one is told and not offered."""
-        reading = self._live_reading_of_a_part(part)
-        if reading is None:
-            return None
-        if reading[3] and reading[3][0] and self._another_part_offers():
-            query = _the_query_a_yes_sends(reading[3][0])
-            answer = (f"That's live data I can't know from memory, and I have not searched for \"{query}\": "
-                      "one thing at a time. Ask for the search on its own and I will run it.")
-            reading = (*reading[:2], answer, (), reading[4])
-        return self._make_current_data_offer(part, reading, None)
+    def _a_yes_is_spoken_for(self) -> bool:
+        """Whether an offer stands that the next yes answers: one kept from the
+        turn before, whose reminder this reply will carry, or one an earlier part
+        of this reply has made. A reply holds one offer: beside "Say yes and I
+        will search" and the reminder of a command, the yes ran the command."""
+        *acts, search = self._standing_offers()
+        return any(offer is not None for offer in acts) or (
+            search is not None and self._compound_offers_before is not None)
 
     @staticmethod
     def _norm_command(command: str) -> str:
@@ -19827,12 +19867,15 @@ class ConversationRouter(RouterInterface):
                     if plain else None)
             if read is not None and read[0] == "accepted":
                 return "ask", offered, None
+        said = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", user_input)
+        if _says_yes_to_the_offered_search(said, str(offered)) and (
+                not MemoryManager.is_affirmative(said)
+                or clause_residue(said, carried=_search_acceptance_clauses_read(turn_clauses(said), str(offered))) is None):
+            # "Google it" or "search the web" right after an offer points to
+            # the words the offer has just shown: it is that offer's yes. So is
+            # a yes with nothing but another yes or a thanks behind it.
+            return "accepted", offered, _the_query_a_yes_sends(offered)
         if not MemoryManager.is_affirmative(user_input):
-            if _WEB_SEARCH_REFERENCE_RE.fullmatch(
-                    _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", _web_request_text(user_input))):
-                # "Google it" right after an offer points to the words the offer
-                # has just shown: it is that offer's yes.
-                return "accepted", offered, _the_query_a_yes_sends(offered)
             # Not an answer to the offer at all — it lapses and this turn routes
             # on its own merits, exactly as the action offer does.
             return "lapsed", offered, ()
@@ -19852,6 +19895,7 @@ class ConversationRouter(RouterInterface):
                                - _content_words(place) - _ACCEPTANCE_WORDS
                                - _LOOKUP_ACT_WORDS)
         consented = (MemoryManager.is_acceptance_restating_tail(tail)
+                     or _points_to_the_offered_search(tail)
                      or (_looks_like_lookup_request(tail) and not another_subject)
                      or _shares_subject(tail, offered))
         if not consented:
@@ -22341,13 +22385,12 @@ class ConversationRouter(RouterInterface):
         if memory_answer is not None:
             _note("memory", "won")
             return memory_answer
-        # A part that asks for live data gets the offer it gets alone, and no
-        # model is asked for it.
-        if (trail_scope or "").startswith("sub_query:"):
-            offered = self._offer_for_a_live_part(user_input)
-            if offered is not None:
-                _note("current_data_offer", "won")
-                return offered
+        # A question for live data gets the offer it gets on a turn of its own,
+        # and no model is asked for it.
+        live = self._live_reading_of_a_part(user_input)
+        if live is not None:
+            _note("current_data_offer", "won")
+            return self._make_current_data_offer(user_input, live, None)
         # A clause asking what the assistant itself does is not the person's
         # how-to, here as on a turn of its own, and it is answered, never acted
         # on: the ladder below reads the act it names as a request.
@@ -22500,6 +22543,13 @@ class ConversationRouter(RouterInterface):
             match = self._keyword_claim(read)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
+        if match.tool_name == "web_search" and _WEB_SEARCH_ALONE_RE.fullmatch(_web_request_text(read).strip()):
+            # "Do a web search" names nothing to look for, and those words
+            # themselves were offered as the query. The person is asked.
+            text = self._offer_a_held_search("")
+            self._append_history(user_input, text)
+            return RouteResult(text=text, source="keyword", handled=True,
+                               answer_linkage=AnswerLinkage(kind="code", renderer="held_search_offer"))
         glass.emit("decision", "keyword_match", detail={
             "tool": match.tool_name or "", "intent": match.intent_id,
             "keyword_evidence": match.keyword_evidence,

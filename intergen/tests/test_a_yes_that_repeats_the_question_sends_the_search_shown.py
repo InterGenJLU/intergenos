@@ -4,7 +4,8 @@
 
 "Yes, do a web search for how much a whole house generator costs" answered an offer to
 search for exactly that, and was asked for a second yes: "your message says more than
-the search". It said the same words in another order."""
+the search". It said the same words in another order. "Yes, do a web search" was asked for
+a second yes too, and "do a web search" got the offer of a search for those very words."""
 
 import unittest
 
@@ -21,6 +22,43 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
             with self.subTest(reply):
                 _result, calls, _router = talk(QUESTION, reply)
                 self.assertEqual(calls, [("web_search", SENT)])
+
+    def test_a_search_with_nothing_named_is_the_one_offered(self):
+        for reply in ("search the web", "do a web search", "yes, do a web search", "please search the internet", "search", "ok, search",
+                      "go online", "search the web, thanks", "look it up; yes", "google it, please"):
+            with self.subTest(reply):
+                _result, calls, _router = talk(QUESTION, reply)
+                self.assertEqual(calls, [("web_search", SENT)])
+
+    def test_a_yes_said_twice_or_with_a_thanks_is_one_yes(self):
+        for reply in ("ok, thank you", "okay, absolutely. absolutely", "yes, that would be great, thanks", "please do and summarize it",
+                      "sure! go ahead", "Look it up, yes please", "thanks, yes",
+                      "look up how much a whole house generator costs. yes", "ok yes", "yeah sure, please", "yes\nplease do",
+                      "okay and that would be great", "ok yes. and tell me about it", "thanks! do it"):
+            with self.subTest(reply):
+                _result, calls, _router = talk(QUESTION, reply)
+                self.assertEqual(calls, [("web_search", SENT)])
+
+    def test_beside_anything_else_the_search_is_shown_again_and_not_sent(self):
+        for reply in ("search the web! I live in Reno", "my knee hurts, look it up", "search the web, don't"):
+            with self.subTest(reply):
+                result, calls, router = talk(QUESTION, reply)
+                self.assertEqual((calls, str(router._conv.pending_search_offer)), ([], SENT["query"]))
+                self.assertIn(f'search for exactly "{SENT["query"]}"', result.text)
+
+    def test_a_search_that_names_something_is_no_yes_to_the_offer(self):
+        for reply, sent in (("search the web for flights to rome", ["flights to rome"]), ("don't search the web", []), ("search my files for it", []),
+                            ("how much does a whole house generator cost?", [])):
+            with self.subTest(reply):
+                _result, calls, _router = talk(QUESTION, reply)
+                self.assertEqual([arguments["query"] for name, arguments in calls if name == "web_search"], sent)
+
+    def test_with_nothing_offered_it_is_asked_what_to_look_for(self):
+        for words in ("search the web", "do a web search"):
+            with self.subTest(words):
+                result, calls, router = talk(words)
+                self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
+                self.assertIn("What would you like me to look up?", result.text)
 
     def test_a_yes_that_says_more_still_sends_nothing(self):
         for reply in ("yes, do a web search for how much a whole house generator costs in Ohio",

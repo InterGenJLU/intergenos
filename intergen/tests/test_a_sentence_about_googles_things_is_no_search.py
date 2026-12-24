@@ -13,7 +13,8 @@ from intergen.tests.test_a_wish_for_what_was_offered_is_a_yes import talk
 class ASentenceAboutGooglesThingsIsNoSearch(unittest.TestCase):
     def test_what_is_said_of_it_goes_to_the_answer(self):
         for words in ("google chrome is slow, why", "google chrome keeps crashing", "Google Docs won't open",
-                      "google drive has stopped syncing", "google maps doesn't load on this computer"):
+                      "google drive has stopped syncing", "google maps doesn't load on this computer",
+                      "google play store is down", "google home mini won't connect"):
             with self.subTest(words):
                 result, calls, _router = talk(words)
                 self.assertEqual((calls, result.source), ([], "llm_freeform"))

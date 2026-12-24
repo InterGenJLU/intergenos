@@ -82,6 +82,7 @@ class AQuestionBesideALiveOneGetsBothAnswers(unittest.TestCase):
         for message, calls, search, act in (
                 ("install htop and tell me the weather in Reno", [], "weather in Reno", "manage_packages"),
                 ("what is the weather in Reno and what is my ip?", ["run_command"], "weather in Reno", "run_command"),
+                ("what is the weather in Reno and can you install htop?", [], "weather in Reno", "manage_packages"),
                 ("do a web search for the weather in Paris and what is the news in London?", [], "news in London", "web_search")):
             with self.subTest(message):
                 result, made, router = talk(message)
@@ -90,6 +91,19 @@ class AQuestionBesideALiveOneGetsBothAnswers(unittest.TestCase):
                 self.assertIn(f'I have not searched for "{search}": one thing at a time', result.text)
                 self.assertNotEqual(str(router._conv.pending_search_offer), search)
                 self.assertEqual([name for name, _ in then_yes(router)][:1], [act])
+
+    def test_beside_an_offer_kept_from_before_the_search_is_told_not_offered(self):
+        for reply in ("yes, and what is the weather in Reno?", "yes, and who wrote Hamlet and what is the weather in Reno?"):
+            with self.subTest(reply):
+                result, calls, router = talk("how do I see what services failed?", reply)
+                self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
+                self.assertIn('I have not searched for "weather in Reno": one thing at a time', result.text)
+                self.assertIn("that offer to run `systemctl --failed` is still standing", result.text)
+                self.assertEqual(then_yes(router), [("run_command", {"command": "systemctl --failed"})])
+
+    def test_two_questions_of_which_none_is_live_are_the_models_to_hold_whole(self):
+        result, _calls, router = talk("who wrote Hamlet and what color is grass?")
+        self.assertEqual((result.source, len(asked_of_the_model(router))), ("llm_freeform", 1))
 
     def test_the_parts_are_told_in_the_order_they_were_asked(self):
         result, _calls, _router = talk("what is the weather in Paris and who wrote Hamlet?")
@@ -103,6 +117,22 @@ class AQuestionBesideALiveOneGetsBothAnswers(unittest.TestCase):
                 result = router.route(message, decide_only=True)
                 self.assertFalse(result.handled)
                 self.assertEqual(router._standing_offers(), (None,) * 4)
+                self.assertIsNone(router._compound_offers_before)
+
+    def test_a_search_the_model_wants_in_a_later_part_makes_no_second_offer(self):
+        _result, _calls, router = talk("what's your name?")
+        router._compound_offers_before = router._standing_offers()
+        first = router._offer_a_held_search("what is the capital of Peru?", "capital of Peru")
+        self.assertIn("Say yes and I will search for exactly that", first)
+        second = router._offer_a_held_search("who is the mayor of Lima?", "mayor of Lima")
+        self.assertEqual(str(router._conv.pending_search_offer), "capital of Peru")
+        self.assertIn('"mayor of Lima" too', second)
+        self.assertNotIn("Say yes", second)
+
+    def test_what_runs_on_this_machine_is_no_live_question(self):
+        result, _calls, router = talk("who wrote Hamlet and are there other sessions open right now?")
+        self.assertNotIn("search the web", result.text)
+        self.assertIsNone(router._conv.pending_search_offer)
 
     def test_two_live_questions_beside_another_make_one_offer(self):
         result, _calls, router = talk("who wrote Hamlet, what is the price of silver today and what is the weather in Reno?")
@@ -116,7 +146,13 @@ class AQuestionBesideALiveOneGetsBothAnswers(unittest.TestCase):
                                ("look up today's weather and write me a note about what to wear", "today's weather"),
                                ("is my wifi on and what's the weather in Reno?", "weather in Reno"),
                                ("what is swap and what is the weather in Reno?", "weather in Reno"),
+                               ("how much battery do I have and what is the weather in Reno?", "weather in Reno"),
                                ("when is the next f1 race and where", "when is the next f1 race"),
+                               # a word that asks alone, a prohibition, and a question the splitter leaves beside it
+                               ("what is a heat pump, why, and how much does one cost?", None),
+                               ("what is bitcoin and how much is it worth right now? Do not search for it.",
+                                "bitcoin and how much is it worth right now"),
+                               ("what is the weather in Reno? should I wear a coat?", "weather in Reno"),
                                ("what is the price of gold today? Do not contact any server.", "price of gold today"),
                                ("tell me the weather in Reno and install htop", "weather in Reno")):
             with self.subTest(message):
