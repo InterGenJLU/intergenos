@@ -153,7 +153,9 @@ def test_a_run_with_no_words_at_all_is_told_so():
                            "attempted", "run_command"),
     ("", "[stderr]\nno\n\n[exit code: 1]", "manage_packages")])
 def test_what_is_no_bare_error_keeps_its_words(command, output, name):
-    assert _told(command, output, name).text == output
+    # Several lines stand in a block, as every whole output does.
+    told = f"```\n{output}\n```" if "\n" in output else output
+    assert _told(command, output, name).text == told
 
 
 def test_a_machine_whose_usb_list_cannot_be_read_is_told_of_the_failed_run(monkeypatch):

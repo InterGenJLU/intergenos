@@ -136,6 +136,12 @@ def _without_its_marks(result):
     return "\n".join(result.content.splitlines()[1:-1])
 
 
+def _as_told(name, result):
+    """The reply that holds it: a site's words in plain signs, any other text in a block."""
+    said = _without_its_marks(result)
+    return f"Here is what {name} returned:\n\n" + (said if name == "web_search" else f"```\n{said}\n```")
+
+
 def _served_as_it_is(router, call, result):
     """The reply the router composes where no draft over the result stood."""
     return RouteResult(
@@ -169,7 +175,7 @@ def test_the_bus_hands_over_no_mark(router, delivered, tmp_path, monkeypatch, na
     router.detach_conversation()
     monkeypatch.setattr(router, "route", lambda *_, **__: answer)
     reply = json.loads(daemon.ask("show me the note"))
-    assert reply["response"] == f"Here is what {name} returned:\n\n{_without_its_marks(result)}"
+    assert reply["response"] == _as_told(name, result)
     assert reply["full_output"] == _without_its_marks(result) and "buy milk" in reply["response"]
     assert MARK not in json.dumps(reply) and delivered == [reply["response"]]
     assert MARK in daemon._conversation.history[-1].content
@@ -214,8 +220,7 @@ def test_the_page_is_sent_no_mark(router, delivered, tmp_path, monkeypatch, name
     answer = _served_as_it_is(router, call, result)
     monkeypatch.setattr(router, "route", lambda *_, **__: answer)
     frames = _on_the_page(router, tmp_path, "show me the note")
-    assert frames[-1]["content"] == (
-        f"Here is what {name} returned:\n\n{_without_its_marks(result)}")
+    assert frames[-1]["content"] == _as_told(name, result)
     assert MARK not in json.dumps(frames) and delivered == [frames[-1]["content"]]
 
 

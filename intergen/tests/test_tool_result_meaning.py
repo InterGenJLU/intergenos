@@ -71,7 +71,7 @@ def test_a_different_tools_text_does_not_become_a_printer_result():
 def test_a_raw_request_keeps_the_error_and_exit_status():
     assert ConversationRouter._template_synthesis(
         "show the exact output", EMPTY_PRINTERS, "run_command",
-        executed_command="lpstat -p -d", succeeded=False) == EMPTY_PRINTERS
+        executed_command="lpstat -p -d", succeeded=False) == f"```\n{EMPTY_PRINTERS}\n```"
 
 
 @pytest.mark.parametrize(("command", "succeeded"), [

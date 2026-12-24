@@ -680,7 +680,7 @@ REPLIES_OF_THE_READERS = [
      {"status": "ok", "default": "office", "errors": [], "readings": [
          {"name": "office", "state": "is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST",
           "details": ["Printer is ready"]}]},
-     "office: state is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST, details Printer is ready"),
+     "office: state is idle. enabled since Tue 01 Dec 2026 09:00:00 AM CST, details Printer is ready"),
     ("can you check the printer", ("assistant", "part:device", "unit"), "", "",
      {"assistant": ("you",), "part:device": ("printer",)}, 8, "printer",
      {"status": "ok", "default": None, "errors": [], "readings": [
@@ -1101,7 +1101,7 @@ def test_an_outside_world_question_is_taken_as_it_was(walked, monkeypatch, text,
 PRINTER_READS = {"status": "ok", "default": "office", "errors": [], "readings": [
     {"name": "office", "state": "is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST",
      "details": ["Printer is ready"]}]}
-PRINTER_REPLY = "office: state is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST, details Printer is ready"
+PRINTER_REPLY = "office: state is idle. enabled since Tue 01 Dec 2026 09:00:00 AM CST, details Printer is ready"
 FANS_READ = {"status": "ok", "readings": [FAN_INPUT], "errors": []}
 RADIO_READS = {"status": "ok", "errors": [], "readings": [
     {"kind": "controller", "name": "hci0", "path": "sys/class/bluetooth/hci0"},
