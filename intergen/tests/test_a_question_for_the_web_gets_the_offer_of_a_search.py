@@ -60,6 +60,14 @@ def _ask(asked_of, typed):  # noqa: ANN001, ANN202
     ("Can you find the software for my scanner?", "software for my scanner"),
     ("Can you check if there's a firmware update for my keyboard?", "firmware update for my keyboard"),
     ("can you find the driver for my Brother HL-L2350DW printer?", "driver for my Brother HL-L2350DW printer"),
+    # the device in front of the word: it is what tells one driver from another
+    ("where can I find a Canon printer driver", "Canon printer driver"),
+    ("where can i get my printer driver", "printer driver"),
+    ("can you find my printer driver", "printer driver"),
+    ("the latest NVIDIA graphics driver", "latest NVIDIA graphics driver"),
+    ("Hey, can you find me the Logitech webcam software for this laptop, please?", "Logitech webcam software for this laptop"),
+    ("where can I download the Epson scanner firmware?", "Epson scanner firmware"),
+    ("ok, is there a newest wifi driver for my laptop to download?", "newest wifi driver for my laptop to download"),
     # opening hours
     ("What time does a pharmacy in Chicago, Illinois close today?", None),
     ("What time does the Target in downtown Chicago, Illinois open today?", None),

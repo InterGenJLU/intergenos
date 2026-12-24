@@ -83,6 +83,11 @@ _OF_THE_MAKERS = frozenset(
     "where can could do i you we get find need download check if whether there there's is are a an any the for my this of it on "
     "driver drivers firmware software app program update updates available latest newest new page link to me please from "
     "online and hey ok so want looking".split())
+# Of those, the words that lead up to the thing: the asking, an article, an
+# owner. What stands behind them is sought, the device in front of its driver
+# with it; "download" leads up to it too, but for a download page.
+_LEADS_UP = _OF_THE_MAKERS - frozenset(
+    "driver drivers firmware software app program update updates available latest newest new page link this of on".split())
 
 
 def _one(word: str) -> str:
@@ -124,11 +129,13 @@ def _for_a_device(said: str) -> bool:
 
 def _query(said: str) -> str:
     """What a yes sends: the request without the words that lead up to it,
-    and of one for a driver what is to be found."""
-    makers = _THE_MAKERS.search(said) if _for_a_device(said) else None
-    if makers:
-        return re.split(r",| can you | please| to me", said[makers.start():])[0].strip()
-    return re.sub(rf"^{_LEAD}", "", said, count=1).strip()
+    and of one for a driver without what follows it either."""
+    if not _for_a_device(said):
+        return re.sub(rf"^{_LEAD}", "", said, count=1).strip()
+    words = said.replace("’", "'").split()
+    while words[0].lower().rstrip(",") in _LEADS_UP and not " ".join(words).lower().startswith("download page"):
+        words = words[1:]
+    return re.split(r",| can you | please| to me", " ".join(words))[0].strip()
 
 
 def asks_the_web(typed: str) -> bool:
