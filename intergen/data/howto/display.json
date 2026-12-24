@@ -34,7 +34,11 @@
     "id": "disp-how-do-i-adjust-my-screen-brightness",
     "domain": "display",
     "triggers": [
-      "how do I adjust my screen brightness"
+      "how do I adjust my screen brightness",
+      "how do I make the screen brighter",
+      "how do I turn up the brightness",
+      "how do I dim the screen",
+      "the screen is too dark"
     ],
     "answer": "Use the brightness slider in the top-right system menu, or your keyboard's brightness keys. Settings → Power holds the automatic side of it. Its switches are \"Automatic Screen Brightness\" and \"Dim Screen\".",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -44,9 +48,11 @@
     "id": "disp-how-do-i-make-everything-bigger",
     "domain": "display",
     "triggers": [
-      "how do I make everything bigger"
+      "how do I make everything bigger",
+      "the text on my screen is too small",
+      "how do I change the font size of the desktop"
     ],
-    "answer": "Open GNOME Settings → Displays and raise the \"Scale\" (e.g. 125% / 150% / 200%) — this enlarges everything crisply, and fractional scaling works on Wayland. For just larger text, use Settings → Accessibility → \"Large Text\". Zoom for part of the screen is also under Accessibility → Zoom.",
+    "answer": "Open GNOME Settings → Displays and increase the \"Scale\" (e.g. 125% / 150% / 200%) — this enlarges everything crisply, and fractional scaling works on Wayland. For just larger text, use Settings → Accessibility → \"Large Text\". Zoom for part of the screen is also under Accessibility → Zoom.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

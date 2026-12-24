@@ -3,7 +3,11 @@
     "id": "hw-how-do-i-install-nvidia-drivers",
     "domain": "hardware",
     "triggers": [
-      "how do I install nvidia drivers"
+      "how do I install nvidia drivers",
+      "does this support nvidia",
+      "is my nvidia card supported",
+      "does my nvidia card work here",
+      "does InterGenOS support nvidia"
     ],
     "answer": "The NVIDIA driver is an optional package, offered on hardware with an NVIDIA GPU:\n```\nsudo pkm install nvidia\n```\nFollow the NVIDIA license prompt. Signing a driver module with the machine owner key requires the key's passphrase; it is not completed merely by accepting the vendor license. Follow the signing and key-enrollment instructions, particularly when Secure Boot is enabled, before expecting the module to load after reboot.\n\nAMD and Intel graphics use the packaged Mesa stack by default.",
     "doc_source": "docs/users/desktop-experience.md; docs/users/security-defaults.md; docs/users/secure-boot-and-mok.md",

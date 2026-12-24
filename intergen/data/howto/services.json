@@ -104,9 +104,11 @@
     "id": "svc-an-app-is-not-responding-how-do-i-close-it",
     "domain": "services",
     "triggers": [
-      "an app is not responding how do I close it"
+      "an app is not responding how do I close it",
+      "how do I close an app",
+      "how do I close a program"
     ],
-    "answer": "Try to close the frozen app's window first; if that hangs, kill it by name:\n```\npkill <name>          # graceful\npkill -9 <name>       # force, if it won't die\n```\nOr use GNOME **System Monitor** → select the app → **End Process**. On Wayland the old\n`xkill` click-to-kill isn't available; use the name-based commands or System Monitor.",
+    "answer": "Try to close the frozen app's window first; if that hangs, kill it by name:\n```\npkill <name>          # graceful, e.g. pkill firefox\npkill -9 <name>       # force, if it won't die\n```\nOr use GNOME **System Monitor** → select the app → **End Process**. On Wayland the old\n`xkill` click-to-kill isn't available; use the name-based commands or System Monitor.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

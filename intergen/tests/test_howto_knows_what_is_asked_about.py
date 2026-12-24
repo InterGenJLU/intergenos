@@ -139,6 +139,8 @@ def test_a_circumstance_or_a_number_does_not_lose_the_text(served, question, nea
     ("how do I join my home wifi", "how do I join a wireless network", .829, "net-wifi-connect"),
     ("how do I close a frozen app", "an app is not responding how do I close it", .804,
      "svc-an-app-is-not-responding-how-do-i-close-it"),
+    ("how do I close firefox", "how do I close an app", .747,
+     "svc-an-app-is-not-responding-how-do-i-close-it"),
     ("how do I use two monitors", "how do I set up dual monitors", .894,
      "disp-how-do-i-set-up-dual-monitors"),
     ("how do I set up two monitors", "how do I set up dual monitors", .971,
@@ -298,6 +300,37 @@ def test_a_request_the_tools_carry_out_keeps_its_act(both_floors, asked, taught)
     without.reset_conversation_state()
     result = without.route(asked)
     assert result.source == "act_card" and taught in result.text, (asked, result.source, result.text[:300])
+
+
+@pytest.mark.parametrize("asked, first", [
+    ("how do I make the screen brighter", "Use the brightness slider"), ("make the screen brighter", "Use the brightness slider"),
+    ("turn up the brightness", "Use the brightness slider"), ("the screen is too dark", "Use the brightness slider"),
+    ("how do I close a program", "Try to close the frozen app's window first"),
+    ("the text on my screen is too small", "Open GNOME Settings → Displays"), ("how do I increase the font size", "Open GNOME Settings → Displays"),
+    ("does this support nvidia", "The NVIDIA driver is an optional package"), ("does InterGenOS support nvidia", "The NVIDIA driver is an optional package"),
+    ("does my nvidia card work here", "The NVIDIA driver is an optional package"),
+])
+def test_a_text_that_stood_and_was_not_reached_is_reached(both_floors, asked, first):
+    # No package of this system sets the brightness by a command, so the text takes no act away; "nvidia" was offered a search for its share.
+    for router in both_floors:
+        router.reset_conversation_state()
+        result = router.route(asked)
+        assert (result.source, result.text.startswith(first)) == ("explain", True), (asked, result.source, result.text[:200])
+
+
+@pytest.mark.parametrize("asked", ["close firefox", "make the text bigger", "increase the font size"])
+def test_these_requests_keep_their_act_where_there_are_tools(both_floors, asked):
+    with_tools, _without = both_floors
+    with_tools.reset_conversation_state()
+    with pytest.raises(AssertionError, match="unexpected model call"):
+        with_tools.route(asked)
+
+
+@pytest.mark.parametrize("asked", ["whats nvidia trading at", "how is nvidia doing today", "what is the nvidia stock price"])
+def test_the_share_of_the_maker_is_still_offered_a_search(both_floors, asked):
+    for router in both_floors:
+        router.reset_conversation_state()
+        assert router.route(asked).source == "current_data_offer", asked
 
 
 def _said(entry):

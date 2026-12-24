@@ -3088,6 +3088,10 @@ _EXTERNAL_LIVE_SUBJECT_RE = re.compile(
     r"sunset|sunrise|daylight|"
     r"packers|cubs|lakers|yankees|powerball|showtimes?|traffic|nvidia|tesla|"
     r"price\s+of)\b", re.IGNORECASE)
+# "nvidia" is a share to that list; whether its cards work here is a question about this system.
+_NVIDIA_WORKS_RE = re.compile(
+    r"\b(?:supports?|works?\s+with|compatible\s+with)\s+(?:an?\s+|my\s+|the\s+)?nvidia\b"
+    r"|\bnvidia(?:\s+(?:[\w-]+\s+){0,3}(?:supported|compatible|work(?:s|ing)?)|\s+support)\b", re.IGNORECASE)
 # ── Consent-turn helpers (the accepted web-search offer) ─────────────────────
 # A "yes" to an offered search arrives as its own turn, and what it means has to
 # be read from the words after the yes. Three small, separately testable
@@ -16689,6 +16693,7 @@ class ConversationRouter(RouterInterface):
             ("_SUPPLIED_TEXT_TASK_RE", _SUPPLIED_TEXT_TASK_RE),
             ("_STATED_PRICE_RE", _STATED_PRICE_RE),
             ("_MACHINE_STATE_RE", _MACHINE_STATE_RE),
+            ("_NVIDIA_WORKS_RE", _NVIDIA_WORKS_RE),
             ("_asks_about_this_machine", _asks_about_this_machine),
             ("_is_dated_history", _is_dated_history),
             ("_asks_about_the_own_account", _asks_about_the_own_account))
