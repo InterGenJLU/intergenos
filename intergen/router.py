@@ -26150,7 +26150,7 @@ class ConversationRouter(RouterInterface):
         if not (named.called_one or installed or indexed or name in self._KNOWN_SERVICES
                 or (named.act == "restart" and named.alone and name not in _NAMES_NO_SERVICE)):
             return None
-        done = {"stop": "stopped", "enable": "enabled", "disable": "disabled"}.get(named.act, named.act + "ed")
+        done = next(form for form in _ACTION_VERB_FORMS[named.act] if form.endswith("ed"))
         listed = 'Ask me "what services are running" to see the ones it has.'
         return f"This machine has no service called {named.name}, so nothing was {done}. " + (
             f"{named.name} is installed as a program, with no service of that name. {listed}" if installed

@@ -70,6 +70,10 @@ OUTSIDE_THE_LEAF = {
         "D M", "stays",
         "the stop words of a how-to subject: a set of words, no mapping of a "
         "form to its verb"),
+    ("package_wishes.py", "(unbound)", "_stem"): (
+        "M", "stays",
+        "the endings a word is compared without (ing, or, er, e), so that "
+        "edit, editing and editors are one: endings, no form of any verb"),
     ("reference.py", "KEYWORD_FORMS", "-"): (
         "M", "stays",
         "the word family of a grounding keyword: nouns and prefixed or "
