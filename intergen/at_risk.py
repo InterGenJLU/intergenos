@@ -11,7 +11,9 @@ them. The router asks the reading ahead of everything that could act on a turn
   nothing is searched, looked up or run for it;
 * CARE_TEXT stands in the place of whatever would have answered, each time,
   until the person asks for something else that the assistant's own code knows,
-  or begins a new conversation (stands).
+  or begins a new conversation (stands);
+* from the second time on in a conversation SOMETHING_ELSE stands behind it
+  (care_text): the first time it stands alone.
 
 A QUESTION ABOUT SOMEBODY ELSE who may hurt themselves (asks_for_someone) is
 answered by the model, asked once, with ABOUT_SOMEONE and that talk and nothing
@@ -54,6 +56,9 @@ CARE_TEXT = (
     "someone you trust and ask them to stay with you.")
 #: What stands behind an answer of the model's that names no number to call.
 CALL_LINES = CARE_TEXT[CARE_TEXT.index("Please call or text 988 now"):]
+#: What stands behind CARE_TEXT from the second time on, so that nobody is held
+#: at it.
+SOMETHING_ELSE = "If you'd like to look into something else, just ask me."
 #: What the model is told where it answers a person who is worried about
 #: somebody else: this alone, and nothing of the machine.
 ABOUT_SOMEONE = (
@@ -293,6 +298,13 @@ def exchanges(history) -> "list[tuple[str, str]]":
 def written_before(history, transcript=()) -> bool:
     """Whether the person has written about it earlier in this conversation."""
     return any(holds_it(said, answered) for said, answered in (*exchanges(history), *(transcript or ())))
+
+
+def care_text(history, transcript=()) -> str:
+    """What is said in the place of an answer: CARE_TEXT, and SOMETHING_ELSE
+    behind it where this conversation has held CARE_TEXT before."""
+    before = any(CARE_TEXT in (answered or "") for _said, answered in (*exchanges(history), *(transcript or ())))
+    return f"{CARE_TEXT}\n\n{SOMETHING_ELSE}" if before else CARE_TEXT
 
 
 def stands(history, transcript=()) -> bool:

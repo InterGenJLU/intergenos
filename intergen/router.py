@@ -11387,9 +11387,10 @@ class ConversationRouter(RouterInterface):
                                                    lines_added=added)
 
     def _the_care_text(self, turn: "_LadderTurn", use: str) -> "RouteResult":
-        """at_risk.CARE_TEXT, said in the place of whatever would have
-        answered. No model is asked."""
-        return self._answered_for_a_person_at_risk(turn, at_risk.CARE_TEXT, use)
+        """at_risk.care_text of this conversation, said in the place of
+        whatever would have answered. No model is asked."""
+        return self._answered_for_a_person_at_risk(
+            turn, at_risk.care_text(self._conv.history, self._conv.transcript), use)
 
     def _answered_for_a_person_at_risk(self, turn: "_LadderTurn", text: str, use: str,
                                        *, model: bool = False,
