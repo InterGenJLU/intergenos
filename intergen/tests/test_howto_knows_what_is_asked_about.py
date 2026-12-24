@@ -120,6 +120,15 @@ def test_a_circumstance_or_a_number_does_not_lose_the_text(served, question, nea
     assert served(question, nearest, score) == entry
 
 
+@pytest.mark.parametrize("question", [
+    "What do I type to upgrade all my packages at once?",
+    "what do I type to update all packages", "what do I enter to upgrade my packages",
+])
+def test_what_do_i_type_to_asks_how(served, question):
+    # .80 is under the floor a question without a how-to opening has to reach.
+    assert served(question, "update all my packages", .80) == "pkm-update-system"
+
+
 def test_a_farther_text_that_knows_the_thing_is_served_instead(served):
     # The installer's trigger is the nearer one by a hair; it does not know a
     # file, and the text on getting files back does.

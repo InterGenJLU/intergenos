@@ -275,7 +275,7 @@ _EXPLAIN_PRIOR_RE = re.compile(
     # and pkm's own line never asked.
     r"|is\s+there\s+a\s+way\s+to"
     r"|what\s+are\s+the\s+steps\s+to"
-    r"|what\s+do\s+i\s+run\s+to"
+    r"|what\s+do\s+i\s+(?:run|type|enter)\s+to"
     r"|show\s+me\s+how"
     r"|teach\s+me"
     r"|walk\s+me\s+through"
