@@ -34,6 +34,7 @@ from intergen import router
 from intergen.interfaces.types import RouteResult
 from intergen.llm import TurnStopped
 from intergen.tests.routing_suite import harness
+from intergen.tests.test_a_follow_up_that_asks_for_an_action_acts_on_it import capture
 
 ON = {"mark": None}
 SURE = rd.Named("manual", 0.9, "read")
@@ -177,7 +178,7 @@ def test_a_name_of_two_rows_and_a_class_of_no_kind_are_faults(monkeypatch):
     assert rd.kind_faults(router.LADDER_STAGES, class_routes.ROUTES) == (
         "the kind 'web' has 2 rows",) * 2
     monkeypatch.setattr(rd, "KINDS", rd.KINDS[1:-1])
-    assert rd.kind_faults(router.LADDER_STAGES) == (
+    assert rd.kind_faults(router.LADDER_STAGES, class_routes.ROUTES) == (
         "the classes are not each of one kind of the table",)
 
 
@@ -323,6 +324,23 @@ def test_the_persons_own_sudo_may_be_read_and_the_assistants_authority_not(
     facts = router._WITHIN_THE_CAPABILITY_FACTS
     assert [(detail["kind"], detail["why"]) for event, detail in rows if event == "kind_choice"] == [
         ("read", ""), ("manual", facts), ("read", facts)]
+
+
+@pytest.mark.parametrize("text", [
+    "how much snow is Millbrook, AL forecast to get this winter?",
+    "What time does a pharmacy in Chicago, Illinois close today?"])
+def test_a_yes_to_the_offer_of_the_kind_web_sends_the_words_it_showed(walked, monkeypatch, text):
+    walker = walked.router
+    monkeypatch.setattr(walker._tools, "execute", None)  # put back behind the test
+    monkeypatch.setattr(walker, "_template_synthesis", None)
+    monkeypatch.setattr(router, "web_search_route_notice", lambda: None)
+    calls = capture(walker)
+    _kinds(monkeypatch, "web", **ON)
+    _namer(monkeypatch, rd.Named("web", 0.9))
+    source, offer = _said(walker, text)
+    assert (source, calls) == ("web_offer", []) and f'"{text.rstrip("?")}"' in offer
+    walker.route("yes", decide_only=True)
+    assert calls == [("web_search", {"query": text.rstrip("?")})]
 
 
 # ------------------------------------ the order of a row, on stand-in entries

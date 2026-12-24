@@ -376,7 +376,8 @@ KINDS = (
     # how something is done here, or what it is
     _kind("manual", "explain", least_margin=0.5),
     # something live, or of the world outside
-    _kind("web", "current_data_offer explicit_web_search", least_margin=0.4),
+    _kind("web", "current_data_offer explicit_web_search", routes=("web_offer",),
+          least_margin=0.4),
     # a change to this machine
     _kind("act", "keyword semantic file_lifecycle llm_tools act_card"),
     # something to remember or to forget

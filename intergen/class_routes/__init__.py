@@ -39,7 +39,7 @@ from typing import Any
 # The routes, a name a file.
 ROUTES: tuple[str, ...] = ("disk_usage_probe", "attached_devices", "connection",
                            "printers", "services", "machine_state", "memory_use",
-                           "packages", "account")
+                           "packages", "account", "web_offer")
 
 
 def _function(module: str, name: str) -> Callable[..., Any]:
