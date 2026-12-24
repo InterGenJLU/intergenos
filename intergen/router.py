@@ -4353,6 +4353,41 @@ def clause_residue(text: str, *, carried: "tuple[str, ...]" = (), a_search: bool
                           lambda clause: _clause_key(clause) in own or _clause_read_as_an_ask(clause))
 
 
+# A yes that puts another thing in the place of the question's own ("yes but for
+# a chest freezer instead", "sure, but in Montgomery"): the "but" or the
+# "instead" says so, and what follows is a thing or a place, never a request.
+_ANOTHER_IN_ITS_PLACE_RE = re.compile(
+    r"(?:(?P<but>but|only|just)\s+)?(?:make\s+(?:it|that)\s+)?"
+    r"(?:(?P<how>for|about|in|near|at|on|of|with)\s+|(?=(?:a|an|the|my|our)\s))"
+    r"(?P<other>[^,;:.!?]{2,60}?)(?P<instead>\s+instead)?", re.IGNORECASE)
+# Where the thing a question asks about stands in it: the place it names, what
+# its "of" names, and what stands between its "does" and its verb.
+_THE_THING_ASKED_ABOUT = (
+    re.compile(r"\bof\s+(?P<thing>[^,]+?)(?=\s+(?:now|today|tonight|tomorrow|this|right|at|in|on|per|for)\b|$)", re.I),
+    re.compile(r"\b(?:does|do|did)\s+(?P<thing>(?:(?!(?:to|in|on|at|for|with|from|per)\b)\S+\s+)+?)"
+               r"(?=\S+(?:\s+(?:now|today|tonight|tomorrow|to|in|on|at|for|with|from|per)\b|$))", re.I))
+
+
+def _another_in_its_place(offered: str, tail: str) -> "tuple[str, str | None] | None":
+    """What a yes puts in the place of the offered question's own thing, and the
+    question with it there: ("a chest freezer", "how much does a chest freezer
+    cost"). The question is None where its own thing cannot be told; None in
+    all where the reply changes nothing."""
+    read = _ANOTHER_IN_ITS_PLACE_RE.fullmatch(tail.strip(" \t\n.,;:!?"))
+    if read is None or not (read["but"] or read["instead"]):
+        return None
+    other, question = read["other"].strip(), offered.strip().rstrip("?.! ")
+    place = _NAMED_PLACE_RE.search(question)
+    if place is not None and other[:1].isupper():
+        return other, question[:place.start(1)] + other + question[place.end(1):]
+    for form in _THE_THING_ASKED_ABOUT:
+        thing = form.search(question)
+        if thing is not None:
+            after = question[thing.end("thing"):].lstrip()
+            return other, f"{question[:thing.start('thing')]}{other} {after}".strip()
+    return other, None
+
+
 def _holds_only_the_question_shown(text: str, query: str) -> bool:
     """Whether ``text`` says nothing but words of the search an offer showed,
     in any order: "how much a generator costs" is "how much does a generator
@@ -9143,7 +9178,7 @@ LADDER_STEPS = (
 # this table is refused there.
 LADDER_ACTS = (
     "empty_input_prompt", "ipv6_offer_reply", "ipv6_offer_ask_once",
-    "search_offer_declined", "search_offer_ask_once", "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
+    "search_offer_declined", "search_offer_ask_once", "search_offer_changed", "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "look_taken_again",
@@ -12561,6 +12596,9 @@ class ConversationRouter(RouterInterface):
         if how == "ask":
             return Claim("pending_search_offer", "firm", answerer="code",
                          act=("search_offer_ask_once", _s, offered))
+        if how == "changed":
+            return Claim("pending_search_offer", "firm", answerer="code",
+                         act=("search_offer_changed", _s, offered, _held(more)))
         if how == "accepted":
             return Claim("pending_search_offer", "firm", answerer="tool",
                          tool="web_search", arguments=(("query", more),),
@@ -12608,6 +12646,28 @@ class ConversationRouter(RouterInterface):
             source="explain_offer_ask_once", handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
         self._record(result, turn.t0, "explain_offer_ask_once")
+        self._stage("pending_search_offer", "matched", since, result)
+        return result
+
+    def _act_search_offer_changed(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_search_offer entry's act on a yes that puts another thing
+        in the question's place: nothing is searched, and the search it asks for
+        is offered, its words shown, for a yes of its own."""
+        _kind, since, offered, (other, question) = claim.act
+        user_input = turn.original_input
+        glass.emit("decision", "search_offer_changed", detail={
+            "offered_query": offered, "user_msg": user_input, "query": question})
+        if question:
+            text = self._offer_a_held_search(user_input, question)
+        else:
+            self._conv.pending_search_offer = None
+            text = (f'I have not searched the web. Ask the whole question with "{other}" '
+                    "in it, and I will show you the search before it goes.")
+        result = RouteResult(
+            text=text, source="search_offer_changed", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="held_search_offer"))
+        self._append_history(user_input, result.text)
+        self._record(result, turn.t0, "search_offer_changed")
         self._stage("pending_search_offer", "matched", since, result)
         return result
 
@@ -19524,7 +19584,8 @@ class ConversationRouter(RouterInterface):
         This is the reading alone: it changes nothing. None when no offer
         stands; else (how, offered, more), the offered question with
         "declined" (more: None), "accepted" (more: the query to run), "ask"
-        (a consent asked back as a question; more: None) or "lapsed" (more:
+        (a consent asked back as a question; more: None), "changed" (another
+        thing in its place; more: _another_in_its_place) or "lapsed" (more:
         what the lapse's record adds, as (name, value) pairs).
         The ladder's entry claims on it; its acts clear the offer and answer,
         and the walk clears a lapsed offer and writes the lapse's record.
@@ -19556,6 +19617,11 @@ class ConversationRouter(RouterInterface):
             # on its own merits, exactly as the action offer does.
             return "lapsed", offered, ()
         tail = MemoryManager.strip_affirmative_prefix(user_input)
+        # A yes with another thing in its place is no yes to the words shown:
+        # the search it asks for is offered in its own words.
+        changed = _another_in_its_place(str(offered), tail)
+        if changed is not None:
+            return "changed", offered, changed
         # A lookup tail is consent to the OFFERED lookup only where it names no
         # other subject: "yes, search for it" is, "yes, search for flights to
         # rome" is not (it once sent the offered question and dropped this
