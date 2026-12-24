@@ -4439,14 +4439,22 @@ def _another_in_its_place(offered: str, tail: str) -> "tuple[str, str | None] | 
     return other, None
 
 
+# What an offer leaves out of the question it shows ("weather in Paris tomorrow").
+_ASKED_WITH_RE = re.compile(r"^\s*what(?:['\u2019]?s|\s+is|\s+are)\s+(?:the\s+)?", re.IGNORECASE)
+_NAMES_NOTHING = frozenset({"the", "a", "an", "of"})
+
+
 def _holds_only_the_question_shown(text: str, query: str) -> bool:
-    """Whether ``text`` says nothing but words of the search an offer showed,
-    in any order: "how much a generator costs" is "how much does a generator
-    cost", whose "does" leaves its verb without the s."""
+    """Whether ``text`` is the question of the search an offer showed ("what is
+    the weather in Paris tomorrow"), or says nothing but words of it, in any
+    order: "how much a generator costs" is "how much does a generator cost",
+    whose "does" leaves its verb without the s."""
+    if _clause_key(_ASKED_WITH_RE.sub("", text)) == _clause_key(query):
+        return True
     shown = set(_reply_words(query))
     if "does" in shown:
         shown |= {word + ending for word in shown for ending in ("s", "es")}
-    said = set(_reply_words(text))
+    said = set(_reply_words(text)) - _NAMES_NOTHING
     return bool(said) and said <= shown
 
 

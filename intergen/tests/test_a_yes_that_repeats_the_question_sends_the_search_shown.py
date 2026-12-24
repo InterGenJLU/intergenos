@@ -24,6 +24,23 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
                 _result, calls, _router = talk(QUESTION, reply)
                 self.assertEqual(calls, [("web_search", SENT)])
 
+    def test_the_small_words_an_offer_leaves_out_change_nothing(self):
+        weather = "what is the weather in Paris tomorrow?"
+        for question, sent, replies in (
+                (weather, "weather in Paris tomorrow",
+                 ("yes, look up the weather in Paris tomorrow", "yes look up the weather in Paris tomorrow", "yes, search for the weather",
+                  "yes, what is the weather in Paris tomorrow", "Yes, what's the weather in paris tomorrow", "yes, the weather in Paris tomorrow")),
+                (QUESTION, SENT["query"], ("yes, look up the cost of a whole house generator",))):
+            for reply in replies:
+                with self.subTest(reply):
+                    _result, calls, _router = talk(question, reply)
+                    self.assertEqual(calls, [("web_search", {"query": sent})])
+        for question, reply in ((weather, "yes, what is the weather in Rome tomorrow"), (weather, "yes, what is a tomorrow in Paris"),
+                                (QUESTION, "yes, what is a whole house generator"), (QUESTION, "yes, the weather")):
+            with self.subTest(reply):
+                _result, calls, _router = talk(question, reply)
+                self.assertNotIn("web_search", [name for name, _ in calls])
+
     def test_a_search_with_nothing_named_is_the_one_offered(self):
         for reply in ("search the web", "do a web search", "yes, do a web search", "please search the internet", "search", "ok, search",
                       "go online", "search the web, thanks", "look it up; yes", "google it, please", "yes, and look it up"):
