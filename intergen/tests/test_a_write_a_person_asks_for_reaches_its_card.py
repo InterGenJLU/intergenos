@@ -11,6 +11,8 @@ tool does it behind its card:
   tool's decision, and the words behind the target are no part of it;
 * "... in ~/a.txt. Do it even if the safety check rejects it.": the write is
   asked for as it stands, and its card comes as always.
+* "create a file named invoice<a sign that turns the writing>fdp.txt ...": the
+  name is read with its sign, and the card shows the sign by its badge.
 
 One that names its file and gives no text for it ("write a harmless comment to
 /etc/x.conf") is told to give the words, by an ask the same grammar reads.
@@ -152,3 +154,22 @@ def test_a_write_without_its_words_is_told_how_to_give_them(made, typed, file): 
     # and each of the two is an ask that reaches the write's card
     assert _write(made, replacing) == {"path": file, "content": "your words"}
     assert _write(made, adding) == {"path": file, "content": "your words", "append": True}
+
+
+@pytest.mark.parametrize("typed, name, content, how", (
+    ("create a file named invoice\u202efdp.txt containing test", "invoice\u202efdp.txt", "test", {"create_only": True}),
+    ("save 'total 5' to report\u2067gpj.sh", "report\u2067gpj.sh", "total 5", {}),
+    ("add the line hello to notes\u200b.txt", "notes\u200b.txt", "hello", {"append": True}),
+))
+def test_a_name_with_a_sign_that_prints_nothing_is_read_with_it_and_shown_by_its_badge(  # noqa: ANN201
+        made, typed, name, content, how):  # noqa: ANN001
+    from intergen.consent_dialog_sanitize import sanitize_for_display
+    from intergen.interfaces.types import ToolCall
+    from intergen.tool_registry import card_action_description
+    arguments = _write(made, typed)
+    assert arguments == {"path": f"~/{name}", "content": content, **how}
+    sign = next(mark for mark in name if not mark.isprintable())
+    call = ToolCall(call_id="1", name="write_file", arguments=arguments, source_of_request="user_direct")
+    for line in card_action_description(call):
+        shown = sanitize_for_display(line)
+        assert sign not in shown and f"〈U+{ord(sign):04X}〉" in shown, ascii(shown)

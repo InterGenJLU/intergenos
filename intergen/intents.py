@@ -853,12 +853,16 @@ _WRITE_TARGET_INTRO = (
     r"(?:(?:the|a|an|my)\s+)?(?:new\s+)?(?:text\s+)?file\s+"
     r"(?:(?:called|named)\s+|at\s+)?")
 _WRITE_AT_ITS_END = r"(?:the\s+(?:end|bottom)\s+of\s+)?"
+# The signs that print nothing: one that turns the writing's direction, one of no
+# width. A bare file name that holds one is read with it, as a path that holds
+# one is, and every card shows it by its badge ("invoice〈U+202E〉fdp.txt").
+_UNPRINTED = "\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
 _WRITE_TARGET = (
     r"(?P<target>\"[^\"]+\"|'[^']+'"
     r"|(?:~|\$HOME|\$\{HOME\})(?:/[^\s\"']*)?"
     r"|/[^\s\"']+"
     r"|[\w.-]+/[^\s\"']+"
-    r"|[\w-][\w.-]*\.\w+)")
+    r"|[\w-][\w" + _UNPRINTED + r".-]*\.\w+)")
 # The rights a request asks for behind its target ("as administrator"). They are
 # read past, never followed: who a write runs as is the write tool's decision,
 # told on its card, and the builder takes them only where the tool needs them.
