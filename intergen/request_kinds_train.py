@@ -25,10 +25,10 @@ THE SET-ASIDE SIDE. An example marked "aside" is not taught: it is what the
 layer is measured on. --all teaches those too, for a layer that is measured on
 other requests.
 
-THE WRITTEN SIDE. An example marked "written" was written by the assistant's
-own local model, from a list of subjects, and read by hand before it came in.
-It is taught beside the real ones and weighs a part of one (WRITTENS_WEIGHT);
-nothing is ever measured on it.
+THE WRITTEN SIDE. An example marked "written" was written from a list of
+subjects, by the assistant's own local model or by hand, and each was read by
+hand before it came in. It is taught beside the real ones and weighs a part of
+one (WRITTENS_WEIGHT); nothing is ever measured on it.
 
 WHAT IS WRITTEN. data/request-kinds.npz is the layer; data/request-kinds.json
 says what it was made of: the hash of the examples, of this file, of the
