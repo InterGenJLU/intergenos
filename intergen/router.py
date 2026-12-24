@@ -52,7 +52,7 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
-                                 refers_back, turn_clauses, turn_forbids_tools,
+                                 refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
                                  written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
@@ -12390,7 +12390,8 @@ class ConversationRouter(RouterInterface):
         whole = split and not turn.explain_prior and not turn.instructional_compound
         owed, notes = (), ()
         if whole:
-            whole = turn.forget_in_compound
+            # A text and its save are one request: whole, it reaches the offer to save it.
+            whole = turn.forget_in_compound or saves_its_own_writing(turn.user_input)
             if not whole:
                 # The fast-path question asks the router's own predicates, one
                 # of which keeps a working note of the turn: asked as a
@@ -17902,7 +17903,8 @@ class ConversationRouter(RouterInterface):
             from intergen.request_asked import asks_for_an_act
         except ImportError:     # absent: no described text is read, as in _subject_of_the_turn
             asks_for_an_act = None
-        if _act_card_described_text_asked(user_input, asks_for_an_act):
+        # The text to save is not written yet: no empty file and no earlier reply in its place.
+        if saves_its_own_writing(user_input) or _act_card_described_text_asked(user_input, asks_for_an_act):
             return None
         prior_draft = None
         hist = self._conv.history

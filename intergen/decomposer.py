@@ -48,7 +48,7 @@ from intergen.intents import (
 from intergen.interfaces.types import HardwareTierLevel
 from intergen.request_frames import (
     asks_only_for_the_result, asks_to_run, command_frame_matches, command_quote_spans,
-    only_opens, strip_command_frame)
+    only_opens, read_request_frame, strip_command_frame)
 
 logger = logging.getLogger(__name__)
 
@@ -1080,6 +1080,31 @@ def split_compound(query: str) -> list[str]:
             cleaned.extend(own_account_compound_parts(part) or [part])
 
     return cleaned if len(cleaned) > 1 else [query]
+
+
+# A WRITING AND ITS SAVE ARE ONE REQUEST. "Write a README for my new project and
+# save it to ~/Documents/README.md": the save's "it" is the text the words before
+# it ask for. Taken one at a time, the text came, and "save it to ..." stood
+# alone before a model that could save nothing, or, where the model holds the
+# file tool, wrote another text into the file. The words between the two
+# ("a script to find big files and delete the oldest") say what is written.
+_ASKS_FOR_A_WRITING = re.compile(r"(?:write|draft|compose|create|make|generate)\b", re.IGNORECASE)
+_SAVES_IT = re.compile(r"save\s+(?:it|that|this)\b", re.IGNORECASE)
+
+
+def saves_its_own_writing(query: str) -> bool:
+    """Whether the last part of a request saves what the words before it write.
+
+    Read by the router where it decides that a request goes to the model whole,
+    and where it offers a file before any text is written: such a request
+    reaches the step that offers to save the finished text at the named path.
+    """
+    request = read_request_frame(query)
+    text = request.asked or request.text
+    parts = split_compound(text)
+    return (len(parts) > 1 and bool(_SAVES_IT.match(parts[-1]))
+            and bool(_ASKS_FOR_A_WRITING.match(parts[0]))
+            and not _SENTENCE_END.search(text.rstrip(" .!?")))
 
 
 def decomposition_preface(sub_queries: list[str]) -> str:
