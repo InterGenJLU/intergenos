@@ -74,6 +74,7 @@ from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
+from intergen import package_wishes as _package_wishes
 from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
 from intergen.interfaces.types import (
@@ -828,6 +829,12 @@ _PACKAGE_NAME_SKIP = frozenset({
     "the", "a", "an", "my", "package", "app", "application", "program",
     "software",
 })
+
+
+# A removal read for a wish, in the shape of a row of _STOPPED_ACTS (safety):
+# what it asked for, and nothing the code offers in its place.
+_REMOVAL_WISH = ("remove", re.compile(r"\b(?:remove|uninstall)\b", re.IGNORECASE),
+                 "to have {object} removed", "", "", "")
 
 
 def _the_removals_names(text: str) -> "tuple[str, ...]":
@@ -22435,6 +22442,35 @@ class ConversationRouter(RouterInterface):
             return None
         return text
 
+    def _the_acts_wish(self, act: tuple, question: str) -> "_package_wishes.Wish | None":
+        """What an install or a removal asks for where its words name no
+        package but a kind of program, a job or a driver (package_wishes.wish,
+        read behind the act's verb); None for any other act, for a list of
+        several objects, and with no index to look a name up in."""
+        index = _indexed_packages() if act[0] in ("install", "remove") else None
+        verb = act[1].search(question or "") if index is not None else None
+        if verb is None or (act[0] == "install" and len(stopped_act_objects(act, question)) > 1):
+            return None
+        return _package_wishes.wish(question[verb.end():], index)
+
+    def _installed_here(self, name: str) -> bool:
+        """Whether pkm's record holds ``name`` as installed; a record that
+        cannot be read is logged and says no."""
+        try:
+            return bool(self._pkm_record.installed(name))
+        except _package_questions.RecordUnreadable:
+            logger.warning("pkm's record not read for %r", name, exc_info=True)
+            return False
+
+    def _installed_for_a_removals_wish(self, text: str) -> "list[_package_wishes.Fit]":
+        """The packages installed here that a removal's wish is described by:
+        "remove the file manager", [nautilus]; [] where it names a package."""
+        asked = self._the_acts_wish(_REMOVAL_WISH, text)
+        if asked is None or asked.job or asked.device != "":
+            return []
+        packages, _here, words = _package_wishes.fits(asked, _indexed_packages())
+        return [f for f in packages if words == asked.words and self._installed_here(f.name)]
+
     def _stopped_act(self, act: tuple, question: str) -> "tuple[str, str] | None":
         """Kind (c): (the act named by the person's own objects, the next
         step), which stopped_act_reply joins to the sentence that nothing was
@@ -22445,7 +22481,20 @@ class ConversationRouter(RouterInterface):
         not hold is told so after them, with how to look for it, never one in
         place of the other. A revert that names no object gets the history of
         package changes (stopped_act_without_object); another act that names
-        none, None."""
+        none, None. An install or a removal whose words are a wish and name no
+        package (_the_acts_wish) is answered with what fits it here, and one
+        package that alone fits an install is offered by its name."""
+        asked = self._the_acts_wish(act, question)
+        if asked is not None and act[0] == "remove":
+            return (act[2].format(object=asked.said),
+                    _package_wishes.told_for_removal(self._installed_for_a_removals_wish(question)))
+        if asked is not None:
+            told, one = _package_wishes.told_for_install(asked, _indexed_packages(), self._installed_here)
+            if one:
+                command = act[3].format(object=one)
+                told += " " + (self._stage_action_offer_or_handoff(command, "run_command", question)
+                               or STOPPED_REPLY_WORDS["act_terminal"].format(command=command))
+            return stopped_act_named(act, [asked.said]), told
         objects = stopped_act_objects(act, question)
         if not objects:
             return stopped_act_without_object(act, question)
@@ -25006,6 +25055,9 @@ class ConversationRouter(RouterInterface):
                 logger.debug("web-search target extraction failed", exc_info=True)
             return {"query": request_text}
         if tool_name == "manage_packages":
+            # "search for a video editor I could install" asks for a search: what
+            # the person could do with what it finds is no install asked for.
+            user_input = _package_wishes.without_what_could_be_done(user_input)
             low = user_input.lower()
             parts = low.split()
             # A package's currency, roll-back, installed status or availability is
@@ -25031,6 +25083,15 @@ class ConversationRouter(RouterInterface):
             if "install" in parts:
                 idx = parts.index("install")
                 pkg = _package_name_after(parts, idx)
+                # A WISH, NOT A NAME: "install a web server", "install something
+                # to edit photos" and "install the drivers for my printer" name
+                # no package, and the first word was taken for one
+                # (package_wishes.wish). It is answered as the stopped act
+                # composes it, with what fits it on this machine.
+                act = next(row for row in _STOPPED_ACTS if row[0] == "install")
+                if self._the_acts_wish(act, user_input) is not None:
+                    self._install_not_held = (act, user_input)
+                    return None
                 # A REFERENT is not a package name. "install it" (the second half
                 # of "find a pdf editor and install it", after the decomposer
                 # splits it) used to dispatch package="it", which the consent gate
@@ -25057,7 +25118,6 @@ class ConversationRouter(RouterInterface):
                 # the install is built as before.
                 index = _indexed_packages()
                 if index is not None:
-                    act = next(row for row in _STOPPED_ACTS if row[0] == "install")
                     objects = stopped_act_objects(act, user_input)
                     if len(objects) == 1 and objects[0] in index:
                         return {"action": "install", "package": objects[0]}
@@ -25071,6 +25131,15 @@ class ConversationRouter(RouterInterface):
                 # names nothing and asks, the same as install.
                 verb = "remove" if "remove" in parts else "uninstall"
                 pkg = _package_name_after(parts, parts.index(verb))
+                # "remove the file manager" is on the package described as one
+                # that is installed here, never on the package "file"; where
+                # several are, the person says which.
+                fitting = self._installed_for_a_removals_wish(user_input)
+                if len(fitting) > 1:
+                    self._install_not_held = (_REMOVAL_WISH, user_input)
+                    return None
+                if fitting:
+                    return {"action": "remove", "package": fitting[0].name}
                 if not pkg or _is_referential_argument(pkg):
                     resolved = self._resolved_referent()
                     if not resolved:
@@ -25224,7 +25293,7 @@ class ConversationRouter(RouterInterface):
             from intergen.intents import PROGRAM_KIND_REQUEST
             kind = re.search(PROGRAM_KIND_REQUEST, low)
             if kind:
-                term = kind.group(1).strip()
+                term = _package_wishes.without_praise(kind.group(1))
                 if term:
                     return {"action": "search", "query": term}
             # SEARCH fallback (2026-07-14): extract the actual search TERM
@@ -25403,7 +25472,7 @@ class ConversationRouter(RouterInterface):
                       r"(?:package[s]?\s+(?:for\s+|called\s+|named\s+)?)?(.+)", low)
         if not m:
             return ""
-        term = re.sub(r"\s+package[s]?$", "", m.group(1).strip()).strip()
+        term = _package_wishes.without_praise(re.sub(r"\s+package[s]?$", "", m.group(1).strip()))
         return term if term and len(term.split()) <= 4 else ""
 
     @staticmethod
@@ -25888,6 +25957,22 @@ class ConversationRouter(RouterInterface):
             if page is not None and not page[1] and not _web_search_snippets(output):
                 return f"The page returned no readable text; the link is {page[0]}"
 
+        # A package search that matched nothing names no package of that name,
+        # never an application absent from this machine: the search reads the
+        # package index, and over a search for "firefox app" that found nothing
+        # the model answered "there's no Firefox app on this machine" with
+        # firefox 140.9.0esr installed (measured on the 9B, 2026-11-03).
+        if tool_name == "manage_packages":
+            unmatched = re.fullmatch(r"No packages matching '(.+)'", out)
+            # "search for a pdf editor": the closing phrase is what is searched
+            # for, no other place (_an_acts_purpose).
+            place = another_place_named(user_input) if unmatched else None
+            if unmatched and (place is None or _an_acts_purpose(place)):
+                # A person who looks for a kind of program is told what fits it
+                # by its own description (package_wishes), here or in the index.
+                fits = _package_wishes.told_for_search(unmatched.group(1), _indexed_packages())
+                return (f"There's no package named '{unmatched.group(1)}' in "
+                        f"the package index." + (f" {fits}" if fits else ""))
         # This machine's value is not the answer to a question about another
         # place (intents.another_place_named), whatever read produced it: the
         # state cache's polled hostname answered "what's my hostname on that
@@ -25897,16 +25982,6 @@ class ConversationRouter(RouterInterface):
         if (own_account_arm(user_input) is None
                 and another_place_named(user_input) is not None):
             return None
-        # A package search that matched nothing names no package of that name,
-        # never an application absent from this machine: the search reads the
-        # package index, and over a search for "firefox app" that found nothing
-        # the model answered "there's no Firefox app on this machine" with
-        # firefox 140.9.0esr installed (measured on the 9B, 2026-11-03).
-        if tool_name == "manage_packages":
-            unmatched = re.fullmatch(r"No packages matching '(.+)'", out)
-            if unmatched:
-                return (f"There's no package named '{unmatched.group(1)}' in "
-                        f"the package index.")
         # A UNIT'S STATUS IS STATED IN CODE. The service tool's status read is
         # the service manager's own account of the unit, and the person is told
         # its Active and Loaded lines as they are (_unit_status_sentence). Read

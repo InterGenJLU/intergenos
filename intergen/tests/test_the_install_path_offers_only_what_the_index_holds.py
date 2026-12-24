@@ -45,12 +45,16 @@ def _offered(name: str) -> str:
 
 class _Index:
     """The case's own index, for every reader of it: the screens' and the
-    stopped act's (_indexed_packages) and the resolver pkm install asks."""
+    stopped act's (_indexed_packages) and the resolver pkm install asks. No
+    package of it is described and no application stands on the machine, so
+    nothing fits a wish (package_wishes)."""
 
     def __init__(self, names):
         self._patches = [
             mock.patch("intergen.safety._indexed_packages", return_value=names),
             mock.patch("intergen.router._indexed_packages", return_value=names),
+            mock.patch("intergen.package_wishes.descriptions", return_value={}),
+            mock.patch("intergen.package_wishes.applications", return_value=[]),
             mock.patch.object(router_module.ConversationRouter, "_package_in_index",
                               lambda _self, name: names is not None and name in names)]
 
@@ -133,12 +137,22 @@ class TheInstallPathOffersOnlyWhatTheIndexHolds(unittest.TestCase):
                 check(result.text)
 
     def test_an_object_the_index_lacks_is_named_never_offered(self):
-        for typed, word in (("install a web server", "web"),
-                            ("install the tools for port forwarding", "tools"),
-                            ("install chromium-dev-tools", "chromium-dev-tools"),
-                            ("install a pdf reader", "pdf")):
+        for typed, word in (("install chromium-dev-tools", "chromium-dev-tools"),
+                            ("install the vlc player", "vlc")):
             self._each_floor(typed, lambda text, word=word: self.assertEqual(
                 text, f"You asked to have {word} installed. {NOTHING_DONE} {_no_package(word)}"))
+
+    def test_a_kind_of_program_is_no_packages_name(self):
+        # These were answered that no package is named web, tools or pdf.
+        for typed, asked, that, word in (
+                ("install a web server", "a web server", "as one", "web"),
+                ("install the tools for port forwarding", "the tools for port forwarding", "for that",
+                 "forwarding"),
+                ("install a pdf reader", "a pdf reader", "as one", "pdf")):
+            self._each_floor(typed, lambda text, asked=asked, that=that, word=word: self.assertEqual(
+                text, f"You asked to have {asked} installed. {NOTHING_DONE} No package in this machine's index "
+                      f"is described {that}. `pkm search {word}` lists every package that holds that word in "
+                      "its name or description."))
 
     def test_two_the_index_lacks_are_each_named(self):
         self._each_floor("install vlc and chromium-dev-tools", lambda text: self.assertEqual(
