@@ -117,7 +117,7 @@ def test_a_text_that_cannot_be_read_leaves_the_reason(made, monkeypatch):  # noq
 def _taught(made):  # noqa: ANN001, ANN202
     from intergen.router import _act_card_text
     typed = "Rename my file draft.txt to notes_draft.txt"
-    text, step = _act_card_text(typed, {}, made.router._act_card_taught)
+    text, step = _act_card_text(typed, {}, made.router._taught_for_the_act_card)
     assert step == "general"
     return text[len(OPENING.format(typed)):].strip()
 

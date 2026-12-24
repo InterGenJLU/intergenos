@@ -8914,7 +8914,7 @@ THE_ACT_CARD = "act_card"
 # A place that is never written is told in the write tool's own words. Else the
 # first entry of the closed list below one of whose words the subject's reader
 # gave the turn under that entry's kind; else our own how-to text for the act
-# (ConversationRouter._act_card_taught), else the plain general step. Each step
+# (ConversationRouter._taught_for_the_act_card), else the plain general step. Each step
 # names what a person opens on an installed system and what they find there, and
 # none promises a later release.
 _ACT_CARD_SAID = ('You asked: "{request}". I\'m not able to do that for you, '
@@ -15033,7 +15033,7 @@ class ConversationRouter(RouterInterface):
             "act_card", "firm", answerer="code",
             act=("act_card_answer", _s, asked, things, found.words)), found)
 
-    def _act_card_taught(self, typed: str, words) -> "tuple[str, str] | None":  # noqa: ANN001
+    def _taught_for_the_act_card(self, typed: str, words) -> "tuple[str, str] | None":  # noqa: ANN001
         """Our own how-to text for the act the turn asks for, as (name, text),
         or None: the how-to question a person would ask to do it themselves
         (act_card.the_questions_of) put to the how-to reading, which writes
@@ -15064,7 +15064,7 @@ class ConversationRouter(RouterInterface):
         every code-owned answer is, and recorded. Nothing runs."""
         _kind, since, asked, things, words = claim.act
         text, step = _act_card_text(turn.original_input, words,
-                                    self._act_card_taught)
+                                    self._taught_for_the_act_card)
         result = RouteResult(
             text=text, source=THE_ACT_CARD, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))
