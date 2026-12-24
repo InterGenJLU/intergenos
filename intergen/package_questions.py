@@ -57,6 +57,7 @@ from intergen.intents import (_NOT_A_PACKAGE, _ON_THIS_MACHINE, _REQUEST_END,
                               PACKAGE_CURRENCY_QUESTION,
                               PACKAGE_HAVE_QUESTION,
                               PACKAGE_LEADING_FORMS,
+                              PACKAGE_REQUEST_FRAME,
                               PACKAGE_ROLLBACK_REQUEST,
                               PACKAGE_THERE_QUESTION)
 
@@ -128,6 +129,48 @@ def asked(text: str) -> "tuple[str, str] | None":
                 parts.get(word) for word in ("kind", "index", "install"))
             return ("availability" if named else "availability_if_known",
                     parts["name"].lower())
+    return None
+
+
+# A read of one package asked for by its name: what it is ("tell me about the vlc
+# package"), and whether its files are whole ("verify the integrity of the
+# installed vlc package"). The words say that a package is meant: "tell me about
+# vlc" and "verify the download" are not read here.
+_NAMED = r"(?:the\s+|my\s+)?(?:installed\s+)?" + _NOT_A_PACKAGE + r"([a-z0-9][\w.+-]*)"
+# "tell me about the best package" has the same shape. A name pkm knows is one
+# whatever the word; of a name it does not know, these say which package is
+# meant and are no name.
+_WHICH_PACKAGE = frozenset(
+    "the a an my your our their any some every each no one another other same right wrong best worst latest newest oldest "
+    "new old first last next previous current main default required missing broken whole entire complete full "
+    "biggest largest smallest big small good better free paid popular important installed available update "
+    "care relief aid stimulus benefits holiday travel tour gift salary".split())
+_READ_BY_NAME = tuple((act, re.compile(
+    r"^(?:" + PACKAGE_REQUEST_FRAME + r")?" + expression + r"(?:\s+" + _ON_THIS_MACHINE + r")?" + _REQUEST_END,
+    re.IGNORECASE)) for act, expression in (
+    ("info", r"(?:(?:tell|show)\s+me\s+(?:(?:more|something|all|everything)\s+)?about|describe|"
+             r"(?:(?:give|get|show)\s+me\s+)?(?:some\s+|the\s+|more\s+)?(?:info|information|details)\s+"
+             r"(?:on|about|for|of)|what(?:['’]?s|\s+is))\s+" + _NAMED + r"\s+package"),
+    ("info", r"what\s+does\s+" + _NAMED + r"\s+package\s+(?:do|contain|provide|include)"),
+    ("verify", r"(?:verify|validate|check)\s+(?:the\s+)?(?:integrity|checksums?|files)\s+of\s+" + _NAMED
+               + r"(?:\s+package)?"),
+    ("verify", r"(?:verify|validate)\s+(?:the\s+|my\s+)?(?:installed\s+" + _NOT_A_PACKAGE
+               + r"([a-z0-9][\w.+-]*)(?:\s+package)?|" + _NOT_A_PACKAGE + r"([a-z0-9][\w.+-]*)\s+package)"),
+    ("verify", r"is\s+" + _NAMED + r"\s+package\s+(?:still\s+)?(?:intact|whole|damaged|corrupt(?:ed)?|broken)"),
+))
+
+
+def read_by_name(text: str, known) -> "tuple[str, str] | None":
+    """("info", name) or ("verify", name) for a request that asks for that read
+    of a package by its name; None for any other. ``known`` says whether pkm
+    knows a name; one it does not know is read where the words call it a
+    package or installed, so that the read says it is not there."""
+    for act, expression in _READ_BY_NAME:
+        found = expression.match((text or "").strip())
+        if found:
+            name = next(name for name in found.groups() if name).lower()
+            called_one = re.search(r"\b(?:package|installed)\b", text, re.IGNORECASE)
+            return (act, name) if known(name) or (called_one and name not in _WHICH_PACKAGE) else None
     return None
 
 

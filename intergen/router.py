@@ -19493,7 +19493,22 @@ class ConversationRouter(RouterInterface):
                                keyword_evidence={"rule": "package_record_question",
                                                  "words": user_input,
                                                  "matched_input": user_input})
+        # "tell me about the vlc package" and "verify the installed vlc package"
+        # are the package tool's own reads.
+        if match.intent_id is None and self._package_read_by_name(user_input) is not None:
+            return MatchResult(intent_id="manage_packages", score=1.0,
+                               layer="keyword", tool_name="manage_packages",
+                               keyword_evidence={"rule": "package_read_by_name",
+                                                 "words": user_input,
+                                                 "matched_input": user_input})
         return match
+
+    def _package_read_by_name(self, user_input: str) -> "tuple[str, str] | None":
+        """(info or verify, the package) for a request that asks for that read
+        by name (package_questions.read_by_name); the index and the record of
+        installed packages say which names pkm knows. None for any other."""
+        return _package_questions.read_by_name(
+            user_input, lambda name: self._package_in_index(name) or self._installed_here(name))
 
     def _installed_application_named(self, name: str):
         """The installed application ``name`` is, asked of the registered
@@ -25080,6 +25095,11 @@ class ConversationRouter(RouterInterface):
                     asked[0] != "availability_if_known"
                     or self._package_question_answer(user_input) is not None):
                 return None
+            # INFO and VERIFY by the package's name, ahead of the branches that
+            # read a word alone: "verify the installed vlc package" is no list.
+            read = self._package_read_by_name(user_input)
+            if read is not None:
+                return {"action": read[0], "package": read[1]}
             if "install" in parts:
                 idx = parts.index("install")
                 pkg = _package_name_after(parts, idx)
