@@ -11553,13 +11553,15 @@ class ConversationRouter(RouterInterface):
             return "not sure"
         if kind.name != "act":
             from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look,
-                                                asks_for_an_act, names_nothing_of_its_own)
+                                                asks_for_an_act, names_nothing_of_its_own,
+                                                names_this_talk)
             if asks_for_an_act(turn.dispatch.text) and not (
                     kind.name == "read" and asks_for_a_look(turn.dispatch.text)):
                 return "the request asks for an act"
         if turn.decomposition.needs_decomposition:
             return "the request is split (needs_decomposition)"
-        if self._carries_an_earlier_subject(turn):
+        if (self._carries_an_earlier_subject(turn)
+                and not (kind.name == "read" and names_this_talk(turn.dispatch.text))):
             return "the turn carries an earlier subject"
         if kind.name == "read" and self._conv.history and names_nothing_of_its_own(turn.dispatch.text):
             return "the turn names nothing of its own behind a talk"

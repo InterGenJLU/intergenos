@@ -375,11 +375,13 @@ def _kind(name: str, first: str, **fields) -> Kind:  # noqa: ANN003
 NAMER: str | None = None
 
 KINDS = (
-    # a state of this machine, or a file on it
+    # a state of this machine, or a file on it; and what the code knows of the
+    # assistant itself: a question about it that the namer is not sure of
+    # reaches the readings
     _kind("read", "direct_answer ip",
           routes=("attached_devices", "connection", "printers", "services",
                   "machine_state", "memory_use", "processor_use", "this_system", "applications", "packages",
-                  "account", "disks", "files"),
+                  "account", "disks", "the_assistant", "files"),
           ahead=("disks",), general=False, least_margin=0.4),
     # how something is done here, or what it is
     _kind("manual", "explain", routes=("manual_page",), least_margin=0.5),
@@ -391,8 +393,7 @@ KINDS = (
     # something to remember or to forget
     _kind("memory", "memory forget_in_compound"),
     # the assistant itself
-    _kind("self", "capability_question identity", routes=("the_assistant",),
-          least_margin=0.4),
+    _kind("self", "capability_question identity"),
     # two requests in one
     _kind("two", "decomposed"),
     # talk, writing and general knowledge

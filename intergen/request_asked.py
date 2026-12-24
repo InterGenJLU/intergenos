@@ -177,6 +177,15 @@ def names_nothing_of_its_own(text: str) -> bool:
     return bool(words) and all(word.isdigit() or word in _NAMES_NO_THING for word in words)
 
 
+_THIS_TALK = re.compile(r"\bthis (?:conversation|chat|assistant|ai)\b", re.I)
+
+
+def names_this_talk(text: str) -> bool:
+    """True where ``text`` names the talk itself or the assistant in it ("is this
+    conversation being recorded"): that is no earlier subject of the talk."""
+    return _THIS_TALK.search(text) is not None
+
+
 _MEANS = frozenset("mean meaning means meant".split())
 _MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
 _DOING = frozenset(

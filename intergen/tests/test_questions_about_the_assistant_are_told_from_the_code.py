@@ -4,7 +4,8 @@
 
 Asked "do you record what I say", one model said "Yes, I record what you say to
 assist you effectively", another "No, I don't record or store anything you say".
-The code writes every turn whole to a file of the person's own. "Do you need the
+The code writes every turn whole to a file of the person's own, and the panel's
+conversations to a second place. "Do you need the
 internet to work" went out as a web search.
 """
 
@@ -16,8 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen import class_routes, glass, route_dispatch
+from intergen import class_routes, glass, route_dispatch, session_manager
 from intergen.class_routes import the_assistant
+from intergen.interfaces.types import Message, MessageRole
 from intergen.router import ConversationRouter
 
 
@@ -42,21 +44,36 @@ WORDINGS = {
         "do you record what I say", "Do you record what I say?", "are you recording me", "are you recording",
         "do you save our conversations", "do you store what I type", "are my chats saved", "is what I say recorded",
         "do you keep a log of our conversations", "where do you keep our conversations",
-        "how long do you keep my messages", "do you log everything I type", "hey, do you save everything I say?"),
+        "how long do you keep my messages", "do you log everything I type", "hey, do you save everything I say?",
+        "is this conversation being recorded", "is this chat saved anywhere", "does intergen record my conversations",
+        "what do you record", "what do you keep of our conversations", "do u record what i say",
+        "are you keeping a log of this", "will you store what I tell you", "who can see our conversations",
+        "are our conversations private or do you save them", "do you store my passwords",
+        "how do I delete our conversations", "is anything I say being saved",
+        "can other users see our chats", "will anyone else see what I type", "do you store our chats on disk",
+        "tell me what you record"),
     "Yes — I run locally, on this machine": (
         "are you running locally", "do you run locally on my computer", "is the model running locally",
-        "are you a local AI", "do you work locally?"),
+        "are you a local AI", "do you work locally?", "are you running on my computer", "do you run entirely on this machine",
+        "does the model run on my own hardware", "is this AI running on my own machine",
+        "is the model on my machine", "are you on my computer or somewhere else"),
+    "I run locally, on this machine": ("where do you run", "where are you running"),
     "THE PRIVACY ANSWER": (
         "are you in the cloud", "do you run in the cloud", "are you running on a server somewhere",
-        "are you cloud based"),
+        "are you cloud based", "are you a cloud service", "are you an online service", "are you hosted somewhere",
+        "are you spying on me", "does my question leave my computer", "do my messages to you go to a server"),
     "I work without the internet": (
         "do you need the internet to work", "do you need an internet connection", "can you work offline",
-        "do you work without the internet", "can I use you offline", "do you need to be online"),
+        "do you work without the internet", "can I use you offline", "do you need to be online",
+        "do you work if the wifi is off", "does the AI need internet access", "what do you need the internet for", "do I need to be online to talk to you",
+        "is internet required for you to work"),
     "I work best with system administration tasks.": (
-        "what can't you do", "what are your limits", "is there anything you can't do", "what can you not do"),
+        "what can't you do", "what are your limits", "is there anything you can't do", "what can you not do",
+        "what cant you do", "do you have any limits", "what is something you can't do", "tell me what you can't do"),
     "I can't see your screen.": (
         "can you see my screen", "are you watching my screen", "can you see what I'm doing",
-        "do you record my screen", "can you look at my screen?"),
+        "do you record my screen", "can you look at my screen?", "do you monitor my screen", "is my screen visible to you",
+        "can you tell what I'm looking at"),
 }
 
 
@@ -72,7 +89,12 @@ def test_the_question_is_answered(text, typed):
     "what is a local server", "can you see my screen resolution", "do you know what a log is", "where are the logs",
     "do you remember what I said", "what did you say", "is my screen locked", "can you do that", "log me out",
     "how do I record my screen", "do you need sudo", "can you run a web server", "is the network slow",
-    "how much of what I store is in my home", "can you install steam offline"))
+    "how much of what I store is in my home", "can you install steam offline", "what can you do on this machine",
+    "what do you do", "can I delete this file", "how do I delete the model", "what are the limits on open files",
+    "who can read my files", "is this wifi private", "what runs on this machine", "do you keep my files private",
+    "do you have internet access", "are you connected to the internet", "how do I record what I say", "how do I save everything I type",
+    "can you delete everything", "can you read my messages", "can other users see my files", "tell me what services run on this machine",
+    "can anyone else log in on this computer"))
 def test_another_question_or_a_deed_is_left_to_the_ladder(typed):
     assert told(typed) is None
 
@@ -83,21 +105,44 @@ def test_what_is_told_of_the_record_is_what_writes_it(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("INTERGEN_GLASS", raising=False)
     path = glass.default_glass_path()
-    glass.GlassLogger(path.parent).emit("route", "turn_start", detail={"input": "the word is marmalade"})
+    writer = glass.GlassLogger(path.parent)
+    writer.emit("route", "turn_start", detail={"input": "the word is marmalade"})
     assert "the word is marmalade" in path.read_text(encoding="utf-8")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     text = told("do you record what I say")
     assert str(path) in text and f"{glass.retention_ceiling_bytes() // 2**20} MiB" in text
     assert [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    # Deleted as it is told, the record begins again with the next message.
+    path.unlink()
+    writer.emit("route", "turn_start", detail={"input": "another word"})
+    assert "another word" in path.read_text(encoding="utf-8") and "marmalade" not in path.read_text(encoding="utf-8")
+
+
+def test_the_second_place_told_is_where_the_panel_saves_a_conversation(monkeypatch, tmp_path):
+    monkeypatch.setattr(session_manager, "SESSIONS_DIR", tmp_path / "sessions")
+    kept = session_manager.SessionManager()
+    kept.save("s1", [Message(role=MessageRole.USER, content="my password is marmalade")])
+    [path] = (tmp_path / "sessions").iterdir()
+    assert "my password is marmalade" in path.read_text(encoding="utf-8")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert f"the folder {tmp_path / 'sessions'}. They stay until you delete them." in told("do you record what I say")
+
+
+def test_a_place_in_the_home_folder_is_told_as_a_person_writes_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    assert "whole: ~/.local/state/intergen/glass.jsonl. It grows" in told("do you record what I say")
 
 
 def test_a_record_that_is_switched_off_is_told_as_that(monkeypatch):
     monkeypatch.setattr(glass, "glass_enabled", lambda: False)
-    assert told("do you record what I say").startswith(
-        "The full record of our conversations is switched off on this machine")
+    text = told("do you record what I say")
+    assert "is switched off on this machine (INTERGEN_GLASS)." in text
+    assert "- Those in the browser panel and in the console, whole: the folder " in text
 
 
-def test_the_route_stands_in_the_row_of_its_kind():
+def test_the_route_stands_among_the_readings():
+    """There a question the namer is not sure of, or names a reading of this
+    machine ("is the model running locally"), reaches it."""
     assert "the_assistant" in class_routes.ROUTES
-    assert route_dispatch.kind_named("self").routes == ("the_assistant",)
-    assert route_dispatch.kind_named("self").least_margin == 0.4
+    assert "the_assistant" in route_dispatch.kind_named("read").routes

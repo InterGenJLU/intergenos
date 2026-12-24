@@ -309,7 +309,9 @@ def test_behind_a_talk_a_question_that_names_nothing_is_of_the_talk(walked, monk
 
 @pytest.mark.parametrize("text", ["what services have failed", "is anything wrong with my computer", "why is my laptop so slow",
                                   "how much memory do i have", "when was the last update", "Who is logged in?", "is anyone else logged in?",
-                                  "who is signed in?"])
+                                  "who is signed in?",
+                                  # The talk itself, which is no earlier subject of it.
+                                  "is this conversation being recorded", "is this chat saved anywhere", "is this AI running locally"])
 def test_a_question_that_names_its_thing_is_read_behind_a_talk_too(walked, monkeypatch, text):
     asked = _routes(monkeypatch, made_up=_answer("the route's"))
     _kinds(monkeypatch, "read", routes=("made_up",), ahead=("made_up",), **ON)
@@ -334,7 +336,7 @@ def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
     """A new phrase of a route's table that names no thing has to be told as one, so that behind a talk it is the talk's."""
     from intergen.request_asked import names_nothing_of_its_own
     loose, named = {}, set()
-    for route in rd.kind_named("read").routes:  # the readings alone are held back behind a talk
+    for route in set(class_routes.ROUTES) - {"the_assistant"}:  # that one asks of the assistant, of no thing
         module = sys.modules[class_routes.answerer(route).__module__]
         for row, phrases, _beside in getattr(module, "_SUBJECTS", ()):
             for phrase in phrases:
