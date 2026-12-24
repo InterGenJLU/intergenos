@@ -476,7 +476,8 @@ class InterGenDaemon(InterGenDBusInterface):
                   glass_turn_id: str | None = None) -> str:
         """Process a user message and return the response."""
         self._requests_handled += 1
-        log.info("Ask: %s", message[:100])
+        # Read before it is cut: a password cut in two has lost its form.
+        log.info("Ask: %s", glass.redact_secret_shapes(message)[:100])
 
         if self._paused or self._router is None:
             # The words for a person who writes about hurting themselves, or
@@ -3539,10 +3540,7 @@ def main(argv: list[str] | None = None) -> None:
     failure). None means this module IS the entry point (``python -m
     intergen.dbus_daemon``) and argparse reads sys.argv as usual.
     """
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(name)s %(levelname)s %(message)s",
-    )
+    logging.basicConfig(level=logging.INFO, handlers=[glass.log_handler(glass.LOG_FORMAT)])
 
     import argparse
 

@@ -43,6 +43,7 @@ gi.require_version("Gio", "2.0")
 
 from gi.repository import Gtk, WebKit, Gdk, Gio, GLib  # noqa: E402
 
+from intergen import glass  # noqa: E402
 from intergen.config import Config, panel_address, panel_netloc  # noqa: E402
 from intergen.private_state import config_dir_path  # noqa: E402
 
@@ -618,7 +619,7 @@ def _resolve_mode(argv: list[str] | None = None) -> str:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.WARNING)
+    logging.basicConfig(level=logging.WARNING, handlers=[glass.log_handler()])
     panel = PanelWindow(mode=_resolve_mode())
     panel.run()
 

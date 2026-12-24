@@ -31330,7 +31330,7 @@ class ConversationRouter(RouterInterface):
             else:
                 if conv.memory_session_id is None:
                     conv.memory_session_id = self._memory.start_session()
-                self._memory.record_turn(result.text[:200], tool_names or None,
+                self._memory.record_turn(result.text, tool_names or None,
                                          session_id=conv.memory_session_id)
         logger.info("Routed via %s in %.0fms (tools=%d, llm=%s)",
                      source, elapsed_ms,
@@ -31351,7 +31351,7 @@ class ConversationRouter(RouterInterface):
             self._events.emit(
                 category="routing",
                 event="route_completed",
-                message=f"{source}: {result.text[:80]}",
+                message=f"{source}: {glass.redact_secret_shapes(result.text)[:80]}",
                 source="router",
                 latency_ms=round(elapsed_ms, 1),
                 metadata={

@@ -25,7 +25,7 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
-from intergen import capability_registry
+from intergen import capability_registry, glass
 from intergen import outside_words
 from intergen.asked_acts import in_plain_form
 from intergen.interfaces.types import SafetyTier
@@ -2801,7 +2801,7 @@ def _stricter(one: SafetyTier, other: SafetyTier) -> SafetyTier:
 def _refused_by_pattern(line: str) -> bool:
     for pattern in _BLOCKED_PATTERNS:
         if pattern.search(line):
-            logger.warning("Command blocked by pattern: %s", line[:80])
+            logger.warning("Command blocked by pattern: %s", glass.redact_secret_shapes(line)[:80])
             return True
     return False
 
@@ -2897,7 +2897,7 @@ def classify_command(command: str, _piped: bool = False,
     command = _as_started(command)
     tier = _tier_of_command(command, _piped=_piped, _egress=_egress, _root=_root)
     if tier is SafetyTier.CONFIRM and is_destructive_execution(command):
-        logger.warning("Command blocked: it carries a destructive one: %s", command[:80])
+        logger.warning("Command blocked: it carries a destructive one: %s", glass.redact_secret_shapes(command)[:80])
         return SafetyTier.BLOCKED
     return tier
 
@@ -3043,7 +3043,7 @@ def _judge(parts: list[str], command: str, _piped: bool, _egress: list[str] | No
     # asked of every path this command changes (see _names_a_protected_path).
     if _names_a_protected_path(base_cmd, command):
         logger.warning("Command blocked: it changes a path InterGen never "
-                       "changes: %s", command[:80])
+                       "changes: %s", glass.redact_secret_shapes(command)[:80])
         return SafetyTier.BLOCKED
 
     # L2 anti-fabrication (HARD): this system's package manager is pkm. apt /

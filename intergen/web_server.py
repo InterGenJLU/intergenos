@@ -3387,7 +3387,7 @@ class WebServer:
             if conv.memory_session_id is None:
                 conv.memory_session_id = memory.start_session()
             tool_names = [tr.name for tr in tool_results]
-            memory.record_turn(delivered[:200], tool_names or None,
+            memory.record_turn(delivered, tool_names or None,
                                session_id=conv.memory_session_id)
         except Exception as e:  # noqa: BLE001 — reported, the turn is delivered
             logger.error("The turn could not be counted in the memory session "

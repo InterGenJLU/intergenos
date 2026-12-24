@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from intergen import glass
 from intergen.private_state import (
     PrivateFileHandler,
     PrivateRotatingFileHandler,
@@ -452,7 +453,7 @@ class Config:
         level = getattr(logging, level_name.upper(), logging.INFO)
 
         log_file = self.get("logging.file")
-        handlers = [logging.StreamHandler()]
+        handlers = [glass.log_handler(glass.LOG_FORMAT)]
         # The file that will actually receive records, as opposed to the one
         # the config asked for. The two differ on every non-root run — see the
         # closing log line for why that mattered.
@@ -483,9 +484,6 @@ class Config:
                 file_handler = PrivateRotatingFileHandler(
                     log_path, maxBytes=max_bytes, backupCount=backup_count
                 )
-                file_handler.setFormatter(logging.Formatter(
-                    "%(asctime)s %(name)s %(levelname)s %(message)s"
-                ))
                 handlers.append(file_handler)
                 effective_path = log_path
             except (PermissionError, OSError):
@@ -495,9 +493,12 @@ class Config:
                 effective_path = fallback
                 logger.info("Logging to user state dir: %s", fallback)
 
+        # One formatter for the journal and for whichever file it is: a password
+        # that somebody typed is in none of them.
+        for handler in handlers:
+            handler.setFormatter(glass.RedactingFormatter(glass.LOG_FORMAT))
         logging.basicConfig(
             level=level,
-            format="%(asctime)s %(name)s %(levelname)s %(message)s",
             handlers=handlers,
             force=True,
         )

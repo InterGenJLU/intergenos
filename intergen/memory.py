@@ -2339,6 +2339,9 @@ class MemoryManager:
             self, "_current_session_id", None)
         if sid is None:
             return
+        # The beginning of it is kept, without the passwords and keys the record
+        # leaves out: read before it is cut, for one cut in two has lost its form.
+        query = glass.redact_secret_shapes(query)[:200]
         with self._db_lock:
             conn = self._get_conn()
             ended = conn.execute(

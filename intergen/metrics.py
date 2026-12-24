@@ -18,6 +18,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from intergen import glass
 from intergen.private_state import private_dir, private_open, state_dir_path
 
 logger = logging.getLogger(__name__)
@@ -99,10 +100,14 @@ class EventLogger:
         )
 
         if self._log_file:
+            row = glass.redact_persisted(asdict(evt))
+            # A number is a count: "tokens_prompt" names no key.
+            row["metadata"].update({name: value for name, value in evt.metadata.items()
+                                    if isinstance(value, (int, float))})
             with self._lock:
                 try:
                     with private_open(self._log_file, "a") as f:
-                        f.write(json.dumps(asdict(evt)) + "\n")
+                        f.write(json.dumps(row) + "\n")
                 except Exception as e:
                     logger.error("Failed to write event: %s", e)
 

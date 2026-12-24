@@ -1118,6 +1118,25 @@ def redact_secret_shapes(text: str) -> str:
 # The private name this module used before the tracer needed to share it.
 _redact_shapes = redact_secret_shapes
 
+#: How a line of the assistant's log reads.
+LOG_FORMAT = "%(asctime)s %(name)s %(levelname)s %(message)s"
+
+
+class RedactingFormatter(logging.Formatter):
+    """A log line without the passwords and keys the record leaves out: the
+    whole line, a traceback in it too, goes through redact_secret_shapes. The
+    log file and the system's journal are kept, and pasted into reports."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_secret_shapes(super().format(record))
+
+
+def log_handler(fmt: str = logging.BASIC_FORMAT) -> logging.Handler:
+    """The log on the standard error, which the system's journal keeps."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(RedactingFormatter(fmt))
+    return handler
+
 
 def _redact_mapping(value: dict) -> dict:
     """Scrub a mapping's KEYS and values, keeping every entry of it.

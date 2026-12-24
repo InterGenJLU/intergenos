@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from intergen import glass
 from intergen.private_state import data_dir_path, private_touch
 
 from prompt_toolkit import Application
@@ -64,6 +65,14 @@ logger = logging.getLogger(__name__)
 # lives in the data home beside the conversations (~/.local/share when
 # XDG_DATA_HOME is unset).
 HISTORY_FILE = data_dir_path() / "console_history"
+
+
+class _History(FileHistory):
+    """The console's history without the passwords and keys the record leaves
+    out. Until the console closes, what was typed can be called back."""
+
+    def store_string(self, string: str) -> None:
+        super().store_string(glass.redact_secret_shapes(string))
 
 # ── InterGen OS theme colors ──────────────────────────────────────────────
 ACCENT = "#0099FF"
@@ -185,7 +194,7 @@ class ConsoleShell:
 
         # Build layout
         self._input_buffer = Buffer(
-            history=FileHistory(str(HISTORY_FILE)),
+            history=_History(str(HISTORY_FILE)),
             completer=WordCompleter([
                 "/new", "/clear",
                 "/model small", "/model medium", "/model large",
@@ -1230,7 +1239,7 @@ class ConsoleShell:
 
 def main() -> None:
     """Entry point for 'intergen console'."""
-    logging.basicConfig(level=logging.WARNING)
+    logging.basicConfig(level=logging.WARNING, handlers=[glass.log_handler()])
 
     shell = ConsoleShell()
     try:
