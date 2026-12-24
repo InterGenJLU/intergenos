@@ -144,7 +144,7 @@ def test_a_print_service_that_is_off_is_said_as_that():
 
 
 def test_a_run_with_no_words_at_all_is_told_so():
-    assert "printed nothing and ended with an error" in _told("false", "[exit code: 1]").text
+    assert "printed nothing and ended without success" in _told("false", "[exit code: 1]").text
 
 
 @pytest.mark.parametrize("command,output,name", [

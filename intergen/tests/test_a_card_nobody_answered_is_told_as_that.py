@@ -176,7 +176,7 @@ def test_a_service_card_nobody_answered_is_told_so(arguments, named, no_model, m
 
 
 @pytest.mark.parametrize("outcome,said", [
-    (REVIEW_TIMED_OUT, IN_TIME), (REVIEW_FAILED, "got no answer")])
+    (REVIEW_TIMED_OUT, IN_TIME), (REVIEW_FAILED, "I couldn't get your approval")])
 def test_a_card_that_ended_by_itself_is_told_as_no_answer(outcome, said, no_model):
     """The card's own deadline, and the window that closed without an answer: the six
     recorded replies said it could not be shown, and it had been on the screen."""

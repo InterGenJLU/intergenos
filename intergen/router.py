@@ -8648,7 +8648,7 @@ def _failed_run_told(tool_call: "ToolCall | None", output: str) -> str:
             printed and not printed.startswith(_FAILED_RUN_MARKS)):
         return output
     error = _failed_run_line(output)
-    what = ("it printed nothing and ended with an error" if error.startswith(_FAILED_RUN_MARKS)
+    what = ("it printed nothing and ended without success" if error.startswith(_FAILED_RUN_MARKS)
             else f"it failed: `{error}`")
     return (f"I ran `{command.replace('`', chr(39))}`, and {what}. Run it yourself in a "
             "terminal to see whether it works there.")

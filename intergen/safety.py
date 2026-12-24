@@ -256,17 +256,17 @@ _BLOCKED_COMMANDS = {name: why for names, why in (
         "The menu at the top right of the screen has it, and asks you first.")),
     (("eval", "exec"), _RUNS_UNSEEN),
     (("passwd", "useradd", "userdel", "usermod", "groupadd", "groupdel"), (
-        "It changes who can sign in to this machine, or with which password.",
+        "It can change who can sign in to this machine, or with which password.",
         "Settings has that, under System and then Users.")),
     (("iptables", "ip6tables", "nft", "nftables", "ufw"), (
-        "It rewrites the firewall, which decides what can reach this machine.",
+        "It can rewrite the firewall, which decides what can reach this machine.",
         "Tell me what should get through or stay out, and I can look up how this system does "
         "that.")),
     (("mount", "umount"), (
-        "It attaches or detaches a disk while the system is using it.",
+        "It can attach or detach a disk while the system is using it.",
         "The Files app opens a drive when you click it, and has the button to eject it.")),
     (("crontab",), (
-        "What it sets up runs later, with nobody there to approve it.",
+        "It can set up work that runs later, with nobody there to approve it.",
         "Tell me what should run and when, and I can write it out for you to look at first.")),
     (("chroot", "nsenter", "unshare"), (
         "It starts a program in a place of its own, where my safeguards do not reach.",

@@ -1857,9 +1857,9 @@ _NOT_RUN_WHY = {
                        "to answer."),
     REVIEW_REFUSED: "A review card for it was already open, so nothing ran.",
     # True of a window that closed by itself and of one that never opened.
-    REVIEW_FAILED: ("I asked for your approval and got no answer: the question closed "
-                    "or couldn't be shown, so it was not done. Ask me again when "
-                    "you're ready to answer."),
+    REVIEW_FAILED: ("I couldn't get your approval: the question closed or couldn't be "
+                    "shown, so it was not done. Ask me again when you're ready to "
+                    "answer."),
     REFUSED_WITHOUT_REVIEW: ("This machine refuses that action outright, so "
                              "nothing ran."),
     REVIEW_ENDED: ("The request it belonged to ended before its review "
