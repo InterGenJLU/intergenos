@@ -8805,7 +8805,7 @@ def _the_command_is_the_request(text: str, command: str) -> bool:
     own ("run X, then reply with ..."). The words of a request come with their
     spaces closed up, the command keeps them."""
     def plain(words: str) -> str:
-        return " ".join(words.rstrip(".?! ").split())
+        return " ".join(words.split())
     if (re.match(r"(?:summarize|interpret)\b", request_phrase(text), re.IGNORECASE)
             or re.search(r",\s+then\s", re.sub(r"\"[^\"]*\"|'[^']*'", "", command))):
         return False
