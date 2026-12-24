@@ -214,6 +214,29 @@ def test_an_answer_that_names_no_made_up_source_is_as_it_was(question, answer):
     assert without_unheld_sources(answer, [], question=question)[:2] == (answer, [])
 
 
+@pytest.mark.parametrize("address", (
+    "https://dev.mysql.com/doc/refman/9.1/en/table-engine-viewer.html",
+    "https://mypy.readthedocs.io/en/stable/untyped-checker-mode.html",
+    "https://my.clevelandclinic.org/health/articles/22212-leftover-safety",
+    "https://www.yourgenome.org/facts/what-are-seasons", "https://www.myfitnesspal.com/food/banana"))
+def test_a_name_that_only_begins_with_my_or_your_is_nobodys_to_fill_in(address):
+    text, taken, _names = without_unheld_sources(
+        f"Ask the server for the table's status. The page {address} shows it.", [],
+        question="how do I see the state of a table")
+    assert taken == [address] and address not in text, text
+    assert text.startswith("Ask the server for the table's status."), text
+
+
+@pytest.mark.parametrize("address", (
+    "https://your-server.net/repo/core", "https://yourdomain.com/wp-admin",
+    "https://www.mysite.org/index.html", "https://cloud.yourcompany.com/login",
+    "https://my-shop.eu/admin", "https://your.domain.com/login",
+    "https://yourusername.github.io/page/", "https://myserver/share", "http://nas/photos"))
+def test_a_host_the_person_fills_in_or_one_of_their_own_network_stays(address):
+    answer = f"Open {address} in a browser and sign in."
+    assert without_unheld_sources(answer, [], question="how do I open it")[:2] == (answer, [])
+
+
 def test_a_home_page_stays_where_the_talk_names_its_owner():
     """Asked for a study, a home page is none, unless its owner was spoken of."""
     question = "Give me the DOI for that study."

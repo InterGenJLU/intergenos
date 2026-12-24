@@ -19,8 +19,9 @@ What stays although nothing gave it:
   no document. Asked for a document (a study, a citation, a DOI), it is none and
   goes too, unless the person or the talk names its owner;
 - an address that is an example (example.com, an IP address, localhost, a host
-  the person is to fill in). Handed over as the document asked for, in an answer
-  that does not call it an example, it goes too;
+  the person is to fill in: "yourdomain.com", not dev.mysql.com), or one of their
+  own network (a name with no dot in it). Handed over as the document asked for,
+  in an answer that does not call it an example, it goes too;
 - what stands in code the person asked to have written.
 
 Read from the text alone: no model is asked and nothing is fetched.
@@ -81,8 +82,10 @@ _EXAMPLE_HOST_RE = re.compile(
     r"(?:^|\.)(?:example(?:\.(?:com|org|net|edu))?|test|invalid|localhost|local|lan"
     r"|internal|home\.arpa)$"
     r"|^\d{1,3}(?:\.\d{1,3}){3}$"
-    r"|[{}<>$%]"
-    r"|(?:^|[.-])(?:your|my)[a-z0-9-]*\.", re.IGNORECASE)
+    r"|[{}<>$%]|^[^.]+$"
+    r"|(?:^|[.-])(?:your|my)(?:-[a-z0-9-]+|\.?(?:domain|(?:web)?site|server|host(?:name)?"
+    r"|company|org|app|(?:user)?name|user|project|bank|isp|provider|router))\.",
+    re.IGNORECASE)
 _CALLS_IT_AN_EXAMPLE_RE = re.compile(
     r"\b(?:examples?|placeholders?|template)\b|\be\.g\.", re.IGNORECASE)
 _OWN_HOST_RE = re.compile(r"(?:^|\.)intergenos\.org$", re.IGNORECASE)
