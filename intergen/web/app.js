@@ -1343,29 +1343,32 @@
   function renderMarkdownSafe(raw) {
     const esc = escapeHTML(String(raw == null ? '' : raw));
     const blocks = [];
-    const SENT = String.fromCharCode(0xE000); // private-use sentinel: a model can't emit it in prose
-    // 1. Pull fenced code blocks out first so the inline rules never touch them.
+    // Code is put away, and a private-use sign on each side of its number keeps its
+    // place, so that no later rule touches it. A sign of that kind in the text is put
+    // away first, so that no text can name a place.
+    const SENT = String.fromCharCode(0xE000);
+    const putAway = (markup) => SENT + (blocks.push(markup) - 1) + SENT;
+    const restored = (t) => t.replace(/\uE000(\d+)\uE000/g, (_m, i) => restored(blocks[Number(i)]));
+    // 1. Fenced code blocks first.
     // A block ends at a row of marks at least as long as the one it began with, so a
     // printed file that holds ``` of its own stays in one.
-    let s = esc.replace(/(?<!`)(`{3,})[^`\n]*\n([\s\S]*?)\1`*/g, (_m, _fence, code) => {
-      const i = blocks.length;
-      const body = code.replace(/\n$/, '');
-      blocks.push(
+    let s = esc.replace(/\uE000/g, putAway).replace(/(?<!`)(`{3,})[^`\n]*\n([\s\S]*?)\1`*/g, (_m, _fence, code) =>
+      putAway(
         '<pre><button class="copy-btn" type="button" aria-label="Copy code">Copy</button>' +
-        '<code>' + body + '</code></pre>'
-      );
-      return SENT + i + SENT;
-    });
+        '<code>' + code.replace(/\n$/, '') + '</code></pre>'
+      ));
     // 2. Inline code, 3. bold (markers survive escaping — only < > & are escaped).
-    s = s.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, '<code>$2</code>');
+    s = s.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (_m, _marks, code) =>
+      putAway('<code>' + code + '</code>'));
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
     // 3.5 Verified-citation links: [text](url) -> anchor, but ONLY for the two
     // allow-listed citation targets — the locally installed wiki page and the
     // canonical wiki host. The string is already HTML-escaped and the scheme+host
     // are pinned here, so an assistant answer cannot smuggle an arbitrary link;
-    // any other [text](url) stays literal text exactly as before.
+    // any other [text](url) stays literal text exactly as before. Code that was put
+    // away is no part of an address: its markup would end the attribute.
     s = s.replace(
-      /\[([^\]\n]+)\]\((https:\/\/wiki\.intergenos\.org\/[^)\s"'<>]*|file:\/\/\/usr\/share\/doc\/intergenos\/wiki\/[^)\s"'<>]*)\)/g,
+      /\[([^\]\n]+)\]\((https:\/\/wiki\.intergenos\.org\/[^)\s"'<>\uE000]*|file:\/\/\/usr\/share\/doc\/intergenos\/wiki\/[^)\s"'<>\uE000]*)\)/g,
       (_m, text, url) =>
         '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + text + '</a>'
     );
@@ -1377,8 +1380,8 @@
     });
     // 5. Remaining newlines → <br> (lists/blocks are already block-level).
     s = s.replace(/\n/g, '<br>');
-    // 6. Restore the fenced blocks, then tidy stray <br> around block elements.
-    s = s.replace(new RegExp(SENT + '(\\d+)' + SENT, 'g'), (_m, i) => blocks[Number(i)]);
+    // 6. Restore the code, then tidy stray <br> around block elements.
+    s = restored(s);
     s = s.replace(/<br>\s*(<(?:ul|pre))/g, '$1').replace(/(<\/(?:ul|pre)>)\s*<br>/g, '$1');
     return s;
   }
