@@ -275,3 +275,19 @@ def test_the_marked_messages_are_the_historys_own_words(router):
         (MessageRole.USER, FREEZER[0]), (MessageRole.ASSISTANT, FREEZER[1]),
         (MessageRole.USER, "how long does it usually last?")]
     assert all(type(m) is Message for m in router._conv.history)
+
+
+def test_the_last_exchange_is_left_out_where_nothing_says_what_was_read():
+    """The mark of what came from outside is the dispatch gate's. Without it
+    nothing tells whether the exchange may be quoted, so it is not."""
+    from types import SimpleNamespace
+
+    from intergen.interfaces.types import Message, MessageRole
+    from intergen.llm import LastExchangeMessage
+    from intergen.router import ConversationRouter
+    talk = [Message(role=MessageRole.USER, content="a"), Message(role=MessageRole.ASSISTANT, content="b")]
+    clean = SimpleNamespace(ingress_fired_this_conversation=lambda: False)
+    done, given = ConversationRouter._last_exchange_for_a_tool_request(talk, talk, clean)
+    assert done == "quoted" and all(isinstance(m, LastExchangeMessage) for m in given)
+    done, given = ConversationRouter._last_exchange_for_a_tool_request(talk, talk, None)
+    assert done.startswith("left out: ") and given is talk

@@ -29536,7 +29536,9 @@ class ConversationRouter(RouterInterface):
             return "none", talk
         if not history or history[-1] is not said[-1]:
             return "left out: the last exchange is not in the talk", talk
-        if tracker is not None and tracker.ingress_fired_this_conversation():
+        if tracker is None:
+            return "left out: nothing tells whether text from outside was read", talk
+        if tracker.ingress_fired_this_conversation():
             return "left out: text from outside was read", talk
         return "quoted", list(talk[:-2]) + [
             LastExchangeMessage(role=m.role, content=m.content) for m in said]
