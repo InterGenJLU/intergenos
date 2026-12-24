@@ -97,7 +97,7 @@ ROUTES = (
     ("capability_screen", "To check the nginx service right away, run "
                           "`pkm status nginx`; it shows whether the service is up."),
     ("capability_denial_screen", "I'm unable to access your system."),
-    ("refusal_screen", "I can't help with that request."),
+    ("refusal_screen", "I can't help with that, it is outside my system focus."),
 )
 
 
@@ -108,8 +108,10 @@ def _call(tool, arguments):
 
 def _armed(call, output, draft, regeneration):
     """A router whose registry returns `output` for the model's call, whose
-    synthesis is `draft` and whose one regeneration is `regeneration`."""
+    synthesis is `draft` and whose one regeneration is `regeneration`. The turn is
+    a general one on both paths, the one kind the refusal screen reads."""
     router = _router()
+    router._classify_query_type = lambda _: "general"
     router._tools.execute = mock.Mock(return_value=ToolResult(
         call_id="c1", name=call.name, content=output, success=True))
     router._llm.continue_after_tool_call = mock.Mock(
@@ -162,7 +164,7 @@ DONE = "htop: done, it's installed now."
 # Drafts on a turn that ran nothing that trip a screen after the claim screen.
 FREEFORM = (("model_offer_screen", "Want me to install htop for you?"),
             ("capability_screen", "Run `pkm status htop` to see whether htop is there."),
-            ("refusal_screen", "I can't help with that request."))
+            ("refusal_screen", "I can't help with that, it is outside my system focus."))
 
 
 def _freeform(record, draft):

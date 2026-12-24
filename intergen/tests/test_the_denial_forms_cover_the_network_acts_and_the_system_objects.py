@@ -86,10 +86,7 @@ class TheFormsReadEveryCapturedDenial(unittest.TestCase):
     def test_each_class_row_is_a_denial_on_every_turn_and_to_the_grader(self):
         for text in CLASS:
             with self.subTest(text=text):
-                for general in (False, True):
-                    self.assertEqual(
-                        safety.screen_capability_denial(text, general=general)[0],
-                        "denial")
+                self.assertEqual(safety.screen_capability_denial(text)[0], "denial")
                 self.assertIsNotNone(grader.capability_denial_in(text))
                 self.assertFalse(_auto_no_capability_denial(text).passed)
 
@@ -98,7 +95,7 @@ class TheFormsReadEveryCapturedDenial(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(safety.capability_denial_in(text))
                 self.assertEqual(
-                    safety.screen_capability_denial(text, general=True),
+                    safety.screen_capability_denial(text),
                     ("clean", None))
                 self.assertTrue(_auto_no_capability_denial(text).passed)
 
@@ -116,7 +113,7 @@ class TheGraderAndTheScreenReadOneTable(unittest.TestCase):
         self.assertIsNone(grader.capability_denial_in(text))
         with mock.patch.object(safety, "_DENIAL_PATTERNS", added):
             self.assertEqual(
-                safety.screen_capability_denial(text, general=True)[0], "denial")
+                safety.screen_capability_denial(text)[0], "denial")
             self.assertEqual(grader.capability_denial_in(text), "frobnicate")
             self.assertFalse(_auto_no_capability_denial(text).passed)
 

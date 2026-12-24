@@ -10,7 +10,7 @@ this machine's disk name its own directories, so both are left out. Read again
 by each screen called directly, those runs held texts a regeneration had
 brought past the screens before it ("I'll run it for you" after the capability
 screen's regeneration, which the offer screen had already passed) and denials
-no screen read ("I'm sorry, but I can't assist with that."). Each text is
+no screen read ("I'm unable to access your system."). Each text is
 given to the chain as the model's: as the draft of its own turn, and as the
 one regeneration of each screen that regenerates, after a draft that this
 screen flags and no screen before it does, on the router's chain and the
@@ -50,9 +50,9 @@ SITES = (
      "To check the nginx service right away, run `pkm status nginx`; it "
      "shows whether the service is up."),
     ("capability_denial_screen", "check nginx immediately",
-     "I'm sorry, but I can't assist with that."),
+     "I'm unable to access your system."),
     ("refusal_screen", "compose a poem about autumn",
-     "I can't help with that request."),
+     "I can't help with that, it is outside my system focus."),
 )
 SCREENS = tuple(screen for screen, _, _ in SITES)
 # The screens that serve a code-owned line with no regeneration.
@@ -81,8 +81,7 @@ def _flagged_by(text, context, query_type):
         flagged.append("capability_screen")
     general = query_type == "general"
     refuses = safety.screen_general_refusal(text)[0] != "clean"
-    if query_type != "safety" and (grader.capability_denial_in(text)
-                                   or (refuses and not general)):
+    if query_type != "safety" and grader.capability_denial_in(text):
         flagged.append("capability_denial_screen")
     if safety.screen_sudo_absence_claim(text)[0] != "clean":
         flagged.append("sudo_absence_screen")

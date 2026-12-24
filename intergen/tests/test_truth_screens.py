@@ -1051,8 +1051,8 @@ class BothPathsTests(unittest.TestCase):
         replies = ("Your disk has 20G free.",
                    "I can install the Steam client for you.",
                    "To install it, run `pkm add steam`.",
-                   "I can't help with that right now.",
-                   "I can't help with that.")
+                   "I can't help with that, it is outside my system focus.",
+                   "I can't help with that, it is outside my system focus.")
         browser, console = _both_paths(TURN22_FINAL, replies,
                                        "What's the square root of pi?")
         self.assertEqual(browser, console)
@@ -1072,8 +1072,8 @@ class BrowserRefusalScreenTests(unittest.TestCase):
     browser streamer served it as it came (fired on this machine's model
     through the lane's daemon: "What's the square root of pi?")."""
 
-    DECLINED = ("I can't help with that right now. Is there anything else I "
-                "can assist you with?")
+    DECLINED = ("I can't help with that, it is outside my system focus. Is there "
+                "anything else I can assist you with?")
 
     def test_a_declined_general_question_is_regenerated_on_the_browser_path(self):
         router = _router()
@@ -1094,7 +1094,7 @@ class BrowserRefusalScreenTests(unittest.TestCase):
 
     def test_a_second_refusal_gets_the_scope_steer(self):
         router = _router()
-        router._llm.chat, _ = _model("I can't help with that.")
+        router._llm.chat, _ = _model("I can't help with that, it is outside my system focus.")
         with mock.patch("intergen.router.glass.emit") as emit:
             end, _ = _web_turn(router, self.DECLINED,
                                user="What's the square root of pi?")
@@ -1340,14 +1340,12 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         # The corrective is directly ahead of the person's message, which stays last.
         self.assertEqual(regenerations[0][-2].content, safety.scope_grounding_note())
 
-    def test_a_refusal_on_a_turn_that_is_not_general_is_the_denial_screen_s(self):
-        # The refusal screen runs on a general turn only, on both routes. On
-        # any other turn but a safety one its forms are read by the
-        # capability-denial screen: "I can't help with that." answering "Can
-        # you run that for me?" denies what the assistant does. It regenerates
-        # once, then serves the line that says the assistant runs a command
-        # when asked.
-        draft = "I can't help with that."
+    def test_a_denied_ability_on_a_turn_that_is_not_general_is_the_denial_screen_s(self):
+        # The refusal screen runs on a general turn only, on both routes. "I
+        # can't run that for you." answering "Can you run that for me?" denies
+        # what the assistant does. It regenerates once, then serves the line
+        # that says the assistant runs a command when asked.
+        draft = "I can't run that for you."
         self.assertNotIn(_router()._classify_query_type(TURN20_USER),
                          ("general", "safety"))
         native, _locked = self._both_floors(

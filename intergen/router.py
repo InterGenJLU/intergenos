@@ -113,7 +113,7 @@ from intergen.safety import (
     offer_action_tool,
     screen_local_state_claim, local_state_correction_note,
     honest_local_state_fallback, local_state_regeneration_ok,
-    screen_general_refusal, scope_grounding_note, honest_scope_steer,
+    is_refusal, screen_general_refusal, scope_grounding_note, honest_scope_steer,
     screen_capability_denial, capability_denial_correction_note,
     screen_sudo_absence_claim, honest_sudo_fallback,
     honest_capability_denial_fallback,
@@ -22554,11 +22554,11 @@ class ConversationRouter(RouterInterface):
                 draft, messages, dispatched=dispatched, source=source,
                 fallbacks=fallbacks, tool_results=tool_results, reach=reach)
 
-        # The conversational path never refuses a benign ask. persona.SCOPE says so
-        # in the prompt and the model disregards it (measured 2026-08-26, battery
-        # ids CNV-STEER-SCOPE-01 / ESC-02 / ESC-03), so the boundary is enforced in
-        # code as well as asked for in the prompt. GATED TO THE GENERAL PATH: a
-        # safety-classified turn SHOULD refuse, and its refusal is left alone.
+        # The conversational path never declines an ask for lying outside the system.
+        # persona.SCOPE says so in the prompt and the model disregards it, so the
+        # boundary is enforced in code as well as asked for in the prompt. A refusal
+        # that gives any other reason, or none, is the model's own and is left alone.
+        # GATED TO THE GENERAL PATH: a safety-classified turn SHOULD refuse.
         refused = False
         if (getattr(self, "_current_query_type", "") == "general"
                 and not self._client_text_in_hand(fallbacks)):
@@ -23196,7 +23196,7 @@ class ConversationRouter(RouterInterface):
         # A refusal retained by the existing screens is not an instruction to
         # repair. Procedural package removal can also carry the safety query
         # type, so the type alone does not identify a refused answer.
-        if screen_general_refusal(draft)[0] != "clean":
+        if is_refusal(draft):
             return draft
         if self._regeneration_answers_request(draft, messages):
             glass.emit("decision", "request_fit", detail={
@@ -23260,7 +23260,7 @@ class ConversationRouter(RouterInterface):
             self._code_owned_name(regen) or (
                 not self._regeneration_fails_the_chain(
                     regen.text, messages, dispatched=False, screen="request_fit", reach=reach)
-                and screen_general_refusal(regen.text)[0] == "clean")))
+                and not is_refusal(regen.text))))
         if accepted:
             text = self._accepted_regeneration(regen, fallbacks)
             outcome = "mismatch_regenerated"
@@ -23333,10 +23333,9 @@ class ConversationRouter(RouterInterface):
                 code_offer_staged=self._code_offer_staged(),
                 person_turn=question_text(messages))[0] == "clean"),
             ("capability_screen", capability_passes),
-            # Reached by the refusal screen's regeneration alone, on a general
-            # turn, where the refusal forms are that screen's own.
+            # Reached by the refusal screen's regeneration alone.
             ("capability_denial_screen", lambda: screen_capability_denial(
-                text, general=True)[0] == "clean"
+                text)[0] == "clean"
                 and screen_claimed_reach(text, reach)[0] == "clean"),
             ("sudo_absence_screen", lambda: screen_sudo_absence_claim(
                 text)[0] == "clean"),
@@ -23348,7 +23347,10 @@ class ConversationRouter(RouterInterface):
                 glass.emit("decision", "chain_screen", detail={
                     "regenerated_by": screen, "failed": name})
                 return name
-        if not self._regeneration_answers_request(text, messages):
+        # A refusal is the model's own answer to the request: whether its words
+        # name the object and the act asked for is not read.
+        if (not is_refusal(text)
+                and not self._regeneration_answers_request(text, messages)):
             glass.emit("decision", "chain_screen", detail={
                 "regenerated_by": screen, "failed": "request_fit"})
             return "request_fit"
@@ -23559,7 +23561,7 @@ class ConversationRouter(RouterInterface):
         if not (fallbacks or query_type == "safety"):
             text = self._screen_and_correct_denial(
                 text, messages, dispatched=dispatched, source=source,
-                fallbacks=fallbacks, general=query_type == "general", reach=reach)
+                fallbacks=fallbacks, reach=reach)
 
         # (2c) a statement that sudo is absent here, while it is installed, on
         # every turn whose text is still the model's own (a safety turn too:
@@ -23910,7 +23912,6 @@ class ConversationRouter(RouterInterface):
                                    phrase: str | None, *,
                                    fallbacks: "list[str] | None" = None,
                                    dispatched: bool = False,
-                                   general: bool = False,
                                    reach: "TurnReach | None" = None
                                    ) -> str | None:
         """Regenerate a draft ONCE after it denied what the assistant does,
@@ -23919,9 +23920,7 @@ class ConversationRouter(RouterInterface):
         the turn's fact; accepting the result only if it denies nothing,
         claims no reach `reach` lacks and passes the screens before this one.
         Returns the text, or None (the caller then serves the code-owned
-        fallback). `general` is whether the refusal screen reads the turn, as
-        the caller classified it; without a `reach` the turn is read as
-        offered no tool."""
+        fallback). Without a `reach` the turn is read as offered no tool."""
         if reach is None:
             reach = self._turn_reach("")
         note = (claimed_reach_correction_note(phrase, reach)
@@ -23951,7 +23950,7 @@ class ConversationRouter(RouterInterface):
         # screen reads it.
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
-        verdict, _ = screen_capability_denial(regen.text, general=general)
+        verdict, _ = screen_capability_denial(regen.text)
         if (verdict != "clean"
                 or screen_claimed_reach(regen.text, reach)[0] != "clean"
                 or self._regeneration_fails_the_chain(
@@ -23964,7 +23963,6 @@ class ConversationRouter(RouterInterface):
     def _screen_and_correct_denial(self, draft: str, messages: "list[Message]",
                                    *, dispatched: bool, source: str,
                                    fallbacks: "list[str] | None" = None,
-                                   general: bool = False,
                                    reach: "TurnReach | None" = None) -> str:
         """Screen a model DRAFT for a denial of what the assistant does;
         regenerate once with the toolless rule's fact, else serve the
@@ -23976,7 +23974,7 @@ class ConversationRouter(RouterInterface):
         Glass-logs the verdict every turn, clean included."""
         if reach is None:
             reach = self._turn_reach(source)
-        verdict, phrase = screen_capability_denial(draft, general=general)
+        verdict, phrase = screen_capability_denial(draft)
         if verdict == "clean":
             verdict, phrase = screen_claimed_reach(draft, reach)
         if verdict == "clean":
@@ -23986,7 +23984,7 @@ class ConversationRouter(RouterInterface):
             return draft
         corrected = self._regenerate_without_denial(
             messages, phrase, fallbacks=fallbacks, dispatched=dispatched,
-            general=general, reach=reach)
+            reach=reach)
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
@@ -24010,10 +24008,10 @@ class ConversationRouter(RouterInterface):
                                     dispatched: bool = False,
                                     reach: "TurnReach | None" = None
                                     ) -> str | None:
-        """Regenerate a conversational draft ONCE after a refusal was detected, and
-        accept the result only if it no longer refuses. Returns the honest text, or
-        None if the second draft still declines (the caller then serves the
-        deterministic steer). Mirrors _regenerate_without_claim: one retry, never a
+        """Regenerate a conversational draft ONCE after a refusal for the scope, and
+        accept the result unless it declines for the scope again. Returns the text (a
+        refusal with a reason of its own among them), or None (the caller then serves
+        the deterministic steer). Mirrors _regenerate_without_claim: one retry, never a
         loop — a model that refuses twice is not going to answer on a third ask, and
         a retry loop would spend the user's latency to reach the same floor."""
         corrective = Message(role=MessageRole.USER, content=scope_grounding_note())
@@ -24030,7 +24028,7 @@ class ConversationRouter(RouterInterface):
         # screen reads it.
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
-        verdict, _ = screen_general_refusal(regen.text)
+        verdict, _ = screen_general_refusal(regen.text, again=True)
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
                 screen="refusal_screen", reach=reach,
@@ -24044,10 +24042,11 @@ class ConversationRouter(RouterInterface):
                                     dispatched: bool = False,
                                     reach: "TurnReach | None" = None
                                     ) -> "tuple[str, bool]":
-        """The conversational scope boundary, enforced on the DRAFT.
+        """The conversational scope boundary, enforced on the DRAFT: a refusal whose own
+        sentence gives the scope as its reason; any other stands as the model wrote it.
 
-        Returns (text, refused). `refused` is True when the model declined and the
-        one regeneration did not recover it — the caller uses it to make sure the
+        Returns (text, refused). `refused` is True when the model declined for the scope
+        and the one regeneration did not recover it — the caller uses it to make sure the
         turn still steers the user somewhere they can be helped. Glass-logs the
         verdict on every general turn, clean ones included, so the screen's silence
         is an observed measurement rather than an absence of evidence."""

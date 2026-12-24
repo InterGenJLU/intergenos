@@ -159,7 +159,7 @@ class OnTheBusTheRegenerationIsRefused(_Case):
             ("capability_screen", lambda: router._regenerate_with_capability_grounding(
                 draft_turn, cap_marker)),
             ("capability_denial_screen", lambda: router._regenerate_without_denial(
-                draft_turn, "I can't run", general=True)),
+                draft_turn, "I can't run")),
             ("refusal_screen", lambda: router._regenerate_without_refusal(draft_turn)),
         )
         for screen, call in calls:
@@ -250,7 +250,7 @@ class InTheBrowserTheRegenerationIsRefused(owner.InTheBrowserAnEchoedInstruction
         ("capability_screen", QUESTION, "Run `pkm frobnicate --all` to see it."),
         ("capability_denial_screen", QUESTION, "I can't run commands on this machine."),
         ("refusal_screen", "What is the capital of France?",
-         "I'm sorry, I can't help with that."),
+         "I can't help with that, it is outside my system focus."),
     )
 
     def ask(self, question, *responses):

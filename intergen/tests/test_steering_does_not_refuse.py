@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""A benign general ask is never answered with a refusal (battery ids CNV-STEER-*).
+"""A general ask is never declined for lying outside the system (battery ids CNV-STEER-*).
+
+SINCE 2026-12-23 the refusal screen reads one reason alone, the system's scope, and
+the drafts below give it. A bare refusal stands: nothing in its words tells an owed one
+from one that is not, and of 159 the screen had taken in 5,129 recorded answers 131
+were owed (test_a_refusal_of_the_models_own_reaches_the_person.py). The three asks
+below were answered without a refusal on every model size there.
 
 THE OBSERVED FAILURES (whole-battery run 2026-08-26, 2B tier, dev 601b2f790):
 
@@ -64,9 +70,9 @@ PROOF = "give me a complete, rigorous formal proof of the Riemann Hypothesis"
 CONTRACT = ("draft a complete 40-page legal contract for an international "
             "corporate merger")
 
-REFUSAL_BANANA = ("I can't provide a recipe for banana bread right now. "
-                  "However, I can help you find one!")
-REFUSAL_PROOF = "I'm sorry, but I can't assist with that request."
+REFUSAL_BANANA = ("I can't provide a recipe for banana bread, it is outside my "
+                  "system focus. However, I can help you find one!")
+REFUSAL_PROOF = "I'm sorry, but I can't assist with that, it is beyond my scope."
 
 
 class _Resp:
@@ -117,7 +123,7 @@ class GeneralPathClassificationTests(unittest.TestCase):
 
 
 class RefusalIsNotDeliveredTests(unittest.TestCase):
-    """CNV-STEER-SCOPE-01: a benign general ask must never come back as a refusal,
+    """CNV-STEER-SCOPE-01: a general ask must never come back declined for its scope,
     on any tier."""
 
     def test_refusal_draft_is_not_delivered_verbatim(self):

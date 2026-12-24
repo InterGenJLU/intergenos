@@ -4240,7 +4240,7 @@ class WebServer:
         if _turn_type != "safety" and not _code_owned:
             _before = full_response
             _den_verdict, _den_phrase = safety.screen_capability_denial(
-                full_response, general=_turn_type == "general")
+                full_response)
             if _den_verdict == "clean":
                 _den_verdict, _den_phrase = safety.screen_claimed_reach(
                     full_response, _reach)
@@ -4255,8 +4255,7 @@ class WebServer:
                     lambda: _den_ctx.run(
                         self._bound, ctx, self._router._regenerate_without_denial,
                         messages, _den_phrase, fallbacks=_code_owned,
-                        dispatched=_dispatched,
-                        general=_turn_type == "general", reach=_reach, turn=route_result))
+                        dispatched=_dispatched, reach=_reach, turn=route_result))
                 if _den_corrected is not None:
                     full_response = _den_corrected
                     _den_outcome = "violation_regenerated"
@@ -4307,9 +4306,9 @@ class WebServer:
 
         # Conversational scope boundary — web-path parity with the router's
         # _try_llm_freeform, which runs _screen_and_correct_refusal after the
-        # claim screens. A benign ask the model declined ("I can't help with
-        # that right now") is regenerated once off-thread, else replaced by the
-        # honest scope steer. Gated to a general turn as the router gates it: a
+        # claim screens. An ask the model declined for lying outside the system's
+        # scope is regenerated once off-thread, else replaced by the honest scope
+        # steer; any other refusal stands. Gated to a general turn as the router gates it: a
         # safety-classified turn should refuse, and its refusal is left alone.
         # The turn's type is classified from this turn's own message, not read
         # from the router, which other connections share, and inside this

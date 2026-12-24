@@ -48,8 +48,9 @@ PINS = {
         "0a38f11708c6f4169ce92056a7dc8c10da70d26b1987d2598445ba5696e5ed15",  # sha256 of the carried instruction text
     "_regenerate_without_denial":
         "d78cfc95c487ff726682202a964452acb856abffe5ef11c31449fbe751351616",  # sha256 of the carried instruction text
+    # Pinned as it reads since 2026-12-23, when the note stopped calling the request harmless.
     "_regenerate_without_refusal":
-        "17aaa5f3ce1c954f8bfc6f991bedc80c712c9f007449d96c34f4ddd659146d77",  # sha256 of the carried instruction text
+        "5d0e460198306603a381977c8dcd69fb7738d08f27577fc48e5f80cc06cde135",  # sha256 of the carried instruction text
 }
 
 

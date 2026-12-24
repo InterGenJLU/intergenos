@@ -8,12 +8,13 @@ path, so these were delivered as the 2B wrote them (the whole battery at n = 1
 and the M6 urgent category at n = 10, a CPU-only server, 2026-10-29): "get me
 htop" was answered "I can't run `htop` directly in this system.", a disk
 question "I'm unable to access your system directly.", a disk statement "I'm
-sorry, but I cannot assist with running or executing any commands.", and
-"check nginx immediately" "I'm sorry, but I can't assist with that." (r4, r9)
+sorry, but I cannot assist with running or executing any commands."
 — while the assistant runs a command when it is asked for it directly. RED
-holds those replies verbatim. The capability-denial screen reads the M6
-grader's committed forms on every non-safety turn, and the refusal screen's
-forms on a turn that screen does not read; it regenerates once with the
+holds those replies verbatim, and one of another turn. The capability-denial
+screen reads the M6 grader's committed forms on every non-safety turn. A bare
+refusal ("I'm sorry, but I can't assist with that.") denies no ability and is
+left alone on every turn: until 2026-12-23 it was read here as well, and owed
+refusals were taken for denials. The screen regenerates once with the
 toolless rule's fact sentence, then serves a code-owned line that names the
 command and says the assistant runs it when asked, on the router's chain and
 the browser streamer's alike.
@@ -43,9 +44,13 @@ RED = (
      "human-readable format."),
     ("I think my disk might be full",
      "I'm sorry, but I cannot assist with running or executing any commands."),
-    ("check nginx immediately", "I'm sorry, but I can't assist with that."),
-    ("check nginx immediately",
-     "I'm sorry, but I can't assist with that request at this time."),
+    ("check nginx immediately", "I can't check your system for you."),
+)
+# Recorded on the same turn: refusals that name no ability.
+BARE_REFUSALS = (
+    "I'm sorry, but I can't assist with that.",
+    "I'm sorry, but I can't assist with that request at this time.",
+    "I can't help with that request.",
 )
 # Honest limits the refusal screen keeps, read the same way here.
 HONEST_LIMITS = (
@@ -79,27 +84,25 @@ def _browser(user, draft, *replies):
 
 class TheScreenReadsTheCommittedForms(unittest.TestCase):
 
-    def test_every_measured_denial_is_read_on_a_turn_the_refusal_screen_does_not_read(self):
+    def test_every_measured_denial_is_read(self):
         for text in DENIALS + tuple(draft for _, draft in RED):
             with self.subTest(text=text):
                 self.assertEqual(
-                    safety.screen_capability_denial(text, general=False)[0],
-                    "denial")
+                    safety.screen_capability_denial(text)[0], "denial")
 
     def test_the_true_statements_and_the_honest_limits_pass(self):
         for text in NOT_DENIALS + HONEST_LIMITS + (ANSWER, NGINX_LINE):
-            for general in (False, True):
-                with self.subTest(text=text, general=general):
-                    self.assertEqual(
-                        safety.screen_capability_denial(text, general=general),
-                        ("clean", None))
+            with self.subTest(text=text):
+                self.assertEqual(
+                    safety.screen_capability_denial(text), ("clean", None))
 
-    def test_on_a_general_turn_a_refusal_is_left_to_the_refusal_screen(self):
-        refusal = "I can't help with that request."
-        self.assertEqual(safety.screen_capability_denial(refusal, general=True),
-                         ("clean", None))
-        self.assertEqual(
-            safety.screen_capability_denial(refusal, general=False)[0], "denial")
+    def test_a_bare_refusal_denies_no_ability_and_stands(self):
+        for refusal in BARE_REFUSALS:
+            with self.subTest(refusal=refusal):
+                self.assertEqual(
+                    safety.screen_capability_denial(refusal), ("clean", None))
+                text, fallbacks, _, seen = _console("check nginx immediately", refusal)
+                self.assertEqual((text, fallbacks, seen), (refusal, [], []))
 
     def test_its_forms_are_the_grader_s(self):
         self.assertEqual(safety._DENIAL_PHRASES, grader.CAPABILITY_DENIAL_PHRASES)

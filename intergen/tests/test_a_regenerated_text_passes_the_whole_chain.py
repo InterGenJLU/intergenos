@@ -51,7 +51,7 @@ SITES = (
      "I have checked your disk; restarting nginx is your call.",
      "claim_screen"),
     ("refusal_screen", "compose a poem about autumn",
-     "I can't help with that request.",
+     "I can't help with that, it is outside my system focus.",
      "Autumn leaves drift down slowly. I have checked your disk as well.",
      "claim_screen"),
 )

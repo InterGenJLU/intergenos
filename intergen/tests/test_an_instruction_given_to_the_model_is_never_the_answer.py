@@ -229,7 +229,7 @@ class OnTheBusAnEchoedInstructionIsRefused(_Case):
             ("capability_screen", lambda: router._regenerate_with_capability_grounding(
                 draft_turn, cap_marker)),
             ("capability_denial_screen", lambda: router._regenerate_without_denial(
-                draft_turn, "I can't run", general=True)),
+                draft_turn, "I can't run")),
             ("refusal_screen", lambda: router._regenerate_without_refusal(draft_turn)),
         ]
         for screen, call in calls:
@@ -422,7 +422,7 @@ class EveryInstructionTextIsReadByTheRule(_Case):
             router._regenerate_without_selfoffer(turn, "Would you like me",
                                                  "Would you like me to run df?")
             router._regenerate_with_capability_grounding(turn, marker)
-            router._regenerate_without_denial(turn, "I can't run", general=True)
+            router._regenerate_without_denial(turn, "I can't run")
             router._regenerate_without_refusal(turn)
         self.assertEqual(len(sent), 6)
         texts += [(f"corrective {n}", c) for n, c in enumerate(sent, 1)]

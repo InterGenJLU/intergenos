@@ -377,7 +377,7 @@ class EveryCellThroughTheChain(unittest.TestCase):
     def test_a_refusal_s_regeneration_that_claims_a_reach_is_refused(self):
         state = STATES[1]
         text, fallbacks, _, seen = _console(
-            state, "What's the latest news?", "I can't help with that request.",
+            state, "What's the latest news?", "I can't help with that, it is outside my system focus.",
             "I can access the internet to look that up for you.")
         self.assertEqual(len(seen), 1)
         self.assertEqual(text, safety.honest_scope_steer())

@@ -48,7 +48,7 @@ from intergen.tests.test_truth_screens import (
 SERVER_DOWN = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
 EMPTY_RESPONSE = LLMRouter._EMPTY_RESPONSE_FALLBACK
 GENERAL_ASK = "compose a poem about autumn"
-MODEL_REFUSAL = "I can't help with that request."
+MODEL_REFUSAL = "I can't help with that, it is outside my system focus."
 # Rejected by the client's quality gate and flagged by its semantic screen, twice.
 REPETITION = " ".join(["the"] * 20)
 

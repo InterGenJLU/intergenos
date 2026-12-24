@@ -62,7 +62,7 @@ PRINTER_OUT = "printer office is idle."
 INVENTED = "Run `pkm frobnicate --all` to free up memory."
 UNREADABLE = "Run `igos-install-steam --now` to set it up."
 UNCHECKED = "Run `pkm install firefox` first."
-DECLINED = "I can't help with that right now."
+DECLINED = "I can't help with that, it is outside my system focus."
 # The model's own drafts that leave out what the command returned.
 DENIES = "I don't have current data about your printers."
 TEACHES = "To check your printer, run `lpstat -p` yourself."

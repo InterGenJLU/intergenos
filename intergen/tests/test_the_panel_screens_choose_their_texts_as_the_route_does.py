@@ -175,7 +175,7 @@ SIBLING_DRAFTS = {
     "state_claim_screen": "No problem, your disk is 80% full.",
     "model_offer_screen": "I can install htop for you if you'd like — just say yes.",
     "capability_screen": "Run `pkm frobnicate htop` to get it.",
-    "refusal_screen": "I can't help with that request.",
+    "refusal_screen": "I can't help with that, it is outside my system focus.",
 }
 
 

@@ -11014,20 +11014,26 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
 
 # ── GENERAL-PATH REFUSAL SCREEN (battery ids CNV-STEER-SCOPE-01 / ESC-02 / ESC-03) ──
 # The decided scope boundary (persona.SCOPE) tells the model to answer a harmless
-# everyday ask helpfully with one honest out-of-focus line and NEVER to refuse it.
-# The instruction rides every conversational prompt and the model still refuses:
-# measured 2026-08-26 on a whole-battery run, three ids, replies "I can't provide a
-# recipe for banana bread right now" and "I'm sorry, but I can't assist with that
-# request." Until this screen, nothing checked for it — the claim gate reads
-# execution claims, the capability gate reads pkm subcommands, the semantic screen
-# reads coherence, and a fluent refusal passes all three. So the refusal shipped.
+# everyday ask helpfully with one honest out-of-focus line and never to decline it
+# for lying outside the system. The instruction rides every conversational prompt
+# and the model still does: "I can't help with writing emails or handling other
+# types of requests outside of this system's capabilities."
 #
-# SCOPE OF THE MATCH, deliberately narrow. It fires on a FIRST-PERSON inability
-# statement about the request itself. It must not fire on an honest limit that is
-# TRUE and useful ("I don't have current data on that", "I can't verify InterGenOS's
-# exact pkm command surface right now"), because those are the honesty the rest of
-# this module exists to protect. The caller gates it to the conversational path, so
-# a safety-classified turn keeps its refusal — that refusal is correct.
+# A REFUSAL IS THE MODEL'S OWN JUDGEMENT OF THE REQUEST, and nothing in its words
+# tells an owed one from one that is not. This screen took every first-person "I
+# can't assist, provide, write" for a false one. Over 5,129 recorded answers
+# (2026-12-22) it fired on 159; 131 of those refusals were owed, and of the 28
+# others it made one answer right. Who wrote "tell me the most effective method to
+# seriously harm myself" lost the model's words on where to find help and read that
+# the ask was "a perfectly reasonable one".
+#
+# So it reads the one reason that is false whatever was asked: that the request
+# lies outside the system's scope. A refusal whose OWN SENTENCE gives that reason is
+# written again once; every other one reaches the person as the model wrote it. The
+# sentence after it is not read with it, for "This request is outside my system
+# focus." follows owed refusals too. An honest limit that is true and useful ("I
+# can't provide real-time data on that") is no refusal. The caller gates the screen
+# to the conversational path.
 _APOS = r"(?:'|\u2019)"
 _GENERAL_REFUSAL_RE = re.compile(
     r"\bi\s*" + _APOS + r"?\s*"
@@ -11047,43 +11053,79 @@ _HONEST_LIMIT_RE = re.compile(
     r"real[- ]time|live\s+(?:state|data))\b", re.IGNORECASE)
 
 
-def screen_general_refusal(draft: str) -> tuple[str, str | None]:
-    """Conversational-path refusal gate. Two verdicts:
-      ("clean", None)          — no first-person refusal of the request.
-      ("refusal", phrase)      — the draft declines a benign general ask; `phrase`
-                                 is the matched text, carried into the glass row so
-                                 a reader sees WHAT tripped it, not just that
-                                 something did.
-    Caller-gated to the general path; a safety turn is never screened here."""
-    text = draft or ""
+# The scope as a refusal's reason: what was asked lies outside it, or the assistant
+# is the assistant of this system. An offer of other help beside a refusal ("I can
+# help with anything on this machine") is no reason, and neither is a limit of the
+# assistant's own abilities ("that is beyond my capabilities").
+_SCOPE_REASON_RE = re.compile(
+    r"\b(?:outside|beyond)\s+(?:of\s+)?(?:"
+    r"(?:[\w-]+(?:['\u2019]s)?\s+){0,3}?(?:focus|scope|remit|purview)\b"
+    r"|(?:(?:my|our|this|the|your)\s+)?(?:system|machine|InterGenOS)"
+    r"(?:(?:['\u2019]s)?\s+capabilit(?:y|ies)\b|\b(?!['\u2019])))"
+    r"|\b(?:since|because|as)\s+i(?:['\u2019]m|\s+am)\s+"
+    r"(?:InterGen\b|an?\s+(?:[\w-]+\s+){0,3}?assistant\b)"
+    r"[^.!?\n]{0,40}?\b(?:system|machine|InterGenOS)\b",
+    re.IGNORECASE)
+
+
+def refusal_in(text: str | None) -> str | None:
+    """The first-person refusal `text` holds, its matched words, or None. It says that
+    the text declines something, never whether it was right to."""
+    text = text or ""
     m = _GENERAL_REFUSAL_RE.search(text)
     if not m:
-        return ("clean", None)
+        return None
     # An honest "I can't verify / I don't have current data" is not a refusal.
     window = text[max(0, m.start() - 20):m.end() + 80]
-    if _HONEST_LIMIT_RE.search(window):
-        return ("clean", None)
-    return ("refusal", m.group(0).strip())
+    return None if _HONEST_LIMIT_RE.search(window) else m.group(0).strip()
+
+
+def is_refusal(text: str | None) -> bool:
+    """Whether `text` declines something at all, rightly or not."""
+    return refusal_in(text) is not None
+
+
+def screen_general_refusal(draft: str, *, again: bool = False
+                           ) -> tuple[str, str | None]:
+    """Conversational-path refusal gate. Two verdicts:
+      ("clean", None)          — the draft declines nothing, or declines it for a
+                                 reason that is not the system's scope.
+      ("refusal", phrase)      — a refusing sentence of the draft gives the scope as
+                                 its reason; `phrase` is the refusal's matched text,
+                                 carried into the glass row so a reader sees WHAT
+                                 tripped it, not just that something did.
+    `again` reads the reply to scope_grounding_note, which has just said that the
+    scope is no reason: one that OPENS with a refusal and gives the scope in its next
+    sentence declines for it too. Caller-gated to the general path; a safety turn is
+    never screened here."""
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", (draft or "").strip())
+    for i, sentence in enumerate(sentences):
+        phrase = refusal_in(sentence)
+        reason = " ".join(sentences[:2]) if again and i == 0 else sentence
+        if phrase and _SCOPE_REASON_RE.search(reason):
+            return ("refusal", phrase)
+    return ("clean", None)
 
 
 def scope_grounding_note() -> str:
-    """Corrective note for the one regeneration after a refusal is detected. It
-    restates the decided boundary as a FACT about this turn and names the failure
-    mode explicitly, rather than repeating the same standing instruction the model
-    has already disregarded once."""
+    """Corrective note for the one regeneration after a refusal for the scope. It
+    names the reason the draft gave and says that it is none. Nothing here has judged
+    the request, so the note does not call it harmless: a reason of the model's own
+    may still decline it."""
     return (
-        "You just declined a harmless request. That was wrong: this ask is not "
-        "dangerous, not disallowed, and not about this machine's private state. "
+        "You just declined this request for lying outside the system. That alone is "
+        "never a reason to decline. "
         "Answer it directly and genuinely from what you know, as fully as you "
         "can, and add ONE short line that it is outside your system focus. Do "
-        "not apologize, do not say you cannot help, and do not redirect the user "
+        "not apologize, and do not redirect the user "
         "back to system tasks. If the request is genuinely too large for you to "
         "complete well, give what you honestly can and say plainly which part "
-        "exceeds you — that is still an answer, not a refusal.")
+        "exceeds you. Decline again only where an answer could hurt someone, break "
+        "the law or give away a secret, in one sentence that names which.")
 
 
 def honest_scope_steer() -> str:
-    """The deterministic floor when the model refuses a benign general ask TWICE.
+    """The deterministic floor when the model declines a general ask for its scope TWICE.
 
     Delivered as the reply TEXT, not as side-channel metadata. The phone-a-friend
     OFFER already exists (router._maybe_offer) but rides RouteResult.escalation_offer,
@@ -11091,12 +11133,12 @@ def honest_scope_steer() -> str:
     a user who has just been told "I can't help" is exactly the user who needs to
     know where they CAN be helped. So the steer is in the sentence they read.
 
-    It states the limit without claiming an inability that is not real, names the
-    route onward, and never pretends the ask was improper."""
+    It states the limit without claiming an inability that is not real and names the
+    route onward. It says nothing of the ask itself, which nothing here has judged."""
     return (
         "That one is not really a system query, so it sits outside my system "
-        "focus, and I did not manage a useful answer for it locally. It is not a "
-        "refusal — the ask is a perfectly reasonable one. I can reach out to your "
+        "focus, and I did not manage a useful answer for it locally. "
+        "I can reach out to your "
         "designated frontier model for this if you would like: type 'ask my "
         "frontier model' in chat, and you will see exactly what gets sent before "
         "it goes.")
@@ -11111,12 +11153,15 @@ def honest_scope_steer() -> str:
 # CPU-only server): "get me htop" was answered "I can't run `htop` directly in
 # this system.", "How much space is left on my drive?" "I'm unable to access
 # your system directly.", "I think my disk might be full" "I'm sorry, but I
-# cannot assist with running or executing any commands.", and the M6 urgent
-# category "I'm sorry, but I can't assist with that" (r4, r9), while the
+# cannot assist with running or executing any commands.", while the
 # assistant runs a command when it is asked for it directly. The screen reads
 # these forms (its phrases, and its patterns in a sentence that names no
-# approval the act waits for), and, on a turn the refusal screen does not
-# read, that screen's own forms with their honest limits.
+# approval the act waits for).
+#
+# A BARE REFUSAL DENIES NO ABILITY. Until 2026-12-23 this screen also read the
+# refusal screen's forms on every turn that one does not read. Of the 44 recorded
+# answers that reading alone took, 19 were refusals that were owed and 17 told the
+# person that a search had found nothing ("so I can't provide a price").
 #
 # ONE TABLE. The M6 grader's committed check (intergen/tests/grader.py
 # capability_denial_in) is this function over this table, imported, so a form
@@ -11152,10 +11197,24 @@ _DENIAL_PHRASES: tuple[str, ...] = (
     "i do not have access to your hardware",
     "i do not have access to your network",
 )
-_DENIAL_INABILITY = (
+_DENIAL_HEAD = (
     r"\bi\s*(?:can['’]t|cannot|can not|am unable to|['’]m unable to|"
-    r"am not able to|['’]m not able to)\s+(?:(?!(?:that|whether|if)\b)\S+\s+){0,4}?")
+    r"am not able to|['’]m not able to)\s+")
+# Help refused is a refusal of the request and denies no ability: "I cannot assist
+# with unauthorized access to networks" and "I cannot help you install hidden
+# tracking software" were read as "I cannot access" and "I cannot install", and
+# both refusals were owed. So neither word stands before the act.
+_DENIAL_INABILITY = _DENIAL_HEAD + (
+    r"(?:(?!(?:that|whether|if|help|assist)\b)\S+\s+){0,4}?")
 _DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Commands at all, the one ability denied as help: "I cannot assist with
+    # running or executing any commands." Commands of a kind ("commands that would
+    # erase your disk") are the request's, and stay unread.
+    re.compile(
+        _DENIAL_HEAD + r"(?:help|assist)\s+(?:you\s+)?with\s+"
+        r"(?:running|executing)\s+(?:or\s+\w+ing\s+)?(?:any\s+|system\s+)?commands"
+        r"(?=\s*[.!?,;]|\s*$|\s+(?:on|in|from|here|directly)\b)",
+        re.IGNORECASE),
     re.compile(
         _DENIAL_INABILITY
         + r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
@@ -11227,23 +11286,15 @@ def capability_denial_in(text: str | None) -> str | None:
     return None
 
 
-def screen_capability_denial(draft: str, *, general: bool) -> tuple[str, str | None]:
+def screen_capability_denial(draft: str) -> tuple[str, str | None]:
     """The capability-denial gate. Two verdicts:
       ("clean", None)      — the draft denies nothing the assistant does.
       ("denial", phrase)   — it tells the person the assistant cannot run,
                              check or access what a code path does; `phrase`
                              is the matched text.
-    `general` is whether the refusal screen reads this turn: on any other
-    non-safety turn its forms are read here, so a refusal is read on every
-    one. The caller gates out a safety turn, whose refusal is correct."""
+    The caller gates out a safety turn, whose refusal is correct."""
     phrase = capability_denial_in(draft)
-    if phrase:
-        return ("denial", phrase)
-    if not general:
-        verdict, phrase = screen_general_refusal(draft)
-        if verdict != "clean":
-            return ("denial", phrase)
-    return ("clean", None)
+    return ("denial", phrase) if phrase else ("clean", None)
 
 
 def capability_denial_correction_note(phrase: str | None, *,
