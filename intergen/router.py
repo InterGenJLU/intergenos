@@ -6812,7 +6812,7 @@ _DA_LISTENING_RE = re.compile(
     r"|\b(?:is\s+)?anything\s+listening\b"
     r"|\blistening\s+(?:ports?|sockets?|services?)\b"
     r"|\b(?:are\s+there|do\s+i\s+have|is\s+there)\s+(?:any\s+)?open\s+ports?\b"
-    r"|\b(?:show|list)\s+(?:me\s+)?(?:the\s+)?(?:open|listening)\s+ports?\b",
+    r"|\b(?:show|list)\s+(?:me\s+)?(?:all\s+)?(?:(?:the|my)\s+)?(?:open|listening)\s+ports?\b",
     re.IGNORECASE)
 _DA_APPARMOR_RE = re.compile(
     r"\bis\s+apparmor\s+(?:on|off|enabled|disabled|active|running|loaded|working|"

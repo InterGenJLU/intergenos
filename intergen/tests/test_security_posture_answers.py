@@ -390,7 +390,11 @@ class EachClassAnswersFromTheMachine(_MachineFixture):
                 self.assert_direct(text, "The firewall is on", "nftables")
 
     def test_listening_sockets(self):
-        for text in ("any open ports?", "what's listening on the network?"):
+        # The person's own ports are this machine's: "my" and "all" once left
+        # the request to the model, which has no reading of them.
+        for text in ("any open ports?", "what's listening on the network?",
+                     "show me my open ports with pkm", "show me my open ports",
+                     "list all my open ports", "can you list all open ports?"):
             with self.subTest(text=text):
                 self.assert_direct(text, "TCP 22 (ssh)", "TCP 631 (ipp)")
 
@@ -705,14 +709,15 @@ class TeachingAndInstructionsAreLeftAlone(_MachineFixture):
         for text in ("how do I turn on the firewall?",
                      "how do I check if Secure Boot is enabled?",
                      "how do I encrypt my disk?", "what is a firewall?",
-                     "how do I see which ports are open?"):
+                     "how do I see which ports are open?",
+                     "show me how to list my open ports"):
             with self.subTest(text=text):
                 self.assertIsNone(_ask(_router(), text))
 
     def test_instructions_are_not_answered_with_a_reading(self):
         for text in ("disable Secure Boot", "close the open ports",
                      "turn off the firewall", "update the system",
-                     "can you close any open ports?"):
+                     "can you close any open ports?", "close all my open ports"):
             with self.subTest(text=text):
                 self.assertIsNone(_ask(_router(), text))
 
