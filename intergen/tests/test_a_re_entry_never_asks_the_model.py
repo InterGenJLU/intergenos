@@ -92,6 +92,8 @@ PATHS = pytest.mark.parametrize("decide_only", (True, False), ids=("decide only"
 @pytest.mark.parametrize("earlier, text, resolved", PROBES)
 def test_a_resolved_ask_no_code_route_takes_is_never_handed_to_the_model(h, monkeypatch, earlier, text, resolved,
                                                                          decide_only):
+    # A manager that does not answer: a service it does not know is told by the keyword stage, which takes that text.
+    monkeypatch.setattr(h.router, "_read_service_unit", lambda *_a, **_k: ("unreadable", "", "no answer"), raising=False)
     _conversation(h, *earlier)
     handed = _model_handed(h, monkeypatch)
     before = list(h.router._conv.transcript)
