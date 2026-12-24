@@ -15,7 +15,9 @@ already holds and never from a list of acts:
 * the firewall turned off: what that takes away, and the trouble behind it;
 * the assistant's own service: that it runs in it, and the command that ends it;
 * any other act: the question a person would ask to do it themselves
-  (the_question_of), which the router puts to its own how-to texts.
+  (the_question_of), which the router puts to its own how-to texts;
+* where no text teaches it, the page of Settings that does it, as those texts
+  name it (settings_page).
 
 Nothing here runs, asks or writes anything.
 """
@@ -239,6 +241,68 @@ def own_service_reason(typed: str) -> str:
     return ""
 
 
+# A page of Settings as our own how-to texts name it: "Settings → Bluetooth",
+# "Settings → System → Date & Time"; and whether the text sends a person there.
+_PAGE = r"[A-Z][\w-]*(?:(?: & | |/)[A-Z][\w-]*)*"
+_SETTINGS_PAGE = re.compile(
+    rf"(?P<opened>\b[Oo]pen\s+\**(?:GNOME\s+)?)?\**\bSettings\**\s*(?:→|->)\s*\**"
+    rf"(?P<page>{_PAGE}(?:\s*(?:→|->)\s*\**{_PAGE})*)")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+# The words that say a setting is meant, whatever it is of: "the power mode".
+_A_SETTING = frozenset({"mode", "setting", "settings"})
+
+
+def _closed(text: str) -> str:
+    """``text`` with a hyphen inside a word left out: "wi-fi" is "wifi"."""
+    return re.sub(r"(?<=\w)-(?=\w)", "", text)
+
+
+def _in_words(text: str) -> "list[str]":
+    """The words of ``text`` in small letters."""
+    return re.findall(r"[^\W_]+", _closed(text.lower()))
+
+
+def settings_page(typed: str, words, answers) -> str:  # noqa: ANN001
+    """The page of Settings that does the act, as our how-to texts name it, or
+    "": the first page whose sentence in ``answers`` holds every word for what
+    the act is on. That must be a device or the network to the subject's reader
+    (``words``), or be called a setting: the power is neither, and turning it
+    off is no page's act."""
+    from intergen.howto import _subject_words
+    from intergen.intents import _THIS_MACHINE_WORDS
+    devices = {word for kind in ("part:device", "part:network")
+               for named in words.get(kind, ()) for word in _in_words(named)}
+    for clause in clauses_that_ask(typed, words):
+        act = [word for word in words_of_the_act(_closed(clause))
+               if word not in _FOR_THE_PERSON]
+        start, until = _acted_on(act)
+        said = {word for word in _in_words(" ".join(act[start:until]))
+                if _subject_words(word) and not word.endswith("ly")
+                and word not in _THIS_MACHINE_WORDS and word not in ("off", "down")}
+        named = said - _A_SETTING
+        if not named or named == said and devices.isdisjoint(named):
+            continue
+        for answer in answers:
+            for sentence in _SENTENCE_END.split(answer):
+                page = _SETTINGS_PAGE.search(sentence)
+                if page and named.issubset(_in_words(sentence)):
+                    return _the_page(page, named)
+    return ""
+
+
+def _the_page(found: "re.Match[str]", named: "set[str]" = frozenset()) -> str:
+    """The page as a person finds it: of "Network/Wi-Fi" the one ``named``."""
+    page = re.sub(r"\s*(?:→|->)\s*\**", " → ", found.group("page"))
+    either = page.split("/")
+    return next((one for one in either if named.issuperset(_in_words(one))), either[0])
+
+
+def page_opened_by(answer: str) -> str:
+    """The page of Settings a how-to text sends the person to open, or ""."""
+    return next((_the_page(found) for found in _SETTINGS_PAGE.finditer(answer)
+                 if found.group("opened")), "")
+
+
 def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001
     """True where a how-to text's own questions name something ``question``
     names besides its act: the text on restarting a service is none for "how
@@ -247,6 +311,15 @@ def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001
     act = words_of_the_act(question.removeprefix("how do I "))[:1]
     asked = _subject_words(question) - set(act)
     return any(asked & _subject_words(trigger) for trigger in triggers)
+
+
+def _acted_on(act: "list[str]") -> "tuple[int, int]":
+    """Where the words for what the act is on begin and end: behind the act's
+    own particle ("connect to the wifi"), before the next word of place."""
+    start = next((at for at, word in enumerate(act)
+                  if at and word not in _PLACED), len(act))
+    return start, next((at for at, word in enumerate(act) if at > start and (
+        word in _PLACED or word in _NAMING)), len(act))
 
 
 def the_questions_of(typed: str, words) -> "list[str]":  # noqa: ANN001
@@ -265,10 +338,7 @@ def the_questions_of(typed: str, words) -> "list[str]":  # noqa: ANN001
         if not act:
             continue
         asked.append("how do I " + " ".join(act))
-        start = next((at for at, word in enumerate(act)
-                      if at and word not in _PLACED), len(act))
-        until = next((at for at, word in enumerate(act) if at > start and (
-            word in _PLACED or word in _NAMING)), len(act))
+        start, until = _acted_on(act)
         named = [_FILE_THINGS.get(word, word) for word in act[start:until]
                  if word in things]
         opening = re.split(rf"\b(?:{'|'.join(sorted(_PLACED))})\s", clause, maxsplit=1,

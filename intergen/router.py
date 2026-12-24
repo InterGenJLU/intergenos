@@ -8914,9 +8914,10 @@ THE_ACT_CARD = "act_card"
 # A place that is never written is told in the write tool's own words. Else the
 # first entry of the closed list below one of whose words the subject's reader
 # gave the turn under that entry's kind; else our own how-to text for the act
-# (ConversationRouter._taught_for_the_act_card), else the plain general step. Each step
-# names what a person opens on an installed system and what they find there, and
-# none promises a later release.
+# (ConversationRouter._taught_for_the_act_card), else the page of Settings that
+# does it, as those texts name it (_page_for_the_act_card), else the plain
+# general step. Each step names what a person opens on an installed system and
+# what they find there, and none promises a later release.
 _ACT_CARD_SAID = ('You asked: "{request}". I\'m not able to do that for you, '
                   'so nothing on this machine was changed.')
 _ACT_CARD_STEPS = (
@@ -8942,17 +8943,20 @@ _ACT_CARD_GENERAL_STEP = (_ACT_CARD_RUN_STEP
                           + " If you don't know the command, ask me how it is done.")
 # For an act one of our own how-to texts teaches, the text stands behind it.
 _ACT_CARD_TAUGHT = "This is how it is done:"
+_ACT_CARD_PAGE = "You can make this change yourself in Settings: open Settings → {page}."
 
 
 def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
-                   taught: "Callable | None" = None) -> "tuple[str, str]":
+                   taught: "Callable | None" = None,
+                   settings: "Callable | None" = None) -> "tuple[str, str]":
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
     it gives by name: "never_written", "open_mode", "forgotten_password", "firewall_off",
     "own_service", KIND:WORD of the entry that fits,
-    "howto:" and the text's name, "general", or "none" where no clause asks
-    for a change of the machine. ``taught`` gives our own how-to text for the
-    act as (name, text), or None."""
+    "howto:" and the text's name, "settings:" and the page's name, "general", or
+    "none" where no clause asks for a change of the machine. ``taught`` gives our
+    own how-to text for the act as (name, text), or None; ``settings`` the page of
+    Settings that does it, or ""."""
     closed_up = " ".join(typed.split())
     request = closed_up.rstrip(".?!") or closed_up
     said = _ACT_CARD_SAID.format(request=request)
@@ -8982,6 +8986,9 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
         # A text that shows a command can be carried out here as well.
         run = f" {_ACT_CARD_RUN_STEP}" if "```" in text[1] else ""
         return f"{said}{run} {_ACT_CARD_TAUGHT}\n\n{text[1]}", f"howto:{text[0]}"
+    page = settings(typed, words) if settings is not None else ""
+    if page:
+        return f"{said} {_ACT_CARD_PAGE.format(page=page)}", f"settings:{page}"
     return f"{said} {_ACT_CARD_GENERAL_STEP}", "general"
 
 # WHAT THE CARD NEVER CLAIMS, read by three closed lists before its pattern
@@ -15056,6 +15063,24 @@ class ConversationRouter(RouterInterface):
                          type(error).__name__, error)
         return None
 
+    def _page_for_the_act_card(self, typed: str, words) -> str:  # noqa: ANN001
+        """The page of Settings our own how-to texts name for what the act is on
+        (act_card.settings_page), else the one the text nearest to the act's own
+        how-to question sends the person to open, where that text names the same
+        thing; "" for none. A reading that raises gives none, and the raise is
+        in the log."""
+        try:
+            page = act_card.settings_page(typed, words, self._howto.answers)
+            for question in () if page else act_card.the_questions_of(typed, words):
+                near, _score = self._howto.retrieve(question)
+                if near is not None and act_card.names_the_same_thing(question, near.triggers):
+                    page = page or act_card.page_opened_by(near.answer)
+            return page
+        except Exception as error:  # noqa: BLE001 - the card without a page
+            logger.error("the act card reads no page of Settings: %s: %s",
+                         type(error).__name__, error)
+        return ""
+
     def _act_act_card_answer(self, turn: "_LadderTurn", claim: "Claim"
                              ) -> "RouteResult":
         """The act_card entry's act: the honest act card, composed in code with
@@ -15064,7 +15089,8 @@ class ConversationRouter(RouterInterface):
         every code-owned answer is, and recorded. Nothing runs."""
         _kind, since, asked, things, words = claim.act
         text, step = _act_card_text(turn.original_input, words,
-                                    self._taught_for_the_act_card)
+                                    self._taught_for_the_act_card,
+                                    self._page_for_the_act_card)
         result = RouteResult(
             text=text, source=THE_ACT_CARD, handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))

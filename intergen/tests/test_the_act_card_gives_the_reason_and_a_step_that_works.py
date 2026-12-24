@@ -10,6 +10,8 @@ product already holds:
 
 * our own how-to text for the act, where one teaches it, and that a command the
   person gives is carried out once they approve it;
+* the page of Settings that does the act, as those texts name it, where none
+  teaches it;
 * nothing more for an act that is for the person ("write me a ...") or on the
   assistant itself, where a next step would invite what was just left undone.
 
@@ -22,6 +24,7 @@ import random
 
 import pytest
 
+from intergen import act_card
 from intergen.tests.routing_suite import harness
 
 OPENING = 'You asked: "{}". I\'m not able to do that for you, so nothing on this machine was changed.'
@@ -232,3 +235,45 @@ def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_to
     for typed in ("stop the cups service", "delete the intergen logs", "turn on the intergen service",
                   "stop the backup that intergen started"):
         assert act_card.own_service_reason(typed) == "", typed
+
+
+@pytest.mark.parametrize("typed, page", (
+    ("disable bluetooth", "Bluetooth"),
+    ("Enable bluetooth on this machine.", "Bluetooth"),
+    ("switch bluetooth off quickly", "Bluetooth"),
+    ("turn off the wifi immediately", "Wi-Fi"),
+    ("connect me to the wi-fi", "Wi-Fi"),
+    ("please switch my network off now", "Network"),
+    ("mute the sound", "Sound"),
+    ("turn the sound down", "Sound"),
+    ("set the volume to 30 percent", "Sound"),
+    ("switch sound output to different speakers", "Sound"),
+    ("switch to power saver mode", "Power"),
+    ("set the power mode to performance", "Power"),
+))
+def test_an_act_a_page_of_settings_does_is_told_with_that_page(made, typed, page):  # noqa: ANN001
+    assert _said(made, typed) == f"You can make this change yourself in Settings: open Settings → {page}."
+
+
+@pytest.mark.parametrize("typed", (
+    "turn off the power", "restart the sound server", "please lock the screen immediately.",
+    "restart the system please", "turn on the keyboard backlight", "change the name of config",
+))
+def test_an_act_no_page_of_settings_does_names_none(made, typed):  # noqa: ANN001
+    assert "Settings" not in _said(made, typed)
+
+
+def test_the_page_is_the_one_our_own_text_sends_the_person_to_open():
+    assert act_card.page_opened_by("Open GNOME Settings → System → Date & Time. Or type:") == "System → Date & Time"
+    assert act_card.page_opened_by("Connect it and open **GNOME Settings → Displays** to arrange them.") == "Displays"
+    # a page that is only named beside another way is not the text's own way
+    assert act_card.page_opened_by("Type it. You can also change it from **Settings → About → Device Name**.") == ""
+
+
+def test_the_page_of_the_nearest_text_is_told_where_it_is_on_the_same_thing(made, monkeypatch):  # noqa: ANN001
+    entries = {entry.id: entry for entry in made.router._howto._entries}
+    zone = entries["media-how-do-i-change-the-timezone"]
+    monkeypatch.setattr(made.router._howto, "retrieve", lambda *_a, **_k: (zone, 0.7))
+    page = made.router._page_for_the_act_card
+    assert page("save that my timezone is Pacific", {}) == "System → Date & Time"
+    assert page("save that my hat is red", {}) == ""

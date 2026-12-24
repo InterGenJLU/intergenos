@@ -465,6 +465,11 @@ class HowtoCorpus:
     def entry_count(self) -> int:
         return len(self._entries)
 
+    @property
+    def answers(self) -> "tuple[str, ...]":
+        """The text of every entry, in the corpus's own order."""
+        return tuple(entry.answer for entry in self._entries)
+
     def _eligible(self, entry: HowtoEntry) -> bool:
         """Ground-truth filter: every ``requires`` binary must be on PATH. Without a
         ReferenceIndex, no filtering (every entry eligible)."""
