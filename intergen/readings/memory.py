@@ -27,7 +27,7 @@ def _script(words: list[str]) -> str:
     return ""
 
 
-def _name(process: Path) -> str:
+def program_name(process: Path) -> str:
     """What a person calls a process: the file it was started by, the script
     where that file is an interpreter, or its own name where neither says."""
     own = (process / "comm").read_text(encoding="utf-8", errors="replace").strip()
@@ -71,7 +71,7 @@ def read(root: str | Path = "/") -> dict:
         try:
             size, resident, shared = map(int, (process / "statm").read_text().split()[:3])
             if size:
-                held = programs.setdefault(_name(process), [0, 0])
+                held = programs.setdefault(program_name(process), [0, 0])
                 held[0] += 1
                 held[1] += max(resident - shared, 0) * _PAGE
         except (FileNotFoundError, ProcessLookupError):

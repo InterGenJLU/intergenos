@@ -330,4 +330,4 @@ def test_a_request_that_forbids_commands_is_told_that_none_ran():
 
 
 def test_the_two_routes_stand_in_the_row_of_the_kind_read():
-    assert route_dispatch.kind_named("read").routes[6:8] == ("packages", "account")
+    assert route_dispatch.kind_named("read").routes[7:9] == ("packages", "account")

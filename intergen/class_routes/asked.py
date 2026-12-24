@@ -100,6 +100,11 @@ def gib(size: int) -> str:
     return f"{size / 2**30:.1f} GiB" if size >= 2**30 else f"{size / 2**20:.0f} MiB"
 
 
+def share(part: float) -> str:
+    """A part of a whole as a person says it."""
+    return f"{round(100 * part)} percent" if part >= 0.005 else "under 1 percent"
+
+
 def ran_nothing(router: walk.ConversationRouter, what: str) -> str | None:
     """Where the request forbids running a command: that ``what`` was not read
     and how to have it. None where it forbids nothing."""

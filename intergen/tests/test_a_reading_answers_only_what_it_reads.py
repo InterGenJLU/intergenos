@@ -17,14 +17,15 @@ from types import SimpleNamespace
 import pytest
 
 from intergen.class_routes import (account, attached_devices, connection, disks, machine_state, memory_use, packages,
-                                   printers, services)
+                                   printers, processor_use, services)
 from intergen.disk_usage import FilesystemTotals
-from intergen.readings import attached, bluetooth, links, memory, network, printer, unit, wifi
+from intergen.readings import attached, bluetooth, links, memory, network, printer, processor, unit, wifi
 from intergen.router import ConversationRouter
 from intergen.tool_process import ACCOUNT_DATABASE_FACT
 from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
 
-ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, packages, account, disks)
+ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, processor_use,
+          packages, account, disks)
 GIB = 2**30
 
 
@@ -75,6 +76,10 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
         {"kind": "memory", "name": "memory", "total_bytes": 16 * GIB, "free_bytes": 8 * GIB},
         {"kind": "swap", "name": "swap", "total_bytes": 4 * GIB, "free_bytes": 4 * GIB},
         *({"kind": "program", "name": name, "memory_bytes": GIB} for name in ("firefox", "secure-agent"))))
+    monkeypatch.setattr(processor, "read", _read(
+        {"kind": "processor", "name": "processor", "count": 8, "share": 0.5},
+        *({"kind": "program", "name": name, "share": 0.2} for name in ("firefox", "secure-agent")),
+        *({"kind": "wait", "name": name, "share": 0.01} for name in ("processor", "memory", "disk"))))
 
 
 def _package(name: str) -> dict:
@@ -121,7 +126,7 @@ def _told(typed: str) -> dict[str, str]:
 THINGS = ("dock", "fingerprint reader", "bluetooth keyboard", "bluetooth", "headset", "monitor", "screen", "webcam",
           "scanner", "sd card", "external drive", "usb stick", "sound card", "graphics card", "gpu", "usb device",
           "dns server", "vpn", "wifi", "ethernet", "internet", "internet connection", "network", "printer", "ssh",
-          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "firefox",
+          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "cpu", "processor", "firefox",
           "package", "software", "app", "program", "firefox package", "sudo", "sudo password", "account", "user account",
           "admin account", "root access", "group", "disk", "hard drive", "ssd", "root partition", "home partition",
           "partition", "storage", "disk space", "filesystem")
@@ -213,6 +218,8 @@ def test_what_no_reading_holds_goes_on(typed):
     ("are there any recent errors on this machine?", "machine_state", "One error is in this machine's log:"),
     ("How much memory do I have left?", "memory_use", "This machine has 16.0 GiB of memory; 8.0 GiB of it is available"),
     ("how much ram is firefox using", "memory_use", "firefox holds 1.0 GiB of memory."),
+    ("what is using my cpu", "processor_use", "The programs that use the processor most: firefox (20 percent)"),
+    ("why is my computer so slow?", "processor_use", "In the last minute, programs had to wait"),
     ("list my installed packages", "packages", "2 packages are installed on this machine, among them firefox and gimp."),
     ("what's installed on this computer", "packages", "2 packages are installed on this machine"),
     ("is my firefox package corrupted?", "packages", "pkm compared 37 files of firefox 1.0-1 with what it recorded when"),
