@@ -203,6 +203,9 @@ def _current(_router, record, name: str) -> str:  # noqa: ANN001
     return package_questions.currency_answer(name, record)
 
 
+_NOT_THESE = " Their permissions and owners are not compared."
+
+
 def _left_out(name: str, settings: int, others: int) -> str:
     """The files that pkm's check does not compare: it sees that they are there."""
     told = ""
@@ -249,12 +252,12 @@ def _checked(router, record, name: str) -> str | None:  # noqa: ANN001
     if ended == 3:
         return (f"pkm found no fault in the files of {named} that it could check, and could not check all of them. "
                 + (f"`sudo pkm verify {name}` checks those that only root may read." if "not readable by this user" in said
-                   else f"`pkm verify {name}` in a terminal names the others.") + left_out)
+                   else f"`pkm verify {name}` in a terminal names the others.") + _NOT_THESE + left_out)
     if not left_out:
         return (f"pkm found nothing wrong with {named}: it compared what its {compared} files hold with what it recorded when they "
-                "were installed, and none is missing or changed. Their permissions and owners are not compared.")
+                f"were installed, and none is missing or changed.{_NOT_THESE}")
     return (f"pkm compared {compared} files of {named} with what it recorded when they were installed, and none of them "
-            f"is missing or changed.{left_out}")
+            f"is missing or changed.{_NOT_THESE}{left_out}")
 
 
 def _one(word: str) -> str:

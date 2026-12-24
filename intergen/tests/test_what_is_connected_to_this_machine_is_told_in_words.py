@@ -160,7 +160,7 @@ MOUSE = _row("usb", "A mouse", interfaces=["03"])
     ("Am I docked right now?", [_row("dock", "dock.0", docked=True)], "This machine is docked."),
     ("Am I docked right now?", [_row("dock", "dock.0", docked=False)], "This machine reports no dock, and"),
     ("are my headphones connected", [_row("usb", "USB Headset", interfaces=[])], "By their name"),
-    ("are my headphones connected", [MOUSE], "I see no USB or Bluetooth device that calls itself headphones."),
+    ("are my headphones connected", [MOUSE], "I see no USB device that calls itself headphones. Headphones over Bluetooth or on a plain"),
 ])
 def test_what_is_connected_is_told_in_a_sentence(monkeypatch, typed, rows, told):
     _gives(monkeypatch, attached, *rows)

@@ -172,7 +172,8 @@ def test_the_files_of_a_package_are_checked_by_pkm_and_told_as_it_found_them(typ
                       "`sudo pkm reinstall firefox` installs it anew.")
     unread = _tell(packages, typed, failed="could not be checked — not readable by this user (1):\n /usr/x\n[exit code: 3]")
     assert unread == ("pkm found no fault in the files of firefox 140.9-2 that it could check, and could not check all of "
-                      "them. `sudo pkm verify firefox` checks those that only root may read.")
+                      "them. `sudo pkm verify firefox` checks those that only root may read. Their permissions and owners are not "
+                      "compared.")
     assert _tell(packages, typed) is None  # nothing came back: nothing is said
 
 
@@ -193,7 +194,7 @@ def test_only_what_pkm_compared_is_told_as_unchanged(by_check, left_out):
     typed = "has the firefox package been tampered with?"
     told = _tell(packages, typed, said="✓ firefox: ok (178 files verified)\n", by_check=by_check)
     assert told == ("pkm compared 170 files of firefox 140.9-2 with what it recorded when they were installed, and none of "
-                    "them is missing or changed." + left_out)
+                    "them is missing or changed. Their permissions and owners are not compared." + left_out)
     assert "intact" not in told
     for code, fault in ((1, "modified (1):\n    /usr/bin/firefox"), (3, "could not be checked — not readable by this user (1):")):
         assert _tell(packages, typed, failed=f"{fault}\n[exit code: {code}]", by_check=by_check).endswith(left_out)

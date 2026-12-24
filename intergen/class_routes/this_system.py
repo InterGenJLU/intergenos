@@ -133,7 +133,8 @@ def _logins(_router) -> str | None:  # noqa: ANN001
         when = _since(found[2])
         since[found[1], place] = min(when, since.get((found[1], place), when))
     if not since:
-        return ("Nobody is logged in to this machine, by its login manager and its record of the logins." if whole else
+        and_the_record = " and its record of the logins" if read["status"] == "ok" else ""
+        return (f"Nobody is logged in to this machine, by its login manager{and_the_record}." if whole else
                 "Nobody stands in this machine's record of the logins." + _MAY_BE_MISSING)
     you, names = pwd.getpwuid(os.getuid()).pw_name, list(dict.fromkeys(name for name, _place in since))
     told = [f"{name}{' (you)' if name == you and len(names) > 1 else ''}, {place}, since {when:%B %-d, %H:%M}"

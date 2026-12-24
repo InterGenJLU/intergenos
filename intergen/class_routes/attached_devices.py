@@ -165,8 +165,8 @@ def _headphones(rows: list[dict]) -> str:
              if re.search(r"head(?:phone|set)|ear(?:phone|bud)|airpod", name.lower())]
     if found:
         return f"By their name these are connected: {asked.listed(found)}."
-    return ("I see no USB or Bluetooth device that calls itself headphones. A plain headphone plug is not "
-            "read here: Settings, Sound shows the output in use.")
+    return ("I see no USB device that calls itself headphones. Headphones over Bluetooth or on a plain plug are "
+            "not read here: Settings, Sound shows the output in use.")
 
 
 def _listing(kind: str, one: str, more: str):  # noqa: ANN202

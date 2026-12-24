@@ -97,6 +97,9 @@ def test_others_who_are_logged_in_are_named_with_where_they_come_from(here):
     assert "; other, from [x](evil.example), since June 4, " in drawn(told) and "; other, at this machine, since" in told
     here.logins, here.sessions = [], []
     assert _tell("who is logged in", here) == "Nobody is logged in to this machine, by its login manager and its record of the logins."
+    with pytest.MonkeyPatch.context() as unread:
+        unread.setattr(this_system.sessions, "read", lambda _root: {"status": "unavailable", "errors": [], "readings": []})
+        assert _tell("who is logged in", here) == "Nobody is logged in to this machine, by its login manager."
     here.logins, here.sessions = [], None
     assert _tell("who is logged in", here) == (
         "Nobody stands in this machine's record of the logins. The login manager gave no answer, so a connection without a terminal, "
