@@ -73,7 +73,8 @@
     "id": "media-how-do-i-change-the-timezone",
     "domain": "media",
     "triggers": [
-      "how do I change the timezone"
+      "how do I change the timezone",
+      "how do I set the date and time"
     ],
     "answer": "Open GNOME Settings → System → Date & Time:\n\n- **Time zone:** turn on \"Automatic Time Zone\" to set it by location, or turn it off and pick your zone on the map / from the list.\n- **Clock:** \"Automatic Date & Time\" keeps the clock right over the network; turn it off to set the date and the time by hand.\n\nThe language and the formats (the locale) are in GNOME Settings → System → Region & Language; a change applies after the next login.\n\nIn a terminal:\n\n```\ntimedatectl list-timezones                    # the names of the zones\nsudo timedatectl set-timezone Europe/Berlin   # set one of them\nlocalectl status                              # the language in use\n```",
     "doc_source": "tools/intergen-coverage/drafts",

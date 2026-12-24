@@ -56,7 +56,8 @@
       "get rid of a package",
       "how do I uninstall a program",
       "how do I get rid of an app",
-      "how do I remove packages I no longer need"
+      "how do I remove packages I no longer need",
+      "how do I remove unused packages"
     ],
     "answer": "Remove software (a program, an app or any other package) with **pkm**:\n\n```\nsudo pkm remove <name>\n```\n\nFor example `sudo pkm remove htop`. `sudo pkm uninstall <name>` is the same command under another name; there is no shorter way. pkm refuses removal when another installed package still depends on it unless you explicitly force the operation; configuration files you've edited under `/etc` are preserved on removal.\n\nPackages that came only as dependencies and that you no longer need are a separate choice:\n\n```\npkm autoremove --dry-run   # preview the orphaned packages\nsudo pkm autoremove       # review and confirm their removal\n```\n\nRemoving one package does not itself offer or perform the separate autoremove operation.",
     "doc_source": "wiki packages/package-manager.md; docs/users/package-management.md",

@@ -129,6 +129,21 @@ def test_what_do_i_type_to_asks_how(served, question):
     assert served(question, "update all my packages", .80) == "pkm-update-system"
 
 
+@pytest.mark.parametrize(("question", "entry"), [
+    ("how do I set the date and time", "media-how-do-i-change-the-timezone"),
+    ("there is no sound on my computer", "hw-why-is-there-no-sound"),
+    ("how do I change the power settings", "hw-how-do-i-check-my-battery-health"),
+    ("how do I back up my documents", "system-backups"),
+    ("how do I make a backup", "system-backups"),
+    ("how do I turn on the SSH service", "svc-start-stop-restart"),
+    ("how do I enable remote login", "svc-start-stop-restart"),
+    ("how do I remove unused packages", "pkm-remove"),
+])
+def test_an_everyday_way_to_ask_reaches_its_own_text(question, entry):
+    found, _score = HowtoCorpus(data_dir=DATA).retrieve(question)
+    assert found is not None and found.id == entry
+
+
 def test_a_farther_text_that_knows_the_thing_is_served_instead(served):
     # The installer's trigger is the nearer one by a hair; it does not know a
     # file, and the text on getting files back does.

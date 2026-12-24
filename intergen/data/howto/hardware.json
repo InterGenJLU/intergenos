@@ -55,7 +55,8 @@
     "triggers": [
       "why is there no sound",
       "I have no sound",
-      "my sound isn't working"
+      "my sound isn't working",
+      "there is no sound on my computer"
     ],
     "answer": "First check GNOME Settings → Sound: confirm the volume isn't muted and the right device is selected under \"Output Device\" (a plugged-in HDMI monitor or headset often steals the default). Audio runs on PipeWire + WirePlumber. If the device list looks wrong, look at what the audio stack sees, and restart it (no `sudo`: it runs as you):\n\n```\nwpctl status\nsystemctl --user restart pipewire pipewire-pulse wireplumber\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -105,7 +106,8 @@
     "id": "hw-how-do-i-check-my-battery-health",
     "domain": "hardware",
     "triggers": [
-      "how do I check my battery health"
+      "how do I check my battery health",
+      "how do I change the power settings"
     ],
     "answer": "Read the battery information reported by UPower:\n```\nupower --dump\n```\nFor battery health, compare the reported full-charge capacity with the original design capacity when both are supplied. Current charge percentage tells you how full the battery is now, not how much capacity it has retained. Read cycle or capacity information only when the device reports it; a missing measurement is unavailable, not a healthy or failed battery.\n\nThe charge is also shown in GNOME Settings → Power. Adjust the power settings in the same panel: \"Power Mode\" chooses between speed and a longer battery life, and \"Power Saving\" holds when the screen dims and blanks and when the laptop suspends by itself (\"Automatic Suspend\").",
     "doc_source": "intergen/data/readonly-state-map.json; packages/desktop/upower/package.yml",
