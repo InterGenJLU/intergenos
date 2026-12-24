@@ -290,6 +290,9 @@ NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
 ASKED_HOW_ONLY = frozenset({"desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "net-open-a-port"})
+# Its steps erase what is there. A word of those steps ("open", "check", "partition") is no
+# sign that they were asked for, so this text answers only what its own questions name.
+ERASES = frozenset({"disk-encrypt-a-usb-stick"})
 # WHAT AN APP OF THE DESKTOP DOES AND THE ASSISTANT DOES NOT: a timer, an alarm,
 # a reminder, an entry in the calendar. One model promised to remind the person,
 # another tried a command, "start a 5 minute timer" was asked which service it

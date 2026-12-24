@@ -21307,8 +21307,10 @@ class ConversationRouter(RouterInterface):
                  if prior and not orientation and package is None else [])
         one_of_a_kind = _names_one_of_a_kind(normalized)
 
+        from intergen.howto import ASKED_HOW_ONLY, ERASES
+
         def covers_operation(candidate):
-            words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
+            words = _request_fit_words(("" if candidate.id in ERASES else candidate.answer) + " " + " ".join(candidate.triggers))
             unknown = [word for word in thing
                        if not any(spelling <= words for spelling in word)]
             # A page whose command takes a service's name ("systemctl restart
@@ -21372,7 +21374,6 @@ class ConversationRouter(RouterInterface):
                 entry, score, asked = s_entry, s_score, subject
             else:
                 entry, score = self._howto.retrieve(asked, strong=strong, **_accept)
-        from intergen.howto import ASKED_HOW_ONLY
         if entry is not None and not prior and entry.id in ASKED_HOW_ONLY:
             entry = None
         # What the corpus weighed is the note its retrieve() left for this

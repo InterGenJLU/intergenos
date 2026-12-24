@@ -1026,10 +1026,10 @@ NO_ROUTE = "a stand-in notice: this machine has no route to the internet"
 SEARCH_NAMED = "do a web search for the weather in paris"
 OFFER_MADE = ("emit", ("decision", "current_data_offer"))
 RUN_NOT_OFFERED = ("emit", ("decision", "current_data_offer_declined_for_dispatch"))
-# The fail-out checks an offer's reason names: thirteen, a question about
+# The fail-out checks an offer's reason names: fourteen, a question about
 # this machine's own parts among them (router._asks_about_this_machine: a
 # question about this machine is read here, never offered a search).
-CHECKS_TESTED = 13
+CHECKS_TESTED = 14
 
 
 def _path_notes(monkeypatch, notes: list) -> None:

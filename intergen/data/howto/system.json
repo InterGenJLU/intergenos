@@ -351,7 +351,10 @@
       "how do I encrypt a usb stick",
       "how do I encrypt a USB flash drive",
       "how do I put a password on a usb stick",
-      "how do I encrypt an external drive"
+      "how do I encrypt an external hard drive",
+      "how do I encrypt an sd card",
+      "how do I format a usb stick",
+      "how do I erase a usb stick"
     ],
     "answer": "**This erases everything on the stick.** Copy what you want to keep to another place first.\n\n1. Plug the stick in and open the **Disks** app.\n2. Choose the stick at the left. Check its name and its size: a wrong choice erases another disk.\n3. Click its partition under **Volumes**, then the gear below it, and choose **Format Partition…**.\n4. Give it a name, choose **Internal disk for use with Linux systems only (Ext4)** and tick **Password protect volume (LUKS)**.\n5. Click **Next**, type the password twice, click **Next** again, check that it is the stick, and click **Format**.\n\nFrom then on you are asked for the password when you plug the stick in. Without the password nobody can open it, you included, and Windows and macOS can't read it. An external hard drive or an SD card is encrypted the same way.\n\nTo format a stick without a password, choose **For use with all systems and devices (FAT)** in step 4; Windows and macOS read that one too.",
     "doc_source": "GNOME Disks 46, Format Volume",

@@ -350,6 +350,25 @@ def test_a_word_of_its_questions_alone_draws_no_text_of_these(both_floors, asked
             "desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "terminal-copy-and-paste"}, answer
 
 
+@pytest.mark.parametrize("asked", [
+    "how do I open an encrypted usb stick", "how do I change the password of my usb stick", "how do I see the partitions of my usb stick?",
+    "how do I check a usb stick for errors", "how do I see what is on my usb stick", "how do I partition a usb stick",
+    "how do I unlock my encrypted usb stick", "how do I read an encrypted external drive", "how do I repair a usb stick"])
+def test_a_text_whose_steps_erase_is_told_to_nobody_who_asked_for_something_else(both_floors, asked):
+    # "open", "check" and "partition" stand in its steps, and whoever wants to open a stick would have been told to format it.
+    for router in both_floors:
+        _prior, _records, _notes, answer = router._explain_reading(asked)
+        assert answer is None or answer[1].id != "disk-encrypt-a-usb-stick", answer
+
+
+@pytest.mark.parametrize("asked", ["how do I format a usb stick", "how do I erase a usb stick", "how do I encrypt an sd card",
+                                    "how do I encrypt an external hard drive", "how do I encrypt an external drive"])
+def test_whoever_asks_to_format_or_encrypt_one_still_gets_it(both_floors, asked):
+    for router in both_floors:
+        _prior, _records, _notes, answer = router._explain_reading(asked)
+        assert answer is not None and answer[1].id == "disk-encrypt-a-usb-stick", answer
+
+
 def test_what_a_step_costs_or_cannot_do_stands_before_the_step():
     stick = _said("disk-encrypt-a-usb-stick")
     assert stick.startswith("**This erases everything on the stick.**") and stick.index("erases") < stick.index("**Disks**")
