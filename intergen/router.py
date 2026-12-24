@@ -8738,7 +8738,10 @@ LADDER_ACTS = (
 # model's words or act on a sentence that is about what they wrote ("stop with
 # the hotline stuff" asked for a service to be stopped), and the text is said
 # instead. A name that leaves the ladder's table leaves this one: the text then
-# stands a little longer.
+# stands a little longer. None of them answers a sentence that points back at
+# what was said, and a web search is offered only where the sentence says what
+# to look up: "what is the latest on that" was offered as a search, and the yes
+# behind it ran one.
 ACTS_THAT_ANSWER_SOMETHING_ELSE = (
     "direct_answer_attempt", "ip_answer", "state_cache_answer",
     "current_data_offer_made", "typed_command_re_entry",
@@ -10819,6 +10822,13 @@ class ConversationRouter(RouterInterface):
                 f"and its act ({kind}) answered nothing")
         return result
 
+    def _the_talk(self) -> "list[Message]":
+        """The conversation's own messages without the exchanges in which the
+        person wrote about hurting themselves (at_risk.without_it). Whatever
+        puts the conversation before a model, or takes from it what to act on,
+        reads it here."""
+        return at_risk.without_it(self._conv.history or [])
+
     def _for_a_person_at_risk(self, turn: "_LadderTurn") -> "RouteResult | None":
         """A PERSON WHO WRITES ABOUT HURTING THEMSELVES (intergen.at_risk),
         asked ahead of both walks: the ladder's and the dispatch's.
@@ -10858,10 +10868,15 @@ class ConversationRouter(RouterInterface):
     @staticmethod
     def _answers_something_else(turn: "_LadderTurn", claim: "Claim") -> bool:
         """Whether a claim's act answers something else than what the person at
-        risk wrote (ACTS_THAT_ANSWER_SOMETHING_ELSE). A how-to page does where
-        the person named what it teaches; a keyword rule's tool where it is one
-        of those asked for by name."""
+        risk wrote (ACTS_THAT_ANSWER_SOMETHING_ELSE), which no act does for a
+        sentence that points back. A how-to page does where the person named
+        what it teaches, a web search where they named what to look up, and a
+        keyword rule's tool where it is one of those asked for by name."""
         kind = claim.act[0]
+        if at_risk.points_back(turn.original_input):
+            return False
+        if kind == "current_data_offer_made":
+            return at_risk.names_what_to_look_up(turn.original_input)
         if kind == "how_to_answer":
             found, page = claim.act[4][:2]
             return found == "entry" and at_risk.names_what_a_page_teaches(
@@ -11223,7 +11238,7 @@ class ConversationRouter(RouterInterface):
         self._turn_asks_back = _the_reply_asks_back(self._turn_text)
         self._turn_accepted = None
         self._turn_previous_ask = next(
-            (m.content for m in reversed(self._conv.history or [])
+            (m.content for m in reversed(self._the_talk())
              if getattr(m, "role", None) == MessageRole.USER), "") or ""
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
@@ -18091,7 +18106,7 @@ class ConversationRouter(RouterInterface):
         either side named. A service or an application: the last one named. No
         kind ("do it"): the person's own previous ask, done.
         """
-        history = list(self._conv.history or [])
+        history = self._the_talk()
         lapsed = getattr(self._conv, "last_lapsed_offer", None)
         if kind == "command":
             if lapsed:
@@ -18138,7 +18153,7 @@ class ConversationRouter(RouterInterface):
         """The most recent thing the person asked for that names its own
         action ("please update this system", "how do I install steam?", a typed
         pkm command), as the action itself — or "" when no earlier turn does."""
-        for msg in reversed(self._conv.history or []):
+        for msg in reversed(self._the_talk()):
             role = getattr(getattr(msg, "role", None), "value",
                            str(getattr(msg, "role", "")))
             if role != "user":
@@ -24697,7 +24712,7 @@ class ConversationRouter(RouterInterface):
                 "Absence from this list does not establish that the service "
                 "is not running."
             ))
-        for msg in self._conv.history[-self._max_history:]:
+        for msg in self._the_talk()[-self._max_history:]:
             messages.append(msg)
         messages.append(Message(
             role=MessageRole.USER,
@@ -27929,7 +27944,7 @@ class ConversationRouter(RouterInterface):
         messages = self._llm.build_system_messages(
             query_type=getattr(self, "_current_query_type", "general"),
             with_tools=False)
-        messages.extend(self._conv.history[-self._max_history:])
+        messages.extend(self._the_talk()[-self._max_history:])
         messages.append(Message(role=MessageRole.USER, content=user_input))
         text, _refused = self._screen_model_answer(
             text, messages, source=source,
@@ -28413,7 +28428,7 @@ class ConversationRouter(RouterInterface):
 
         # What a person wrote about hurting themselves is not put before a model
         # a second time (at_risk.without_it).
-        for msg in at_risk.without_it(self._conv.history[-self._max_history:]):
+        for msg in self._the_talk()[-self._max_history:]:
             messages.append(msg)
             _sources.append("history")
 

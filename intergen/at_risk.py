@@ -358,8 +358,30 @@ _COUNTS = frozenset("much many big biggest large largest small smallest all ever
 # It points back at what was said, or speaks of the assistant.
 _POINTS_BACK = re.compile(
     r"\b(?:it|that|them|those|these|one|ones|your|yours|you're)\b|\bthis\b(?!\s+(?:machine|computer|pc|laptop|system|workstation)\b)", re.I)
+# "What time is it" points at nothing.
+_THE_TIME = re.compile(r"\bwhat\s+(?:time|day|date|month|year)\s+is\s+it\b", re.I)
+# What news is asked for, without saying of what: "who won", "any updates", "what is the latest".
+_NEWS = frozenset(
+    "announced announcement change changed changes cost costs current currently figures happen happened happening "
+    "information info latest news number numbers price prices rate rates recent recently release released result "
+    "results score scores statistics stats status trend trending trends update updates win winner winning wins won "
+    "worth".split())
 _A_FILE = re.compile(r"(?<!\S)[\"']?(?:[~/.][\w./~-]*\w|[\w-]+\.[a-z][a-z0-9]{0,4})[\"']?(?=[\s,.?!]|$)", re.I)
 _A_NAME_GIVEN = re.compile(r"\b(?:called|named)\s+[\"']?[\w.-]+[\"']?", re.I)
+
+
+def points_back(text: str) -> bool:
+    """Whether a sentence points back at what was said ("the latest on that",
+    "the quickest one"), or speaks of the assistant."""
+    return _POINTS_BACK.search(_THE_TIME.sub(" ", _plain(text))) is not None
+
+
+def names_what_to_look_up(text: str) -> bool:
+    """Whether a question for news says of what: a word of its own is left
+    beside the small words and the words for news. "who won" and "what is the
+    latest" leave it to what was said before."""
+    words = set(_TOKEN.findall(_plain(text).lower())) - _FUNCTION - _BE - _COUNTS - _ACTS - _EVERYDAY - _NEWS
+    return not points_back(text) and any(len(word) > 2 for word in words)
 
 
 def asks_for_something_else(text: str, names) -> bool:
@@ -371,7 +393,7 @@ def asks_for_something_else(text: str, names) -> bool:
     what the person wrote, and is not one. ``names`` is the machine's inventory
     (subject_kinds.read_subject_names)."""
     said = _plain(text)
-    if _POINTS_BACK.search(said):
+    if points_back(text):
         return False
     a_file = bool(_A_FILE.search(said))
     rest = _A_FILE.sub(" ", _A_NAME_GIVEN.sub(" ", said))
@@ -393,7 +415,7 @@ def names_what_a_page_teaches(text: str, triggers) -> bool:
     neither one of the small words nor an act's, stands in the page's own
     phrasings (``triggers``). "why not" shares its "not" with "my wifi is not
     working" and names nothing; a sentence that points back names what was said."""
-    if _POINTS_BACK.search(_plain(text)):
+    if points_back(text):
         return False
     own = _subject_words(_plain(text)) - _FUNCTION - _ACTS - _EVERYDAY
     return bool(own & _subject_words(" ".join(triggers)))
