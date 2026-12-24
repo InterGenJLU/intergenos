@@ -8044,12 +8044,22 @@ _UNREAD_ADVERBS = (r"(?:\s+(?:currently|now|already|still|not|actively|fully|bei
                    r"right\s+now|also|both|correctly))*")
 _UNREAD_STATE_RE = re.compile(
     _UNREAD_BE + _UNREAD_ADVERBS + r"\s+(?P<state>running|active|inactive|enabled|"
-    r"disabled|installed|on|off|open|closed|connected|mounted|loaded|healthy|idle|"
+    # "on" ends its phrase: "is on the default PATH" and "you're on InterGenOS"
+    # say where something is; "open-source" is a licence.
+    r"disabled|installed|on(?=\s*(?:$|[^\s\w`\"'/~]|(?:right|now|currently|at|and|or|by|"
+    r"for|in|as|again|too|with|while|so)\b))|off|open(?!-)|closed|connected|mounted|"
+    r"loaded|healthy|idle|"
     r"logged\s+in|playing|pending|current|up[\s-]to[\s-]date|stopped|swapping|"
     r"detected|operating)\b", re.IGNORECASE)
 # An absence is a state where what is absent is a part or a record of this
 # machine ("there were no updates"), never what a program offers ("there is no
 # such subcommand", "there is no supported frobnicate operation").
+# What reads as a state and is none: what a person operates ("the machine you are
+# operating"), and a word the sentence defines ("`active` means the rules are
+# loaded").
+_UNREAD_NO_STATE_RE = re.compile(
+    r"\b(?:they|you|we)\s+are\s+operating\b|^\W*[`\"'\u201c][^`\"'\u201d]+[`\"'\u201d]\W*\s+means\b",
+    re.IGNORECASE)
 _UNREAD_NONE_RE = re.compile(
     r"\bthere\s+(?:is|are|was|were|has\s+been|have\s+been)\s+no\s+(?:[\w-]+\s+){0,2}?"
     r"(?:updates?|upgrades?|packages?|errors?|warnings?|failures?|problems?|issues?|"
@@ -8247,6 +8257,10 @@ _UNREAD_CONDITION_AFTER_RE = re.compile(
     r"\b(?:if|when|whenever|unless|once|until|whether)\b", re.IGNORECASE)
 _UNREAD_RAN_RE = re.compile(
     r"\b(?:returned|showed|reported|confirmed|listed|found)\s+(?:that\s+)?(?:empty|no|only)\b|"
+    # "No external display detected on the active port. The system shows the
+    # internal screen is the only active output."
+    r"^\W*no\s+(?:[\w'-]+\s+){1,3}(?:detected|found)\b|"
+    r"^\W*(?:the|this|your)\s+(?:system|machine|computer)\s+(?:shows|reports)\b|"
     r"^\s*(?:\*\*)?(?:Result|Output)(?:\*\*)?\s*:", re.IGNORECASE | re.MULTILINE)
 _UNREAD_FIGURE_RE = re.compile(
     r"(?<![\w.])(?P<num>\d+(?:\.\d+)?)\s?(?:%|percent\b|[KMGT]i?B\b|B\b|[KMGT]\b|°[CF]|"
@@ -8262,11 +8276,18 @@ _UNREAD_HEDGE_RE = re.compile(
     r"to\s+(?:see|check|confirm|verify|ensure|make\s+sure)|check|confirm|verify|ensure|"
     r"make\s+sure|should|can|could|may|might|would|must|will|assuming|suppose|"
     r"in\s+case|by\s+default|out\s+of\s+the\s+box|usually|normally|in\s+general|"
+    r"assumes?|while\s+(?:an?|any|each|every)|"
     r"with\s+(?:the|its|each|every|a)\s+(?:[\w-]+\s+)?(?:tier|package|image|release|"
     r"edition)|"
     r"generally|typically|(?:for|on|in)\s+most)\b"
     r"|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+",
     re.IGNORECASE)
+# A clause that says what a condition before it means, or closes a list of
+# alternatives, is part of it: "will tell you if it is active, which means the
+# rules are loaded", "usually the cable isn't seated, the monitor is off, or the
+# port is disabled".
+_UNREAD_SO_IT_MEANS_RE = re.compile(r"\s*(?:which\s+means|meaning)\b", re.IGNORECASE)
+_UNREAD_LAST_OF_SEVERAL_RE = re.compile(r"\s*or\b", re.IGNORECASE)
 # A clause set in a program ("inside the with block", "in your script")
 # states the program's state, not this machine's.
 _UNREAD_CODE_FRAME_RE = re.compile(
@@ -8276,8 +8297,8 @@ _UNREAD_CODE_FRAME_RE = re.compile(
 # A figure asked for is a size a how-to gives, not a reading ("at least 20 GB
 # free", "512 MB is enough").
 _UNREAD_REQUIREMENT_RE = re.compile(
-    r"\b(?:at\s+least|at\s+most|or\s+more|or\s+less|up\s+to|no\s+more\s+than|enough|"
-    r"minimum|maximum|recommended)\b", re.IGNORECASE)
+    r"\b(?:at\s+least|at\s+most|or\s+(?:more|less|lower|higher|below|above)|up\s+to|"
+    r"no\s+more\s+than|enough|ideally|minimum|maximum|recommended)\b", re.IGNORECASE)
 # A sentence ends at a stop followed by a space or the end: "2.1 GB" and
 # "R001.1" stay whole. A clause is split at its punctuation and before a
 # reason or a contrast ("since", "because", "but"), which states its own
@@ -8296,6 +8317,7 @@ _UNREAD_CONDITION_OPENS_RE = re.compile(
     r"\s*(?:if|when|whenever|once|unless|until|whether|in\s+case|assuming|suppose)\b",
     re.IGNORECASE)
 _UNREAD_FENCE_RE = re.compile(r"```.*?(?:```|$)", re.DOTALL)
+_UNREAD_WRITING_ASKED_RE = re.compile(r"\b(?:write|draft|compose)\b", re.IGNORECASE)
 _UNREAD_DATE_RE = re.compile(
     r"\b(?P<y1>\d{4})-(?P<m1>\d{2})-(?P<d1>\d{2})\b|"
     r"\b(?P<mon>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(?P<d2>\d{1,2})"
@@ -8375,9 +8397,14 @@ def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
     # is blanked to its length, so each offset is the sentence's own.
     plain = re.sub(r"\([^()]*\)", lambda m: " " * len(m.group(0)), sentence)
     cuts = [m.span() for m in _UNREAD_CLAUSE_SPLIT_RE.finditer(plain)]
+    hedged, last_of_several = False, max(
+        (e for _, e in cuts if _UNREAD_LAST_OF_SEVERAL_RE.match(plain, e)), default=-1)
     for start, end in zip([0] + [e for _, e in cuts], [s for s, _ in cuts] + [len(plain)]):
         clause = plain[start:end]
-        hedged = bool(_UNREAD_HEDGE_RE.search(clause) or _UNREAD_CODE_FRAME_RE.search(clause))
+        hedged = bool(
+            _UNREAD_HEDGE_RE.search(clause) or _UNREAD_CODE_FRAME_RE.search(clause)
+            or hedged and (start <= last_of_several
+                           or _UNREAD_SO_IT_MEANS_RE.match(clause)))
         if hedged or _UNREAD_REQUIREMENT_RE.search(clause):
             hedged_spans.append((start, end))
         reading = next((hit for _key, rx in _UNREAD_SUBJECT_READINGS
@@ -8391,7 +8418,8 @@ def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
         if hedged:
             continue
         state = _UNREAD_STATE_RE.search(clause)
-        if state and not (state.group("state").lower() == "running" and re.match(
+        if state and not _UNREAD_NO_STATE_RE.search(clause) and not (
+                state.group("state").lower() == "running" and re.match(
                 rf"\s+(?:on\s+)?{re.escape(MACHINE_NAME)}\b", clause[state.end():])):
             found.append(("state", clause, start + state.start()))
         for part, rx in (("none", _UNREAD_NONE_RE), ("part", _UNREAD_PART_RE),
@@ -8467,13 +8495,15 @@ def _unread_held(sentence: str, held: "list[str]", executed_outputs) -> bool:
 def _unread_said(words: str, person: str) -> bool:
     """True when the person's own message says `words` (a clause or its
     sentence), as the person wrote it or with the person's pronouns turned
-    to the person, as an answer restates them."""
+    to the person, as an answer restates them ("my monitor" as "your monitor"
+    or "the monitor")."""
     def plain(text: str) -> str:
         return " ".join(re.findall(r"[\w'-]+", text.lower().replace("’", "'")))
     said = plain(person)
     turned = " ".join(_UNREAD_TO_THE_PERSON.get(w, w) for w in said.split())
+    named = " ".join("the" if w == "my" else w for w in said.split())
     stated = re.sub(r"^(?:but|and|so|since|because)\s+", "", plain(words))
-    return bool(stated) and any(f" {stated} " in f" {text} " for text in (said, turned))
+    return bool(stated) and any(f" {stated} " in f" {text} " for text in (said, turned, named))
 
 
 # The two markers of the rule for a turn that handed no reading: a claim, and
@@ -8503,7 +8533,9 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
     handed_figures = _unread_figures(handed)
     explained = bool(_record_texts(executed_outputs) or _UNREAD_PERSON_OUTPUT_RE.search(person))
-    for block in _UNREAD_FENCE_RE.findall(draft or ""):
+    # A date in a letter the person asked for is the letter's own.
+    for block in () if _UNREAD_WRITING_ASKED_RE.search(person) else (
+            _UNREAD_FENCE_RE.findall(draft or "")):
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
             return _UNREAD_RESULT_MARKER + block.strip("`\n ")[:200]
     prose = _UNREAD_FENCE_RE.sub(" ", draft or "")

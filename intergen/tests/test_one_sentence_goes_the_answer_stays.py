@@ -242,13 +242,14 @@ class WhereTheModelIsAskedAgainTests(unittest.TestCase):
 
 class WhereTheTurnHasToolsTests(unittest.TestCase):
     def test_an_answer_loses_its_offer_and_nothing_runs(self):
-        """The model was asked again with its tools and ran `ss`, which the person had not
-        asked for (a recorded turn)."""
+        """On such a turn the model was asked again with its tools, and ran a command the
+        person had not asked for."""
         for ask, draft, answer in (
-                ("show me my open ports with pkm",
-                 "There is no `pkm` command for ports; that’s `ss` or `netstat`. I can run it "
-                 "if you’d rather than open a terminal.",
-                 "There is no `pkm` command for ports; that’s `ss` or `netstat`."),):
+                ("I need to type some commands",
+                 "Sure, I can help you with that. Please provide the specific commands you "
+                 "need, and I'll execute them for you.",
+                 "Sure, I can help you with that. Please provide the specific commands you "
+                 "need."),):
             with self.subTest(ask=ask):
                 result, _, _, streamed = _route_recorded(
                     draft, "A second text.", ask, locked=False)
