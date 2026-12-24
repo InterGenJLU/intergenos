@@ -77,6 +77,16 @@ DONE_TO_A_NAME = (
     "add a title to the boot menu", "fix the wording of sudo", "add a line to nginx", "edit the text of cups")
 
 
+# The table and the namer as they stand; each test opens the switches it is about.
+AS_THEY_STAND = (rd.KINDS, rd.NAMER)
+
+
+@pytest.fixture(autouse=True)
+def _every_switch_closed(monkeypatch):
+    monkeypatch.setattr(rd, "KINDS", tuple(kind._replace(mark=rd.NOT_DISPATCHING) for kind in rd.KINDS))
+    monkeypatch.setattr(rd, "NAMER", None)
+
+
 @pytest.fixture(scope="module")
 def walked():
     harness.assert_private_environment()
@@ -153,8 +163,9 @@ def test_what_is_done_to_a_thing_of_that_name_keeps_its_card(walked, monkeypatch
     assert sum(_turn(walked, text)[0] == "act_card" for text in DONE_TO_A_NAME) >= 4, "the list asks the card for nothing"
 
 
-def test_words_stand_switched_off_and_the_card_takes_what_it_took(walked, monkeypatch):
-    assert rd.kind_named("words").mark is rd.NOT_DISPATCHING and rd.kind_named("words").least_margin == 0.6
+def test_words_stand_switched_on_and_with_the_switch_closed_the_card_takes_what_it_took(walked, monkeypatch):
+    stands = next(kind for kind in AS_THEY_STAND[0] if kind.name == "words")
+    assert stands.mark is None and stands.least_margin == 0.6
     _namer(monkeypatch, WORDS)
     assert _turn(walked, "make it shorter")[0] == "act_card"
 

@@ -118,6 +118,21 @@ def _per_user_bases_of_the_case(tmp_path_factory, monkeypatch):
         monkeypatch.setenv(variable, str(root / name))
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _the_ladder_alone(request):
+    """Every kind of request switched off in a file about the ladder itself (ladder_alone.py)."""
+    from intergen.tests import ladder_alone
+    if os.path.basename(str(request.path)) not in ladder_alone.FILES:
+        yield
+        return
+    from intergen import route_dispatch
+    with pytest.MonkeyPatch.context() as closed:
+        closed.setattr(route_dispatch, "KINDS", tuple(
+            kind._replace(mark=route_dispatch.NOT_DISPATCHING) for kind in route_dispatch.KINDS))
+        closed.setattr(route_dispatch, "NAMER", None)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _assert_the_cases_private_state(_per_user_bases_of_the_case, request):
     state_isolation.assert_private_state(request.node.nodeid)

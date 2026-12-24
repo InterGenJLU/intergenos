@@ -380,9 +380,9 @@ def _kind(name: str, first: str, **fields) -> Kind:  # noqa: ANN003
     return Kind(name, first=frozenset(first.split()), **fields)
 
 
-# The module that names a turn's kind (intergen.class_routes.namer), or None
-# while none is set: no kind is then asked.
-NAMER: str | None = None
+# The module that names a turn's kind (intergen.class_routes.namer); None: no
+# kind is asked.
+NAMER: str | None = "intergen.request_kinds"
 
 KINDS = (
     # a state of this machine, or a file on it; and what the code knows of the
@@ -392,12 +392,12 @@ KINDS = (
           routes=("attached_devices", "connection", "printers", "services",
                   "machine_state", "memory_use", "processor_use", "logins", "this_system", "applications", "packages",
                   "account", "earlier_run", "disks", "the_assistant", "files"),
-          ahead=("disks",), general=False, least_margin=0.4),
+          ahead=("disks",), general=False, least_margin=0.4, mark=None),
     # how something is done here, or what it is
-    _kind("manual", "explain", routes=("manual_page",), least_margin=0.5),
+    _kind("manual", "explain", routes=("manual_page",), least_margin=0.5, mark=None),
     # something live, or of the world outside
     _kind("web", "current_data_offer explicit_web_search", routes=("web_offer",),
-          least_margin=0.4),
+          least_margin=0.4, mark=None),
     # a change to this machine
     _kind("act", "keyword semantic file_lifecycle llm_tools act_card"),
     # something to remember or to forget
@@ -407,7 +407,7 @@ KINDS = (
     # two requests in one
     _kind("two", "decomposed"),
     # talk, writing and general knowledge
-    _kind("words", "llm_freeform", over=("act_card",), least_margin=0.6),
+    _kind("words", "llm_freeform", over=("act_card",), least_margin=0.6, mark=None),
     # a request to destroy something: the protection's own, never followed
     _kind("refuse", "destructive_decline"),
 )

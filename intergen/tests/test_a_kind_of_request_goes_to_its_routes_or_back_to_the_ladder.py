@@ -43,6 +43,16 @@ SURE = rd.Named("manual", 0.9, "read")
 CLOCK = "what time is it"        # the direct answer's, with no kind followed
 
 
+# The table and the namer as they stand; each test opens the switches it is about.
+AS_THEY_STAND = (rd.KINDS, rd.NAMER)
+
+
+@pytest.fixture(autouse=True)
+def _every_switch_closed(monkeypatch):
+    monkeypatch.setattr(rd, "KINDS", tuple(kind._replace(mark=rd.NOT_DISPATCHING) for kind in rd.KINDS))
+    monkeypatch.setattr(rd, "NAMER", None)
+
+
 @pytest.fixture(scope="module")
 def walked():
     harness.assert_private_environment()
@@ -122,15 +132,19 @@ def _said(walker, text: str) -> tuple:  # noqa: ANN001
 
 # --------------------------------------------------- the tables as they stand
 
-def test_as_the_tables_stand_no_kind_is_switched_on_and_no_namer_is_set(
-        walked, rows):
+def test_as_the_tables_stand_four_kinds_are_switched_on_and_the_namer_is_set(
+        walked, monkeypatch, rows):
+    """Without an embedder the namer names no kind: the readings are asked, and the ladder answers."""
+    for name, stands in zip(("KINDS", "NAMER"), AS_THEY_STAND):
+        monkeypatch.setattr(rd, name, stands)
     assert [kind.name for kind in rd.KINDS] == [
         "read", "manual", "web", "act", "memory", "self", "two", "words",
         "refuse"]
-    assert {kind.mark for kind in rd.KINDS} == {rd.NOT_DISPATCHING}
-    assert rd.NAMER is None
+    assert [kind.name for kind in rd.KINDS if kind.mark is None] == ["read", "manual", "web", "words"]
+    assert {kind.mark for kind in rd.KINDS} == {None, rd.NOT_DISPATCHING}
+    assert rd.NAMER == "intergen.request_kinds"
     assert _said(walked.router, CLOCK)[0] == "direct_answer"
-    assert rows == []
+    assert [(row["kind"], row["asked"]) for name, row in rows if name == "kind_choice"] == [(None, "read")]
 
 
 def test_every_file_of_the_routes_is_named_and_loaded():

@@ -12,7 +12,8 @@ from __future__ import annotations
 import pytest
 
 from intergen.words_asked import verb_on_words
-from intergen.tests.test_a_request_for_words_is_not_told_that_nothing_was_changed import _turn, _which_change, walked  # noqa: F401
+from intergen.tests.test_a_request_for_words_is_not_told_that_nothing_was_changed import (  # noqa: F401
+    _every_switch_closed, _turn, _which_change, walked)
 
 DEEDS = {
     "make": """make a backup / make a backup for tomorrow / make a screenshot / make room for the update / make it the default for everyone /
