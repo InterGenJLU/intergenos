@@ -78,6 +78,7 @@ class P3GateTests(unittest.TestCase):
         r._lock_dispatch = True
         r._llm = mock.Mock()
         r._tools = mock.Mock()
+        r._tools.get_all_names.return_value = ()
         unhandled = RouteResult(handled=False)
         freeform = RouteResult(text="free", source="llm_freeform", handled=True)
         with mock.patch.object(r, "_try_keyword_match", return_value=unhandled), \

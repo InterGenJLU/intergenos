@@ -54,7 +54,7 @@ def test_a_named_lookup_keeps_the_clause_that_held_it():
     ("the weather cooling for Gardendale", "please do", True),
     ("the weather cooling for Gardendale", "yes please, look it up", True),
     ("the weather cooling for Gardendale", "yes please, look that up", True),
-    ("the weather cooling for Gardendale", "yes please, look this up", False),
+    ("the weather cooling for Gardendale", "yes please, look this up", True),
     ("the weather cooling for Gardendale", "yes, look up the weather cooling for Gardendale", True),
     ("current price of bitcoin", "do it for bitcoin", True),
     ("current price of bitcoin", "yes, please search for current price of bitcoin, afterwards tell a joke", False),

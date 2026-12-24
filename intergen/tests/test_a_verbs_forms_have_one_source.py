@@ -133,6 +133,10 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "words that name no action object: the beside thing is found by the "
         "final-e spelling rule, although neither is a verb"),
+    ("router.py", "_ONE_AND_MANY", "-"): (
+        "D", "stays",
+        "the verb a question takes for one thing and for many (does and do), "
+        "to write it out with the thing named: no request is read from it"),
     ("router.py", "_REPLY_GRAMMAR_WORDS", "-"): (
         "D", "stays",
         "grammar, courtesy and filler words of a reply: do, does, did and "

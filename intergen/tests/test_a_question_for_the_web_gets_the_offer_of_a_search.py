@@ -30,10 +30,14 @@ class _Router:
     """The router's own offer on a conversation that holds none yet."""
 
     _offer_a_held_search = router.ConversationRouter._offer_a_held_search
+    _a_yes_is_spoken_for = router.ConversationRouter._a_yes_is_spoken_for
+    _standing_offers = router.ConversationRouter._standing_offers
+    _compound_offers_before = None
 
     def __init__(self, tools=("web_search",), unread=False):  # noqa: ANN001
         self._tools = tools and SimpleNamespace(get_all_names=lambda: list(tools))
-        self._conv = SimpleNamespace(pending_search_offer=None)
+        self._conv = SimpleNamespace(pending_search_offer=None, pending_action_offer=None,
+                                     pending_ipv6_offer=None, pending_memory_offer=None)
         self._pkm_record, self.told, self.recorded = _Record(unread), [], []
 
     def _append_history(self, typed, text):  # noqa: ANN001, ANN202
