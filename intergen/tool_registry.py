@@ -119,7 +119,8 @@ from intergen.provenance import (
     verify_tool_call,
 )
 from intergen.audit_log import write_record
-from intergen.consent_dialog_sanitize import sanitize_for_display
+from intergen.consent_dialog_sanitize import (
+    MAX_WRITTEN_TEXT_BYTES, name_in_quotes, sanitize_for_display)
 from intergen.dispatch_token import (secret_file_named_in_command,
                                      secret_file_reason)
 from intergen.trace import get_tracer
@@ -730,7 +731,10 @@ class ActDescription(NamedTuple):
     safety tier's or the shell-free executor's hard refusal, which is never
     handed to a person as a command to run; `words` that refusal in the words
     a person reads when they name nothing of the call (ToolResult.refusal),
-    and `kind` its outcome, for the refusals that have them."""
+    and `kind` its outcome, for the refusals that have them; `text` what a file
+    write puts in the file, whole and as the call gives it (None for every
+    other act), and `text_heading` the card's own line above it. Every surface
+    that asks for a yes shows both."""
     what: str
     commands: tuple[tuple[str, ...], ...]
     root: bool
@@ -738,6 +742,8 @@ class ActDescription(NamedTuple):
     blocked: bool = False
     words: str = ""
     kind: str = ""
+    text: str | None = None
+    text_heading: str = ""
 
     @property
     def command_line(self) -> str:
@@ -1066,8 +1072,21 @@ def describe_call(tool_call: "ToolCall",
                 tool_process.PRIVATE_TMP_WORDS, "private_tmp")
         # The act as the tool will do it, from what is at the target now: a
         # card never says "if it exists" about a file the tool can see.
-        size = len(str(args.get("content", "") or ""))
+        content = str(args.get("content", "") or "")
+        size = len(content)
         chars = f"{size} character{'' if size == 1 else 's'}"
+        # The card shows the text whole on every surface, or there is no card.
+        if len(content.encode("utf-8", "surrogatepass")) > MAX_WRITTEN_TEXT_BYTES:
+            most = f"{MAX_WRITTEN_TEXT_BYTES // 1024} KB"
+            return ActDescription(
+                "", (), root,
+                f"the text to write is {chars} long, more than a card can show "
+                f"whole, and nothing is written that you could not read first; "
+                f"nothing was proposed — ask for it in parts of at most {most}",
+                False,
+                f"the text is longer than a card can show you whole, and I write "
+                f"nothing you could not read first; ask for it in parts of at "
+                f"most {most}", "invalid_arguments")
         there = _write_target_state(target)
         if there == "directory":
             return ActDescription(
@@ -1106,7 +1125,9 @@ def describe_call(tool_call: "ToolCall",
                         f"content will be replaced")
         if args.get("create_dirs"):
             sentence += "; missing parent directories are created"
-        return ActDescription(sentence + ".", (), root)
+        added = bool(args.get("append")) and there is not None
+        return ActDescription(sentence + ".", (), root, text=content,
+                              text_heading=_text_heading(content, added))
     if name in ("read_file", "analyze_file"):
         path_text = str(args.get("path", "") or "")
         if path_text:
@@ -1142,6 +1163,23 @@ def _builtin_tool(name: str) -> "BaseTool | None":
             "manage_services": ManageServicesTool,
             "run_command": RunCommandTool,
             "write_file": WriteFileTool}.get(name, lambda: None)()
+
+
+def _text_heading(content: str, added: bool) -> str:
+    """The card's line above the text of a write, with the count of its lines:
+    a text that goes on below what a surface shows at once is seen to."""
+    where = "What will be added at its end" if added else "What will stand in it"
+    if not content:
+        return f"{where}: nothing."
+    lines = content.count("\n") + (not content.endswith("\n"))
+    return f"{where}, {lines} line{'' if lines == 1 else 's'}:"
+
+
+def written_text(tool_call: "ToolCall") -> tuple[str, str] | None:
+    """(the card's heading, the whole text) of a file write, from describe_call;
+    None for every other act."""
+    act = describe_call(tool_call)
+    return None if act.text is None else (act.text_heading, act.text)
 
 
 def card_action_description(tool_call: "ToolCall") -> tuple[str, str]:
@@ -1563,6 +1601,72 @@ HELD_IN_PERSON = {
 HELD_IN_PERSON_ANY = (
     "Held: this action changes something in your own account, so it runs "
     "only after you see it, and runs as you.")
+
+
+#: What came before the model from outside, in the words of a write's card, by
+#: kind; {} is its name, in quotes (name_in_quotes).
+_READ_FROM_OUTSIDE = {
+    "search": "the results of the web search {}",
+    "page": "the web page {}",
+    "file": "the file {}",
+    "screen": "a picture of the screen",
+    "picture": "the picture {}",
+    "command": "what the command {} brought back",
+    "tool": "what the outside tool {} answered",
+}
+#: How many of them a card names, the latest; the others are counted.
+_NAMED_ON_A_CARD = 4
+
+
+def read_before_sentence(tool_name: str, tracker: IngressTracker) -> str:
+    """What the card of a file write says was read from outside earlier in this
+    conversation, by name and whatever the model calls the write; "" when
+    nothing was, and for every other tool."""
+    if tool_name != "write_file":
+        return ""
+    named: list[str] = []
+    for kind, name in tracker.read_from_outside():
+        words = _READ_FROM_OUTSIDE[kind].format(name_in_quotes(name))
+        if words in named:
+            named.remove(words)
+        named.append(words)
+    if not named:
+        return ""
+    listed = "; ".join(named[-_NAMED_ON_A_CARD:])
+    earlier = len(named) - _NAMED_ON_A_CARD
+    if earlier > 0:
+        listed += f"; and {earlier} more before {'that' if earlier == 1 else 'those'}"
+    return (f"Read from outside in this conversation before this: {listed}. Text "
+            f"from outside can ask for things you did not, so read what will be "
+            f"written before you answer.")
+
+
+def _what_it_read_from_outside(
+        tool_name: str, arguments: dict[str, Any], result: ToolResult, *,
+        external: bool, risk_tier: ToolRiskTier) -> list[tuple[str, str]]:
+    """(kind, name) of the text a call that ran put before the model from
+    outside: a built-in tool's when it succeeded (its failure is our own text),
+    an outside tool's and a command's that asked another machine either way."""
+    if external:
+        return [("tool", tool_name)]
+    if risk_tier is ToolRiskTier.NETWORK_EGRESS:
+        return [("command", str(arguments.get("command") or tool_name))]
+    if not result.success or tool_name not in INGRESS_TOOLS_V1:
+        return []
+    if tool_name == "web_search":
+        read = [("search", str(arguments.get("query", "")))]
+        head, _, evidence = str(result.content or "").partition("evidence v1: ")
+        if head == "Web search ":
+            try:
+                found = json.loads(evidence.partition("\n")[0])
+            except ValueError:
+                found = None
+            if isinstance(found, dict) and found.get("page"):
+                read.append(("page", str(found.get("source", ""))))
+        return read
+    if tool_name == "take_screenshot":
+        return [("screen", "")]
+    return [("file", str(arguments.get("path", "")))]
 
 
 def _held_reason(decision: DispatchDecision, tool_name: str, *, privileged: bool,
@@ -2669,7 +2773,8 @@ class ToolRegistry:
             # built from the gate's own decision and leaves it False.
             review_decision = replace(decision, reason=_held_reason(
                 decision, tool_name, privileged=privileged, held_in_person=held_in_person,
-                egress_flag_reason=egress_flag_reason), held_before_run=True)
+                egress_flag_reason=egress_flag_reason), held_before_run=True,
+                read_before=read_before_sentence(tool_name, ingress_tracker))
             if review_callback is None:
                 # Per RFC §7.2: no review UI implies implicit refusal rather
                 # than silent execute. The gate's job is intent verification;
@@ -3163,6 +3268,11 @@ class ToolRegistry:
         # fired BEFORE the call under review, so the record happens
         # AFTER our dispatch decision on this call.
         ingress_tracker.record_tool_call(tool_name)
+        if result.executed and not content_withheld:
+            for kind, name in _what_it_read_from_outside(
+                    tool_name, arguments, result, risk_tier=risk_tier,
+                    external=external_handler is not None):
+                ingress_tracker.record_read_from_outside(kind, name)
 
         # AI-2 (audit 2026-05-29): spotlight ingress output at this CENTRAL
         # dispatch chokepoint — wrap any successful result from an INGRESS_TOOLS_V1

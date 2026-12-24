@@ -168,6 +168,13 @@ button.igc-ghost {{ color: {_TEXT_DIM}; background-image: none;
 # (_headline_view); measured, the window then fits a screen of 1366x768.
 LONG_HEADLINE_CHARS = 200
 LONG_HEADLINE_HEIGHT = 160
+# A file write's card gives its room to the text: its headline scrolls past two
+# lines, what was read from outside before it past three, and its rows for the
+# technical reader stand in a view of this height.
+WRITE_HEADLINE_CHARS = 76
+WRITE_HEADLINE_HEIGHT = 66
+LONG_READ_BEFORE_HEIGHT = 64
+WRITE_ROWS_HEIGHT = 40
 
 
 def _badge(text: str, css_classes: list[str]) -> Gtk.Label:
@@ -323,7 +330,8 @@ class _DialogApp(Gtk.Application):
 
     # ── inert payload view (§E) ──────────────────────────────────────────────
     def _payload_view(self, raw: str, highlight: bool,
-                      min_height: int = 180, expand: bool = True) -> Gtk.ScrolledWindow:
+                      min_height: int = 180, expand: bool = True,
+                      max_height: int = 320) -> Gtk.ScrolledWindow:
         # Sanitise HERE so we hold the real badge ranges: badge spans are tagged a
         # distinct colour so literal payload text mimicking a 〈U+XXXX〉 badge cannot
         # be confused with a genuinely system-neutralised character (anti-spoof).
@@ -357,26 +365,32 @@ class _DialogApp(Gtk.Application):
         sw.add_css_class("igc-payload")
         sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         sw.set_min_content_height(min_height)
-        sw.set_max_content_height(max(min_height, 320))
+        sw.set_max_content_height(max(min_height, max_height))
         sw.set_propagate_natural_height(True)
         sw.set_vexpand(expand)
         sw.set_child(tv)
         return sw
 
-    def _headline_view(self, text: str) -> Gtk.Widget:
+    def _headline_view(self, text: str, chars: int = LONG_HEADLINE_CHARS,
+                       height: int = LONG_HEADLINE_HEIGHT) -> Gtk.Widget:
         """The headline. A long one, an install that names every package it
         brings, scrolls inside the window, with its scrollbar always drawn:
         the answer buttons stay on the screen and it is seen that more
         follows."""
         label = _badge(text, ["igc-headline"])
-        if len(text) <= LONG_HEADLINE_CHARS:
+        if len(text) <= chars:
             return label
+        return self._scrolling(label, height)
+
+    def _scrolling(self, child: Gtk.Widget, height: int) -> Gtk.ScrolledWindow:
+        """``child`` in a view of this height that scrolls, its scrollbar always
+        drawn."""
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_overlay_scrolling(False)
-        sw.set_min_content_height(LONG_HEADLINE_HEIGHT)
-        sw.set_max_content_height(LONG_HEADLINE_HEIGHT)
-        sw.set_child(label)
+        sw.set_min_content_height(height)
+        sw.set_max_content_height(height)
+        sw.set_child(child)
         return sw
 
     def _button(self, label: str, css: str, code: int) -> Gtk.Button:
@@ -425,7 +439,12 @@ class _DialogApp(Gtk.Application):
         # monospace form — the exact call, never a fabricated friendly label. The
         # verbatim tool+args box stays below as the always-verifiable original.
         headline_text = str(s.get(proto.K_HEADLINE) or "").strip()
-        if headline_text:
+        text = s.get(proto.K_TEXT)  # a file write's, and no other card's
+        if headline_text and text is not None:
+            box.append(self._headline_view(
+                sanitize_for_display(headline_text), WRITE_HEADLINE_CHARS,
+                WRITE_HEADLINE_HEIGHT))
+        elif headline_text:
             box.append(self._headline_view(sanitize_for_display(headline_text)))
         else:
             tool_raw = sanitize_for_display(str(s.get(proto.K_TOOL) or "?"))
@@ -451,29 +470,59 @@ class _DialogApp(Gtk.Application):
         risk.append(_badge(detail, ["igc-risk-detail"]))
         box.append(risk)
 
+        # The rows for the technical reader: on a write's card in a view of their
+        # own below the text (WRITE_ROWS_HEIGHT), on every other in the card.
+        rows = box if text is None else Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
         # Keep the raw classification too — small + dim — for the technical reader.
         badge_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         badge_row.append(_badge(
             sanitize_for_display(prov),
             ["igc-badge", provenance_badge_class(prov)]))
         badge_row.set_halign(Gtk.Align.START)
-        box.append(badge_row)
+        rows.append(badge_row)
 
+        read_before = s.get(proto.K_READ_BEFORE)
+        if read_before:
+            told = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            told.add_css_class("igc-risk")
+            told.add_css_class("igc-risk-warn")
+            shown = sanitize_for_display(str(read_before))
+            said = _badge(shown, ["igc-risk-detail"])
+            told.append(said if len(shown) <= LONG_HEADLINE_CHARS
+                        else self._scrolling(said, LONG_READ_BEFORE_HEIGHT))
+            box.append(told)
+
+        # The text of a file write, whole: it scrolls in its own box, whose
+        # scrollbar is always drawn, so the answer buttons stay on the screen
+        # and it is seen that more follows.
+        if text is not None:
+            box.append(_badge(
+                sanitize_for_display(str(s.get(proto.K_TEXT_HEADING) or "")),
+                ["igc-row"]))
+            if text:
+                view = self._payload_view(str(text), True, min_height=88,
+                                          expand=True, max_height=150)
+                view.set_overlay_scrolling(False)
+                box.append(view)
+            box.append(self._scrolling(rows, WRITE_ROWS_HEIGHT))
         tool = sanitize_for_display(str(s.get(proto.K_TOOL) or "?"))
-        box.append(_badge(f"Tool   {tool}", ["igc-row"]))
+        rows.append(_badge(f"Tool   {tool}", ["igc-row"]))
         args = s.get(proto.K_ARGUMENTS)
-        if args:
-            box.append(self._payload_view(str(args), True, min_height=56, expand=False))
+        if args and text is not None:
+            rows.append(_badge(sanitize_for_display(str(args)), ["igc-dim"]))
+        elif args:
+            rows.append(self._payload_view(str(args), True, min_height=56, expand=False))
         reason = s.get(proto.K_REASON)
         if reason:
-            box.append(_badge(
+            rows.append(_badge(
                 f"Held by   {sanitize_for_display(str(reason))}", ["igc-dim"]))
         src = s.get(proto.K_SOURCE)
         if src:
-            box.append(_badge(
+            rows.append(_badge(
                 f"Source   {sanitize_for_display(str(src))}", ["igc-dim"]))
         if s.get(proto.K_NEEDS_PKEXEC):
-            box.append(_badge("Privilege   pkexec required", ["igc-dim"]))
+            rows.append(_badge("Privilege   pkexec required", ["igc-dim"]))
         excerpt = s.get(proto.K_EXCERPT)
         if excerpt:
             box.append(_badge("Excerpt that triggered this:", ["igc-dim"]))

@@ -216,6 +216,7 @@ def _format_modal_body(
     source_attribution: str,
     excerpt: str,
     reasoning: str,
+    whole_text: bool = True,
 ) -> str:
     """Render the RFC §7 modal body text.
 
@@ -228,6 +229,10 @@ def _format_modal_body(
     Truncates excerpt + reasoning at 400 chars so the modal stays a
     reasonable size regardless of ingress content length; full source
     + full reasoning live in the audit log per RFC §9.
+
+    A file write shows the text that will stand in the file, whole, and what
+    was read from outside before it. With ``whole_text`` False (the notice,
+    which is no card and takes no answer) it says how much it leaves out.
 
     Every field is shown through the display sanitizer the branded dialog
     applies (consent_dialog_sanitize.sanitize_for_display): a character that
@@ -253,6 +258,17 @@ def _format_modal_body(
         lines.append(f"Action:      {shown(act.what)}")
     if act.command_line:
         lines.append(f"Command:     {shown(act.command_line)}")
+    read_before = getattr(decision, "read_before", "")
+    if read_before:
+        lines.append(f"Read before: {shown(str(read_before))}")
+    if act.text is not None and whole_text:
+        lines.append(shown(act.text_heading))
+        if act.text:
+            lines.append(sanitize_as_block(act.text, indent="  "))
+    elif act.text:
+        lines.append(f"Text:        {len(act.text)} characters, not shown in "
+                     f"this notice; nothing is written before a window has "
+                     f"shown you all of them")
     if not act.what and not act.command_line:
         # No act to describe (refused before any card in the registry): say
         # so rather than show the arguments as if they were the act.
@@ -452,8 +468,11 @@ def _prompt_review_libnotify(
     # nothing).
     zenity_available = shutil.which("zenity") is not None
     summary = "InterGen — action review needed"
+    # The notice goes to notify-send on its command line, which every program
+    # on the machine can list: the text of a file write stays off it.
     body = _format_modal_body(
-        call, decision, source_attribution, excerpt, reasoning
+        call, decision, source_attribution, excerpt, reasoning,
+        whole_text=False,
     )
     try:
         notice = consent_dialog.run_bounded(

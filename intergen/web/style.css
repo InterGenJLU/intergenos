@@ -489,6 +489,33 @@ body {
   display: inline-block;
   word-break: break-all;
 }
+/* The text a file write puts in the file: whole, its lines wrapped, so none of
+   it runs out of sight to the side, and scrolling inside its own box. */
+.gate-read-before {
+  font-size: 13px;
+  color: var(--text);
+  background: rgba(245,158,11,0.10);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.gate-text-heading {
+  font-size: 13px;
+  color: var(--text);
+  margin: 8px 0 4px;
+}
+.content pre.gate-text {
+  max-height: 260px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.gate-text:focus-visible { outline: 1px solid var(--accent); }
 .gate-classification {
   font-size: 13px;
   color: var(--text-dim);

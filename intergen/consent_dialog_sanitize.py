@@ -34,7 +34,8 @@ _DANGEROUS_CODEPOINTS = {
 # Unicode categories always badged: Cc (control), Cf (format), Co (private use),
 # Cn (unassigned), Zl/Zp (line/paragraph separators). Ordinary spaces (Zs) and
 # printables pass; \n and \t are explicitly preserved.
-_BADGE_CATEGORIES = {"Cc", "Cf", "Co", "Cn", "Zl", "Zp"}
+# Cs is half of a character: it prints nothing, and no surface can be sent it.
+_BADGE_CATEGORIES = {"Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp"}
 
 
 def sanitize_with_ranges(text: str) -> tuple[str, list[tuple[int, int]]]:
@@ -103,6 +104,31 @@ def sanitize_as_block(text: str, indent: str = "") -> str:
     line that begins with a label word ("Gate reason: approved")."""
     lines = sanitize_for_display(text).split("\n")
     return "\n".join(f"{indent}{BLOCK_GUTTER}{line}" for line in lines)
+
+
+#: The most text one file write may hold and still be put to a person: every
+#: surface shows all of it, and a longer one is refused before any card, as a
+#: send too long to show is (consent_dialog_proto.MAX_PAYLOAD_BYTES).
+MAX_WRITTEN_TEXT_BYTES = 128 * 1024
+
+#: The most characters of a name from outside that a card shows.
+MAX_NAME_CHARS = 100
+
+
+def name_in_quotes(name: object) -> str:
+    """A name that came from outside (a page's address, a search's words, a
+    file's path), as a card shows it: in quotes, on one line, through the
+    display sanitizer, and cut past MAX_NAME_CHARS with the count of what is
+    not shown said behind the quotes. A quote mark inside it is shown as its
+    badge, so a name cannot end its quotes and go on as the card's own words."""
+    raw = str(name)
+    shown = sanitize_on_one_line(raw[:MAX_NAME_CHARS])
+    for mark in '"“”„‟':
+        shown = shown.replace(mark, f"〈U+{ord(mark):04X}〉")
+    more = len(raw) - MAX_NAME_CHARS
+    if more <= 0:
+        return f"“{shown}”"
+    return f"“{shown}” and {more} more character{'' if more == 1 else 's'}"
 
 
 # Provenance → badge CSS class. The review gate fires precisely when provenance is

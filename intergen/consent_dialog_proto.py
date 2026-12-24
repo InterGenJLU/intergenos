@@ -126,6 +126,12 @@ K_RISK_TIER = "risk_tier"        # review: trusted ToolRiskTier value → the
                                  # Absent/unknown renders as the severe case.
 K_PROVIDER = "provider"          # consent: trusted egress destination → pill
 K_ARGUMENTS = "arguments"        # review: CONTENT (LLM-emitted; may carry secret)
+K_TEXT_HEADING = "text_heading"  # review: the card's own line above the text of
+                                 # a file write (absent on every other card)
+K_TEXT = "text"                  # review: CONTENT — that text, whole, never cut
+K_READ_BEFORE = "read_before"    # review: what was read from outside before a
+                                 # write, in the registry's words, each name in
+                                 # it cleaned, cut with its count and quoted
 K_EXCERPT = "excerpt"            # review: CONTENT (ingress-derived)
 K_REASONING = "reasoning"        # review: CONTENT (LLM-emitted)
 K_PAYLOAD = "payload"            # consent: CONTENT — the verbatim outbound bytes

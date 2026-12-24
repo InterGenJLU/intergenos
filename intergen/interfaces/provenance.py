@@ -141,6 +141,11 @@ class DispatchDecision:
     decision, whose action a held call keeps, so the action cannot tell the
     two apart; a note that belongs on the card of a run not yet made reads
     this field, and every decision built anywhere else leaves it False.
+
+    read_before is what the card of a file write says was read from outside in
+    this conversation before it (tool_registry.read_before_sentence), its names
+    already cleaned, cut and quoted; "" when nothing was, and on every other
+    card. It is said, never weighed: no gate reads it.
     """
     action: str
     effective_provenance: "Provenance"
@@ -149,6 +154,7 @@ class DispatchDecision:
     trust_state_consulted: bool = False  # True if ConversationTrustState had a prior decision
     risk_tier: "ToolRiskTier | None" = None
     held_before_run: bool = False
+    read_before: str = ""
 
 
 @dataclass
@@ -240,6 +246,18 @@ class IngressTracker:
         self._ingress_set = ingress_set
         self._fired_this_turn: list[str] = []
         self._fired_this_conversation: list[str] = []
+        self._read_from_outside: list[tuple[str, str]] = []
+
+    def record_read_from_outside(self, kind: str, name: str) -> None:
+        """Keep what text from outside came before the model in this
+        conversation, by kind and name (a file and its path, a search and its
+        words), for the card of a write to name. No gate reads it: what is held
+        is decided by the two windows above alone."""
+        self._read_from_outside.append((kind, name))
+
+    def read_from_outside(self) -> list[tuple[str, str]]:
+        """A copy of that list, in the order it was read."""
+        return list(self._read_from_outside)
 
     def record_tool_call(self, tool_name: str) -> None:
         """Record that a tool fired. Call AFTER the dispatch decision (so the
@@ -278,6 +296,7 @@ class IngressTracker:
         in router.py (a new conversation starts with no ingress history)."""
         self._fired_this_turn.clear()
         self._fired_this_conversation.clear()
+        self._read_from_outside.clear()
 
 
 class ConversationTrustState:

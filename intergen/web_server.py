@@ -2077,6 +2077,9 @@ class WebServer:
                     image_ingress.refusal_text(_admission),
                     source="image_ingress_refused")
                 return
+            # For the card of a write that comes after it to name.
+            ctx.conversation.ingress_tracker.record_read_from_outside(
+                "picture", _image_name)
 
         # Try keyword/semantic/cache fast paths first (P0-P2)
         # These are non-streaming and return complete results
@@ -5224,7 +5227,8 @@ class WebServer:
         # 〈U+XXXX〉 badge. The page, the panel (the same page) and the console
         # all render these fields as sent here; the call itself is untouched.
         from intergen.consent_dialog_sanitize import sanitize_for_display
-        from intergen.tool_registry import card_footer, classification_sentence
+        from intergen.tool_registry import (
+            card_footer, classification_sentence, read_before_sentence, written_text)
         card_what, card_command = self._card_action_description(tool_call)
         card = {
             "what": sanitize_for_display(card_what or ""),
@@ -5238,6 +5242,19 @@ class WebServer:
         # is surfaced on the card, not silently folded away.
         if decision is not None and getattr(decision, "reason", None):
             card["reason"] = sanitize_for_display(str(decision.reason))
+        # A file write's card holds the text that will stand in the file, whole,
+        # and what was read from outside in this conversation before it.
+        if tool_call.name == "write_file":
+            written = written_text(tool_call)
+            if written is not None:
+                card["text_heading"] = sanitize_for_display(written[0])
+                card["text"] = sanitize_for_display(written[1])
+            read_before = (
+                getattr(decision, "read_before", "") if decision is not None
+                else read_before_sentence(
+                    tool_call.name, ctx.conversation.ingress_tracker))
+            if read_before:
+                card["read_before"] = sanitize_for_display(str(read_before))
 
         gate_prompt_msg = {
             "type": "gate_prompt",

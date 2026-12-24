@@ -45,6 +45,7 @@ from prompt_toolkit.history import FileHistory
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 from prompt_toolkit.output import ColorDepth
 
+from rich.cells import chop_cells
 from rich.console import Console as RichConsole
 from rich.panel import Panel
 from rich.text import Text
@@ -53,7 +54,8 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from intergen.console.client import ConsoleClient
-from intergen.consent_dialog_sanitize import sanitize_for_display, sanitize_on_one_line
+from intergen.consent_dialog_sanitize import (
+    BLOCK_GUTTER, sanitize_for_display, sanitize_on_one_line)
 
 logger = logging.getLogger(__name__)
 
@@ -898,10 +900,26 @@ class ConsoleShell:
             gate_text = f"⚠️  Gate: {tool} wants to: {action}\n"
             if command and command != what:
                 gate_text += f"    Command: {command}\n"
+            # A file write: what was read from outside before it, and the text
+            # that will stand in the file, whole, each row of it behind the
+            # block's mark however long its line is, so that no part of it reads
+            # as a line of the card's own.
+            read_before = shown(str(card.get("read_before") or "").strip())
+            if read_before:
+                gate_text += f"    {read_before}\n"
+            text = card.get("text")
+            if isinstance(text, str):
+                gate_text += f"    {shown(str(card.get('text_heading') or ''))}\n"
+                room = max(20, self._rich.width - 6 - len(BLOCK_GUTTER))
+                for line in sanitize_for_display(text).split("\n") if text else ():
+                    for row in chop_cells(line.expandtabs(4), room) or [""]:
+                        gate_text += f"    {BLOCK_GUTTER}{row}\n"
             gate_text += (
                 f"    Blocked by: {blocked}\n"
                 f"    Press {offered}, then Enter"
             )
+            if isinstance(text, str):
+                gate_text += "\n    PageUp and PageDown move through this card"
             if governance:
                 checks = governance.get("checks", [])
                 gate_text += "\n    Governance:"

@@ -446,6 +446,15 @@ def run_review_dialog(
         # OBJECT of consent in plain words. None (no template) → "" so the binary
         # falls closed to the verbatim tool: args form.
         headline = describe_gate_action(getattr(call, "name", ""), raw_args)
+        # A file write's text is shown whole in a box of its own, its lines as
+        # they will stand in the file, and is left out of the arguments, which
+        # are cut at 2,000 characters.
+        written = None
+        if isinstance(raw_args, dict) and getattr(call, "name", "") == "write_file":
+            from intergen.tool_registry import written_text
+            written = written_text(call)
+        if written is not None:
+            raw_args = {k: v for k, v in raw_args.items() if k != "content"}
         spec = {
             proto.K_MODE: proto.MODE_REVIEW,
             proto.K_TOOL: str(getattr(call, "name", "?")),
@@ -468,7 +477,10 @@ def run_review_dialog(
             # size — mirrors review_modal._format_modal_body's 400-char cap.
             proto.K_EXCERPT: (excerpt or "").strip()[:400],
             proto.K_REASONING: (reasoning or "").strip()[:400],
+            proto.K_READ_BEFORE: str(getattr(decision, "read_before", "") or ""),
         }
+        if written is not None:
+            spec[proto.K_TEXT_HEADING], spec[proto.K_TEXT] = written
     except Exception as e:
         logger.warning("consent dialog: could not build review spec (%s) — fallback", e)
         return None

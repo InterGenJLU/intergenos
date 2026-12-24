@@ -886,7 +886,21 @@
     if (card && typeof card === 'object') {
       html += `<div class="content">`;
       html += `<p>InterGen would like to <strong>${escapeHTML(card.what || 'do this')}</strong></p>`;
-      if (card.command) {
+      // A file write: what was read from outside before it, and the text that
+      // will stand in the file, whole, in a box that scrolls. It has no command
+      // line; its sentence stands above. (The line break after <pre> is the one
+      // HTML drops, so a text that begins with an empty line keeps it.)
+      const text = typeof card.text === 'string' ? card.text : null;
+      if (card.read_before) {
+        html += `<p class="gate-read-before">${escapeHTML(card.read_before)}</p>`;
+      }
+      if (text !== null) {
+        html += `<p class="gate-text-heading">${escapeHTML(card.text_heading || '')}</p>`;
+        if (text) {
+          html += `<pre class="gate-text" tabindex="0" aria-label="The text to be written">\n${escapeHTML(text)}</pre>`;
+        }
+      }
+      if (card.command && text === null) {
         html += `<p class="gate-command"><code>${escapeHTML(card.command)}</code></p>`;
       }
       if (card.classification) {
