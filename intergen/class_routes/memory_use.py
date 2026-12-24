@@ -59,8 +59,8 @@ def _whole(words: str, row: dict) -> str:
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     words = asked.said(typed)
-    if not asked.holds(words, ("memory", "ram", "swap")):
-        return None
+    if not asked.holds(words, ("memory", "ram", "swap")) or asked.holds(words, ("free up",)):
+        return None  # "free up some memory" asks for a deed, not for the reading
     result = memory.read("/")
     whole, swap = ([row for row in result["readings"] if row["kind"] == kind][:1] for kind in ("memory", "swap"))
     if not whole or not swap or not whole[0]["total_bytes"]:

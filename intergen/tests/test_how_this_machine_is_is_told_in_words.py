@@ -372,6 +372,7 @@ def test_the_memory_is_told_with_its_measure(this_machine, typed, free, swap, to
 @pytest.mark.parametrize("typed", [
     "Do I have enough free memory to open LibreOffice?", "how much gpu memory do I have", "what's in your memory",
     "can I add more RAM", "what type of ram do I have", "why is my memory full", "do you remember my name",
+    "free up some memory", "can you free up some ram",
 ])
 def test_what_is_no_reading_of_the_memory_goes_on(typed):
     assert _tell(memory_use, typed) is None

@@ -336,7 +336,10 @@ TABLE = (
 # of its own places answers it. No question is asked in its place.
 #
 # A kind is followed where its row carries no mark and the namer's margin is
-# at least the row's least margin. A row that states none (None) cannot be
+# at least the row's least margin. Where it is not sure, or names nothing, the
+# model's own words or the assistant itself, the routes of the kind read are
+# asked all the same: each is closed by the words it knows
+# (ConversationRouter._asks_the_readings). A row that states none (None) cannot be
 # switched on. ``general`` says whether a general question that names a
 # reading of this machine ("how much disk space does steam need?") may be of
 # the kind: it is none where the kind's routes read this machine.

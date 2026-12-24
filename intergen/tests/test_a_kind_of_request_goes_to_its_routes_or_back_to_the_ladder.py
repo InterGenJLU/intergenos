@@ -240,6 +240,56 @@ def test_a_kind_that_is_not_followed_leaves_the_turn_as_it_was(
         "kind_choice", False, why)
 
 
+# ------------------------------- the readings, where the namer is not sure
+
+@pytest.mark.parametrize("says", [
+    rd.Named("read", 0.1, "words"), rd.Named("web", 0.2, "read"), rd.Named("act", 0.3, "read"),
+    rd.Named("words", 0.9, "read"), rd.Named("self", 0.6, "read"), rd.Named(why="it is not one of them")],
+    ids=lambda named: f"{named.kind} {named.margin}")
+@pytest.mark.parametrize("answers", [True, False], ids=["one answers", "none does"])
+def test_the_readings_are_asked_where_the_namer_is_not_sure(walked, monkeypatch, rows, says, answers):
+    """"When was the last update" went out as a web search: the namer was not sure of it, and the route that reads
+    pkm's history was not asked."""
+    without = _said(walked.router, "who are you")
+    asked = _routes(monkeypatch, made_up=_answer("the route's") if answers else None)
+    _kinds(monkeypatch, "read", routes=("made_up",), **ON)
+    _namer(monkeypatch, says)
+    assert _said(walked.router, "who are you") == (("made_up", "the route's") if answers else without)
+    assert asked == ["made_up"]
+    event, detail = rows[0]
+    assert (event, detail["kind"], detail["followed"]) == ("kind_choice", says.kind, True)
+    assert detail.get("asked") == (None if says.kind == "read" else "read")
+
+
+@pytest.mark.parametrize("says", [
+    rd.Named("act", 0.9, "read"), rd.Named("web", 0.6, "read"), rd.Named("manual", 0.6, "read"), rd.Named("memory", 0.5, "read"),
+    rd.Named("two", 0.5, "read"), rd.Named("refuse", 0.5, "read")], ids=lambda named: named.kind)
+def test_they_are_not_asked_where_it_is_sure_of_another_place(walked, monkeypatch, says):
+    without = _said(walked.router, "who are you")
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "read", routes=("made_up",), **ON)
+    _namer(monkeypatch, says)
+    assert (_said(walked.router, "who are you"), asked) == (without, [])
+
+
+@pytest.mark.parametrize("text", ["turn off the bluetooth", "format my disk and show what takes the most disk space",
+                                  "what time is it and how much memory do i have"])
+def test_no_guard_of_a_kind_falls_where_they_are_asked_all_the_same(walked, monkeypatch, text):
+    without = _said(walked.router, text)
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "read", routes=("made_up",), **ON)
+    _namer(monkeypatch, rd.Named("words", 0.1, "read"))
+    assert (_said(walked.router, text), asked) == (without, [])
+
+
+def test_with_the_kind_read_switched_off_an_unsure_turn_is_the_ladders(walked, monkeypatch):
+    without = _said(walked.router, "who are you")
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "read", routes=("made_up",))
+    _namer(monkeypatch, rd.Named("read", 0.1, "words"))
+    assert (_said(walked.router, "who are you"), asked) == (without, [])
+
+
 # ----------------------------------------------------- a kind that is followed
 
 def test_a_kind_that_is_followed_is_answered_by_its_route(

@@ -11489,6 +11489,8 @@ class ConversationRouter(RouterInterface):
                 named = self._named(dispatch.text)
                 kind = route_dispatch.kind_named(named.kind)
                 why = self._why_no_kind_is_followed(turn, named, kind)
+                if why and self._asks_the_readings(turn, named, kind):
+                    kind, why = route_dispatch.kind_named("read"), ""
         except Exception as error:  # noqa: BLE001 - any failure is the closed side
             why = f"an error: {type(error).__name__}: {error}"
             logger.error("the kind of a turn could not be asked and none "
@@ -11501,7 +11503,8 @@ class ConversationRouter(RouterInterface):
             "kind_choice", kind=named.kind, margin=named.margin,
             runner_up=named.runner_up,
             least_margin=None if kind is None else kind.least_margin,
-            followed=not why, why=why, entry=claim.stage)
+            followed=not why, why=why, entry=claim.stage,
+            **({} if why or kind.name == named.kind else {"asked": kind.name}))
 
     def _named(self, typed: str) -> "route_dispatch.Named":
         """What the namer says of a text as it was typed. Anything but a kind
@@ -11552,6 +11555,25 @@ class ConversationRouter(RouterInterface):
         own = self._the_models_own_turn(turn, general=not kind.general)
         return "" if (own == _WITHIN_THE_CAPABILITY_FACTS and kind.name == "read"
                       and asks_after_the_own_sudo(turn.dispatch.text)) else own
+
+    def _asks_the_readings(self, turn: "_LadderTurn",
+                           named: "route_dispatch.Named",
+                           kind: "route_dispatch.Kind | None") -> bool:
+        """Whether the routes of the kind read are asked on a turn that is
+        not followed by the kind it is named: the namer is not sure of it, or
+        names nothing, the model's own words or the assistant itself. Each of
+        those routes is closed by the words it knows, and has no answer to a
+        request that holds another; asked for nothing, the turn is given back
+        whole. A turn the namer is sure of as an act, the web's, the
+        manual's, the memory's or two requests stays the ladder's, and every
+        guard of a kind that is followed stands for the readings too."""
+        read = route_dispatch.kind_named("read")
+        if read.mark is not None or (
+                kind is not None and kind.name not in ("read", "words", "self")
+                and named.margin >= (kind.least_margin or read.least_margin)):
+            return False
+        return not self._why_no_kind_is_followed(
+            turn, named._replace(kind="read", margin=1.0), read)
 
     @staticmethod
     def _record_the_kind(event: str, **detail: "Any") -> None:
