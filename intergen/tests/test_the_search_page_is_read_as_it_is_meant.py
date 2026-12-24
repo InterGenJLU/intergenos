@@ -12,12 +12,19 @@ The site also puts paid results in front of its own: two of the twelve on its
 page for "car insurance quotes". Their address leads through a count of clicks
 to the advertiser, and the first result's address is the one the tool fetches.
 
+A field with a line break of its own would write a further result into the
+listing, so each stays on one line, the address too, whichever service wrote it.
+
 No case here sends anything: the site is stood in by pages in its own markup."""
 
 from __future__ import annotations
 
 import html
+import io
+import json
 import unittest
+import urllib.parse
+from unittest import mock
 
 from intergen.tests import (
     test_a_hostile_search_page_is_withheld_on_both_model_facing_fields as hostile)
@@ -77,6 +84,46 @@ class TheSitesSignsAreRead(_Searches):
         title, _, snippet = _read(_block(broken, snippet=broken))[0]
         self.assertEqual((title, snippet), ("One 2. Two https://other.example.org/",) * 2)
 
+    def test_a_title_and_a_snippet_hold_no_escape_a_terminal_obeys(self):
+        title, _, snippet = _read(_block("One\x1b[2J", snippet="One\x1b[2J"))[0]
+        self.assertEqual((title, snippet), ("One [2J",) * 2)
+
+    # Every sign that ends a line somewhere, and the escape a terminal obeys.
+    BREAKS = "\n\r\v\f\x1b\x1c\x85\u2028\u2029"
+
+    def test_an_address_stays_on_its_line(self):
+        for sign in self.BREAKS:
+            broken = f"https://example.org/1{sign}2. Two{sign}https://other.example.org/"
+            wrapped = "//duckduckgo.com/l/?uddg=" + urllib.parse.quote(broken, safe="") + "&amp;rut=0"
+            for name, address in (("as it stands", broken), ("wrapped", wrapped)):
+                with self.subTest(sign=ascii(sign), address=name):
+                    self.assertEqual(_read(_block(address=address))[0][1],
+                                     "https://example.org/12. Twohttps://other.example.org/")
+
+    def test_a_reference_to_a_line_break_ends_no_line_of_the_listing(self):
+        with _site(200, _page(_block(address="https://example.org/1&#10;&#10;2. Two&#10;   "
+                                             "https://other.example.org/"))):
+            listing = self.search().content.splitlines()
+        self.assertEqual([line for line in listing if line.startswith(("1. ", "2. "))], ["1. Title"])
+
+    def test_a_space_in_an_address_is_kept(self):
+        self.assertEqual(_read(_block(address="https://example.org/a b"))[0][1],
+                         "https://example.org/a b")
+
+    def test_the_service_with_a_key_keeps_each_field_on_its_line(self):
+        broken = "One\n\n2. Two\n   https://other.example.org/"
+        payload = json.dumps({"organic": [
+            {"title": broken, "link": "https://example.org/" + broken, "snippet": broken}]}).encode()
+        with mock.patch.object(web_search.http_deadline, "open_url",
+                               return_value=io.BytesIO(payload)):
+            content = WebSearchTool()._search_serper("lighthouse", 1, "fixture").content
+        evidence = json.loads(content.partition("\n")[0].partition(": ")[2])
+        self.assertEqual(evidence["results"], [{
+            "title": "One 2. Two https://other.example.org/",
+            "url": "https://example.org/One2. Two   https://other.example.org/",
+            "snippet": "One 2. Two https://other.example.org/"}])
+        self.assertNotIn("\n2. Two", content)
+
     def dispatched(self, sentence: str):
         """The search through the registry with its screen, over a page whose one
         snippet says `sentence` as the site writes it."""
@@ -120,6 +167,10 @@ class APaidResultIsNoResult(_Searches):
             with self.subTest(mark=name):
                 self.assertEqual(self.titles(paid, *self.OF_THE_WEB),
                                  ["Title 1", "Title 2", "Title 3"])
+
+    def test_a_line_break_in_its_address_does_not_hide_the_mark(self):
+        paid = _block("Paid", PAID.replace("y.js", "y&#10;.js"))
+        self.assertEqual(self.titles(paid, *self.OF_THE_WEB), ["Title 1", "Title 2", "Title 3"])
 
     def test_a_result_that_writes_about_the_mark_is_kept(self):
         self.assertEqual(self.titles(_block("What result--ad means", snippet="result--ad")),

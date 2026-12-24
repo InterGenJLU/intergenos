@@ -56,6 +56,10 @@ _SEARCH_REQUEST_TIMEOUT = 10
 # The mark of DuckDuckGo's page of results, with or without one on it. The page
 # that asks for a person does not hold it.
 _A_RESULTS_PAGE = "serp__results"
+# What ends a line or steers a terminal: the control characters and the line and
+# paragraph separators. With one in a field, the address among them, a result
+# would write further results into the listing.
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 class _PageText(HTMLParser):
@@ -252,6 +256,11 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
     raise ValueError("page redirect limit reached")
 
 
+def _on_one_line(field: Any) -> str:
+    """A result's title or snippet, on one line."""
+    return " ".join(_CONTROLS.sub(" ", str(field or "")).split())
+
+
 def render_search_results(query: str, results: list[tuple[str, str, str]]):
     """Render (content, model_summary) from a list of (title, url, snippet).
 
@@ -415,7 +424,9 @@ class WebSearchTool(BaseTool):
                 return None
 
             results = [
-                (item.get("title", ""), item.get("link", ""), item.get("snippet", ""))
+                (_on_one_line(item.get("title")),
+                 _CONTROLS.sub("", str(item.get("link") or "")),
+                 _on_one_line(item.get("snippet")))
                 for item in organic[:num]
             ]
             content, model_summary = self._render_with_page(query, results,
@@ -547,7 +558,7 @@ class WebSearchTool(BaseTool):
             # As a person reads it: no tags, the site's character references as
             # the signs they stand for, on one line. The screen over outside text
             # then reads what the model reads.
-            return " ".join(unescape(re.sub(r"<[^>]+>", "", field)).split())
+            return _on_one_line(unescape(re.sub(r"<[^>]+>", "", field)))
 
         # One block a result: its title and address in <a class="result__a">, its
         # snippet, where it has one, in <a class="result__snippet">.
@@ -559,7 +570,7 @@ class WebSearchTool(BaseTool):
             if found is None:
                 continue
             url, title, snippet = (
-                unescape(found[1]), read(found[2]), read(found[3] or ""))
+                _CONTROLS.sub("", unescape(found[1])), read(found[2]), read(found[3] or ""))
 
             # A PAID RESULT IS NO RESULT. The site puts them in front of its own,
             # marks the block, and leads their address through its count of clicks
@@ -572,7 +583,7 @@ class WebSearchTool(BaseTool):
             if "uddg=" in url:
                 match = re.search(r"uddg=([^&]+)", url)
                 if match:
-                    url = urllib.parse.unquote(match.group(1))
+                    url = _CONTROLS.sub("", urllib.parse.unquote(match.group(1)))
 
             if title and url:
                 results.append((title, url, snippet))
