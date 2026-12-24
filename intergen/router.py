@@ -2048,9 +2048,13 @@ def _last_names(history: "list", kind: str, *, near: bool = False) -> "tuple[str
             name = _package_in_words(msgs, i)
         if name:
             return (name,)
-        if near and asked and not (depends_on_an_earlier_turn(content) or _acts_on_a_referent(content)
-                                   or _ONLY_TAKES_IT_UP_RE.match(content)):
-            return ()
+        if near and asked:
+            from intergen.class_routes import packages, services
+            from intergen.request_asked import names_nothing_of_its_own
+            if not (_ONLY_TAKES_IT_UP_RE.match(content) or packages.next_ask(content) or services.next_ask(content)
+                    or _HOW_TO_ACT_ON_IT_RE.match(content) or names_nothing_of_its_own(content)
+                    or re.search(r"\b(?:want|need|like|use|keep|have|get|about|for|with|of)\s+(?:it|that one|this one)\b", content, re.IGNORECASE)):
+                return ()
     return ()
 
 

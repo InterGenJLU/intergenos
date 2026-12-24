@@ -295,3 +295,9 @@ def test_a_record_that_cannot_be_read_leaves_the_question_to_the_next_entry(talk
     machine.the_model_drafts(talk.router, THE_MODELS, locked=talk.locked)
     with mock.patch.object(talk.router._pkm_record, "installed", unread, create=True):
         assert talk.router.route("what version is it").text == THE_MODELS
+
+
+@pytest.mark.parametrize("between", ["what time is it", "is it going to rain today", "it is cold in here",
+                                     "is it safe to delete my browser cache"])
+def test_a_removal_is_not_taken_from_behind_talk_of_something_else(talk, between):  # noqa: ANN001
+    assert talk.say("is gimp installed", between, "remove it")[1] == []
