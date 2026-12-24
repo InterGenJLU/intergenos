@@ -10,6 +10,7 @@ lies as near to the trigger named beside it as the shipped embedding model
 puts it, so the real retrieval, its floors and its filters decide.
 """
 import math
+import re
 from unittest import mock
 
 import pytest
@@ -372,6 +373,21 @@ def test_the_rule_for_a_port_is_the_one_the_firewall_page_gives():
         assert step in port and step in page
     # Port 22 has a switch of its own, which starts the server as well.
     assert "**Enable SSH Server**" in port and "**Enable Services**" in port
+
+
+def test_the_text_on_port_22_says_which_login_the_server_takes():
+    # The switch starts the server on the packaged settings. As long as neither turns passwords off, a password logs in,
+    # and a text that says "a key, not a password" leaves a weak one open to everybody who reaches the port.
+    tree = DATA.parents[2]
+    helper = (tree / "assets/intergen-welcome/intergen-welcome-privhelper").read_text(encoding="utf-8")
+    switch = helper[helper.index("    enable-ssh)"):helper.index("    disable-ssh)")]
+    settings = "".join(f.read_text(encoding="utf-8")
+                       for f in sorted((tree / "packages/core/openssh/files/etc/ssh/sshd_config.d").glob("*.conf")))
+    assert "PermitRootLogin no" in settings and "sshd.service" in switch   # both were read
+    takes_a_password = not re.search(r"(?m)^\s*PasswordAuthentication\s+no\b", settings + switch)
+    port = _said("net-open-a-port")
+    assert ("You then log in with your password, so have a strong one" in port) is takes_a_password
+    assert ("not a password" in port) is not takes_a_password
 
 
 OFF = "igos-assistant-off"
