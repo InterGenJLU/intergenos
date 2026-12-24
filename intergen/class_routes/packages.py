@@ -1,8 +1,9 @@
 """The route of the packages: how many are installed and which, what one is,
-whether its files are as they were installed, which fit a wish, what was
-installed or updated last, and whether a newer kernel is offered. It reads
-pkm's own record of this machine (package_questions.PackageRecord, the
-router's seam), and has pkm check one package's files.
+whether its files are as they were installed, whether a program can be had
+here, which fit a wish, what was installed or updated last, and whether a newer
+kernel is offered. It reads pkm's own record of this machine
+(package_questions.PackageRecord, the router's seam), and has pkm check one
+package's files.
 
 THE REQUEST IS CLOSED BY THE WORDS IT KNOWS, as asked.py has it: beside a
 package's name stands nothing but what these forms ask, and a wish is a
@@ -20,6 +21,7 @@ import re
 from intergen import package_questions
 from intergen.class_routes import asked
 from intergen.package_questions import _release
+from intergen.request_asked import _NAMES_NO_THING
 
 _KIND = r"(?:package|app|application|program|software)"
 _THE = r"(?:(?:the|my|this|an?|installed) )*"
@@ -64,7 +66,50 @@ _ALSO_CALLED = {"node": "nodejs", "node.js": "nodejs", "python3": "python", "gno
                 "rustc": "rust", "clang": "llvm", "apache": "apache-httpd", "httpd": "apache-httpd", "postgres": "postgresql"}
 _IN_MORE_WORDS = (("google chrome", "chrome"), ("microsoft edge", "edge"), ("mozilla firefox", "firefox"), ("visual studio code", "vscode"),
                   ("vs code", "vscode"), ("claude code", "claude-code"), ("gnome shell", "gnome-shell"), ("gnome desktop", "gnome"),
-                  ("libre office", "libreoffice"), ("node js", "node"), ("python 3", "python3"))
+                  ("libre office", "libreoffice"), ("node js", "node"), ("python 3", "python3"), ("vlc media player", "vlc"),
+                  ("microsoft office", "office"), ("ms office", "office"), ("office 365", "office"), ("microsoft word", "word"), ("ms word", "word"),
+                  ("microsoft excel", "excel"), ("ms excel", "excel"), ("microsoft powerpoint", "powerpoint"), ("microsoft outlook", "outlook"),
+                  ("microsoft teams", "teams"), ("adobe photoshop", "photoshop"), ("adobe lightroom", "lightroom"), ("adobe illustrator", "illustrator"),
+                  ("adobe acrobat", "acrobat"), ("adobe reader", "acrobat"), ("acrobat reader", "acrobat"), ("sublime text", "sublime"),
+                  ("obs studio", "obs"), ("davinci resolve", "davinci-resolve"), ("tor browser", "tor-browser"))
+# Whether a program can be had here: "is vlc available", "can i get spotify on this", "does intergenos have steam".
+_THIS = r"(?:(?:my|this|the) (?:machine|computer|system|laptop|pc|distro|distribution)|this|intergenos)"
+_FOR_HERE = (rf"(?P<place>(?: (?:yet|now|please|also|too|(?:to|for) (?:install|installation|download)|here|(?:on|for) (?:here|linux|{_THIS})|"
+             r"in (?:pkm|the (?:index|repo|repos|repository|catalog))|(?:from|through|with) pkm))*)$")
+_CAN_BE_HAD = tuple(re.compile(form + _FOR_HERE) for form in (
+    rf"^(?:is|are) {_THE}{_NAME}(?: (?P<kind>{_KIND}))? (?:also |already |still )?(?:available|offered|packaged)",
+    rf"^(?:can|could) (?:i|we) (?P<had>get|install|download|have|use|run) {_THE}{_NAME}(?: (?P<kind>{_KIND}))?",
+    rf"^is there {_THE}(?:(?:version|build|copy|package) (?:of|for) )?{_NAME}(?: (?P<kind>{_KIND}))?",
+    rf"^(?:does|do) (?:i|we|you|it|pkm|{_THIS}) (?:have|offer|ship|ship with|come with|include) {_THE}{_NAME}(?: (?P<kind>{_KIND}))?"))
+_IS_AVAILABLE, _CAN_I_GET = _CAN_BE_HAD[:2]
+# Programs that people bring along from another system by name, by the kind that does the same here.
+_THE_SAME_HERE = {
+    "video player": "vlc quicktime kmplayer potplayer mplayer smplayer kodi",
+    "photo editor": "photoshop lightroom affinity paint.net krita",
+    "vector editor": "illustrator coreldraw",
+    "sound editor": "ableton garageband",
+    "office suite": "office word excel powerpoint onlyoffice openoffice wps",
+    "web browser": "safari opera vivaldi chromium",
+    "mail client": "outlook",
+    "music player": "itunes winamp foobar2000",
+    "torrent client": "utorrent bittorrent qbittorrent deluge",
+    "pdf reader": "acrobat foxit",
+    "text editor": "notepad notepad++ sublime atom",
+    "archive manager": "winrar winzip 7zip 7-zip",
+    "remote desktop client": "teamviewer anydesk rustdesk",
+}
+_BY_NAME = frozenset(" ".join(_THE_SAME_HERE.values()).split()).union(
+    "skype teams slack telegram whatsapp minecraft roblox fortnite lutris heroic bottles netflix obs blender darktable kdenlive shotcut openshot "
+    "davinci-resolve tor-browser virtualbox vmware dropbox onedrive obsidian notion evernote keepass keepassxc bitwarden filezilla putty plex "
+    "pycharm eclipse intellij freecad godot unity".split())
+# A thing of the machine, of the world or of a person: "is wifi available" and "can i get help here" ask for no program. Nor does a word for
+# harm: that pkm has no package "malware" is no sign that none is here.
+_NO_NAME = frozenset(
+    "help support information info advice assistance feedback internet network networking ethernet access root sudo admin memory ram swap cpu gpu "
+    "processor graphics microphone mic speaker speakers headphones headset earbuds keyboard mouse touchpad touchscreen printer monitor phone tablet "
+    "battery power storage space room electricity telemetry tracking privacy security encryption warranty documentation docs manual guide tutorial "
+    "virus viruses malware spyware ransomware adware trojan trojans rootkit rootkits keylogger hacker hackers money cash credit food coffee tea water "
+    "service services delivery shipping parking tickets time hope life love pregnant sick rich".split())
 # What may stand before such a form, beside the words that only ask.
 _BEFORE = "what what's which checking see"
 _SUBJECTS = (
@@ -87,10 +132,12 @@ _WISH = tuple(re.compile(form) for form in (
     r"^(?:(?:search|look|hunt)(?: pkm| the (?:package )?(?:index|repo|repos|repository|catalog))? for|search(?! the )|"
     r"find(?: me| us)?) (?P<wish>.+)$",
     r"^(?:is|are) there (?P<wish>.+?) (?:available|to install|(?:that |which )?(?:i|we) (?:can|could) (?:install|get))\b",
-    r"^(?:what|which) (?P<wish>.+?) (?:can|could) (?:i|we) (?:install|get)\b"))
+    r"^(?:what|which) (?P<wish>.+?) (?:can|could) (?:i|we) (?:install|get)\b",
+    r"^(?:is|are) (?P<wish>(?:an?|any|some) .+?) available\b", r"^(?:can|could) (?:i|we) (?:get|have|install) (?P<wish>(?:an?|any|some) .+)$"))
 _WISH_END = re.compile(
     r"(?: (?:to install|(?:that |which )?(?:i|we) (?:can|could|might) (?:install|get|use)|for (?:me|linux|this machine|"
-    r"this computer|my computer)|on linux|here|please|available|now|in the (?:index|repo|repos|repository|catalog)))+$")
+    r"this computer|my computer|intergenos)|on (?:linux|intergenos|here|this|(?:this|my|the) (?:machine|computer|system|laptop|pc))|here|please|"
+    r"available|now|in the (?:index|repo|repos|repository|catalog)))+$")
 # What a person calls a program: the first say nothing of its use.
 _ANY_PROGRAM = frozenset("app application program package software tool".split())
 _A_PROGRAM = _ANY_PROGRAM.union(
@@ -185,6 +232,42 @@ def _is_it_there(_router, record, name: str) -> str:  # noqa: ANN001
     return package_questions.availability_answer(name, record, said_absent=True).replace(
         f"No installed package is named {name!r}", f"pkm has no installed package named {name!r} on record", 1).replace(
         f"pkm installs it with: sudo pkm install {name}", f"`sudo pkm install {name}` installs it.", 1)
+
+
+def _can_be_had(router, record, name: str) -> str:  # noqa: ANN001
+    """Whether a program is installed here, offered, or neither, and then what
+    does the same here where that is known, or how to look for one."""
+    told = _is_it_there(router, record, name)
+    try:
+        if record.installed(name) is not None or record.index_entry(name) is not None:
+            return told
+        kind = next((kind for kind, names in _THE_SAME_HERE.items() if name in names.split()), None)
+        same = "" if kind is None else _wished(router, record, kind)
+    except package_questions.RecordUnreadable:
+        return told
+    if same and not same.startswith("pkm offers no"):
+        return f"{told} For the same use, {same[0].lower()}{same[1:]}"
+    return told + " `pkm search WORD` looks for a program by its name and by what it does."
+
+
+def _names_a_program(text: str, found: re.Match, name: str, known) -> bool:  # noqa: ANN001
+    """Whether what is asked for is a program's name: one that people know, one
+    that pkm knows, or a bare word that is asked for as something to be had
+    here and names nothing else. "Do I have a screen" and "can I use sudo" ask
+    for no program, though one is called so; and how a package that pkm offers
+    is installed is the manual's."""
+    if name in _NO_PROGRAM | _NO_NAME or (found.groupdict().get("had") in ("install", "download") and known(name)):
+        return False
+    if name in _BY_NAME:
+        return True
+    before = text[:found.start("name")].split()[-1]
+    if found["kind"] is None and before in ("a", "an", "my", "this"):
+        return False
+    a_bare_word = (re.search(r"[a-z]{2}", name) is not None and not name.endswith("ed") and (before != "the" or found["kind"] is not None)
+                   and not {name, _one(name)} & (_NO_NAME | _NAMES_NO_THING | _A_PROGRAM | _THINGS | _DEEDS))
+    to_be_had = found.re is _IS_AVAILABLE or (
+        found.re is _CAN_I_GET and found["place"] and found["had"] in ("get", "install", "download"))
+    return bool(a_bare_word and to_be_had) or known(name)
 
 
 def _about(router, record, name: str) -> str:  # noqa: ANN001
@@ -336,7 +419,7 @@ def _wish_of(text: str) -> str | None:
     """The kind of program a request looks for, or None where a word of it
     names neither a program nor a use."""
     found = next(filter(None, (form.search(text) for form in _WISH)), None)
-    if found is None or not _beside(text, found, "install available"):
+    if found is None or not _beside(text, found, "install available on linux intergenos"):
         return None
     wish = _WISH_END.sub("", found["wish"])
     words = [word for word in wish.split() if word not in _JOINS]
@@ -368,6 +451,10 @@ def _asks(typed: str, known):  # noqa: ANN001, ANN202
             if (tell is _version and _VERSION_HERE.search(text)) or known(name) or (
                     tell is not _is_it_there and re.search(r"\bpackage\b", text)):
                 return tell, found["name"] if tell is _version else name
+    for found in filter(None, (form.search(text) for form in _CAN_BE_HAD)):
+        name = _ALSO_CALLED.get(found["name"], found["name"])
+        if _names_a_program(text, found, name, known):
+            return _can_be_had, name
     if asked.subject(typed, _SUBJECTS):
         return _installed, None
     last = asked.subject(typed, _LAST)
@@ -378,9 +465,11 @@ def _asks(typed: str, known):  # noqa: ANN001, ANN202
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
-    if package_questions.asked(typed) is not None:
-        return None  # what the record's own reader answers stays its own
     record, untold = router._pkm_record, asked.ran_nothing(router, "this machine's packages")
+    own = package_questions.asked(typed)
+    if own is not None and (own[0] != "availability_if_known"
+                            or package_questions.availability_answer(own[1], record, said_absent=False) is not None):
+        return None  # what the record's own reader answers stays its own
     try:
         asks = _asks(typed, lambda name: not untold and (
             record.installed(name) is not None or record.index_entry(name) is not None))
