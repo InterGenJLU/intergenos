@@ -276,6 +276,7 @@ class EveryDeliveredTurnDeclaresCompositionTests(unittest.TestCase):
         r._conversation_history = []
         r._handed_off_commands = set()
         r._semantic = mock.Mock(
+            _keyword_intents=[],
             _match_keywords=mock.Mock(
                 return_value=mock.Mock(intent_id=None)),
             _match_embeddings=mock.Mock(
