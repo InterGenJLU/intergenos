@@ -11774,8 +11774,8 @@ class ConversationRouter(RouterInterface):
         if not self._memory or not (
                 MemoryManager.asks_whether_it_keeps_a_memory(turn.original_input)
                 or MemoryManager.remembers_a_fact(turn.user_input)
-                or MemoryManager.remember_beside(
-                    turn.user_input, self._carried_out) is not None):
+                or self._remember_beside(turn.user_input, turn.original_input)
+                is not None):
             return Claim(None)
         return self._claim_memory(turn)
 
@@ -16945,14 +16945,11 @@ class ConversationRouter(RouterInterface):
         # forget is carried out only when it is the whole request. Where
         # nothing but a greeting, a thanks or a yes stands beside the clause,
         # the clause is the request.
-        beside = MemoryManager.remember_beside(user_input, self._carried_out)
+        beside = self._remember_beside(user_input, typed)
         if beside is not None:
             clause, rest = beside
             if not rest:
                 return lapses, ("remember", clause)
-            as_typed = (MemoryManager.remember_beside(typed, self._carried_out)
-                        if typed else None)
-            rest = as_typed[1] or rest if as_typed else rest
             forget = MemoryManager.is_forget_request(rest)
             if forget not in (None, _FORGET_DECLINED):
                 return lapses, ("forget", _ForgetDeclined(
@@ -17057,6 +17054,22 @@ class ConversationRouter(RouterInterface):
             return dataclasses.replace(other, memory_kept=bool(facts)), True
         text = kept + "\n\n" + other.text if other.text else kept
         return dataclasses.replace(other, text=text, handled=True), False
+
+    def _remember_beside(self, user_input: str, typed: "str | None"
+                         ) -> "tuple[str, str] | None":
+        """MemoryManager.remember_beside over the turn's text, whose words the
+        opening mended, with the rest as the person typed it. A message of
+        more than one line is read as typed, for the turn's text has lost the
+        line breaks; so is one whose closing question mark the opening took
+        for the courtesy's own."""
+        beside = MemoryManager.remember_beside(user_input, self._carried_out)
+        as_typed = (MemoryManager.remember_beside(typed, self._carried_out)
+                    if typed else None)
+        if as_typed is None or "\n" in typed.strip():
+            return as_typed or beside
+        if beside is None:
+            return as_typed if as_typed[1] else None
+        return beside[0], as_typed[1] or beside[1]
 
     def _carried_out(self, words: str) -> bool:
         """Whether ``words`` are a request of their own that this router

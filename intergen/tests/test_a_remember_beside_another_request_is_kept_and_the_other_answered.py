@@ -302,6 +302,101 @@ def test_words_that_ask_for_no_keeping_keep_nothing(turned, text):
     assert "I'll remember" not in said.reply, said.reply
 
 
+@pytest.mark.parametrize("text, other", (
+    ("What's my ip? Please remember my car is a volvo.", "What's my ip?"),
+    ("What's my ip? And please remember my car is a volvo.", "What's my ip?"),
+    ("What's my ip and can you remember my car is a volvo?", "What's my ip?"),
+    ("What's my ip? Can you remember that my car is a volvo?", "What's my ip?"),
+    ("What's my ip? I want you to remember my car is a volvo.", "What's my ip?"),
+    ("What's my ip? Oh, and remember my car is a volvo.", "What's my ip?"),
+    ("What's my ip? Also, please don't forget that my car is a volvo.", "What's my ip?"),
+    ("What's my ip? btw remember my car is a volvo", "What's my ip?"),
+    ("What's my ip - remember my car is a volvo", "What's my ip?"),
+    ("What's my ip\nRemember my car is a volvo", "What's my ip?"),
+    ("What can you do? Please remember that my car is a volvo.", "What can you do?"),
+    ("How do I install a package? Also please remember my car is a volvo.",
+     "How do I install a package?"),
+    ("Install htop, and please remember my car is a volvo.", "Install htop"),
+    ("Remember my car is a volvo. Did my update finish?", "Did my update finish?"),
+    ("Remember my car is a volvo, has my backup run?", "Has my backup run?"),
+    ("What's my ip? pls remember my car is a volvo", "What's my ip?"),
+    ("What's my ip? And don't forget my car is a volvo, please.", "What's my ip?"),
+    ("Remember my car is a volvo please. What's my ip?", "What's my ip?"),
+    ("Remember my car is a volvo, please, and what's my ip?", "What's my ip?"),
+    ("Can you remember my car is a volvo. Did my update finish?",
+     "Did my update finish?"),
+    ("Remember my car is a volvo. Also, what's my ip?", "What's my ip?"),
+    ("Remember my car is a volvo. Oh, and what's my ip?", "What's my ip?"),
+    ("Remember my car is a volvo. Thanks, what's my ip?", "What's my ip?"),
+    ("Remember my car is a volvo, ok? What's my ip?", "What's my ip?"),
+    ("Remember my car is a volvo\nWhat's my ip?", "What's my ip?"),
+    ("Please remember my car is a volvo\nWhat's my ip?\n", "What's my ip?")))
+def test_a_remember_as_a_person_types_it_is_kept_beside_another_request(
+        turned, text, other):
+    """With a courtesy in front, behind a sentence's mark, or on a line of its
+    own. Behind another request "please remember ..." was dropped without a
+    word; in front of one, the other request or its "also" went into the
+    fact."""
+    by_itself = turned(other)
+    said = turned(text)
+    assert said.held == [("car", "a volvo")], (said.held, said.source, said.reply)
+    assert (said.source, said.reply) == (
+        by_itself.source, KEPT + "\n\n" + by_itself.reply), said.reply
+
+
+@pytest.mark.parametrize("text", (
+    "Remember my car is a volvo, ok?", "Remember that my car is a volvo, okay?",
+    "Remember my car is a volvo. Ok?", "Remember my car is a volvo, got it?",
+    "Remember my car is a volvo, will you?", "Remember my car is a volvo. Hello?",
+    "Hi, please remember my car is a volvo",
+    "Also, could you please remember that my car is a volvo?"))
+def test_what_opens_or_closes_a_remember_is_no_part_of_its_value(turned, text):
+    said = turned(text)
+    assert (said.source, said.reply, said.held) == (
+        "memory", KEPT, [("car", "a volvo")])
+
+
+@pytest.mark.parametrize("text, held", (
+    ("Can you remember that my dog is old and has three legs?",
+     ("dog", "old and has three legs")),
+    ("remember that my disk mode is read - write", ("disk mode", "read - write")),
+    ("remember that my motto is work hard and just do it",
+     ("motto", "work hard and just do it")),
+    ("remember that my answer is ok", ("answer", "ok")),
+    ("remember that my page is old and kept at http://x.y/?q=1",
+     ("page", "old and kept at http://x.y/?q=1")),
+    ("remember that my verdict is all right", ("verdict", "all right"))))
+def test_a_value_keeps_words_that_only_look_like_a_closing(turned, text, held):
+    said = turned(text)
+    assert (said.source, said.held) == ("memory", [held]), said.held
+
+
+@pytest.mark.parametrize("front", ("", "remember that my notes are ", "what's my ip? "))
+@pytest.mark.parametrize("piece", (
+    "so, ", ", ", "and also, ", "oh. ", "the unit stopped, then it started again. and it said: ok? ",
+    "please ", "turn the lamp to blue, "))
+def test_a_long_message_is_searched_in_one_pass(front, piece):
+    """200,000 characters pasted into the chat: read by the words in front of
+    every clause at every clause, "so, so, so ..." took minutes."""
+    text = front + piece * (200_000 // len(piece))
+    began = time.monotonic()
+    MemoryManager.remember_beside(text)
+    assert time.monotonic() - began < 2, (front, piece)
+
+
+def test_a_question_behind_the_courtesy_keeps_nothing(turned):
+    """"Can you remember where I parked" may be a question; what the memory is
+    asked to keep and cannot read is said, not dropped."""
+    said = turned("What's my ip and can you remember where I parked?")
+    assert said.held == [] and "I'll remember" not in said.reply, said.reply
+    for text in ("What's my ip? Please remember to call mom.",
+                 "What's my ip? Can you remember to call mom?"):
+        said = turned(text)
+        assert said.held == [] and said.reply.startswith(
+            "I couldn't extract a fact from that."), said.reply
+        assert "internal IPv4" in said.reply, said.reply
+
+
 @pytest.mark.parametrize("text, named", (
     ("remember that my car is a volvo and forget my name",
      ("forgotten \"my name\"", "remember that my car is a volvo")),

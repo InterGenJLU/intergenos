@@ -35,6 +35,7 @@ from typing import Any
 
 from intergen import glass
 from intergen.private_state import private_dir, private_touch
+from intergen.request_frames import WORDS_IN_FRONT, only_opens, opening_ends
 
 # Imported HERE rather than inside the four functions that use it. Those
 # functions run on the indexing worker thread, so the first indexed exchange
@@ -337,11 +338,26 @@ _JOINING_WORD = r"(?:and\s+then|and\s+also|and|then|also)"
 _CLAUSE_BOUNDARY = (rf"(?:\s*[,;.!?]\s+(?:{_JOINING_WORD}\s+)?|"
                     rf"\s+{_JOINING_WORD}\s+)")
 _CLAUSE_BOUNDARY_RE = re.compile(_CLAUSE_BOUNDARY, re.IGNORECASE)
-_TRIGGER_AFTER_BOUNDARY_RE = re.compile(
-    rf"{_CLAUSE_BOUNDARY}(?=(?:{_TRIGGER_ALT})\b)", re.IGNORECASE)
-# What is left of "yes, and remember ..." when a reader has taken the yes.
-_JOINED_TRIGGER_RE = re.compile(
-    rf"\s*{_JOINING_WORD}\s+(?=(?:{_TRIGGER_ALT})\b)", re.IGNORECASE)
+# A trigger behind the words a request opens with, at the start of a message or
+# behind another request, where a dash parts the two as well.
+_OPENED_TRIGGER = rf"(?P<lead>{WORDS_IN_FRONT})(?=(?:{_TRIGGER_ALT})\b)"
+_OPENED_TRIGGER_RE = re.compile(_OPENED_TRIGGER, re.IGNORECASE)
+_TRIGGER_BEHIND_RE = re.compile(
+    rf"(?P<joint>{_CLAUSE_BOUNDARY}|\s+[-–—]+\s+){_OPENED_TRIGGER}",
+    re.IGNORECASE)
+# No clause that states a fact is longer (facts_stated keeps no longer value).
+_LONGEST_CLAUSE = 1000
+# "Can you remember ...?": the mark at its end is the request's own.
+_ASKED_AS_A_QUESTION_RE = re.compile(
+    r"\b(?:can|could|will|would)\s+you\b", re.IGNORECASE)
+# Behind "can you": "remember where I parked" may be a question about what is
+# kept; "remember to ..." and "remember that ..." ask for a keeping.
+_MAY_ASK_WHAT_IS_KEPT_RE = re.compile(
+    r"remember\b(?!\s+(?:to|that)\b)", re.IGNORECASE)
+# A question that only closes the request in front of it: "..., ok?".
+_CLOSING_TAG_RE = re.compile(
+    r"\s*(?:ok(?:ay)?|alright|all\s+right|right|got\s+it|"
+    r"(?:can|could|will|would)\s+you)\s*\??\s*", re.IGNORECASE)
 # What the opening leaves at a value's end when it takes a closing "thanks"
 # off the request: the comma or the "and" that stood in front of it.
 _LEFT_BEFORE_A_COURTESY_RE = re.compile(r"(?:\s*,|\s+and)+\s*$", re.IGNORECASE)
@@ -398,18 +414,58 @@ def _goes_on_as_a_request(
                  or (carried is not None and carried(words)))))
 
 
+def _on_one_line(message: str) -> str:
+    """The message on one line. A line break ends what stands in front of it:
+    a line without a closing mark gets its full stop."""
+    lines = [line for line in map(" ".join, map(str.split, message.splitlines()))
+             if line]
+    return " ".join([line if line[-1] in ",;:.!?" else line + "."
+                     for line in lines[:-1]] + lines[-1:])
+
+
+def _ends_as_a_question(text: str, upto: int) -> bool:
+    """Whether the words of ``text`` that end at ``upto`` close with a question
+    mark, as the last of them does or the boundary behind them."""
+    marks = (text[upto:upto + 2] if upto < len(text)
+             else text[len(text.rstrip(".!?")):])
+    return "?" in marks
+
+
 def _end_of_the_clause(text: str, carried: "Callable[[str], bool] | None"
                        ) -> "tuple[int, int, bool] | None":
-    """Where a request to remember that opens ``text`` ends: the start and the
-    end of the first boundary that a request of its own follows, or a closing
-    thanks (then True: nothing is asked behind it). None where it runs to the
-    end of ``text``."""
-    joints = [(m.start(), m.end()) for m in _CLAUSE_BOUNDARY_RE.finditer(text)]
-    for at, (start, end) in enumerate(joints):
-        if MemoryManager.is_gratitude_or_closure(text[end:]):
+    """Where a request to remember that opens ``text`` ends: the start of the
+    first boundary that a request of its own follows, and where that request
+    starts; or a closing thanks or "ok?" (then True: nothing is asked behind
+    it). None where it runs to the end of ``text``.
+
+    Behind a sentence's mark the words that only open the next one are set
+    aside ("Also, what's my ip?"), and any question is a request of its own.
+    Behind a comma or an "and" a question is one from three words on: a value
+    may end so ("is old and has fleas"), never with a question mark."""
+    joints = list(_CLAUSE_BOUNDARY_RE.finditer(text))
+    for at, joint in enumerate(joints):
+        start, end = joint.span()
+        if start > _LONGEST_CLAUSE:
+            break
+        if (len(text) - end < 100
+                and MemoryManager.is_gratitude_or_closure(text[end:])):
             return start, end, True
-        upto = joints[at + 1][0] if at + 1 < len(joints) else len(text)
-        if _goes_on_as_a_request(text[end:upto], carried):
+        behind = joints[at + 1] if at + 1 < len(joints) else None
+        upto = behind.start() if behind else len(text)
+        if (_ends_as_a_question(text, upto)
+                and _CLOSING_TAG_RE.fullmatch(text[end:upto])):
+            return start, behind.end() if behind else upto, behind is None
+        sentence = any(mark in joint[0] for mark in ".!?;")
+        if sentence:
+            end = opening_ends(text, end)
+            if not _WORD_CHAR_RE.search(text, end):
+                return start, end, True
+            upto = next((j.start() for j in joints[at + 1:] if j.start() >= end),
+                        len(text))
+        words = text[end:upto]
+        if _goes_on_as_a_request(words, carried) or (
+                (sentence or len(words.split()) > 2)
+                and _ends_as_a_question(text, upto)):
             return start, end, False
     return None
 
@@ -1659,6 +1715,8 @@ class MemoryManager:
         (_REMEMBER_TRIGGERS, the list is_remember_request reads) and the rest
         is a request of its own. LEADING, the message opens with the trigger.
         TRAILING, a trigger that follows a clause boundary opens the clause,
+        also behind the words a request opens with (WORDS_IN_FRONT: "also,
+        could you please remember ..."),
         and the words in front of it read as a request of their own, or only
         greet, thank or say yes or no ("hello, remember ..."): then nothing is
         beside it and ``rest`` is "". Either way the clause ends at the next
@@ -1677,34 +1735,39 @@ class MemoryManager:
         alone, a remember behind "am i online" or "set the volume to 50" was
         lost or only offered, and such a request behind a remember went into
         the fact. In front of a remember that states no fact ("take care and
-        remember to rest") only the splitter's words are asked."""
-        from intergen.request_frames import only_opens
-        text = " ".join(message.split())
-        head, tail, plain, opened = "", text, True, False
-        joined = _JOINED_TRIGGER_RE.match(text)
-        if joined is not None:
-            tail, plain, opened = text[joined.end():], False, True
-        elif not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
-            start = _TRIGGER_AFTER_BOUNDARY_RE.search(text)
-            if start is None:
-                return None
-            head, tail = text[:start.start()], text[start.end():]
-            plain = _request_start().match(head) is not None
-            opened = not plain and (only_opens(head)
-                                    or MemoryManager.is_bare_affirmative(head)
-                                    or MemoryManager.is_bare_negative(head))
-            if not (plain or opened or "?" in start.group(0)
-                    or _is_question(head) or _asks_for_an_act(head)
-                    or (carried is not None and carried(head))):
-                return None
-            if opened:
-                head = ""
+        remember to rest") only the splitter's words are asked, and "can you
+        remember where I parked" may be a question: it states none."""
+        text = _on_one_line(message)
+        head, lead, tail, plain, opened = "", "", text, True, False
+        if not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
+            found = _OPENED_TRIGGER_RE.match(text)
+            plain, opened = False, found is not None
+            if found is None:
+                found = _TRIGGER_BEHIND_RE.search(text)
+                if found is None:
+                    return None
+                head = text[:found.start()]
+                plain = _request_start().match(head) is not None
+                opened = not plain and (
+                    only_opens(head) or MemoryManager.is_bare_affirmative(head)
+                    or MemoryManager.is_bare_negative(head))
+                if not (plain or opened or "?" in found["joint"]
+                        or _is_question(head) or _asks_for_an_act(head)
+                        or (carried is not None and carried(head))):
+                    return None
+                if opened:
+                    head = ""
+            lead, tail = found["lead"], text[found.end():]
+        if _ASKED_AS_A_QUESTION_RE.search(lead):
+            plain = plain and not _MAY_ASK_WHAT_IS_KEPT_RE.match(tail)
+            if not re.search(r"[.!?;]\s", tail):
+                tail = tail.rstrip(" .!?")
         stop = _end_of_the_clause(tail, carried)
         clause = tail if stop is None else tail[:stop[0]]
         behind = "" if stop is None or stop[2] else tail[stop[1]:]
         rest = (head + tail[stop[0]:stop[1]] + behind if head and behind
                 else head or behind)
-        clause = clause.rstrip(" .!?;,")
+        clause = _closing_removed(clause)
         rest = rest.strip(" .;,")
         if len(clause.split()) < 2 or not (
                 rest or opened or (stop is not None and stop[2])):

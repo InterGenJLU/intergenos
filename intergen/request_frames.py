@@ -57,6 +57,13 @@ _OPENING = (
     r"(?:(?:hey|hi|hello)(?:\s+there)?|ok(?:ay)?|great|perfect|nice|cool|good|thanks|"
     r"thank\s+you|all\s*right|oh|ah|well|so|now|then|also|and|just|go\s+ahead\s+and)\b[\s,.!]*")
 _OPENING_WORD = re.compile(r"^(?:" + _OPENING + r")+", re.IGNORECASE)
+# THE WORDS IN FRONT OF A REQUEST that are no part of it, for a reader to put in
+# front of its own first word: what it opens with and its courtesy, in any order
+# ("oh, and", "also, could you please"). Eight at most: without a bound a long run
+# of such words is read again from each of them.
+WORDS_IN_FRONT = (
+    r"(?:" + _OPENING + r"|(?:btw|by\s+the\s+way|pls|plz)\b[\s,.!]*|" + _LEAD.pattern.lstrip("^") + r"){0,8}")
+_OPENING_WORDS = re.compile(r"(?:" + _OPENING + r"){0,8}", re.IGNORECASE)
 # WHAT STANDS AROUND A COMMAND IS NOT PART OF IT, and is taken off once, here:
 # - the words before its colon that only say that it follows ("run this: ...",
 #   "run the following command: ..."), with a courtesy anywhere among them ("run
@@ -242,6 +249,12 @@ def only_opens(clause: str) -> bool:
     """Whether a clause before a request only greets or takes up what was said
     ("Hey", "Great")."""
     return _OPENING_WORD.fullmatch(clause.strip()) is not None
+
+
+def opening_ends(text: str, at: int) -> int:
+    """Where the words end that only greet or take up what was said, read from
+    ``at`` on; ``at`` where none stands there."""
+    return _OPENING_WORDS.match(text, at).end()
 
 
 def without_the_result_clause(body: str) -> str:
