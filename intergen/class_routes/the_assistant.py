@@ -100,7 +100,7 @@ def _kept() -> str:
         "",
         "Only your own account and this machine's administrator can read them. To clear the record, delete the files whose "
         f"names begin with {path.name} and what is in the sessions folder; your next message begins a new one. Passwords and "
-        "keys that I recognize are left out of the first; the second holds what you typed."))
+        "keys that I recognize are left out of both."))
 
 
 def _here(router, words: str) -> str:  # noqa: ANN001

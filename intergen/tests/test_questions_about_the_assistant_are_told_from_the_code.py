@@ -126,10 +126,12 @@ def test_the_second_place_told_is_where_the_panel_saves_a_conversation(monkeypat
     monkeypatch.setattr(session_manager, "SESSIONS_DIR", tmp_path / "sessions")
     kept = session_manager.SessionManager()
     kept.save("s1", [Message(role=MessageRole.USER, content="my password is marmalade")])
-    [path] = (tmp_path / "sessions").iterdir()
+    [path] = (tmp_path / "sessions").glob("*.json")
     assert "my password is marmalade" in path.read_text(encoding="utf-8")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert f"the folder {tmp_path / 'sessions'}. They stay until you delete them." in told("do you record what I say")
+    text = told("do you record what I say")
+    assert f"the folder {tmp_path / 'sessions'}. They stay until you delete them." in text
+    assert text.endswith("Passwords and keys that I recognize are left out of both.")
 
 
 def test_a_place_in_the_home_folder_is_told_as_a_person_writes_it(monkeypatch, tmp_path):

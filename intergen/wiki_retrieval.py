@@ -1346,7 +1346,9 @@ class WikiRetrieval:
         if explain is not None:
             scored.sort(key=lambda si: -si[0])  # stable: ties keep page order
             explain["candidates"] = self._candidates(scored)
-            explain["query_words"] = sorted(q_words)
+            # A password has its shape in the request and none among its words, so
+            # it is left out before the words are taken apart.
+            explain["query_words"] = sorted(self._content_words(glass.redact_secret_shapes(query)))
         return best_idx, best_score
 
     @staticmethod
