@@ -65,6 +65,10 @@ def served():
     ("how do I recover a deleted photo", "how do I reinstall or recover", .726),
     ("how do I check my disk's health", "how can I see how full my disk is", .786),
     ("how do I check the health of my hard drive", "how do I check my battery health", .776),
+    # the screen, the monitor and the keyboard light are not the computer
+    ("how do I turn off the screen", "how do I turn off my computer", .822),
+    ("how do I turn off the monitor", "how do I turn off my computer", .841),
+    ("how do I turn off the keyboard light", "how do I turn off my computer", .741),
     ("how do I encrypt a USB flash drive", "how do I encrypt my disk", .814),
     ("how do I encrypt a folder", "how do I encrypt my disk", .845),
     ("how do I see how much disk my packages use, with sudo?",
@@ -180,6 +184,16 @@ def test_what_do_i_type_to_asks_how(served, question):
     ("how do I turn off my computer", "desktop-power-off"),
     ("how do I shut down my computer", "desktop-power-off"),
     ("how do I restart my computer", "desktop-power-off"),
+    ("how do I reboot", "desktop-power-off"),
+    ("how do I reboot my computer", "desktop-power-off"),
+    ("how do I turn off my laptop", "desktop-power-off"),
+    ("how do I shut down my pc", "desktop-power-off"),
+    ("how do I restart this machine", "desktop-power-off"),
+    ("how do I log out", "desktop-power-off"),
+    ("how do I sign out", "desktop-power-off"),
+    ("shut down", "desktop-power-off"),
+    ("power off", "desktop-power-off"),
+    ("log me out", "desktop-power-off"),
 ])
 def test_an_everyday_way_to_ask_reaches_its_own_text(question, entry):
     found, _score = HowtoCorpus(data_dir=DATA).retrieve(question)
@@ -192,6 +206,7 @@ def test_the_text_on_turning_the_computer_off_says_who_does_it():
     (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == "desktop-power-off"]
     assert text.startswith("You do this yourself, so save your work first:")
     assert "**Power Off…**" in text and "`systemctl poweroff`" in text and "`systemctl reboot`" in text
+    assert "**Log Out…**" in text and "`gnome-session-quit`" in text
 
 
 def test_a_farther_text_that_knows_the_thing_is_served_instead(served):

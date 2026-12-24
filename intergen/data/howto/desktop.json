@@ -20,9 +20,18 @@
     "triggers": [
       "how do I turn off my computer",
       "how do I shut down my computer",
-      "how do I restart my computer"
+      "how do I restart my computer",
+      "how do I reboot",
+      "how do I turn off my laptop",
+      "how do I restart this machine",
+      "how do I shut down my pc",
+      "how do I log out",
+      "how do I sign out",
+      "shut down",
+      "power off",
+      "log me out"
     ],
-    "answer": "You do this yourself, so save your work first: open the menu at the top right of the screen, click the power button in it and choose **Power Off…**, or **Restart…** to start it again. In a terminal `systemctl poweroff` turns the computer off at once, and `systemctl reboot` restarts it.",
+    "answer": "You do this yourself, so save your work first: open the menu in the top right corner, click the power button in it and choose **Power Off…**, **Restart…** to start it again, or **Log Out…** to end your session alone. In a terminal `systemctl poweroff` turns the computer off at once, `systemctl reboot` restarts it, and `gnome-session-quit` logs out after asking.",
     "doc_source": "GNOME Shell 49, the system menu; systemctl(1)",
     "requires": []
   }
