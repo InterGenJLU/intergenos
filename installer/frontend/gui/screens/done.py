@@ -78,7 +78,7 @@ _MEDIA_CLAUSE_DEFAULT = "remove the install media"
 def _mok_reminder(sb_state):
     return (
         "\n\n" + mok_first_boot_line(sb_state)
-        + " There you enter the MOK enrollment password you set to register "
+        + " On that screen you enter the MOK enrollment password you set to register "
         "your machine's signing key.\n\n"
         + MOK_WINDOW_ADVISORY
         + " See docs/users/secure-boot-and-mok.md for the full first-boot "

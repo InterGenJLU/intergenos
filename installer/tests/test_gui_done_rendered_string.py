@@ -139,13 +139,15 @@ def _rendered_success_description(mok_chosen=True, capable=True,
 
 
 class TestDoneSuccessRenderedString:
-    def test_success_string_names_the_sb_reenable_trigger(self):
+    def test_success_string_names_the_first_start_and_the_way_back_on(self):
         """With BOTH display conditions met (machine can enroll + user set
         a passphrase) on an install made with Secure Boot off, the rendered
-        string must name the real trigger: turning Secure Boot back on in
-        firmware setup is what fires MokManager."""
+        string must say that the first start asks, whatever the Secure Boot
+        state, and keep the advice to turn Secure Boot back on."""
         desc = _rendered_success_description(mok_chosen=True, capable=True)
-        assert "turn Secure Boot back on in your UEFI firmware setup" in desc
+        assert "Turn Secure Boot back on in your UEFI firmware setup" in desc
+        assert "At the first start after the install a blue screen asks" in desc
+        assert "with Secure Boot on or off" in desc
         assert "MokManager" in desc
 
     def test_the_reminder_says_the_one_line_for_each_secure_boot_state(self):
@@ -162,8 +164,8 @@ class TestDoneSuccessRenderedString:
         assert "back on" not in on and "Re-enable" not in on
 
     def test_success_string_drops_the_retired_firstboot_promise(self):
-        """The retired wording promised an unconditional first-boot prompt
-        that never comes on an SB-off install."""
+        """The retired wording promised the first-boot prompt to everyone, a
+        person who had set no enrollment password included."""
         desc = _rendered_success_description(mok_chosen=True, capable=True)
         assert "prompted to enroll" not in desc
         assert "vendor cert" not in desc

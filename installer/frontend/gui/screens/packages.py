@@ -199,8 +199,9 @@ class PackagesPage(_ForgePage):
         self._intergen_switch.set_title("Enable InterGen")
         self._intergen_switch.set_subtitle(
             "Starts the InterGen AI assistant at first login. First "
-            "use downloads the local model (~4-5 GB on standard "
-            "hardware, larger on premium tiers). It runs on this machine "
+            "use downloads the local model (about 2 GB; about 7 or 23 GB "
+            "for the larger models a strong graphics card can run). "
+            "It runs on this machine "
             "and sends nothing in the background; a web search you ask "
             "for, or accept when it is offered, sends its search words to "
             "the search service and fetches the first result's page. A "

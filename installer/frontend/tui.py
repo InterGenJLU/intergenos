@@ -636,8 +636,9 @@ def walking():
         "can opt in later either by opening the InterGen AI app from "
         "your Applications menu OR by running `intergen setup` in a "
         "terminal. Either path enables the service and downloads the "
-        "local AI model (~4–5 GB on standard hardware, larger on "
-        "premium tiers). The assistant runs on this machine and sends "
+        "local AI model (about 2 GB; about 7 or 23 GB for the larger "
+        "models a strong graphics card can run). "
+        "The assistant runs on this machine and sends "
         "nothing in the background; a web search you ask for, or accept "
         "when it is offered, sends its search words to the search service "
         "and fetches the first result's page. A network check such as ping "
@@ -778,8 +779,8 @@ def _mok_prompt_text(sb_state):
         "Set a one-time password to enroll the InterGenOS Machine Owner "
         "Key in your firmware. You choose it — it is never generated, shown "
         "back, or logged. Leave it blank to skip enrollment.\n"
-        "After the install finishes: " + mok_first_boot_line(sb_state)
-        + " There you type this password to complete enrollment.\n"
+        + mok_first_boot_line(sb_state)
+        + " On that screen you type this password to complete enrollment.\n"
         + MOK_WINDOW_ADVISORY
     )
     ca_line = firmware_ca_line()
@@ -798,8 +799,8 @@ def _mok_prompt_text(sb_state):
         return base + (
             "\n\n*** Secure Boot is currently OFF, but this is a UEFI system. ***\n"
             "This is the expected state to install in. Set a password now and "
-            "enrollment is staged: turn Secure Boot back on at the first "
-            "reboot and MokManager will ask for it. Leaving this blank skips "
+            "the first start asks for it; turn Secure Boot back on at that "
+            "first reboot. Leaving this blank skips "
             "enrollment — the install boots fine now, BUT if you later enable "
             "Secure Boot in firmware, this system will NOT boot until you "
             "enroll a key by hand (mokutil --import)."
@@ -1483,9 +1484,9 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
         # (same two display conditions as the GUI Done page): the reminder
         # prints ONLY when the machine can take a MOK enrollment at all
         # AND the user set an enrollment password. The retired "(if EFI)
-        # follow the MokManager prompts" line promised a prompt that never
-        # comes unless Secure Boot is re-enabled in firmware — and promised
-        # it on machines that cannot enroll a key at all.
+        # follow the MokManager prompts" line promised that prompt to a
+        # person who had set no password, and on machines that cannot enroll
+        # a key at all.
         from installer.backend.disks import live_media_kind
         from installer.backend.secureboot import allows_mok_enrollment
         media_kind = live_media_kind()
@@ -1504,12 +1505,12 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
             _reporter.detail(f"Reboot, and {media_txt}.")
             for line in textwrap.wrap(
                     mok_first_boot_line(is_secure_boot_enabled())
-                    + " There you enter the MOK enrollment password you set"
+                    + " On that screen you enter the MOK enrollment password you set"
                     " to register your machine's signing key.", 60):
                 _reporter.detail(line)
-            _reporter.detail("Press a key within 10 seconds when MokManager appears;")
-            _reporter.detail("if you miss it, choose 'Enroll key from disk' and pick")
-            _reporter.detail("EFI > InterGenOS > mok.der on the boot partition.")
+            _reporter.detail("If you miss it, the boot stops, once Secure Boot is on, at a")
+            _reporter.detail("'Verification failed' menu: choose 'Enroll key from disk'")
+            _reporter.detail("and pick EFI > InterGenOS > mok.der on the boot partition.")
             _reporter.detail("See docs/users/secure-boot-and-mok.md.")
         else:
             _reporter.detail(f"Reboot, and {media_txt}.")

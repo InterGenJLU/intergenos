@@ -71,9 +71,9 @@ def _mok_group_description(sb_state):
         "Optional · EFI only. Set a password here to turn enrollment "
         "on; leave it empty to skip (you can re-enroll later with "
         "mokutil). You choose this password — it is never generated, "
-        "shown back, or logged. After the install finishes: "
+        "shown back, or logged. "
         + mok_first_boot_line(sb_state)
-        + " There you type this password to register your per-machine "
+        + " On that screen you type this password to register your per-machine "
         "MOK with the firmware. "
         + MOK_WINDOW_ADVISORY
         + _ca_line()

@@ -17,11 +17,11 @@ MOK enrollment lifecycle (the supported procedure, in order):
   never generated here, never displayed back, and never logged; an empty
   value means the caller skips enrollment entirely.
 - Public cert is queued for enrollment via `mokutil --import`.
-- Enrollment is TRIGGERED when the user re-enables Secure Boot in UEFI
-  firmware on the first reboot: that puts shim in the boot path, shim
-  finds the pending enrollment, and MokManager asks for the password the
-  user set. With Secure Boot left off, shim never loads and the pending
-  enrollment simply waits.
+- Enrollment is ASKED FOR at the first start after the install, with Secure
+  Boot on or off: shim finds the pending request and opens MokManager, which
+  asks for the password the user set. MokManager waits about ten seconds for
+  a key press and then drops the request; nothing is left to wait for a later
+  start.
 - After enrollment, the MOK pubkey lives in the kernel's secondary
   trusted keyring (CONFIG_SECONDARY_TRUSTED_KEYRING=y), allowing kernel
   modules signed with the corresponding private key (e.g., DKMS-built
@@ -445,13 +445,11 @@ def stage_mok_certificate(target, der_path):
 def queue_mok_enrollment(target, der_path, password):
     """Queue MOK cert for enrollment at next boot via mokutil --import.
 
-    The cert is staged in the EFI variable namespace. Enrollment is
-    surfaced on the next boot for which Secure Boot is ENABLED in UEFI
-    firmware — shim runs MokManager, which asks for the password the user
-    set during install and then confirms the enrollment. (Installs run
-    with Secure Boot off, so in practice that is the boot after the user
-    re-enables it; until then the staged enrollment simply waits.) After
-    the enrolling reboot completes, the MOK is in the kernel's trusted
+    The cert is staged in the EFI variable namespace. At the next start,
+    with Secure Boot on or off, shim runs MokManager, which asks for the
+    password the user set during install and then confirms the enrollment.
+    With no key pressed in about ten seconds MokManager drops the request.
+    After the enrolling reboot completes, the MOK is in the kernel's trusted
     keyring.
 
     Args:

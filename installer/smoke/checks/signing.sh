@@ -357,11 +357,11 @@ check_signing_mok_enrolled() {
         return
     fi
 
-    # 3.0-F47(1): on an SB-off install, MOK enrollment is SKIPPED BY DESIGN —
-    # MokManager only fires at the SB re-enable trigger (docs/mok-enrollment.md;
-    # the installer trace logs the skip and its consequence). A not-yet-enrolled
-    # MOK there is the sanctioned state, not a defect; the unconditional FAIL
-    # here was a retired expectation that read as noise on every SB-off install.
+    # 3.0-F47(1): with Secure Boot off, a MOK that is not enrolled is no defect:
+    # the install queues no enrollment when no password was set, and MokManager
+    # drops the request when its ten seconds at the first start pass. The boot
+    # needs the key only once Secure Boot is on. The unconditional FAIL here was
+    # a retired expectation that read as noise on every SB-off install.
     case "$(_smoke_sb_state)" in
         disabled)
             # --list-new prints a SHA-1 fingerprint per staged key and nothing
@@ -369,9 +369,9 @@ check_signing_mok_enrolled() {
             # annotates an already-decided SKIP; it decides nothing itself.
             local pending=""
             if [ -n "$local_fpr1" ] && mokutil --list-new 2>/dev/null | tr -d ':' | tr 'A-Z' 'a-z' | grep -qF "$local_fpr1"; then
-                pending=" (enrollment request already staged — MokManager fires on the SB-on reboot)"
+                pending=" (an enrollment request waits: MokManager asks at the next start)"
             fi
-            check_skip "sign/mok-enrolled" "Secure Boot disabled — MOK enrollment pends the SB re-enable trigger by design$pending"
+            check_skip "sign/mok-enrolled" "Secure Boot disabled — the boot does not need the MOK enrolled; enroll it before turning Secure Boot on$pending"
             ;;
         enabled)
             check_fail "sign/mok-enrolled" "Secure Boot ENABLED but local MOK cert at $SMOKE_MOK_CERT is NOT in the enrolled list"

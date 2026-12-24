@@ -14,15 +14,22 @@ word, the network check and the IP answer's resolver query with the conditions
 they run under, and the cloud provider's condition, as the InterGen toggle's
 disclosure does.
 
+Both also said that the first use downloads "~4-5 GB on standard hardware",
+a size no model has had for a long time. The sizes are read here from the
+manifest that decides what set-up fetches, so a new model moves the sentence
+or fails this test.
+
 The texts are read from the installers' sources as Python reads them (adjacent
 string literals joined), without importing GTK or running a walk-through.
 """
 import ast
+import json
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUI = REPO_ROOT / "installer/frontend/gui/screens/packages.py"
 TUI = REPO_ROOT / "installer/frontend/tui.py"
+MODELS = REPO_ROOT / "intergen/data/models-manifest.json"
 
 _SAYS = (
     "sends nothing in the background",
@@ -78,6 +85,25 @@ def test_each_installer_names_the_search_its_page_fetch_and_the_cloud_condition(
     for text in (_gui_subtitle(), _tui_prompt()):
         for words in _SAYS:
             assert words in text, (words, text)
+
+
+def _first_downloads() -> list[int]:
+    """What the first use fetches for each model size, in whole gigabytes: the
+    model, its part for pictures and the small matching model all of them get."""
+    entries = json.loads(MODELS.read_text(encoding="utf-8"))["entries"]
+    shared = sum(e["size_bytes"] for e in entries if not e.get("tier"))
+    sized = sorted((e for e in entries if e.get("tier")), key=lambda e: e["tier"])
+    return [round((e["size_bytes"] + (e.get("mmproj_size_bytes") or 0) + shared) / 1e9)
+            for e in sized]
+
+
+def test_each_installer_states_the_download_sizes_the_manifest_gives():
+    small, middle, large = _first_downloads()
+    said = (f"(about {small} GB; about {middle} or {large} GB for the larger "
+            "models a strong graphics card can run)")
+    for text in (_gui_subtitle(), _tui_prompt()):
+        assert said in text, (said, text)
+        assert "standard hardware" not in text
 
 
 def test_the_rest_of_each_description_stays():

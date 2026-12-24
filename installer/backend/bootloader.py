@@ -1218,9 +1218,10 @@ def _install_signed_efi_chain(target, partitions, mok_keypair,
         raise RuntimeError(f"shim staging to ESP failed: {stderr}")
 
     # The MOK certificate beside shim on the ESP (and a public copy on the
-    # root): if the MokManager window passes unseen at the first Secure-Boot
-    # start, the queued request is dropped and shim's failure menu offers
-    # "Enroll key from disk" — which can only read this FAT volume. Row 37.
+    # root): if the MokManager window passes unseen at the first start, the
+    # queued request is dropped, and once Secure Boot is on shim's failure menu
+    # offers "Enroll key from disk" — which can only read this FAT volume.
+    # Row 37.
     from . import mok as _mok
     _mok.stage_mok_certificate(target, mok_keypair["der_path"])
 
