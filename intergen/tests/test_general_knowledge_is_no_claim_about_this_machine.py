@@ -41,6 +41,11 @@ NO_CLAIM = (
      "identify the adapter model."),
     ("What's the ISBN of that?",
      "Its documentation is on the InterGenOS wiki, not a published volume with an ISBN."),
+    ("how do I turn the firewall on?", "The firewall option is on the Security page of Settings."),
+    ("how do I turn the firewall on?", "Your Wi-Fi settings are on the top right menu."),
+    ("can I install two things at once?",
+     "While an update is running, the package manager is locked."),
+    ("can I install two things at once?", "While a package is installed, others wait."),
     ("what's a fast and reliable web browser I could use",
      "Both browsers are open-source and have large communities behind them."),
     (ON, "- `active` means the rules are currently loaded and enforcing."),
@@ -72,6 +77,9 @@ CLAIM = (
     ("how is it going?", "Your fans are operating correctly."),
     ("how is it going?", "A second monitor is connected."),
     ("how is it going?", "While your VPN is connected, everything goes through it."),
+    ("how is it going?", "While an update is running, your firewall is disabled."),
+    ("how is it going?", "Your firewall is disabled, while an update is running."),
+    ("how is it going?", "Your laptop is on Wi-Fi."),
     ("how is it going?", "Your firewall is active, which means the rules are loaded."),
     ("how is it going?", "The rules are loaded, meaning the firewall is running."),
     ("how is it going?", "The VPN is connected, or the tunnel is open."),
@@ -450,9 +458,32 @@ class WhatIsSoInGeneralTests(unittest.TestCase):
                 with self.subTest(ask=ask):
                     self.assertEqual(_screen(ask, "Your firewall is off."), ("clean", None))
 
+    def test_on_is_a_state_by_what_follows_it(self):
+        for behind in ("", ".", ",", " (green light)", " - and working", " right now", " now",
+                       " currently", " already", " again", " today", " tonight", " yet", " still",
+                       " here", " too", " also", " always", " and working", " but muted",
+                       " or was", " so far", " because you use it", " since noon",
+                       " while you type", " as usual",
+                       " at 40%", " by now", " for this session", " from this morning",
+                       " in the background", " with a red light", " without a sound",
+                       " after the update", " before you ask", " during the update",
+                       " through the night", " all the time", " all day", " all night",
+                       " the whole time", " the entire day", " the whole night",
+                       " the whole session", " a call", " a video call", " an audio call",
+                       " Wi-Fi", " WiFi", " Ethernet", " battery", " standby", " mute",
+                       " airplane mode"):
+            with self.subTest(behind=behind):
+                self.assertEqual(
+                    _screen("how is it going?", f"It is on{behind}")[0], "violation")
+
     def test_a_named_place_is_no_state(self):
         for place in ("the PATH", "the default PATH", "your PATH", "your default PATH",
-                      "InterGenOS", "the InterGenOS wiki", "a default installation"):
+                      "InterGenOS", "the InterGenOS wiki", "a default installation",
+                      "the Security page of Settings", "the top right menu", "the install image",
+                      "the side of many laptops", "the quick settings panel", "`/usr/bin`",
+                      "\"Settings\"", "'Settings'", "/usr", "~/Downloads", "all new laptops",
+                      "the whole disk", "the project's repository", "Wi-Fi settings",
+                      "the Wi-Fi page", "battery settings", "Wi-Fi page 2", "a list of your own"):
             with self.subTest(place=place):
                 self.assertEqual(_screen("how is it going?", f"It is on {place}."),
                                  ("clean", None))

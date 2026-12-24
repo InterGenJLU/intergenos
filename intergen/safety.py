@@ -8119,12 +8119,20 @@ _UNREAD_BE = (r"(?:\bis|\bare|\bwas|\bwere|\bhas\s+been|\bhave\s+been|"
               r"\b(?:they|you|we)['’]re|\bisn['’]t|\baren['’]t|\bwasn['’]t|\bweren['’]t)")
 _UNREAD_ADVERBS = (r"(?:\s+(?:currently|now|already|still|not|actively|fully|being|"
                    r"right\s+now|also|both|correctly))*")
+# "on" is a state where its phrase ends with it, or where what follows says how long or
+# since when; before anything else it says where something is ("the switch is on the
+# Security page", "you're on InterGenOS"), but for what a machine itself is on.
+_UNREAD_ON = (
+    r"on(?=\s*(?:$|[^\s\w`\"'/~]|(?:right\s+now|now|currently|already|again|today|"
+    r"tonight|yet|still|here|too|also|always|and|or|so|while|as|at|by|for|from|"
+    r"in|with|without|after|before|during|through|"
+    r"(?:all|the\s+(?:whole|entire))\s+(?:the\s+)?(?:time|day|night|session)|"
+    r"an?\s+(?:[\w-]+\s+)?call|"
+    r"(?:Wi-?Fi|Ethernet|battery|standby|mute|airplane\s+mode)(?!\s+(?:page|settings)))\b))")
 _UNREAD_STATE_RE = re.compile(
     _UNREAD_BE + _UNREAD_ADVERBS + r"\s+(?P<state>running|active|inactive|enabled|"
-    # "is on the default PATH", "you're on InterGenOS" and "is not on a default
-    # installation" say where something is; "open-source" is a license.
-    r"disabled|installed|on(?!\s+(?:(?:the|your)\s+(?:default\s+)?PATH|(?:the\s+)?InterGenOS|"
-    r"a\s+default\s+installation)\b)|off|open(?!-)|closed|connected|mounted|"
+    # "open-source" is a license.
+    r"disabled|installed|" + _UNREAD_ON + r"|off|open(?!-)|closed|connected|mounted|"
     r"loaded|healthy|idle|"
     r"logged\s+in|playing|pending|current|up[\s-]to[\s-]date|stopped|swapping|"
     r"detected|operating)\b", re.IGNORECASE)
@@ -8354,7 +8362,9 @@ _UNREAD_HEDGE_RE = re.compile(
     r"with\s+(?:the|its|each|every|a)\s+(?:[\w-]+\s+)?(?:tier|package|image|release|"
     r"edition)|"
     r"generally|typically|(?:for|on|in)\s+most)\b"
-    r"|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+",
+    r"|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+"
+    # "While an update is running" speaks of any update, "while your VPN is" of this one.
+    r"|^\W*while\s+an?\s",
     re.IGNORECASE)
 # A clause set in a program ("inside the with block", "in your script")
 # states the program's state, not this machine's.
