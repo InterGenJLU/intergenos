@@ -201,6 +201,9 @@ class InstructionalConversation(unittest.TestCase):
 KERNEL = ("The kernel release is 6.12.20.", "6.12.20")
 PRINTER = ("The printer office is idle.", "office")
 SPACE = ("There are 27 GB available.", "27")
+# A request for the command alone is answered with what df printed (25G), and
+# one to explain its result with the words written for it.
+PRINTED = (SPACE[0], "25G")
 # Each asks for the one command the conversation named, in the frame of a
 # question about ability or beside it: (shown, asked, command, (draft, answer)).
 POLITE_REQUESTS = (
@@ -208,7 +211,7 @@ POLITE_REQUESTS = (
     ("Use uname -r.", "Can you run this command for me please?", "uname -r", KERNEL),
     ("You can check with lpstat -p -d.", "Could you execute that command?", "lpstat -p -d", PRINTER),
     ("You can check with lpstat -p -d.", "Can you run the command now?", "lpstat -p -d", PRINTER),
-    ("Use df -h /.", "Can you run that command again?", "df -h /", SPACE),
+    ("Use df -h /.", "Can you run that command again?", "df -h /", PRINTED),
     ("Use df -h /.", "Can you run that command here and explain its result?", "df -h /", SPACE),
     ("`uname -r` shows it.", "ok, could you please run that command", "uname -r", KERNEL),
     ("Use uname -r.", "Can't you run that command for me?", "uname -r", KERNEL),
@@ -306,15 +309,15 @@ class PlainCommandReferences(unittest.TestCase):
                     ("Run df -h /", "There are 27 GB available."),
                 ], locked=locked, history=[Message(role=MessageRole.ASSISTANT, content="df -h")])
                 self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h /"])
-                self.assertIn("27", rows[0]["reply"])
+                self.assertIn("25G", rows[0]["reply"])
 
     def test_a_command_shown_without_markup_keeps_its_arguments(self):
         for locked in (True, False):
             for role in (MessageRole.USER, MessageRole.ASSISTANT):
                 for shown, command, answer_part in [
-                    ("df -h", "df -h", "27"),
+                    ("df -h", "df -h", "25G"),
                     ("I can check the printers with lpstat -p -d.", "lpstat -p -d", "office"),
-                    ("Use `df -h`.", "df -h", "27"),
+                    ("Use `df -h`.", "df -h", "25G"),
                 ]:
                     with self.subTest(locked=locked, role=role.value, shown=shown):
                         rows = routed_conversation([
@@ -328,7 +331,7 @@ class PlainCommandReferences(unittest.TestCase):
             with self.subTest(locked=locked):
                 rows = routed_conversation([("Run df -h", "There are 27 GB available.")], locked=locked)
                 self.assertEqual([x["command"] for x in rows[0]["effects"]], ["df -h"])
-                self.assertIn("27", rows[0]["reply"])
+                self.assertIn("25G", rows[0]["reply"])
 
 
 class ExplanatoryCommandQuestions(unittest.TestCase):

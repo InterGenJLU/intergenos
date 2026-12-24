@@ -48,14 +48,16 @@ TYPED = [
     ("$ uname -r", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
     ("what does uname -r print", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
     ("run ls -l /srv for me please", "ls -l /srv", "total 0", "The folder is empty."),
+    ("run echo read it and explain it", "echo read it and explain it", "read it and explain it", "It asks for more."),
     ("run `uname -r`", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
     ("please run the command uname -r", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
     ("what does the command uname -r print?", "uname -r", "6.18.51-igos-11", "You run kernel 6.18."),
 ]
 
 
-def _asked(text: str, printed: str, said: str, before: str = ""):
-    """(the answer, the commands that ran, how often the model was asked)."""
+def _asked(text: str, printed: str, said: str, before: str = "", prompts: "list | None" = None):
+    """(the answer, the commands that ran, how often the model was asked), and
+    in ``prompts`` what it was asked."""
     router = _router(locked=True)
     router._conv.history[:] = [Message(role=MessageRole.ASSISTANT, content=before)] if before else []
     calls = _stood_in(router, printed)
@@ -63,6 +65,8 @@ def _asked(text: str, printed: str, said: str, before: str = ""):
     router._llm.chat = mock.Mock(return_value=reply)
     router._llm.continue_after_tool_call = mock.Mock(return_value=reply)
     result = router.route(text, review_callback=lambda *_a: "allow_once")
+    if prompts is not None:
+        prompts.extend(asked.args[0][-1].content for asked in router._llm.chat.call_args_list)
     return (result.text, [c.arguments.get("command") for c in calls],
             router._llm.chat.call_count + router._llm.continue_after_tool_call.call_count)
 
@@ -84,6 +88,30 @@ def test_every_wording_that_runs_a_command_is_answered_with_what_it_printed(home
     assert (ran, asked) == (commands, 0), told
     blocks = [f"`{command}` printed:\n\n```\n6.18.51-igos-11\n```" for command in commands]
     assert told == blocks[0] if len(blocks) == 1 else all(block in told for block in blocks), told
+
+
+@pytest.mark.parametrize("text", [
+    "Run that check here and explain its result.", "Can you run that command here and explain its result?",
+    "Run that command and explain it to me.", "run it again and interpret its output",
+    "Run that check and summarize its output.", "RUN THAT COMMAND AND EXPLAIN ITS RESULT"])
+def test_a_wish_to_have_the_result_explained_goes_with_the_command_it_is_about(home, text):
+    """The command shown before is run by its own words alone ("run uname -r"),
+    which held no wish to have its output explained: the print alone answered it."""
+    prompts: list = []
+    told, ran, asked = _asked(text, "6.18.51-igos-11", "You run kernel 6.18.", "Use `uname -r`.", prompts)
+    assert (told, ran, asked) == ("You run kernel 6.18.", ["uname -r"], 1), told
+    assert 'The user asked: "interpret the output of uname -r"' in prompts[0], prompts[0]
+
+
+def test_the_wish_to_have_it_explained_ends_with_its_turn(home):
+    router = _router(locked=True)
+    router._conv.history[:] = [Message(role=MessageRole.ASSISTANT, content="Use `uname -r`.")]
+    calls = _stood_in(router, "6.18.51-igos-11")
+    router._llm.chat = mock.Mock(return_value=LLMResponse(
+        text="You run kernel 6.18.", model="local", local=True, quality_passed=True))
+    told = [router.route(text).text for text in ("Run that command and explain it to me.", "Run `uname -r`.")]
+    assert told == ["You run kernel 6.18.", "`uname -r` printed:\n\n```\n6.18.51-igos-11\n```"]
+    assert len(calls) == 2
 
 
 def test_a_typed_command_beside_another_ask_is_told_the_same(home):

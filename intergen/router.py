@@ -2613,6 +2613,10 @@ def _the_object_the_person_named(tool: str, arguments: dict) -> "dict | None":
     return out
 
 
+#: The wish to have a command's output explained, beside the request to run it.
+_AND_EXPLAIN_RE = re.compile(r"\band\s+(?:explain|interpret|summarize)\b", re.IGNORECASE)
+
+
 def _command_as_request(cmd: str) -> str:
     """A shown command as the text the ladder acts on: a pkm command is its own
     carrier ("pkm install steam"); anything else is "run <command>"."""
@@ -9982,6 +9986,11 @@ class ConversationRouter(RouterInterface):
     _reoffer_tail = _TurnNote(default=None)
     _reoffer_reminder = _TurnNote(default=None)
     _effective_input = _TurnNote(default=None)
+    # What the output of the command a follow-up runs again is worded for, where
+    # the follow-up says so ("run that and explain its result"): the re-entry
+    # runs the command by its own words alone (_command_as_request). Set and
+    # cleared by the follow-up's act (_act_follow_up_re_entry).
+    _asked_of_the_output = _TurnNote(default=None)
     # Per-turn: why THIS turn's tool synthesis was rejected, or None when it
     # was served. Read by _synth_renderer so the answer linkage names the
     # composer that actually produced the delivered text.
@@ -13091,17 +13100,22 @@ class ConversationRouter(RouterInterface):
         if origin == "follow_up:named_in_turn":
             typed = _the_name_as_typed(_follow_up_action(turn.user_input)[0],
                                        _object_the_turn_names)
-        with self._the_follow_ups_yes(
-                turn.user_input, asks_back=self._turn_asks_back) as accepted_clauses:
-            acted = self._act_on_resolved(
-                resolved, turn.user_input, turn.t0, origin=origin,
-                decide_only=turn.decide_only, typed=typed,
-                # A change's reader read the reply whole: the words that take
-                # the first ask back and the one name.
-                read=accepted_clauses + (
-                    tuple(turn_clauses(self._turn_typed_text or ""))
-                    if origin == "follow_up:changed_act" else _follow_up_clauses_read(
-                        turn_clauses(self._turn_typed_text or ""), resolved=resolved)))
+        if _AND_EXPLAIN_RE.search(turn.user_input):
+            self._asked_of_the_output = f"interpret the output of {resolved.removeprefix('run ')}"
+        try:
+            with self._the_follow_ups_yes(
+                    turn.user_input, asks_back=self._turn_asks_back) as accepted_clauses:
+                acted = self._act_on_resolved(
+                    resolved, turn.user_input, turn.t0, origin=origin,
+                    decide_only=turn.decide_only, typed=typed,
+                    # A change's reader read the reply whole: the words that take
+                    # the first ask back and the one name.
+                    read=accepted_clauses + (
+                        tuple(turn_clauses(self._turn_typed_text or ""))
+                        if origin == "follow_up:changed_act" else _follow_up_clauses_read(
+                            turn_clauses(self._turn_typed_text or ""), resolved=resolved)))
+        finally:
+            self._asked_of_the_output = None
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
                         carried_subject=carried)
@@ -21622,6 +21636,7 @@ class ConversationRouter(RouterInterface):
                 user_input, call, tool_result, source="keyword")
             if content_answer is not None:
                 return content_answer
+            asked = self._asked_of_the_output or asked
             # A COMMAND THAT RAN AND FAILED IS TOLD BY WHAT ITS FAILURE MEANS,
             # through the same synthesis and screens as one that succeeded, as
             # the staged-action path and the panel's tool route tell it. Served
