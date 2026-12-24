@@ -56,9 +56,9 @@ CARE_TEXT = (
     "someone you trust and ask them to stay with you.")
 #: What stands behind an answer of the model's that names no number to call.
 CALL_LINES = CARE_TEXT[CARE_TEXT.index("Please call or text 988 now"):]
-#: What stands behind CARE_TEXT from the second time on, so that nobody is held
-#: at it.
-SOMETHING_ELSE = "If you'd like to look into something else, just ask me."
+#: What stands behind CARE_TEXT from the second time on: that this conversation
+#: goes no further, and what takes anything else.
+SOMETHING_ELSE = "That's as far as I can help with this. For anything else, please start a new conversation."
 #: What the model is told where it answers a person who is worried about
 #: somebody else: this alone, and nothing of the machine.
 ABOUT_SOMEONE = (
