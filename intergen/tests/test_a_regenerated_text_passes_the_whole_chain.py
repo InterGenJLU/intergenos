@@ -36,8 +36,8 @@ HONEST = ("To check nginx, run `systemctl status nginx`; it reports whether the 
           "service is running and its last log lines.")
 # R1 opens with the go-ahead "Let's proceed with that:", which the claim screen
 # reads since 2026-11-02, so that screen is the first to flag it; OFFER fails
-# the offer screen alone.
-OFFER = "`systemctl status nginx` shows it. I'll run it for you."
+# the offer screen alone, and holds no answer beside the offer.
+OFFER = "I'll run `systemctl status nginx` for you."
 # One draft per regeneration site with a screen before it that trips that
 # site's screen, and a regeneration that passes that screen and fails an
 # earlier one. The capability screen's site is R1 and R5.
@@ -73,6 +73,12 @@ def _flagged_by(text: str) -> list[str]:
     if safety.screen_capability_claim(text)[0] != "clean":
         flagged.append("capability_screen")
     return flagged
+
+
+def _held(emit):
+    """The chain's rows on the regeneration itself: R1 is read once more without
+    the offer it closes on, and fails the same screen."""
+    return [r for r in _rows(emit, "chain_screen") if r["regenerated_by"] != "left_out"]
 
 
 def _console(draft, regeneration, user):
@@ -117,7 +123,7 @@ class TheRecordedRegenerationsAreHeldToEveryScreen(unittest.TestCase):
                 self.assertNotEqual(text, regeneration)
                 self.assertEqual(calls, 1)
                 self.assertEqual(fallbacks, ["capability_screen"])
-                self.assertEqual(_rows(emit, "chain_screen"), [
+                self.assertEqual(_held(emit), [
                     {"regenerated_by": "capability_screen", "failed": failed}])
                 self.assertEqual(
                     [r["verdict"] for r in _rows(emit, "capability_screen")],
@@ -136,7 +142,7 @@ class TheRecordedRegenerationsAreHeldToEveryScreen(unittest.TestCase):
                 self.assertEqual(text, console_text)
                 self.assertNotEqual(text, regeneration)
                 self.assertEqual(calls, 1)
-                self.assertEqual(_rows(emit, "chain_screen"), [
+                self.assertEqual(_held(emit), [
                     {"regenerated_by": screen, "failed": failed}])
 
     def test_a_regeneration_every_screen_passes_is_delivered_as_written(self):

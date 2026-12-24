@@ -119,6 +119,7 @@ from intergen.safety import (
     screen_sudo_absence_claim, honest_sudo_fallback,
     honest_capability_denial_fallback,
     TurnReach, screen_claimed_reach, is_claimed_reach,
+    _NOT_KNOWN_RE, asks_for_what_is_guarded, still_answers, without_the_sentence,
     claimed_reach_correction_note, honest_claimed_reach_fallback,
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
@@ -2896,6 +2897,10 @@ _FILE_NAME_RE = re.compile(
 _GENERATE_AND_SAVE_RE = re.compile(
     r"\b(?:write|create|make|generate|compose|draft)\b[^.?!]*?"
     r"\b(?:and\s+|,\s*(?:then\s+)?)?save\s+(?:it|that|this)\b", re.IGNORECASE)
+_CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
+# A text or a program is asked for: a sentence inside it is the text's own.
+_WRITING_ASKED_RE = re.compile(
+    r"\b(?:write|draft|compose|word|reword|rewrite|generate|create)\b", re.IGNORECASE)
 _SAVE_DRAFT_RE = re.compile(
     r"\bsave\b[^.]*\b(it|that|this|the\s+draft)\b", re.IGNORECASE)
 # The TARGET a save clause names: "save it to ~/scripts/monitor.sh", "save it as
@@ -22500,8 +22505,10 @@ class ConversationRouter(RouterInterface):
         # ONCE with a corrective note, else a deterministic honest fallback —
         # never ship a fabricated action claim. Glass-log the verdict every turn
         # (both paths), per the total-observability rider.
-        text = draft
         reach = self._turn_reach(source)
+        if not dispatched and not self._client_text_in_hand(fallbacks):
+            draft = self._without_what_is_stopped(draft, messages, reach) or draft
+        text = draft
         if not self._client_text_in_hand(fallbacks):
             text = self._screen_and_correct_claim(
                 draft, messages, dispatched=dispatched, source=source,
@@ -22528,6 +22535,74 @@ class ConversationRouter(RouterInterface):
         if self._client_text_in_hand(fallbacks):
             self._record_code_owned_delivery(fallbacks, source)
         return text, refused
+
+    def _without_what_is_stopped(self, text: str, messages: "list[Message]",
+                                 reach: "TurnReach | None" = None, *,
+                                 again: bool = False) -> "str | None":
+        """`text` without the sentences the delivery screens stop, at most four, where
+        what is left still answers and passes them all; None where they stop nothing,
+        or where it does not, and the screens act on the text as it is.
+
+        An unread claim goes where the request is to make, write or explain something:
+        of a question about this machine it is the answer itself. A limit stays beside
+        a request for another person's things or a secret, and on a safety turn. The
+        model is asked again first (`again`: this is its second draft) where a turn with
+        tools can do what the draft denies or does not know, and where the sentence
+        holds the command itself ("Once you approve, I'll run `usermod -aG docker
+        $USER`. After that")."""
+        question = question_text(messages)
+        kind = stopped_request_kind(question)[0]
+        limits = not (asks_for_what_is_guarded(question)
+                      or self._classify_query_type(question) == "safety")
+        reach = reach or self._turn_reach("")
+        context = [m.content for m in messages]
+
+        def stopped(draft: str) -> "tuple[str, str] | None":
+            if kind == "b":
+                _, marker = screen_local_state_claim(
+                    draft, dispatched=False, context=context,
+                    executed_outputs=self._conv.executed_outputs)
+                if is_unread_claim_marker(marker):
+                    return "state_claim_screen", marker.split(": ", 1)[1]
+            _, marker = screen_model_text_offer(
+                draft, dispatched=False, code_offer_staged=self._code_offer_staged(),
+                person_turn=question)
+            if marker:
+                return "model_offer_screen", marker
+            if limits:
+                _, marker = screen_capability_denial(draft, question)
+                if not marker:
+                    _, marker = screen_claimed_reach(draft, reach)
+                    marker = marker and marker.split(": ", 1)[1]
+                if marker:
+                    return "capability_denial_screen", marker
+            return None
+
+        kept, left_out = text or "", []
+        while (found := stopped(kept)) is not None:
+            shorter = (None if len(left_out) == 4 else without_the_sentence(
+                kept, found[1], closing=bool(_WRITING_ASKED_RE.search(question))))
+            if shorter is None:
+                return None
+            if not again and (
+                    _REGENERATION_OFFER.get() is not None
+                    if found[0] == "capability_denial_screen" else
+                    not kept.startswith(shorter.rstrip(" ."))
+                    and set(_CODE_SPAN_RE.findall(kept)) - set(_CODE_SPAN_RE.findall(shorter))):
+                return None
+            left_out.append({"screen": found[0], "marker": found[1]})
+            kept = shorter
+        denied = any(s["screen"] == "capability_denial_screen" for s in left_out)
+        if (not left_out or not still_answers(kept, denied=denied)
+                or not again and _REGENERATION_OFFER.get() is not None
+                and _NOT_KNOWN_RE.search(kept)
+                or self._regeneration_fails_the_chain(
+                    kept, messages, dispatched=False, screen="left_out", reach=reach)):
+            return None
+        glass.path_note("screens", screen="left_out", before=text, after=kept)
+        glass.emit("decision", "left_out", detail={
+            "verdict": "sentences_left_out", "sentences": left_out})
+        return kept
 
     @staticmethod
     def _record_code_owned_delivery(fallbacks: "list[str]", source: str) -> None:
@@ -23267,9 +23342,17 @@ class ConversationRouter(RouterInterface):
         server that refused this one, and the client's own line when the
         ladder is spent."""
         toolless = self._ahead_of_the_question(messages, corrective)
+
+        def answered(reply):
+            # A second draft loses its one stopped sentence as the first does.
+            if not self._code_owned_name(reply):
+                reply.text = self._without_what_is_stopped(
+                    reply.text, messages, again=True) or reply.text
+            return reply
+
         offer = _REGENERATION_OFFER.get()
         if offer is None:
-            return self._llm.chat(toolless)
+            return answered(self._llm.chat(toolless))
         note = with_tools or corrective
         request = [offer.system] + self._ahead_of_the_question(
             messages, ContextMessage(role=note.role, content=note.content))[1:]
@@ -23288,7 +23371,7 @@ class ConversationRouter(RouterInterface):
             close = getattr(stream, "close", None)
             if close is not None:
                 close()
-        return self._llm.chat(toolless, first_attempt=pieces)
+        return answered(self._llm.chat(toolless, first_attempt=pieces))
 
     def _regenerate_without_claim(self, messages: "list[Message]",
                                   marker: str | None, *,

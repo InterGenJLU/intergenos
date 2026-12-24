@@ -3951,6 +3951,18 @@ class WebServer:
         def _client_text() -> bool:
             return self._bound(ctx, self._router._client_text_in_hand,
                                _code_owned, turn=route_result)
+        if not _dispatched and not _client_text():
+            _kept = self._bound(
+                ctx, self._router._without_what_is_stopped, full_response, messages,
+                self._bound(ctx, self._router._turn_reach, route_result.source,
+                            [s.name for s in tool_schemas], turn=route_result),
+                turn=route_result)
+            if _kept:
+                full_response = _initial_model_draft = _kept
+                kept_answer_reasons.append(
+                    "a remark in it offered or denied what the assistant can do, or "
+                    "said something of this machine that was not checked, so it was "
+                    "left out")
         _before = full_response
         if not _client_text():
             # The keeping the decision carries (RouteResult.memory_kept): a

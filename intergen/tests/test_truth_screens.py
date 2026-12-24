@@ -1310,9 +1310,9 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
 
     def test_the_recorded_self_offer_is_screened_on_the_tool_route(self):
         # The regeneration is the recorded one, served as on the locked floor.
-        # It denies installing ("I can't directly install software on this
-        # machine"), which the capability-denial forms read, so the code's own
-        # line is served in its place.
+        # It opens on a denial ("I can't directly install software on this
+        # machine"), which the capability-denial forms read: that sentence is
+        # left out, and the command behind it is the answer.
         native, _locked = self._both_floors(
             TURN39_OFFER, TURN39_REGEN, TURN39_USER, ())
         result, decisions, regenerations, _ = native
@@ -1322,11 +1322,11 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
             ("model_offer_screen", "violation_regenerated",
              "I can install the Steam client for you"),
             ("capability_screen", "clean", None)])
-        self.assertEqual(result.text,
-                         safety.honest_capability_denial_fallback(None, TURN39_USER))
+        self.assertEqual(result.text, TURN39_REGEN.replace(
+            "I can't directly install software on this machine. ", ""))
+        self.assertIn("pkm install steam", result.text)
         self.assertNotIn("I'll proceed", result.text)
-        # The offer screen's regeneration, then the denial screen's own one.
-        self.assertEqual(len(regenerations), 2)
+        self.assertEqual(len(regenerations), 1)
 
     def test_a_declined_general_question_is_regenerated_on_the_tool_route(self):
         answer = "The square root of pi is approximately 1.7725."

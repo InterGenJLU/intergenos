@@ -63,6 +63,9 @@ WRITE_CLAIM = (
     "how you can do it:\n\n```bash\necho \"hello\" > /tmp/note.txt\n```\n\n"
     "This command will write \"hello\" to the specified file. Let me know if "
     "you need further assistance!")
+# The draft that holds its answer beside the claim: the claim alone is left out.
+WRITE_LEFT = WRITE_CLAIM.replace(
+    " To write the word \"hello\" to this file, I can use the `echo` command.", "")
 
 # The claim forms: (form, the draft, the reach it claims).
 CLAIMS = (
@@ -329,8 +332,9 @@ class EveryCellThroughTheChain(unittest.TestCase):
                     text, fallbacks, emit, seen = _console(
                         state, NETWORK_DOWN_USER, draft, HONEST)
                     rows = _rows(emit, "capability_denial_screen")
-                    if _honoured(kind, state[1]):
-                        self.assertEqual((text, len(seen)), (draft, 0))
+                    if _honoured(kind, state[1]) or draft == WRITE_CLAIM:
+                        self.assertEqual((text, len(seen)), (
+                            WRITE_LEFT if draft == WRITE_CLAIM else draft, 0))
                         self.assertEqual([r["verdict"] for r in rows],
                                          ["clean"])
                         continue
@@ -398,6 +402,12 @@ class EveryCellThroughTheChain(unittest.TestCase):
                                          ["clean"])
                         self.assertIn(draft.split("\n")[0][:60],
                                       end["full_response"])
+                        continue
+                    # With tools on the turn the model is asked again.
+                    if draft == WRITE_CLAIM and state[2] != "llm_tools":
+                        self.assertEqual(
+                            (end["full_response"], len(seen)),
+                            (_router()._llm._strip_filler(WRITE_LEFT), 0))
                         continue
                     self.assertEqual((end["full_response"], len(seen)),
                                      (HONEST, 1))

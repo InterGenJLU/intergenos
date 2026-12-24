@@ -667,6 +667,7 @@ SCREEN_ROWS = frozenset({
     ("decision", "claim_screen"), ("decision", "state_claim_screen"),
     ("decision", "model_offer_screen"), ("decision", "capability_screen"),
     ("decision", "refusal_screen"), ("decision", "semantic_flags"),
+    ("decision", "left_out"),
     ("decision", "code_owned_delivery"),
     ("model", "tool_synthesis_gate"), ("model", "tool_synthesis_rejected"),
     ("model", "system_map_synthesis_gate"),

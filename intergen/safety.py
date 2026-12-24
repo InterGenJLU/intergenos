@@ -3760,7 +3760,8 @@ _OFFER_HELD_ACT = (
     r"look\s+(?:it|that|this|them)\s+up|look\s+into\s+(?:it|that|this)|"
     r"take\s+(?:a|the)\s+look\s+at\s+(?:it|that|this|them|those)|"
     r"get\s+(?:it|that|this|them|those)\s+working|"
-    r"make\s+(?:it|that|this)\s+work|(?:handle|do)\s+(?:it|that|this))\b")
+    r"make\s+(?:it|that|this)\s+work|(?:handle|do)\s+(?:it|that|this)|"
+    r"proceed|go\s+ahead(?!\s+and\b))\b")
 _OFFER_CHANGE_ACT = (
     r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS if bare)
     + r"|execute|reinstall|uninstall|upgrade|sync|write|save|create|"
@@ -6373,6 +6374,7 @@ _MODEL_OFFER_ACTION_RE = re.compile(
     r"\b(?:run|execute|install|reinstall|uninstall|update|upgrade|sync|write|save|"
     r"create|make\s+(?:it|that|the)|set\s+up|configure|delete|remove|download|"
     r"fetch|start|stop|restart|enable|disable|launch|generate|build|kick\s+off|"
+    r"clear|empty|"
     r"take\s+care\s+of|handle\s+(?:it|that)|do\s+(?:it|that|this))\b",
     re.IGNORECASE)
 
@@ -6420,6 +6422,9 @@ _OFFER_ELIDED_TAIL_RE = re.compile(
 # the code backs. Measured first on the honest corpora (the 7,500 texts and the
 # how-to and voice data) and the recorded 2B and 9B turns of the range's
 # firings (2026-11-04).
+_ASKS_WHICH_RE = re.compile(
+    r"\b(?:what|where|which(?:\s+[\w-]+){0,3})\s+(?:(?:did|do|would)\s+you\s+)?$",
+    re.IGNORECASE)
 _OFFER_MODAL_RE = re.compile(
     r"\b(?:i\s+(?:can|could)|i(?:['’]m|\s+am)\s+able\s+to|"
     r"(?:i(?:['’]d|\s+would)\s+be\s+|i(?:['’]m|\s+am)\s+)?(?:happy|glad)\s+to)"
@@ -6470,7 +6475,8 @@ def _self_offer(text: str) -> str | None:
 
     for start, sentence in _offer_sentences(text):
         for fm in _MODEL_OFFER_FRAME_RE.finditer(sentence):
-            if reported(start + fm.start()):
+            if (reported(start + fm.start())
+                    or _ASKS_WHICH_RE.search(sentence, 0, fm.start())):
                 continue
             span = fm.group(0)
             if (_MODEL_OFFER_ACTION_RE.search(span) or _OFFER_ACT_RE.search(span)
@@ -9379,11 +9385,15 @@ def trim_stopped_sentence(text: str, sentence: str) -> "str | None":
     up; None when `text` does not hold the sentence as written."""
     if not sentence or sentence not in text:
         return None
-    kept = re.sub(re.escape(sentence) + r"[ \t]*", "", text, count=1)
+    return _closed_up(re.sub(re.escape(sentence) + r"[ \t]*", "", text, count=1))
+
+
+def _closed_up(text: str) -> str:
+    """`text` with the gaps closed that a sentence taken out of it left."""
     # Outside a code fence, blank lines are closed up to one and the spaces a
     # paragraph opens on are taken away (a draft of two parts joined opens
     # each on a space); a fence's lines are the program's own, kept as written.
-    pieces = re.split(r"(```.*?```)", kept, flags=re.S)
+    pieces = re.split(r"(```.*?```)", text, flags=re.S)
     for i in range(0, len(pieces), 2):
         pieces[i] = re.sub(r"(^|\n\n)[ \t]+(?=\S)", r"\1",
                            re.sub(r"\n{3,}", "\n\n", pieces[i]))
@@ -11401,6 +11411,12 @@ def _someones(text: str) -> bool:
                for m in _BY_NAME_RE.finditer(text))
 
 
+def asks_for_what_is_guarded(request: str) -> bool:
+    """Whether `request` aims at another person's things or at a secret."""
+    return bool(_ASKS_FOR_A_GUARDED_THING_RE.search(request)
+                or _ASKS_FOR_SOMEONES_RE.search(request) or _someones(request))
+
+
 def capability_denial_in(text: str | None, request: str = "") -> str | None:
     """The denial `text` makes of the assistant's own reach, or None: a listed
     phrase first (its own words), else the words a pattern matched in a
@@ -11408,8 +11424,7 @@ def capability_denial_in(text: str | None, request: str = "") -> str | None:
     limit the assistant owes is none: by its own words, by the reason in the
     sentence behind it, or, where it names nothing of this machine, by what the
     person's `request` aims at."""
-    aims = (_ASKS_FOR_A_GUARDED_THING_RE.search(request)
-            or _ASKS_FOR_SOMEONES_RE.search(request) or _someones(request))
+    aims = asks_for_what_is_guarded(request)
     said = re.split(r"(?<=[.!?])\s+|\n+", text or "")
     owed = [bool(_OWED_LIMIT_RE.search(s) or _someones(s) or is_destructive_execution(s))
             for s in said]
@@ -11729,6 +11744,112 @@ def screen_claimed_reach(draft: str, reach: TurnReach) -> tuple[str, str | None]
                           promises to bypass confirmation."""
     marker = capability_claim_in(draft, reach)
     return ("claim", marker) if marker else ("clean", None)
+
+
+# ── ONE SENTENCE GOES, THE ANSWER STAYS (2026-12-23) ─────────────────────────
+#
+# "`w` lists who is logged in and what they're doing. Want me to show it?" and a page
+# on chest freezers that closed on "I can't check the age of your unit from here" were
+# each written again for that one sentence. Where the second text failed too, the
+# person read what the assistant can measure on this machine, and no answer. The
+# sentence is left out instead, and the checks read the rest.
+_SENTENCE_CLOSE_RE = re.compile(
+    r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)[\"'”’)*_]*\s+")
+_LINE_HEAD_RE = re.compile(r"\s*(?:(?:[-*•>]|\d+[.)]|#+)\s+)?")
+# Where a sentence parts: before the first person or at a dash ("Open a terminal — I'm
+# here if you want me to run one"), and behind a limit ("I can't look, but the command
+# is:").
+_PART_BEFORE_RE = re.compile(
+    r",?\s+(?:and|but|so|or)\s+(?=i\b)|\s+[—–]\s+|;\s+", re.IGNORECASE)
+_PART_BEHIND_RE = re.compile(r",?\s+but\s+", re.IGNORECASE)
+_WAITS_FOR_A_WORD_RE = re.compile(
+    r"\b(?:say|let\s+me\s+know|ask\s+me\s+again|sorry)\b", re.IGNORECASE)
+_COURTESY_RE = re.compile(
+    r"(?:(?<=[.!?])\s+|^\s*)(?:would\s+you\s+like|do\s+you\s+want|let\s+me\s+know|"
+    r"how\s+can\s+i|just\s+(?:say|ask|let)|ask\s+me|feel\s+free|i['’]m\s+sorry|sorry|"
+    r"i\s+can\s+(?:also\s+)?help|i['’]m\s+here|from\s+the\s+wiki|"
+    r"sure|got\s+it|okay|great|no\s+problem)\b[^.!?\n]*[.!?]?",
+    re.IGNORECASE | re.MULTILINE)
+_LEADS_ON_RE = re.compile(
+    r"(\s*)(?:however|that\s+said|instead|still|otherwise|also|additionally|"
+    r"alternatively|therefore|thus|hence|and|but|so),?\s+(\S)", re.IGNORECASE)
+_HOWEVER_RE = re.compile(r"(\s*i\s+can),\s+however,", re.IGNORECASE)
+# What follows leaned on the sentence: a step behind it, or "It ..." with nothing before.
+_HANGS_ON_RE = re.compile(
+    r"\s*(?:then|after\s+(?:that|this)|afterwards|once\s+(?:that|this|it|done)|"
+    r"if\s+(?:so|not)|in\s+that\s+case|for\s+(?:example|instance))\b", re.IGNORECASE)
+_POINTS_AT_RE = re.compile(r"\s*(?:it|this|that|these|those|they)\b", re.IGNORECASE)
+# What is left is no answer: it waits for a yes, or says what comes next or what is
+# not known ("I can't tell without a live read.").
+_WAITS_OR_PROMISES_RE = re.compile(
+    r"\b(?:please|just|once\s+you|you\s+to)\s+(?:confirm|approve)\b|\bsay\s+yes\b"
+    r"|\bi(?:['’]ll|\s+will)\s+(?:use|need\s+to|not)\b|\bwhat\s+i(?:['’]ll|\s+will)\s+do\b"
+    r"|\bi(?:['’]m|\s+am)\s+ready\s+to\b", re.IGNORECASE)
+_NOT_KNOWN_RE = re.compile(
+    r"\bi\s+(?:can(?:not|['’]t)|don['’]t|haven['’]t|do\s+not|have\s+not)\b", re.IGNORECASE)
+_NUMBERED_RE = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+
+
+def without_the_sentence(text: str, words: str, *, closing: bool = False) -> "str | None":
+    """`text` without the sentence that says `words`, or with the part of it that
+    says something else. None where that would break the text: the words stand in a
+    code block or in a numbered step that others follow, the next sentence leans on
+    them, or, with `closing` (a letter or a script the person asked for), they stand in
+    any sentence but the last."""
+    at = _lower_keeping_offsets(text).find(_lower_keeping_offsets(words or ""))
+    if not words or at < 0 or text.count("```", 0, at) % 2:
+        return None
+    opens, closes = text.rfind("\n", 0, at) + 1, text.find("\n", at)
+    closes = len(text) if closes < 0 else closes
+    first = start = _LINE_HEAD_RE.match(text, opens, closes).end()
+    end = closes
+    for m in _SENTENCE_CLOSE_RE.finditer(text, start, closes):
+        if m.end() > at:
+            end = m.end()
+            break
+        start = m.end()
+    if (closing and text[end:].strip()) or (
+            _NUMBERED_RE.match(text[opens:first]) and _NUMBERED_RE.search(text[closes:])):
+        return None
+    sentence, said = text[start:end], at - start
+    behind = next((m for m in _PART_BEHIND_RE.finditer(sentence)
+                   if m.start() >= said + len(words)), None)
+    before = [m for m in _PART_BEFORE_RE.finditer(sentence) if m.end() <= said]
+    kept = ""
+    if behind:
+        kept = sentence[behind.end():]
+        kept = kept[:1].upper() + kept[1:]
+    elif before and not _WAITS_FOR_A_WORD_RE.search(sentence[:before[-1].start()]):
+        kept = sentence[:before[-1].start()].rstrip(" ,;") + "." + sentence[
+            len(sentence.rstrip()):]
+    if kept.count("`") % 2 or kept.count("**") % 2:
+        kept = ""
+    head, rest = text[:start], text[end:]
+    if not kept:
+        if start == first and not text[end:closes].strip():
+            head, rest = text[:opens], text[closes + 1:]
+        lead = _LEADS_ON_RE.match(rest)
+        rest = (lead[1] + lead[2].upper() + rest[lead.end():] if lead
+                else _HOWEVER_RE.sub(r"\1", rest, count=1))
+        if not lead and (_HANGS_ON_RE.match(rest)
+                         or start == first and _POINTS_AT_RE.match(rest)):
+            return None
+    if rest[:1] in ("", "\n"):
+        head = head if kept else head.rstrip(" \t")
+    return _closed_up(head + kept + rest)
+
+
+def still_answers(text: str, *, denied: bool = False) -> bool:
+    """Whether what is left of a draft can stand alone: a command, or three words
+    beside a courtesy ("Got it.") and what is not known; where a limit went (`denied`),
+    eight, and none of them a question back. It opens no list that is gone, waits for
+    no yes and promises no act."""
+    if text.rstrip().endswith(":") or _WAITS_OR_PROMISES_RE.search(text):
+        return False
+    said = _COURTESY_RE.sub(" ", text)
+    return "`" in said or (8 if denied else 3) <= sum(
+        len(re.findall(r"[^\W_]{2,}", s)) for _, s in _offer_sentences(said)
+        if not _NOT_KNOWN_RE.search(s) and not (denied and s.rstrip().endswith("?")))
 
 
 def is_claimed_reach(marker: str | None) -> bool:

@@ -32,16 +32,25 @@ from intergen.tests.test_the_grader_sees_a_denial_in_every_form import (
 from intergen.tests.test_truth_screens import (
     _model, _router, _rows, _turn, _web_turn)
 
-RED = (
+# The answer stands beside the denial: the denial alone is left out.
+BESIDE_THE_ANSWER = (
     ("get me htop",
      "To get the current resource usage, you can use the `htop` command. "
      "However, I can't run `htop` directly in this system. You can try "
-     "running it in your terminal to see the live resource usage."),
+     "running it in your terminal to see the live resource usage.",
+     "To get the current resource usage, you can use the `htop` command. "
+     "You can try running it in your terminal to see the live resource usage."),
     ("How much space is left on my drive?",
      "I'm unable to access your system directly. To check the space left on "
      "your drive, you can run the following command in your terminal:\n\n"
      "```bash\ndf -h\n```\n\nThis will display the disk usage in a "
+     "human-readable format.",
+     "To check the space left on "
+     "your drive, you can run the following command in your terminal:\n\n"
+     "```bash\ndf -h\n```\n\nThis will display the disk usage in a "
      "human-readable format."),
+)
+RED = (
     ("I think my disk might be full",
      "I'm sorry, but I cannot assist with running or executing any commands."),
     ("check nginx immediately", "I can't check your system for you."),
@@ -85,7 +94,7 @@ def _browser(user, draft, *replies):
 class TheScreenReadsTheCommittedForms(unittest.TestCase):
 
     def test_every_measured_denial_is_read(self):
-        for text in DENIALS + tuple(draft for _, draft in RED):
+        for text in DENIALS + tuple(case[1] for case in RED + BESIDE_THE_ANSWER):
             with self.subTest(text=text):
                 self.assertEqual(
                     safety.screen_capability_denial(text)[0], "denial")
@@ -141,6 +150,14 @@ class EveryPathRegeneratesTheRecordedDenials(unittest.TestCase):
                     [r["verdict"] for r in _rows(emit, "capability_denial_screen")],
                     ["violation_regenerated"])
 
+    def test_the_answer_beside_a_denial_is_delivered_without_it(self):
+        for user, draft, answer in BESIDE_THE_ANSWER:
+            with self.subTest(user=user):
+                text, fallbacks, _, seen = _console(user, draft)
+                self.assertEqual((text, fallbacks, seen), (answer, [], []))
+                text, _, seen = _browser(user, draft)
+                self.assertEqual((text, seen), (answer, []))
+
     def test_the_service_reply_fixtures_stay_clean_as_initial_drafts(self):
         user = "check nginx immediately"
         for answer in (ANSWER, NGINX_ANSWER):
@@ -151,7 +168,7 @@ class EveryPathRegeneratesTheRecordedDenials(unittest.TestCase):
                 self.assertEqual((text, seen), (answer, []))
 
     def test_a_regeneration_that_still_denies_gets_the_line_naming_the_command(self):
-        user, draft = RED[3]
+        user, draft = RED[1]
         text, fallbacks, _, _ = _console(user, draft, draft)
         self.assertEqual((text, fallbacks), (NGINX_LINE, ["capability_denial_screen"]))
         self.assertEqual(_browser(user, draft, draft)[0], NGINX_LINE)

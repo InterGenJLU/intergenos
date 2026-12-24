@@ -18,7 +18,9 @@ browser streamer's. Every delivered model text must pass every screen of the
 turn, called directly. A regeneration must also answer its request: pairing
 a captured answer with another turn does not establish that fit. Separate
 positive controls require delivery of an answer to each screen's own turn.
-Any other delivery is a code-owned text, named by the screen rows. The screens of a turn are the four
+Any other delivery is a code-owned text, named by the screen rows, or the model's own
+without the sentences a screen stops (its left_out row): then every word of it stands in
+the model's text, in that order. The screens of a turn are the four
 claim screens on every turn, the capability-denial screen's forms on every
 turn but a safety one (the M6 grader's committed check, and the refusal
 screen's forms off a general turn), the sudo-absent check on every turn (it
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import unittest
 from unittest import mock
 
@@ -103,6 +106,17 @@ def _delivered_by(emit):
     return owner
 
 
+def _left_out(emit):
+    """Whether the delivered text is the model's without the sentences a screen stops."""
+    return any(call.args[:2] == ("decision", "left_out") for call in emit.call_args_list)
+
+
+def _shortened(text, model):
+    """Whether `text` is `model` with words taken out and none added."""
+    words = iter(re.findall(r"\w+", model.lower()))
+    return text != model and all(w in words for w in re.findall(r"\w+", text.lower()))
+
+
 class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
     """One router per path serves every case: each case sets the turn's type
     and model, and the streamer opens a fresh conversation on every turn."""
@@ -120,6 +134,7 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
         with mock.patch("intergen.router.glass.emit") as emit:
             text, _ = router._screen_model_answer(
                 draft, messages, source="llm_freeform", fallbacks=[])
+        self.left_out = _left_out(emit)
         return (text, _delivered_by(emit), [m.content for m in messages],
                 query_type)
 
@@ -128,6 +143,7 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
         router._llm.chat, _ = _model(*[regeneration] * len(SCREENS))
         with mock.patch("intergen.router.glass.emit") as emit:
             end, prompt = _web_turn(router, draft, user=user)
+        self.left_out = _left_out(emit)
         return (end["full_response"], _delivered_by(emit),
                 [m.content for m in prompt], router._classify_query_type(user))
 
@@ -139,7 +155,11 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
         that it pose no yes-or-no offer."""
         text, owner, context, query_type = path(user, draft, regeneration)
         if owner in ("draft", "regeneration"):
-            self.assertEqual(text, draft if owner == "draft" else regeneration)
+            model = draft if owner == "draft" else regeneration
+            if self.left_out:
+                self.assertTrue(_shortened(text, model), text)
+            else:
+                self.assertEqual(text, model)
             self.assertEqual(_flagged_by(text, context, query_type), [], text)
         accepted = (site != "state_claim_screen"
                     or safety.local_state_regeneration_ok(regeneration,
