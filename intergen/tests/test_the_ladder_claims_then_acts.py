@@ -106,6 +106,7 @@ from intergen.router import Claim, ConversationRouter
 from intergen.safety import irreversible_act_answer
 from intergen.state_cache import StateCache
 from intergen.tests.routing_suite import harness
+from intergen.tools.open_application import OpenApplicationTool
 
 INVENTORY = frozenset({"sshd.service", "nginx.service"})
 
@@ -1590,6 +1591,8 @@ def test_a_resolved_ask_no_route_handles_is_noted_declined_and_the_ladder_resume
     written: list = []
     _path_notes(monkeypatch, notes)
     _trace_writes(monkeypatch, written)
+    # No application of that name is here either, whatever menu the machine that runs this has.
+    monkeypatch.setattr(OpenApplicationTool, "_discover_apps", lambda _tool: [])
     _asked(router, WHICH_SERVICE)
     claim = router._claim_referent_gap_answer(_opened(router, "htop"))
     assert (claim.outcome, claim.act[2]) == ("conditional", "start htop"), claim

@@ -55,6 +55,69 @@ from intergen.private_state import data_dir_path
 
 log = logging.getLogger(__name__)
 
+# What people call a program in more words, each read as the one word.
+IN_MORE_WORDS = (("google chrome", "chrome"), ("microsoft edge", "edge"), ("mozilla firefox", "firefox"), ("visual studio code", "vscode"),
+                 ("vs code", "vscode"), ("claude code", "claude-code"), ("gnome shell", "gnome-shell"), ("gnome desktop", "gnome"),
+                 ("libre office", "libreoffice"), ("node js", "node"), ("python 3", "python3"), ("vlc media player", "vlc"),
+                 ("microsoft office", "office"), ("ms office", "office"), ("office 365", "office"), ("microsoft word", "word"), ("ms word", "word"),
+                 ("microsoft excel", "excel"), ("ms excel", "excel"), ("microsoft powerpoint", "powerpoint"), ("microsoft outlook", "outlook"),
+                 ("microsoft teams", "teams"), ("adobe photoshop", "photoshop"), ("adobe lightroom", "lightroom"), ("adobe illustrator", "illustrator"),
+                 ("adobe acrobat", "acrobat"), ("adobe reader", "acrobat"), ("acrobat reader", "acrobat"), ("sublime text", "sublime"),
+                 ("obs studio", "obs"), ("davinci resolve", "davinci-resolve"), ("tor browser", "tor-browser"))
+
+
+def also_called(name: str) -> list[str]:
+    """What else people call a program: "vs code" is vscode and visual studio code, "the firefox browser" is firefox and
+    "gnome terminal" the terminal."""
+    plain = re.sub(r"^gnome | (?:web )?browser$", "", name)
+    one = dict(IN_MORE_WORDS).get(plain, plain)
+    return [other for other in dict.fromkeys((plain, one, *(words for words, its in IN_MORE_WORDS if its == one))) if other != name]
+
+
+_OFFICE = ("suite", "program", "app", "application", "package")
+# A kind: what one is called, and several; the phrases a person says; and what
+# its entry holds, one of the sets of categories whole, or the type it opens.
+KINDS = (
+    ("a file manager", "file managers", ("file manager", "file browser", "file explorer"), ({"FileManager"},)),
+    ("a web browser", "web browsers", ("web browser", "internet browser", "browser"), ({"WebBrowser"},)),
+    ("a part of an office suite", "parts of an office suite", tuple(f"office {what}" for what in _OFFICE),
+     ({"WordProcessor"}, {"Spreadsheet"}, {"Presentation"})),
+    ("a word processor", "word processors", ("word processor",), ({"WordProcessor"},)),
+    ("a video player", "video players", ("video player", "movie player", "film player"), ({"Video", "Player"},)),
+    ("a music player", "music players", ("music player", "audio player", "mp3 player"), ({"Audio", "Player"},)),
+    ("a media player", "media players", ("media player",), ({"AudioVideo", "Player"},)),
+    ("an email client", "email clients", tuple(f"{mail} {what}" for mail in ("email", "mail") for what in ("client", "program", "app")),
+     ({"Email"},)),
+    ("a text editor", "text editors", ("text editor",), ({"TextEditor"},)),
+    ("a PDF viewer", "PDF viewers", ("pdf reader", "pdf viewer"), ({"Viewer", "application/pdf"},)),
+    ("a terminal", "terminals", ("terminal", "terminal emulator"), ({"TerminalEmulator"},)),
+    ("a calculator", "calculators", ("calculator",), ({"Calculator"},)),
+)
+
+
+def kind_called(name: str) -> "tuple | None":
+    """The kind of application a name says, and no one application's: "browser", "music player", "email"."""
+    said = " ".join(name.lower().split())
+    return next((kind for kind in KINDS if {said, f"{said} app"} & set(kind[2])), None)
+
+
+# A page of the settings by a word its own entry shares with other pages'.
+_PAGE_OF = {"audio": "sound", "volume": "sound", "screen": "display", "monitor": "display"}
+
+
+def entry_kinds(desktop_file: Path) -> set[str]:
+    """The categories of an application and the types it opens, by its own desktop entry."""
+    lines = _entry_bytes(desktop_file).decode("utf-8", "replace").splitlines()
+    start = lines.index("[Desktop Entry]") + 1 if "[Desktop Entry]" in lines else len(lines)
+    said = set()
+    for line in lines[start:]:
+        if line.startswith("["):
+            break
+        if line.startswith(("Categories=", "MimeType=")):
+            said.update(line.partition("=")[2].split(";"))
+    return said
+
+
 # The system data directories when XDG_DATA_DIRS is unset or empty, in their
 # order (environment.d(5); xdg-desktop-menu's search path).
 DEFAULT_DATA_DIRS = (
@@ -358,12 +421,18 @@ class OpenApplicationTool(BaseTool):
         apps = self._discover_apps()
         search = app_name.lower()
 
-        # Exact match first, then substring match
-        match = None
-        for display_name, desktop_file in apps:
-            if display_name.lower() == search:
-                match = (display_name, desktop_file)
-                break
+        # What the name is first, then the kind it says, then substring match
+        fits = self._fitting(app_name, apps)
+        if len(fits) > 1:
+            return ToolResult(
+                call_id="", name=self.name,
+                content=(f"Error: {app_name!r} fits {len(fits)} installed applications: "
+                         f"{', '.join(shown for shown, _file in fits)}. Name the one to open."),
+                success=False,
+                executed=False, outcome="invalid_arguments",
+                refusal=f"{len(fits)} installed applications match {app_name!r}, and one is to be named",
+            )
+        match = fits[0] if fits else None
 
         if match is None:
             for display_name, desktop_file in apps:
@@ -509,8 +578,9 @@ class OpenApplicationTool(BaseTool):
     def _instance_running(self, desktop_file: Path) -> bool:
         """Whether the application's own name, its desktop entry's id, has an
         owner on the person's session bus: a single-instance application holds
-        it while it runs, and a second start of it hands over and exits 0."""
-        name = desktop_file.stem
+        it while it runs, and a second start of it hands over and exits 0. A
+        page of the settings is shown by the settings' own instance."""
+        name = "org.gnome.Settings" if re.fullmatch(r"gnome-.+-panel", desktop_file.stem) else desktop_file.stem
         if len(name) > 255 or not _BUS_NAME.fullmatch(name):
             return False
         try:
@@ -537,19 +607,75 @@ class OpenApplicationTool(BaseTool):
         """The installed application a name IS, or None: its display name
         ("GNU Image Manipulation Program", "Calculator"), its desktop file's
         id ("gimp", "org.gnome.Calculator") or that id's last part
-        ("calculator"), in any case. Exact, never the substring match a
+        ("calculator"), in any case; then what else people call it ("vs
+        code", "the chrome browser"). Exact, never the substring match a
         launch falls back to, which reads "ps" as Maps: a name found only
         inside another is no application's name. Reads the desktop files
         and launches nothing."""
-        wanted = (name or "").strip().lower()
-        if not wanted:
-            return None
-        for display_name, desktop_file in self._discover_apps():
-            desktop_id = desktop_file.stem.lower()
-            if wanted in (display_name.lower(), desktop_id,
-                          desktop_id.rsplit(".", 1)[-1]):
-                return display_name, desktop_file
+        return self._application_called(name, self._discover_apps()) or self._settings_page(name)
+
+    def applications_called(self, name: str) -> list[tuple[str, Path]]:
+        """The installed applications a name fits, by the names they show: the
+        one it is, or every one of the kind it says ("browser", "music
+        player"), which their own entries' categories tell."""
+        return self._fitting(name, self._discover_apps())
+
+    def _fitting(self, name: str, apps: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
+        one = self._application_called(name, apps) or self._settings_page(name)
+        kind = kind_called(name) if one is None else None
+        fits = [] if one is None else [one]
+        for app in apps if kind is not None else ():
+            try:
+                if any(these <= entry_kinds(app[1]) for these in kind[3]):
+                    fits.append(app)
+            except OSError:
+                continue
+        # Two entries that show one name are one application to the person, the entry found first.
+        return sorted({app[0].lower(): app for app in reversed(fits)}.values(), key=lambda app: app[0].lower())
+
+    @staticmethod
+    def _application_called(name: str, apps: list[tuple[str, Path]]) -> tuple[str, Path] | None:
+        """Of ``apps``, the one ``name`` is: by the name it shows before any
+        by its desktop file's id, and by the name as said before what else
+        people call it."""
+        said = " ".join((name or "").lower().split())
+        for wanted in filter(None, (said, *also_called(said))):
+            for display_name, desktop_file in apps:
+                if wanted == display_name.lower():
+                    return display_name, desktop_file
+            for display_name, desktop_file in apps:
+                desktop_id = desktop_file.stem.lower().removesuffix(".application")
+                if wanted in (desktop_id, desktop_id.rsplit(".", 1)[-1]):
+                    return display_name, desktop_file
         return None
+
+    @staticmethod
+    def _settings_page(name: str) -> tuple[str, Path] | None:
+        """The page of the settings a name says ("sound settings", "wifi
+        settings"), by the entry each page has, which no menu shows: the page
+        of that name, else the only one whose keywords hold the word."""
+        said = re.fullmatch(r"(.+) settings", " ".join((name or "").lower().split()))
+        if said is None:
+            return None
+
+        def plain(words: str) -> str:
+            return words.replace("-", "").replace("&", "and").removesuffix("s")
+        wanted, keyed = plain(_PAGE_OF.get(said[1], said[1])), []
+        for directory in application_dirs():
+            for entry in sorted(directory.glob("gnome-*-panel.desktop")):
+                try:
+                    lines = _entry_bytes(entry).decode("utf-8", "replace").splitlines()
+                except OSError:
+                    continue
+                keys = dict(line.split("=", 1) for line in reversed(lines) if line.startswith(("Name=", "Keywords=")))
+                shown = keys.get("Name", "")
+                page = f"{shown} settings", entry
+                if wanted in map(plain, (entry.stem.removeprefix("gnome-").removesuffix("-panel"),
+                                         shown.lower(), *shown.lower().split(" & "))):
+                    return page
+                if wanted in map(plain, keys.get("Keywords", "").lower().split(";")):
+                    keyed.append(page)
+        return keyed[0] if len(keyed) == 1 else None
 
     def _discover_apps(self) -> list[tuple[str, Path]]:
         """Discover installed .desktop files and extract display names.

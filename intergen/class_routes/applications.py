@@ -8,28 +8,9 @@ from __future__ import annotations
 
 from intergen.class_routes import asked, packages
 from intergen.package_questions import RecordUnreadable
-from intergen.tools.open_application import OpenApplicationTool, _entry_bytes
+from intergen.tools.open_application import KINDS as _KINDS, OpenApplicationTool, entry_kinds
 
 _BESIDE = "what which what's installed on called name names"
-_OFFICE = ("suite", "program", "app", "application", "package")
-# A kind: what one is called, and several; the phrases a person says; and what
-# its entry holds, one of the sets of categories whole, or the type it opens.
-_KINDS = (
-    ("a file manager", "file managers", ("file manager", "file browser", "file explorer"), ({"FileManager"},)),
-    ("a web browser", "web browsers", ("web browser", "internet browser", "browser"), ({"WebBrowser"},)),
-    ("a part of an office suite", "parts of an office suite", tuple(f"office {what}" for what in _OFFICE),
-     ({"WordProcessor"}, {"Spreadsheet"}, {"Presentation"})),
-    ("a word processor", "word processors", ("word processor",), ({"WordProcessor"},)),
-    ("a video player", "video players", ("video player", "movie player", "film player"), ({"Video", "Player"},)),
-    ("a music player", "music players", ("music player", "audio player", "mp3 player"), ({"Audio", "Player"},)),
-    ("a media player", "media players", ("media player",), ({"AudioVideo", "Player"},)),
-    ("an email client", "email clients", tuple(f"{mail} {what}" for mail in ("email", "mail") for what in ("client", "program", "app")),
-     ({"Email"},)),
-    ("a text editor", "text editors", ("text editor",), ({"TextEditor"},)),
-    ("a PDF viewer", "PDF viewers", ("pdf reader", "pdf viewer"), ({"Viewer", "application/pdf"},)),
-    ("a terminal", "terminals", ("terminal", "terminal emulator"), ({"TerminalEmulator"},)),
-    ("a calculator", "calculators", ("calculator",), ({"Calculator"},)),
-)
 _SUBJECTS = tuple((one, phrases, _BESIDE) for one, _several, phrases, _holds in _KINDS)
 
 
@@ -39,17 +20,9 @@ def _entries() -> list[tuple[str, set[str]]]:
     held = []
     for name, path in OpenApplicationTool()._discover_apps():
         try:
-            lines = _entry_bytes(path).decode("utf-8", "replace").splitlines()
+            held.append((name, entry_kinds(path)))
         except OSError:
             continue
-        start = lines.index("[Desktop Entry]") + 1 if "[Desktop Entry]" in lines else len(lines)
-        said = set()
-        for line in lines[start:]:
-            if line.startswith("["):
-                break
-            if line.startswith(("Categories=", "MimeType=")):
-                said.update(line.partition("=")[2].split(";"))
-        held.append((name, said))
     return held
 
 

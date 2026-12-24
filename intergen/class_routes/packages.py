@@ -22,6 +22,7 @@ from intergen import package_questions
 from intergen.class_routes import asked
 from intergen.package_questions import _release
 from intergen.request_asked import _NAMES_NO_THING
+from intergen.tools.open_application import IN_MORE_WORDS as _IN_MORE_WORDS
 
 _KIND = r"(?:package|app|application|program|software)"
 _THE = r"(?:(?:the|my|this|an?|installed) )*"
@@ -61,17 +62,9 @@ _CURRENT = tuple(re.compile(form + _CLOSES) for form in (
 # The system, its hardware, a standard, another system: no package, and no program to ask.
 _NO_PROGRAM = frozenset("intergenos linux os distro distribution kernel system operating release bios uefi firmware driver drivers bluetooth "
                         "wifi usb hdmi pcie opengl vulkan opencl directx windows macos android ios".split())
-# What people call a program whose package bears another name here: in one word, and in more, which are read as one.
+# What people call a program whose package bears another name here, in one word; in more words, IN_MORE_WORDS reads them as one.
 _ALSO_CALLED = {"node": "nodejs", "node.js": "nodejs", "python3": "python", "gnome": "gnome-shell", "ssh": "openssh", "cargo": "rust",
                 "rustc": "rust", "clang": "llvm", "apache": "apache-httpd", "httpd": "apache-httpd", "postgres": "postgresql"}
-_IN_MORE_WORDS = (("google chrome", "chrome"), ("microsoft edge", "edge"), ("mozilla firefox", "firefox"), ("visual studio code", "vscode"),
-                  ("vs code", "vscode"), ("claude code", "claude-code"), ("gnome shell", "gnome-shell"), ("gnome desktop", "gnome"),
-                  ("libre office", "libreoffice"), ("node js", "node"), ("python 3", "python3"), ("vlc media player", "vlc"),
-                  ("microsoft office", "office"), ("ms office", "office"), ("office 365", "office"), ("microsoft word", "word"), ("ms word", "word"),
-                  ("microsoft excel", "excel"), ("ms excel", "excel"), ("microsoft powerpoint", "powerpoint"), ("microsoft outlook", "outlook"),
-                  ("microsoft teams", "teams"), ("adobe photoshop", "photoshop"), ("adobe lightroom", "lightroom"), ("adobe illustrator", "illustrator"),
-                  ("adobe acrobat", "acrobat"), ("adobe reader", "acrobat"), ("acrobat reader", "acrobat"), ("sublime text", "sublime"),
-                  ("obs studio", "obs"), ("davinci resolve", "davinci-resolve"), ("tor browser", "tor-browser"))
 # Whether a program can be had here: "is vlc available", "can i get spotify on this", "does intergenos have steam".
 _THIS = r"(?:(?:my|this|the) (?:machine|computer|system|laptop|pc|distro|distribution)|this|intergenos)"
 _FOR_HERE = (rf"(?P<place>(?: (?:yet|now|please|also|too|(?:to|for) (?:install|installation|download)|here|(?:on|for) (?:here|linux|{_THIS})|"

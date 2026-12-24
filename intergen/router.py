@@ -162,7 +162,7 @@ from intergen.tool_registry import (
 # unit the tool would act on; and the tool's own reader of the service manager,
 # which the tool also asks before a state-changing call reaches the review gate.
 from intergen.tools.manage_services import _SERVICE_ALIASES, read_service_unit
-from intergen.tools.open_application import OpenApplicationTool
+from intergen.tools.open_application import OpenApplicationTool, also_called, kind_called
 from intergen.voice import FillerPicker
 from intergen.tool_registry import one_more_try, refused_as_written
 
@@ -967,7 +967,7 @@ def _an_acts_purpose(place: str) -> bool:
 # the verb, an article, "app"/"application", and a courtesy tail.
 _APPLICATION_FRAME_RE = re.compile(
     r"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you|will\s+you)\s+)*"
-    r"(?:open|launch|start|run|show)\s+(?:up\s+)?(?:the\s+|my\s+)?"
+    r"(?P<verb>open|launch|start|run|show)\s+(?:up\s+)?(?:the\s+|my\s+|an?\s+)?"
     r"(?:app(?:lication)?\s+)?(?P<name>.*?)(?:\s+app(?:lication)?)?"
     r"(?:\s+(?:for\s+me|please|now))*\s*[.!?]*\s*$", re.IGNORECASE)
 
@@ -1292,12 +1292,6 @@ _AS_ROOT_RE = re.compile(r"\s+as\s+root\s*$", re.IGNORECASE)
 def _with_sudo_for_as_root(command: str) -> str:
     asked = _AS_ROOT_RE.sub("", command)
     return command if asked == command else asked if re.match(r"(?:sudo|pkm)\s", asked) else f"sudo {asked}"
-
-
-# A request that opens with "run": run_command's keyword pattern claims it,
-# registered first, and open_application's grammar admits "run
-# <application>" too (intents.py).
-_LEADING_RUN_RE = re.compile(r"^\s*run\s+", re.IGNORECASE)
 
 
 # "do it" / "go ahead" / "run it" with NOTHING staged: the person is asking for
@@ -10552,6 +10546,10 @@ class ConversationRouter(RouterInterface):
     # which the keyword stage answers (_no_such_service_told). Cleared on entry
     # with _referent_gap.
     _no_such_service = _TurnNote(default=None)
+    # The kind a request to open names and this machine's applications of it,
+    # when there are several and nothing was built for that: the keyword stage
+    # asks which. Cleared on entry with _referent_gap.
+    _fits_several = _TurnNote(default=None)
     # M3(i) turn-scoped scratch: a prefixed reply over a live action offer
     # sets the stripped tail to route (consumed in _route_impl) and, for a
     # prefixed "yes", the one-line re-offer reminder (consumed in route()).
@@ -13081,7 +13079,7 @@ class ConversationRouter(RouterInterface):
         # The re-entry's text as typed: the name the same reader reads from
         # the turn as typed (the cut applies it, _typed_arguments).
         # The answer is the name alone, every word of it read
-        # (_bare_name), so each of its typed clauses is carried.
+        # (_name_answered), so each of its typed clauses is carried.
         answer = turn_clauses(self._turn_typed_text or "")
         name = _name_answered(gap, turn.user_input) if gap else ""
         # One of the names the question gave is the question's own word; any
@@ -18583,6 +18581,11 @@ class ConversationRouter(RouterInterface):
             asked.append((records, notes))
             if carries:
                 return None
+        # The file manager is an application, and no question about files.
+        opened = _APPLICATION_FRAME_RE.match(request.text)
+        name = opened["name"] if opened else ""
+        if kind_called(name) or (" " in name and self._installed_application_named(name)):
+            return None
         # A NAMED target is a request, not a capability question: "can YOU
         # install the steam package FOR me?" names steam, and "Yes — I can
         # install… Just ask." is the quiz the 2026-10-19 session was given at
@@ -22082,13 +22085,9 @@ class ConversationRouter(RouterInterface):
 
     def _keyword_claim(self, user_input: str) -> MatchResult:
         """The keyword stage's claim on a request: the first registered
-        pattern's, and the one precedence the patterns cannot hold. A leading
-        "run" is run_command's, which registers first, and open_application's
-        grammar admits "run <application>" as well; only this machine's
-        installed applications tell the two apart. So a leading run whose
-        object is an installed application's name is a launch: "run gimp" was
-        handed to run_command as a command (measured 2026-10-29), while "run
-        uptime" names no application and stays a command."""
+        pattern's, and the one the patterns cannot make: a request to open,
+        launch, start or run an application that is here is a launch
+        (_launch_claim), for only this machine's menu holds their names."""
         user_input = read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
         if match.tool_name == "manage_packages" and removes_a_file(user_input):
@@ -22109,13 +22108,9 @@ class ConversationRouter(RouterInterface):
             asked = _reading_stage_question(matched_text)
             match = (self._semantic._match_keywords(asked) if asked
                      else MatchResult(intent_id=None, score=0.0, layer=1))
-        if (match.tool_name == "run_command" and _LEADING_RUN_RE.match(user_input)
-                and self._installed_application_named(
-                    _application_named(user_input)) is not None):
-            return MatchResult(intent_id="open_application", score=match.score,
-                               layer=match.layer, tool_name="open_application",
-                               keyword_evidence={**(match.keyword_evidence or {}),
-                                                 "override": "installed_application"})
+        launch = self._launch_claim(user_input, match)
+        if launch is not None:
+            return launch
         # An availability question ("Is Steam app available?", "do you have
         # htop?") is the package route's when pkm's record answers it, and is
         # answered there in code (_package_question_answer). One the record
@@ -22141,6 +22136,32 @@ class ConversationRouter(RouterInterface):
                                                  "matched_input": user_input})
         return match
 
+    def _launch_claim(self, user_input: str, match: MatchResult) -> "MatchResult | None":
+        """The open route's claim on a request to open, launch, start or run an
+        application of this machine's menu, by its own name, by what else it
+        is called or by its kind ("open google chrome", "start rhythmbox",
+        "run gimp", "open the music player"). A request a table claims stays
+        that table's, but for the two that read the verb alone: "run uptime"
+        names no application and stays a command, and "start cups" stays the
+        service's where the service manager knows the unit, as "start
+        intergen" does, whose panel bears the name of the assistant's own. An
+        application that is not here is claimed where another name of it is,
+        so "open google chrome" is told as "open chrome" is."""
+        said = _APPLICATION_FRAME_RE.match(self._semantic.base_form(user_input, "open_application"))
+        verb, name = (said["verb"].lower(), said["name"].lower()) if said else ("", "")
+        by_the_verb = {"run": "run_command", "start": "manage_services"}.get(verb, "")
+        if not name or verb == "show" or (match.intent_id is not None and match.tool_name != by_the_verb):
+            return None
+        if self._installed_application_named(name) is None and kind_called(name) is None:
+            others = (self._semantic._match_keywords(f"{verb} {other}") for other in also_called(name))
+            return next((claim for claim in others if claim.tool_name == "open_application"), None)
+        if verb == "start" and (name == "intergen" or self._read_service_unit(_SERVICE_ALIASES.get(name, name))[0] == "known"):
+            return None
+        return MatchResult(intent_id="open_application", score=1.0, layer="keyword", tool_name="open_application",
+                           keyword_evidence={**(match.keyword_evidence or {"rule": "installed_application", "words": user_input,
+                                                                           "matched_input": user_input}),
+                                             "override": "installed_application"})
+
     def _package_read_by_name(self, user_input: str) -> "tuple[str, str] | None":
         """(info or verify, the package) for a request that asks for that read
         by name (package_questions.read_by_name); the index and the record of
@@ -22152,11 +22173,13 @@ class ConversationRouter(RouterInterface):
         """The installed application ``name`` is, asked of the registered
         open_application tool's own reading of the desktop files, or None
         when no such tool is registered."""
+        tool = self._opening_tool()
+        return tool.installed_application_named(name) if tool else None
+
+    def _opening_tool(self) -> "OpenApplicationTool | None":
         tools = getattr(self, "_tools", None)
         tool = tools.get_tool("open_application") if tools is not None else None
-        if not isinstance(tool, OpenApplicationTool):
-            return None
-        return tool.installed_application_named(name)
+        return tool if isinstance(tool, OpenApplicationTool) else None
 
     def _keyword_stage_carries(self, user_input: str) -> bool:
         """Whether the keyword stage would dispatch this request: an intent of
@@ -22186,6 +22209,8 @@ class ConversationRouter(RouterInterface):
         # An act on a service this machine does not have is answered there, in
         # code, with no call ("could you please restart the nginx service").
         if match.tool_name == "manage_services" and self._no_such_service_told() is not None:
+            return True
+        if self._fits_several is not None:
             return True
         # A question about another place that the table reads for this
         # machine is the keyword stage's to answer (_another_place_read).
@@ -23008,6 +23033,18 @@ class ConversationRouter(RouterInterface):
             return RouteResult(
                 text=told, source="keyword", handled=True,
                 answer_linkage=AnswerLinkage(kind="code", renderer="no_such_service"))
+        if self._fits_several is not None:
+            # A NAME THAT FITS SEVERAL IS ASKED WHICH, by the names their own
+            # entries show, and the next turn's bare name answers it.
+            from intergen.class_routes.asked import listed, plain
+            kind, names = self._fits_several
+            which = (f"{len(names)} applications on this machine are {kind}: {listed([plain(name) for name in names])}. "
+                     "Which one would you like me to open?")
+            self._conv.pending_referent_gap = ("open", "application", *names)
+            self._append_history(user_input, which)
+            return RouteResult(
+                text=which, source="keyword", handled=True,
+                answer_linkage=AnswerLinkage(kind="clarify", renderer="referent_gap"))
         clarify = _clarify_for_referent_gap(getattr(self, "_referent_gap", ""))
         if clarify is not None:
             glass.emit("decision", "referent_gap_clarify", detail={
@@ -27993,6 +28030,8 @@ class ConversationRouter(RouterInterface):
         request_text = user_input
         if self._no_such_service is not None:
             self._no_such_service = None
+        if self._fits_several is not None:
+            self._fits_several = None
         if tool_name in ("run_command", "manage_services") and asks_to_end_what_it_describes(user_input):
             # A program named by what it uses: no command and no service
             # (_ENDING_A_PROGRAM_ANSWER is what is said).
@@ -28427,6 +28466,11 @@ class ConversationRouter(RouterInterface):
             # whose patterns leads with its verb). A request that names no
             # application builds nothing, and the turn asks which one.
             name = _application_named(user_input)
+            tool, kind = self._opening_tool(), kind_called(name)
+            fits = tool.applications_called(name) if tool and kind else []
+            if len(fits) > 1:
+                self._fits_several = kind[1], [shown for shown, _file in fits]
+                return None
             return {"name": name} if name else None
         if tool_name == "analyze_file":
             # {path} — the first path the request names. NOT the last word,
