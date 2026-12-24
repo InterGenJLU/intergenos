@@ -131,5 +131,25 @@ class ThePanelsMenu(unittest.TestCase):
         self.assertIn("browser", about)
 
 
+class TheGraphicsDriversHook(unittest.TestCase):
+    """With Secure Boot off the driver cannot load; what the hook tells the
+    person to do has to end with a driver that loads."""
+
+    def test_the_key_is_enrolled_before_secure_boot_is_turned_on(self):
+        hook = code_of(ROOT / "packages/extra/nvidia/hooks/rebuild-modules.sh")
+        notice = hook.split('grep -qi "disabled"', 1)[1].split("\nfi", 1)[0]
+        told = " ".join(" ".join(re.findall(r'log "([^"]*)"', notice)).split())
+        # The installer's request is gone after the first start.
+        self.assertNotIn("queued at install", told)
+        certificate = "/etc/intergenos/mok.der"
+        self.assertIn(certificate.lstrip("/"),
+                      (ROOT / "installer/backend/mok.py").read_text(encoding="utf-8"))
+        steps = [told.find(f"sudo mokutil --import {certificate}"),
+                 told.find("press a key at the blue screen"),
+                 told.find("turn Secure Boot on in the firmware setup")]
+        self.assertNotIn(-1, steps, told)
+        self.assertEqual(steps, sorted(steps), "the steps stand in the order that works")
+
+
 if __name__ == "__main__":
     unittest.main()

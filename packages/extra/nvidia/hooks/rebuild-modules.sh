@@ -191,8 +191,14 @@ if printf '%s' "$SB_STATE" | grep -qi "disabled"; then
     log "and the MOK enrolled, these modules CANNOT load — the NVIDIA"
     log "GPU stays on no driver (outputs wired to it stay dark, and"
     log "nvidia-smi cannot communicate with the driver)."
-    log "To activate: enable Secure Boot in firmware setup and complete"
-    log "the MOK enrollment prompt (queued at install) on the next boot."
+    log "To activate them, in this order:"
+    log "  1. sudo mokutil --import /etc/intergenos/mok.der"
+    log "     It asks you to choose a password for the next step."
+    log "  2. Restart, press a key at the blue screen (it waits about ten"
+    log "     seconds), choose Enroll MOK and type that password."
+    log "  3. Then turn Secure Boot on in the firmware setup."
+    log "The request the installer made is gone after the first start, so"
+    log "turning Secure Boot on alone ends at 'Verification failed'."
     log "════════════════════════════════════════════════════════════════"
 fi
 exit 0
