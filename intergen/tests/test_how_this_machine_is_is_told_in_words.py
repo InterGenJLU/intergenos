@@ -10,8 +10,9 @@ from types import SimpleNamespace
 import pytest
 
 from intergen import route_dispatch
-from intergen.class_routes import machine_state, memory_use, printers, processor_use, services
+from intergen.class_routes import disks, machine_state, memory_use, printers, processor_use, services
 from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
+from intergen.disk_usage import FilesystemTotals
 from intergen.readings import memory, printer, processor, unit
 from intergen.request_asked import asks_for_a_look, asks_for_an_act
 
@@ -164,7 +165,7 @@ PROGRAMS = (("firefox", 3 * GIB), ("gnome-shell", GIB // 2), ("python3", 2**20))
 
 
 @pytest.fixture(autouse=True)
-def this_machine(monkeypatch):  # noqa: ANN001, ANN201
+def this_machine(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
     """This machine's readings, constructed; ``units`` and ``free`` change them."""
     here = SimpleNamespace(units=HERE, free=40, swap=(8, 6), errors=[], busy=0.23, waits=(0.02, 0.0, 0.01), uses=(
         ("firefox", 0.121), ("gnome-shell", 0.052), ("the kernel itself", 0.006), ("python3", 0.0)), by_name={"fcron.service": "disabled",
@@ -183,8 +184,11 @@ def this_machine(monkeypatch):  # noqa: ANN001, ANN201
         {"kind": "processor", "name": "processor", "count": 16, "share": here.busy},
         *({"kind": "program", "name": name, "share": share} for name, share in here.uses),
         *({"kind": "wait", "name": name, "share": share} for name, share in zip(("processor", "memory", "disk"), here.waits))]})
-    monkeypatch.setattr(machine_state.shutil, "disk_usage", lambda _path: SimpleNamespace(
-        total=100 * GIB, free=50 * GIB))
+    here.used, here.advisory = {"/": 50, "/home": 40}, tmp_path / "updates.json"
+    here.advisory.write_text('{"count": 0, "checked_at": 1798010069, "packages": []}')
+    monkeypatch.setattr(machine_state.walk, "_PKM_ADVISORY", here.advisory)
+    monkeypatch.setattr(disks, "_file_systems", lambda: {place: FilesystemTotals(
+        path=place, total=100 * GIB, used=used * GIB, available=(100 - used) * GIB) for place, used in here.used.items()})
     monkeypatch.setattr(machine_state.os, "getloadavg", lambda: (0.5, 0.5, 0.5))
     monkeypatch.setattr(machine_state.os, "cpu_count", lambda: 8)
     return here
@@ -239,10 +243,11 @@ def test_what_names_no_service_of_this_machine_goes_on(typed):
     ("What's failing on my machine?", (FAILED,), "backup.service has failed; `systemctl status backup.service`"),
     ("any failed services?", (FAILED, _unit("b.mount", "failed", "failed")),
      "2 have failed: backup.service and b.mount; `systemctl status NAME` shows why."),
-    ("is everything ok?", (), "Nothing has failed on this machine. 4 services are running "
-                              "(sshd, cups, avahi-daemon and NetworkManager). 40.0 GiB of 64.0 GiB of memory is "
-                              "available, 50.0 GiB of 100.0 GiB is free on the system's disk, and the load is 0.5 "
-                              "on 8 processors."),
+    *((typed, (), "Nothing has failed on this machine. 4 services are running. Its log was not read for this; ask me for the recent "
+                  "errors to see it. No disk is nearly full: 50.0 GiB of 100.0 GiB is free on the system's. 40.0 GiB of 64.0 GiB of "
+                  "memory is available, and the load is 0.5 on 8 processors. No updates were waiting at pkm's check of December 23.")
+      for typed in ("is everything ok?", "is my computer ok", "is anything wrong with this machine", "is my system healthy?",
+                    "does my computer have any problems", "are there any problems with this machine", "how is my computer doing?")),
     ("is everything all right?", (FAILED,), "backup.service has failed;"),
     ("is anything wrong?", (), "Nothing has failed"),
     ("any services failed?", (FAILED,), "backup.service has failed;"),
@@ -259,6 +264,37 @@ def test_what_runs_short_is_told(this_machine):
     this_machine.free = 3
     told = _tell(machine_state, "is everything ok?")
     assert told.startswith("Nothing has failed on this machine. It is short of memory. 4 ")
+
+
+def test_the_errors_of_today_a_full_disk_and_the_updates_stand_in_the_one_answer(this_machine):
+    typed = "is my computer ok"
+    router = _Router(log=LOG)
+    this_machine.used = {"/": 50, "/home": 96}
+    this_machine.advisory.write_text('{"count": 3, "checked_at": 1798010069, "packages": []}')
+    told = machine_state.answer(router, SimpleNamespace(user_input=typed, t0=0.0), typed)
+    assert router.ran == ["journalctl -p err -n 500 -r --no-pager -o short-iso --since today"]
+    assert ("4 services are running. Its log holds 3 errors from today, 2 of them from `systemd-coredump`; ask me for today's errors to "
+            "see them. The filesystem at `/home` is 96 percent full. 40.0 GiB") in told
+    assert " 3 updates were waiting at pkm's check of December 23." in told
+    this_machine.advisory.unlink()  # no check has run: nothing is said of updates
+    told = _tell(machine_state, typed, log="-- No entries --\n")
+    assert " The part of its log that you can read holds no error from today. " in told and "update" not in told
+    assert " Its log holds 1 error from today, from `kernel`; ask me for today's errors to see it." in _tell(
+        machine_state, typed, log="2026-12-23T18:44:51-06:00 host kernel: usb 1-2: a message\n")
+
+
+@pytest.mark.parametrize("typed, since, told", [
+    ("were there any errors today", " --since today", "The last 3 errors of today in this machine's log, the newest first:"),
+    ("show me today's errors", " --since today", "The last 3 errors of today in"),
+    ("did any errors happen since midnight?", " --since today", "The last 3 errors of today in"),
+    ("were there any errors yesterday?", " --since yesterday --until today", "The last 3 errors of yesterday in"),
+    ("are there any recent errors", "", "The last 3 errors in this machine's log"),
+])
+def test_the_errors_of_a_day_are_those_of_that_day(typed, since, told):
+    router = _Router(log=LOG)
+    assert machine_state.answer(router, SimpleNamespace(user_input=typed, t0=0.0), typed).startswith(told)
+    assert router.ran == ["journalctl -p err -n 30 -r --no-pager -o short-iso" + since]
+    assert not since or _tell(machine_state, typed, log="-- No entries --\n").startswith("I found no error of ")
 
 
 def test_units_that_were_not_read_give_no_state(this_machine):
@@ -302,7 +338,8 @@ def test_a_message_of_the_log_is_drawn_as_it_stands_there(name):
 @pytest.mark.parametrize("typed", [
     "is my disk failing?", "what failed during the update?", "is my system bloated?", "is my system up to date?",
     "what's the status of my order", "is everything ok with you?", "is everything ok at home?",
-    "what's wrong with my printer", "are there any errors in my code", "why is something broken",
+    "what's wrong with my printer", "are there any errors in my code", "why is something broken", "are there any problems with it",
+    "do you have any problems", "any issues with this file", "are there any problems with my order",
 ])
 def test_what_asks_after_another_thing_is_no_state_of_the_machine(typed):
     assert _tell(machine_state, typed) is None
@@ -376,6 +413,8 @@ def test_what_a_slow_machine_waits_for_is_named(this_machine):
                         ((), "40.0 GiB of 64.0 GiB of memory is available. The processor is 23 percent busy")):
         this_machine.waits = waits
         assert told in _tell(processor_use, "why is my computer so slow")
+    this_machine.waits, this_machine.busy = (0.08, 0.0, 0.0), 0.99  # no long wait yet, and no time left
+    assert "What slows it down most is the processor: programs want more of it" in _tell(processor_use, "why is my computer so slow")
 
 
 def test_a_quiet_processor_is_told_as_quiet(this_machine):

@@ -70,8 +70,6 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
     # a quiet machine, whatever the one that runs this is doing
     monkeypatch.setattr(machine_state.os, "getloadavg", lambda: (1.0, 1.0, 1.0))
     monkeypatch.setattr(machine_state.os, "cpu_count", lambda: 8)
-    monkeypatch.setattr(machine_state.shutil, "disk_usage", lambda _path: SimpleNamespace(
-        total=100 * GIB, used=40 * GIB, free=60 * GIB))
     monkeypatch.setattr(memory, "read", _read(
         {"kind": "memory", "name": "memory", "total_bytes": 16 * GIB, "free_bytes": 8 * GIB},
         {"kind": "swap", "name": "swap", "total_bytes": 4 * GIB, "free_bytes": 4 * GIB},

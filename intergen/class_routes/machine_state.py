@@ -1,19 +1,22 @@
 """The route of the state of this machine: whether anything has failed, how it
 is as a whole, and the errors its log holds. The units come from the service
 manager (intergen.readings.unit), the memory from intergen.readings.memory, the
-disk and the load from the kernel, and the errors from the journal, by a fixed
+disks from the route of the disks, the load from the kernel, the updates that
+wait from pkm's own daily check, and the errors from the journal, by a fixed
 command that passes the router's own gates.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import re
-import shutil
 
-from intergen.class_routes import asked, services
+from intergen import router as walk
+from intergen.class_routes import asked, disks, services
 from intergen.readings import memory
 
 # Neither a part of the machine nor its security has a word here: no unit's
@@ -22,9 +25,11 @@ _MACHINE = [f"{whose} {what}" for whose in ("my", "this", "the")
             for what in ("system", "machine", "computer", "laptop", "pc")]
 _SUBJECTS = (
     ("errors", ("recent error", "system error", "error on this", "error on my", "any error", "error log",
-                "errors lately", "last errors", "latest errors", "recent crash"), "log journal system have been new"),
+                "errors lately", "last errors", "latest errors", "recent crash", "today's error", "error today",
+                "error from today", "yesterday's error", "error yesterday", "error from yesterday"),
+     "log journal system have been new were was did today yesterday happen happened occur occurred logged what which since midnight"),
     ("state", ("system status", "system health", "health check", "status overview", "anything wrong",
-               "something wrong", "anything is wrong", "something is wrong",
+               "something wrong", "anything is wrong", "something is wrong", "any problem", "any issue", "any trouble",
                *(f"everything {good}" for good in ("ok", "okay", "alright", "all right", "fine", "good")),
                *(form.format(machine) for machine in _MACHINE for form in (
                    "status of {}", "state of {}", "health of {}", "overview of {}", "how's {}",
@@ -38,6 +43,8 @@ _SUBJECTS = (
 _OF_ANOTHER_THING = re.compile(r" (?:with|in|about|of) (?:this|that|it|these|those|them) $")
 # The newest first: what is cut from a long log is its oldest part.
 _LOG = "journalctl -p err -n 30 -r --no-pager -o short-iso"
+_DAYS = ((" yesterday", "yesterday", " --since yesterday --until today"), (" today", "today", " --since today"),
+         (" since midnight", "today", " --since today"))
 _LOG_NOT_READ = " Its log was not read for this; ask me for the recent errors to see it."
 _ENTRY = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* \S+ ([^:]+?)(?:\[\d+\])?: (.*)")
 
@@ -62,36 +69,67 @@ def _up_since() -> str:
     return " It started less than a minute ago."
 
 
-def _state(units: dict[str, dict]) -> str | None:
-    """The machine as a whole: what failed, what runs, and what is left of its
-    memory, its disk and its processors."""
+def _of_today(router) -> str:  # noqa: ANN001
+    """How many errors the log holds from today, and what wrote most of them."""
+    log = router._run_fixed_command(_LOG.replace("-n 30", "-n 500") + " --since today")
+    sources = Counter(found[2] for found in map(_ENTRY.match, (log or "").splitlines()) if found)
+    if not sources:
+        return " The part of its log that you can read holds no error from today." if "No entries" in (log or "") else _LOG_NOT_READ
+    count, (most, often) = sum(sources.values()), sources.most_common(1)[0]
+    return (f" Its log holds {'more than ' if count >= 500 or '... (truncated at ' in log else ''}{count} "
+            f"error{'' if count == 1 else 's'} from today, {f'{often} of them ' if len(sources) > 1 else ''}from "
+            f"{asked.quoted(most)}; ask me for today's errors to see {'it' if count == 1 else 'them'}.")
+
+
+def _room() -> str:
+    """Which file systems are nearly full, or what is free on the system's."""
+    held = disks._file_systems()
+    nearly = [f"{disks._called(place)} is {disks._percent(held[place])} percent full." for place in sorted(held)
+              if disks._percent(held[place]) >= disks._NEARLY]
+    if nearly:
+        return " " + disks._sentences(nearly)
+    return (f" No disk is nearly full: {asked.gib(held['/'].available)} of {asked.gib(held['/'].total)} is free on the system's."
+            if "/" in held else "")
+
+
+def _updates() -> str:
+    """How many updates pkm's own daily check found; empty where none has run."""
+    try:
+        told = json.loads(walk._PKM_ADVISORY.read_text(encoding="utf-8"))
+        count, when = int(told["count"]), datetime.fromtimestamp(int(told["checked_at"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return f" {count or 'No'} update{'' if count == 1 else 's'} {'was' if count == 1 else 'were'} waiting at pkm's check of {when:%B %-d}."
+
+
+def _state(router, units: dict[str, dict]) -> str | None:  # noqa: ANN001
+    """The machine as a whole: what failed, the errors of today, a disk that is
+    nearly full, what is left of the memory and the processors, and the updates
+    that wait."""
     whole = next((row for row in memory.read("/")["readings"] if row["kind"] == "memory"), None)
     if whole is None:
         return None
-    disk, load, processors = shutil.disk_usage("/"), os.getloadavg()[1], os.cpu_count() or 1
-    up = services.running(units)
-    short = [name for name, is_short in (
-        ("memory", whole["free_bytes"] * 10 < whole["total_bytes"]),
-        ("disk space", disk.free * 10 < disk.total),
-        ("processor time", load > processors)) if is_short]
-    said = services.failed(units) or "Nothing has failed on this machine."
-    if short:
-        said += f" It is short of {asked.listed(short)}."
-    return (f"{said} {len(up)} services are running ({asked.listed(up)}). "
-            f"{asked.gib(whole['free_bytes'])} of {asked.gib(whole['total_bytes'])} of memory is available, "
-            f"{asked.gib(disk.free)} of {asked.gib(disk.total)} is free on the system's disk, and the load is "
-            f"{load:.1f} on {processors} processors.{_up_since()}{_LOG_NOT_READ}")
+    load, processors = os.getloadavg()[1], os.cpu_count() or 1
+    short = [name for name, is_short in (("memory", whole["free_bytes"] * 10 < whole["total_bytes"]),
+                                         ("processor time", load > processors)) if is_short]
+    return ((services.failed(units) or "Nothing has failed on this machine.")
+            + (f" It is short of {asked.listed(short)}." if short else "")
+            + f" {len(services.running(units))} services are running.{_of_today(router)}{_room()} "
+            f"{asked.gib(whole['free_bytes'])} of {asked.gib(whole['total_bytes'])} of memory is available, and the load is "
+            f"{load:.1f} on {processors} processors.{_updates()}{_up_since()}")
 
 
-def _errors(router) -> str | None:  # noqa: ANN001
+def _errors(router, words: str) -> str | None:  # noqa: ANN001
     """The last errors of the log, the newest first, each message once with
     how often it stands there: its first line alone, no trace of a crash."""
-    log = router._run_fixed_command(_LOG)
+    day, since = next((row[1:] for row in _DAYS if row[0] in words), ("", ""))
+    of_the_day = f" of {day}" if day else ""
+    log = router._run_fixed_command(_LOG + since)
     if log is None:
         return None
     entries = [found.groups() for found in map(_ENTRY.match, log.splitlines()) if found]
     if not entries:
-        return ("I found no error in the part of this machine's log that you can read."
+        return (f"I found no error{of_the_day} in the part of this machine's log that you can read."
                 if "No entries" in log else None)
     told: dict[tuple[str, str], list] = {}
     for when, source, message in entries:
@@ -101,8 +139,8 @@ def _errors(router) -> str | None:  # noqa: ANN001
              + asked.quoted(message if len(message) <= 160 else message[:157] + "...")
              + (f" ({count} times)" if count > 1 else "")
              for (source, _alike), (when, message, count) in told.items()]
-    return "\n".join([f"The last {len(entries)} errors in this machine's log, the newest first:" if len(entries) > 1
-                      else "One error is in this machine's log:", *lines[:8]]
+    return "\n".join([f"The last {len(entries)} errors{of_the_day} in this machine's log, the newest first:" if len(entries) > 1
+                      else f"One error{of_the_day} is in this machine's log:", *lines[:8]]
                      + ([f"- and {len(lines) - 8} more kinds"] if len(lines) > 8 else []))
 
 
@@ -113,8 +151,8 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     told = asked.ran_nothing(router, "the errors in this machine's log" if about == "errors"
                              else "how this machine is")
     if told is None and about == "errors":
-        told = _errors(router)
+        told = _errors(router, asked.said(typed))
     elif told is None:
         units = services.of_this_machine()
-        told = units and (_failed if about == "failed" else _state)(units)
+        told = units and (_failed(units) if about == "failed" else _state(router, units))
     return told and asked.answered(router, turn, told, "machine_state")

@@ -40,17 +40,19 @@ def _most(programs: list[dict], count: int) -> str:
     return told
 
 
-def _waited(waits: list[dict], free: str) -> str:
-    """What the programs had to wait for in the last minute."""
+def _waited(waits: list[dict], busy: float, free: str) -> str:
+    """What the programs had to wait for in the last minute, and what is short:
+    what they wait for longest, or a processor that has no time left."""
     if not waits:
         return free
     shares = [f"for {_CALLED[row['name']]} {asked.share(row['share'])}{'' if number else ' of the time'}"
               for number, row in enumerate(waits)]
     longest = max(waits, key=lambda row: row["share"])
+    short = longest["name"] if longest["share"] >= 0.1 else "processor" if busy >= 0.9 else None
     said = f"In the last minute, programs had to wait {asked.listed(shares)}. "
-    if longest["share"] < 0.1:
+    if short is None:
         return said + f"None of these is short now. If it is slow only at times, ask me again while it is slow. {free}"
-    return f"{said}What slows it down most is {_CALLED[longest['name']]}: {_TOO_MUCH[longest['name']]}. {free}"
+    return f"{said}What slows it down most is {_CALLED[short]}: {_TOO_MUCH[short]}. {free}"
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
@@ -81,5 +83,5 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         told = f"The processor is {busy}. {most}"
         if about != "processor":
             told = f"{told} {memory_use.most(held)}"
-            told = f"{_waited([row for row in read if row['kind'] == 'wait'], free)} {told}" if about == "slow" else f"{told} {free}"
+            told = f"{_waited([row for row in read if row['kind'] == 'wait'], whole['share'], free)} {told}" if about == "slow" else f"{told} {free}"
     return asked.answered(router, turn, told, "processor_use")
