@@ -1345,7 +1345,9 @@
     const blocks = [];
     const SENT = String.fromCharCode(0xE000); // private-use sentinel: a model can't emit it in prose
     // 1. Pull fenced code blocks out first so the inline rules never touch them.
-    let s = esc.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
+    // A block ends at a row of marks at least as long as the one it began with, so a
+    // printed file that holds ``` of its own stays in one.
+    let s = esc.replace(/(?<!`)(`{3,})[^`\n]*\n([\s\S]*?)\1`*/g, (_m, _fence, code) => {
       const i = blocks.length;
       const body = code.replace(/\n$/, '');
       blocks.push(
@@ -1355,7 +1357,7 @@
       return SENT + i + SENT;
     });
     // 2. Inline code, 3. bold (markers survive escaping — only < > & are escaped).
-    s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    s = s.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, '<code>$2</code>');
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
     // 3.5 Verified-citation links: [text](url) -> anchor, but ONLY for the two
     // allow-listed citation targets — the locally installed wiki page and the
