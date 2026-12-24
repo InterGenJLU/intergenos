@@ -2,7 +2,7 @@
 
 **Audience:** end users installing InterGenOS on Secure Boot hardware, and reviewers verifying our key-management posture.
 **Scope:** the full path from a freshly-installed InterGenOS system to a working MOK-enrolled keyring that out-of-tree modules can chain against.
-**Last updated:** 2026-09-14
+**Last updated:** 2026-12-24
 **Status:** v1.
 
 This document is the canonical end-user procedure for MOK enrollment on InterGenOS. Companion docs:
@@ -18,9 +18,10 @@ This document is the canonical end-user procedure for MOK enrollment on InterGen
 MOK enrollment spans your firmware settings and the installer, and the **order matters**.
 These three steps are the supported procedure; everything else in this document assumes it.
 
-1. **Before you install, turn Secure Boot OFF in UEFI firmware setup.** The installer
-   signs the installed system's boot chain with a Machine Owner Key your firmware does
-   not trust yet, so the install itself runs with Secure Boot disabled.
+1. **Before you install, turn Secure Boot OFF in UEFI firmware setup.** The shim does not
+   know the key our install medium is signed with, so with Secure Boot on that medium
+   stops at "Verification failed". The installed system is signed with a Machine Owner
+   Key of its own, which you enroll in step 3.
 
 2. **During installation, in Forge, turn on Secure Boot enrollment and set a MOK
    enrollment password.** On the Forge account page, the **Secure Boot enrollment**
@@ -30,9 +31,10 @@ These three steps are the supported procedure; everything else in this document 
    to a log. Remember what you set; you need it in step 3.
 
 3. **On the first reboot after Forge finishes, turn Secure Boot back ON in UEFI firmware
-   setup.** Re-enabling Secure Boot is what **triggers** enrollment: the firmware loads
-   shim, shim finds the enrollment your install staged, and MokManager asks for the
-   password you set in step 2. Entering it enrolls your MOK into the firmware's key store.
+   setup.** At the first start after the install a blue screen, MokManager, asks for the
+   password you set in step 2, with Secure Boot on or off. Press a key within ten seconds;
+   if it passes, the request is gone, and §7 shows how to enroll the key from the disk.
+   Entering the password enrolls your MOK into the firmware's key store.
 
 Enrollment happens once. After it completes, the machine boots normally with Secure Boot
 enforcing, and every subsequent kernel UKI your machine signs with that MOK is trusted.
@@ -73,7 +75,7 @@ The MOK is *yours*. The InterGenOS project has no copy and cannot recover it. If
 - **Compromised in-tree kernel.** If a vulnerability lets attacker code run in kernel context, module signing is bypassed by definition.
 - **Targeted social engineering of the enrollment flow.** A user who blindly enrolls a third party's MOK along with their own loses the boundary entirely.
 
-The MOK is the boundary between "anyone with root can load arbitrary kernel code" (no MOK) and "kernel code must be signed by a key the firmware was told to trust" (MOK enrolled). It is not a substitute for full-disk encryption, and it is not a substitute for hardware-rooted Secure Boot.
+The kernel refuses unsigned modules with or without a MOK. The MOK is how you add a signer of your own. It is not a substitute for full-disk encryption, and it is not a substitute for hardware-rooted Secure Boot.
 
 ---
 
@@ -192,7 +194,7 @@ The Forge installer (`installer/backend/mok.py`) handles install-time MOK setup.
    - Leaving the field empty skips MOK enrollment entirely.
 
 2a. **Set the signing key's passphrase** (validated by [_validators.py:validate_mok_key_passphrase](../installer/backend/_validators.py)):
-   - A **different secret** from the enrollment password above, in its own step, and not optional on an EFI install. The enrollment password is typed once, at the firmware's own key manager, to confirm that this machine's key may be trusted. This passphrase protects the key itself, which signs every boot image and driver module the machine will load, for the life of the machine.
+   - A **different secret** from the enrollment password above, in its own step, and not optional on an EFI install. The enrollment password is typed once, in MokManager, shim's key manager, to confirm that this machine's key may be trusted. This passphrase protects the key itself, which signs every boot image and driver module the machine will load, for the life of the machine.
    - Printable-ASCII, 8–256 characters, and it **may not be your disk passphrase**: the two protect different things and are typed in different places, and someone who watches the disk passphrase typed at boot must not thereby be able to sign a boot image this machine will trust. Reusing the enrollment password is allowed — that is your choice to make, not a rule the installer invents.
    - **You are asked for it again every time this machine signs something**, which in practice means at a kernel update and at a graphics-driver rebuild. Keep it where you can find it.
    - Forge does not generate it, does not display it back, and does not write it to any log or to the install trace. It reaches the signing tools through a process environment variable and through a pipe, never as a command-line argument, because an argument is readable in the process table by every user on the machine.
@@ -202,7 +204,7 @@ The Forge installer (`installer/backend/mok.py`) handles install-time MOK setup.
    - The chroot has `/sys/firmware/efi/efivars` bind-mounted (see [installer/backend/hooks.py:mount_efivars](../installer/backend/hooks.py)), which is what allows `mokutil` to write the staged enrollment into EFI variables.
    - The password is piped to `mokutil` on stdin (it requires two confirmations); this is why the installer enforces printable-ASCII-only passwords — embedded control chars would split the stdin reads.
 
-After install, the MOK is *queued* but *not yet enrolled*. Enrollment completes on the first boot after you re-enable Secure Boot in firmware setup (§0 step 3) — that re-enable is what puts shim in the boot path and lets MokManager run.
+After install, the MOK is *queued* but *not yet enrolled*. Enrollment completes at the first start after the install, when MokManager asks for the enrollment password, with Secure Boot on or off (§5).
 
 The installer also stages the DER certificate at two more places so the from-disk recovery and the first-login check work without another machine: `/boot/efi/EFI/InterGenOS/mok.der` (the boot partition, beside shim — what MokManager's "Enroll key from disk" reads) and `/etc/intergenos/mok.der` (world-readable; the Welcomer compares its SHA1 with `mokutil --list-enrolled` at the first login and shows the recovery steps while the key is not enrolled). The certificate is public; the private key stays in the 0700 directory.
 
@@ -239,10 +241,10 @@ Nothing invents a passphrase for you. A key protected by something you were neve
 
 ### Verifying what the installer wrote
 
-After install, before first reboot, you can verify the MOK files are in place. The simplest verification is on the next boot's pre-MokManager prompt itself, but if you want to audit beforehand:
+On the installed system you can verify that the MOK files are in place:
 
 ```bash
-ls -la /var/lib/intergen/mok/
+sudo ls -la /var/lib/intergen/mok/
 # Expect:
 #   drwx------ ... mok/                    (mode 0700)
 #   -rw------- ... mok.key                 (mode 0600 — your private key)
@@ -250,17 +252,17 @@ ls -la /var/lib/intergen/mok/
 #   -rw-r--r-- ... mok.der                 (DER cert — what mokutil enrolled)
 
 # Cert details
-openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -text | head -20
+sudo openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -text | head -20
 
-# Verify mokutil sees the staged enrollment
+# Does a request wait for the next start?
 mokutil --list-new
-# Expect the cert subject line "CN=InterGenOS Machine Owner Key" (or your custom CN)
+# While one waits, this shows the cert subject line "CN=InterGenOS Machine Owner Key"
 ```
 
-If `mokutil --list-new` shows nothing but `/var/lib/intergen/mok/mok.der` exists, the cert was generated but not queued. Re-queue:
+If it shows nothing and `mokutil --test-key /etc/intergenos/mok.der` says that the key is not enrolled, no request waits: none was queued, or MokManager has asked once already. Ask again:
 
 ```bash
-mokutil --import /var/lib/intergen/mok/mok.der
+sudo mokutil --import /var/lib/intergen/mok/mok.der
 # You will be prompted for a NEW enrollment password (the original is gone).
 # Pick one and write it down — you cannot recover this either.
 ```
@@ -271,21 +273,22 @@ mokutil --import /var/lib/intergen/mok/mok.der
 
 This is the step that requires you to act. It happens once, on the first boot after install.
 
-### First: re-enable Secure Boot (this is the trigger)
+### First: turn Secure Boot back on
 
 Forge finishes and offers to reboot. **Before InterGenOS starts, enter UEFI firmware setup
 and turn Secure Boot back ON** (the setting you disabled in §0 step 1), then save and exit.
 Firmware setup is typically reached with F2, F10, Del, or Esc during POST — the key varies
 by vendor.
 
-Re-enabling Secure Boot is what makes enrollment happen. With Secure Boot off the firmware
-does not load shim, and MokManager is part of shim — so the enrollment your install staged
-simply sits queued and the machine boots straight into InterGenOS. That is not a failure;
-it just means the trigger has not been pulled yet. Re-enable Secure Boot and reboot.
+MokManager is part of shim, and the firmware loads shim with Secure Boot on or off. So the
+blue screen comes at this first start in either state, and it asks only once: if ten seconds
+pass without a key press, the request is gone. With Secure Boot off the machine then starts
+InterGenOS as usual; with Secure Boot on it stops at a "Verification failed" menu. §7 has
+the way back for both.
 
 ### What you will see
 
-On that first boot with Secure Boot re-enabled, **before** the InterGenOS boot menu appears, the firmware-loaded shim detects the pending MOK enrollment and surfaces the MokManager interface. The exact appearance varies by hardware vendor.
+On that first boot, **before** the InterGenOS boot menu appears, the firmware-loaded shim detects the pending MOK enrollment and surfaces the MokManager interface. The exact appearance varies by hardware vendor.
 
 > **If the machine instead bootloops with "MOK Manager not found":** shim looks for
 > `mmx64.efi` only in the directory it was launched from. Images built before
@@ -308,7 +311,7 @@ On that first boot with Secure Boot re-enabled, **before** the InterGenOS boot m
                                   (10 seconds)
 ```
 
-**You have ~10 seconds** to press a key. If you miss the prompt with Secure Boot on, the queued request is dropped and the boot stops at a "Verification failed" menu; with Secure Boot off, the system boots with the MOK still queued and you can re-trigger the prompt by running `mokutil --import` again and rebooting. See §7.
+**You have ~10 seconds** to press a key. If you miss the prompt, the queued request is dropped. With Secure Boot on, the boot then stops at a "Verification failed" menu; with Secure Boot off, the system starts as usual, and `sudo mokutil --import` asks for the prompt again at the next start. See §7.
 
 ### The MokManager menu
 
@@ -321,10 +324,6 @@ After you press a key, you see:
                     ►  Enroll MOK
                        Enroll key from disk
                        Enroll hash from disk
-                       Reset MOK
-                       Change MOK password
-                       MOK options
-                       Reboot
 ```
 
 Navigate to **"Enroll MOK"** with arrow keys and press **Enter**.
@@ -344,7 +343,7 @@ Navigate to **"Enroll MOK"** with arrow keys and press **Enter**.
                     ►  View key 0
 ```
 
-This is the cert that was generated on your machine at install time. Confirm the **Subject** matches what the installer reported (the default is `CN=InterGenOS Machine Owner Key`; if you customized the CN during install, it will reflect your label).
+This is the cert that was generated on your machine at install time. Confirm the **Subject** matches what the installer reported (`CN=InterGenOS Machine Owner Key`).
 
 Press **Enter** on "View key 0" once if you want to see the full details, then **Esc** to go back. Then arrow to "Continue" and press **Enter**.
 
@@ -353,10 +352,11 @@ Press **Enter** on "View key 0" once if you want to see the full details, then *
 ```
                             Enroll the key(s)?
 
-                       [Y]es     [N]o
+                    ►  No
+                       Yes
 ```
 
-Press **Y**.
+Arrow to **"Yes"** and press **Enter**.
 
 ```
                             Password:
@@ -368,28 +368,27 @@ Type the **enrollment password you set during install** (§0 step 2). (Not your 
 ```
                             Perform MOK management
 
-                       Continue boot
-                       Enroll MOK
-                       ...
                     ►  Reboot
+                       Enroll key from disk
+                       Enroll hash from disk
 ```
 
-Arrow to **"Reboot"** and press **Enter**. The system reboots into InterGenOS proper.
+**"Reboot"** is selected; press **Enter**. The system reboots into InterGenOS proper.
 
 ### What just happened cryptographically
 
 When you confirmed enrollment, MokManager:
 1. Verified the password you typed matches the hash the installer queued.
-2. Wrote the cert into the `MokListRT` UEFI runtime variable, which the kernel reads at startup to populate `.secondary_trusted_keys`.
+2. Wrote the cert into the `MokList` UEFI variable. At every start shim copies that list to `MokListRT`, and with Secure Boot on the kernel reads it from there into its `.machine` keyring, which `.secondary_trusted_keys` includes.
 3. Cleared the staging variable (`MokNew`), so the cert is no longer pending enrollment.
 
-The next boot reads the MOK list into kernel keyring before any modules load. From here forward, any out-of-tree module signed with your MOK's private half (kept at `/var/lib/intergen/mok/mok.key`) will load.
+The next boot reads the MOK list into kernel keyring before any modules load. From here forward, with Secure Boot on, any out-of-tree module signed with your MOK's private half (kept at `/var/lib/intergen/mok/mok.key`) will load.
 
 ---
 
 ## 6. Post-enrollment validation
 
-After the post-MokManager reboot, log in and run the validation commands below. A post-install smoke-test framework lives at [installer/smoke/](../installer/smoke/) (entrypoint `smoke-test.sh`); the install-time wiring that drops it onto the target as `/usr/bin/intergenos-smoke-test` is in progress.
+After the post-MokManager reboot, log in and run the validation commands below. A post-install smoke-test framework lives at [installer/smoke/](../installer/smoke/) (entrypoint `smoke-test.sh`); the installed system carries it as `/usr/bin/intergenos-smoke-test`.
 
 ### Confirm Secure Boot is on and shim is loaded
 
@@ -397,42 +396,36 @@ After the post-MokManager reboot, log in and run the validation commands below. 
 mokutil --sb-state
 # SecureBoot enabled
 
-bootctl status 2>/dev/null | grep -E "Secure Boot|Setup Mode|Vendor"
-# Secure Boot: enabled
-# Setup Mode:  user
+bootctl status 2>/dev/null | grep "Secure Boot"
+# Secure Boot: enabled (user)
 ```
 
 ### Confirm your MOK is enrolled
 
 ```bash
 mokutil --list-enrolled
-# Should include an entry for CN=InterGenOS Machine Owner Key (or your custom CN).
-# Plus one or more vendor keys (Microsoft + InterGenOS vendor cert + Fedora cert
-# if you're on the piggyback shim).
+# Should include an entry for CN=InterGenOS Machine Owner Key,
+# and fedoraca, the certificate built into the shim.
 ```
 
 ### Confirm the kernel keyring picked it up
 
 ```bash
-sudo keyctl list %:.secondary_trusted_keys
+sudo keyctl list %:.machine
 # Should list one or more keys including your MOK cert.
 # The CN in the listing should match what mokutil --list-enrolled shows.
 ```
 
-If `.secondary_trusted_keys` is empty but `mokutil --list-enrolled` shows your MOK, you are running a kernel built without `CONFIG_SECONDARY_TRUSTED_KEYRING=y`. This is a packaging bug; report it at [github.com/InterGenJLU/intergenos/issues](https://github.com/InterGenJLU/intergenos/issues).
+If your MOK is missing here but `mokutil --list-enrolled` shows it, look at `mokutil --sb-state`: the kernel takes the key only with Secure Boot on. If Secure Boot is on and the key is still missing, report it at [github.com/InterGenJLU/intergenos/issues](https://github.com/InterGenJLU/intergenos/issues).
 
 ### Confirm signed-module enforcement
 
 ```bash
-cat /proc/sys/kernel/module_sig_enforce
-# 1   ← enforcement on
+cat /sys/module/module/parameters/sig_enforce
+# Y   ← enforcement on
 
 cat /sys/kernel/security/lockdown
-# [integrity]   ← or [confidentiality], either is correct
-
-# Try to load an unsigned module (will fail; this is what we want):
-sudo modprobe test_user_copy 2>&1 | head
-# expect: "Key was rejected by service" or "Required key not available"
+# none [integrity] confidentiality   ← the word in brackets is in force
 ```
 
 ### End-to-end out-of-tree module chain test
@@ -451,14 +444,14 @@ To audit which key signed a loaded module:
 ```bash
 sudo modinfo nvidia | grep -E "^signer|^sig_key"
 # signer:  InterGenOS Machine Owner Key  ← your MOK by CN
-# sig_key: <hex fingerprint>
+# sig_key: <the serial number of the signer's certificate, in hex>
 ```
 
-Compare the `sig_key` fingerprint against your MOK cert:
+Compare `sig_key` with the serial number of your MOK cert:
 
 ```bash
-openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -fingerprint -sha1
-# SHA1 Fingerprint=<hex>   ← should match sig_key (or a sub-fingerprint)
+sudo openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -serial
+# serial=<hex>   ← the same digits as sig_key, without the colons
 ```
 
 ---
@@ -469,9 +462,9 @@ openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -fingerprint -sha1
 
 Two cases, told apart by what the screen shows.
 
-**The boot stopped at "Verification failed"** (Secure Boot on, the window passed unseen): the queued request was consumed by the timeout — `mokutil --list-new` is empty afterwards — and shim's menu offers only *Continue boot*, *Enroll key from disk* and *Enroll hash from disk*. The installer stages the certificate on the boot partition for this case: choose *Enroll key from disk* → the FAT volume → EFI → InterGenOS → mok.der → Continue → Yes → Reboot. No password, no timeout. (Never *Enroll hash from disk*: it pins the current binaries and breaks at the next kernel.) Measured on the hub workstation on 2026-09-05.
+**The boot stopped at "Verification failed"** (Secure Boot on, the window passed unseen): the queued request was consumed by the timeout — `mokutil --list-new` is empty afterwards — and shim's menu offers only *Continue boot*, *Enroll key from disk* and *Enroll hash from disk*. The installer stages the certificate on the boot partition for this case: choose *Enroll key from disk* → the FAT volume → EFI → InterGenOS → mok.der → Continue → Yes → Reboot. No password, no timeout. (Never *Enroll hash from disk*: it pins the current binaries and breaks at the next kernel.) Measured on a real machine on 2026-09-05.
 
-**The system booted to InterGenOS with the MOK still queued** (Secure Boot was off): log in and re-trigger:
+**The system started InterGenOS as usual** (Secure Boot was off): the request is gone here too. Log in and ask again:
 
 ```bash
 sudo mokutil --import /var/lib/intergen/mok/mok.der
@@ -482,17 +475,13 @@ sudo reboot
 
 ### "I typed the wrong password at MokManager"
 
-MokManager allows three attempts before it aborts. If you abort:
-- The enrollment is **not** cancelled — it remains queued.
-- The next reboot will surface the MokManager prompt again.
+MokManager allows three attempts, then says "Failed to enroll keys" and goes back to its menu:
+- Choose **Enroll MOK** there to try again, or **Enroll key from disk** (above), which asks for no password.
+- Do it before you leave the menu: the request left the firmware's store when the screen opened, so the next start does not ask again.
 
-If you've forgotten the install-time password entirely:
+If you've forgotten the install-time password entirely, enroll the key from the disk; or, with Secure Boot off, start the system and ask again with a new password:
 
 ```bash
-# Cancel the original queued enrollment
-sudo mokutil --revoke-import
-
-# Re-queue with a new password
 sudo mokutil --import /var/lib/intergen/mok/mok.der
 sudo reboot
 ```
@@ -501,19 +490,17 @@ sudo reboot
 
 Three common causes:
 
-**(a) Secure Boot is still disabled in firmware — by far the most common case.** This is §0 step 3 not yet done: the install correctly ran with Secure Boot off, and it was never turned back on. Without Secure Boot the firmware does not load shim, and MokManager is part of shim, so nothing prompts and the machine boots straight into InterGenOS with the enrollment still queued. Reboot into firmware setup (typically F2/F10/Del/Esc depending on vendor), **enable Secure Boot**, save, and boot again — MokManager appears on that boot.
+**(a) It came and went unseen.** It waits ten seconds at the first start after the install, with Secure Boot on or off, and a monitor may still be waking up. Then the request is gone, and no later start asks again. "I missed the 10-second MokManager prompt" above has the way back.
 
-**(b) The system is in "Setup Mode" with no PK enrolled.** This is a state where Secure Boot is on but no platform key is present, leaving the firmware in a permissive boot state where MokManager is bypassed. Check via:
+**(b) No request was queued.** With the **MOK enrollment password** left empty in the installer, the key is made but nothing asks for it. Queue it now, choose a password, and restart:
 
 ```bash
-sudo bootctl status | grep -E "Setup Mode"
-# Setup Mode: user   ← good
-# Setup Mode: setup  ← problem
+sudo mokutil --import /var/lib/intergen/mok/mok.der
 ```
 
-Recovery: in firmware setup, find "Restore factory keys" or "Reset Secure Boot keys" and enable. This re-enrolls the PK and exits setup mode.
+A firmware in "Setup Mode" (no platform key) is not a cause: MokManager runs there too. But Secure Boot cannot be on in that state. In firmware setup, find "Restore factory keys" or "Reset Secure Boot keys" and enable. This re-enrolls the platform key and exits setup mode.
 
-**(c) Hardware vendor's firmware skips the MokManager prompt under Secure Boot user-mode.** Reported on some Lenovo ThinkBook and HP ProBook models; **not reproduced on the hardware this runbook has been validated against**, so treat it as a vendor-specific report rather than a documented InterGenOS behavior. The reported workaround is to enter firmware setup, disable Secure Boot, boot once so the enrollment is surfaced, enroll, then re-enable Secure Boot. Note that this contradicts cause (a) above — with Secure Boot off, shim is normally not loaded at all — so it only applies to firmware that still routes through shim with Secure Boot disabled. Try the (a) path first.
+**(c) Hardware vendor's firmware skips the MokManager prompt under Secure Boot user-mode.** Reported on some Lenovo ThinkBook and HP ProBook models; **not reproduced on the hardware this runbook has been validated against**, so treat it as a vendor-specific report rather than a documented InterGenOS behavior. The reported workaround is to enter firmware setup, disable Secure Boot, boot once so the enrollment is surfaced, enroll, then re-enable Secure Boot; shim and MokManager run with Secure Boot off as well. Look at (a) and (b) first.
 
 ### "Vendor-specific BIOS variants"
 
@@ -531,36 +518,28 @@ Recovery: in firmware setup, find "Restore factory keys" or "Reset Secure Boot k
 
 Two causes in descending order of likelihood:
 
-**(a) The module was signed with a different key than the one you enrolled.** Happens if `/var/lib/intergen/mok/` was regenerated after install (e.g., manual `openssl req` run). Match the fingerprints:
+**(a) The module was signed with a different key than the one you enrolled.** Happens if `/var/lib/intergen/mok/` was regenerated after install (e.g., manual `openssl req` run). Compare the two:
 
 ```bash
 modinfo <module> | grep sig_key
-openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -fingerprint
-# Should match. If not, re-enroll the current cert via mokutil --import.
+sudo openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -serial
+# The same digits. If not, re-enroll the current cert via mokutil --import.
 ```
 
-**(b) The MOK was enrolled but the kernel hasn't picked it up.** Reboot. (`.secondary_trusted_keys` is populated at kernel init; it does not hot-add MOKs after boot.)
+**(b) The MOK was enrolled but the kernel hasn't picked it up.** The kernel reads the enrolled keys only when it starts, and only with Secure Boot on. Check `mokutil --sb-state`, then reboot.
 
 ### "I want to revoke a MOK"
 
-If your machine changes hands, or you want to invalidate your current MOK and start fresh:
+If your machine changes hands, or you want to invalidate your current MOK and start fresh, ask for its removal. This system's own boot files are signed with that key, so turn Secure Boot off first: with it on, the system no longer starts once the key is gone.
 
 ```bash
-# Queue the current MOK for revocation
-sudo mokutil --revoke <fingerprint>
+# Ask for the removal; choose a password for it
+sudo mokutil --delete /etc/intergenos/mok.der
 sudo reboot
-# At next MokManager prompt, confirm revocation with your enrollment password.
+# MokManager asks at that start, for ten seconds: Delete MOK, Continue, Yes, the password, Reboot
 ```
 
-Or wipe the local state entirely (you will need to re-generate and re-enroll):
-
-```bash
-sudo rm -rf /var/lib/intergen/mok/
-# Re-run the installer's MOK setup step from a recovery boot, or invoke
-# the same logic directly from a Python shell with installer/backend/mok.py:
-#   from backend.mok import generate_mok_keypair
-#   generate_mok_keypair("/")
-```
+For a new key, reinstall with Forge: it makes a fresh MOK and signs the boot files with it. (There is no separate command for that.)
 
 ---
 
