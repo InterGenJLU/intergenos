@@ -79,6 +79,15 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
                 self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
                 self.assertIn("What would you like me to look up?", result.text)
 
+    def test_another_request_behind_a_yes_is_answered_as_one(self):
+        for front in ("ok, ", "yes, ", "yes and ", "ok thanks. ", "sure, ", "look it up. "):
+            for request in ("what is my hostname?", "how much disk space is left", "what's my ip address?"):
+                with self.subTest(front + request):
+                    alone, wanted, _router = talk(request)
+                    result, calls, router = talk(QUESTION, front + request)
+                    self.assertEqual(([name for name, _ in calls], router._conv.pending_search_offer), ([name for name, _ in wanted], None))
+                    self.assertNotIn("search the web", result.text)
+
     def test_a_no_behind_the_yes_sends_nothing_and_ends_the_offer(self):
         for reply in ("ok, no", "ok no"):
             with self.subTest(reply):

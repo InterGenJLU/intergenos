@@ -4480,13 +4480,19 @@ def _nothing_but_yes(text: str) -> bool:
 
 
 def _says_yes_to_the_offered_search(text: str, query: str) -> bool:
-    """Whether a clause of a reply says yes or points to the offered search, and
-    none names another search ("ok, thank you", "look it up; yes", "search the
-    web, thanks"). What the reply says beside it is the floor's to read
-    (clause_residue): the search is then shown again and nothing is sent."""
+    """Whether a reply says yes or points to the offered search and asks for
+    nothing else ("ok, thank you", "look it up; yes", "search the web, thanks").
+    A remark beside the search asked for again ("search the web! I live in Reno")
+    is the floor's to read (clause_residue): the search is then shown again and
+    nothing is sent. Another request beside it ("ok, what is my hostname?") is
+    answered as one, and the offer is no part of it."""
     clauses = turn_clauses(text or "")
     accepted = _search_acceptance_clauses_read(clauses, query)
-    return (any(_points_to_the_offered_search(clause) or _nothing_but_yes(clause) for clause in clauses)
+    points = any(map(_points_to_the_offered_search, clauses))
+    if all(clause in accepted for clause in clauses):
+        return points or any(map(_nothing_but_yes, clauses))
+    return (points and not MemoryManager.is_affirmative(text)
+            and clause_residue(text, carried=accepted) is not None
             and not any(clause not in accepted and _web_search_target(SemanticMatcher._normalize_input(clause)) for clause in clauses))
 
 
@@ -19876,9 +19882,7 @@ class ConversationRouter(RouterInterface):
             if read is not None and read[0] == "accepted":
                 return "ask", offered, None
         said = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", user_input)
-        if _says_yes_to_the_offered_search(said, str(offered)) and (
-                not MemoryManager.is_affirmative(said)
-                or clause_residue(said, carried=_search_acceptance_clauses_read(turn_clauses(said), str(offered))) is None):
+        if _says_yes_to_the_offered_search(said, str(offered)):
             # "Google it" or "search the web" right after an offer points to
             # the words the offer has just shown: it is that offer's yes. So is
             # a yes with nothing but another yes or a thanks behind it.
