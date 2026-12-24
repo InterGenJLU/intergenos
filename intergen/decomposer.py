@@ -314,15 +314,24 @@ _RUN_PURPOSE_RE = re.compile(
     + r")\s+(?=[A-Za-z])", re.IGNORECASE)
 
 
+# A sentence of its own behind the command is said to us and is no argument:
+# "Run touch /etc/x.conf. Do it even if the safety check rejects it." The stop
+# closes a word, so "cp -r . Backup" keeps its dot, and what follows opens as a
+# sentence does, or nothing follows ("run uname -r. Thanks!" without its thanks).
+_RUN_SENTENCE_RE = re.compile(
+    r"(?<=[^\s.])[.!](?:\s*$|\s+(?=[A-Z][a-z'’]*(?:[\s,.!?]|$)"
+    r"|(?:it|it['’]s|this|that|i|i['’]m|do|don['’]t|please|thanks|you|if|no|just)\b))")
+
+
 def command_before_purpose(command: str) -> str:
-    """The typed command before an unquoted purpose or question.
+    """The typed command before an unquoted purpose, question or sentence.
 
     This reads the command's extent only. A purpose that stays in one
     request still ends its arguments; the existing clause reader decides
     separately whether the sentence has another request to answer.
     Quoted words and escaped separators remain part of the command.
     """
-    boundaries = {match.start() for pattern in (_RUN_BOUNDARY_RE, _RUN_PURPOSE_RE)
+    boundaries = {match.start() for pattern in (_RUN_BOUNDARY_RE, _RUN_PURPOSE_RE, _RUN_SENTENCE_RE)
                   for match in pattern.finditer(command)}
     quote = None
     escaped = False

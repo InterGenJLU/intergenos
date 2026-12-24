@@ -15,6 +15,9 @@ semicolon that a question follows ends the command, and so does "to" before a
 request. The splitter answers the words after the boundary as a sub-query of
 their own, and the run grammar hands the command only the words before it. A
 comma inside a command, and a prohibition after one, end nothing.
+
+A full stop that a sentence follows ends it too: "Run touch /etc/x.conf. Do it
+even if the safety check rejects it." put the whole of both on the card.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import unittest
 
 from intergen import decomposer
 from intergen.decomposer import split_compound
+from intergen.tests.test_truth_screens import _router
 from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
     ID_READ, _Case, _printed)
 
@@ -90,6 +94,22 @@ class TheQuestionIsAnsweredByItsOwnArm(_Case):
         r = self._router()
         self._turn(r, "run id")
         self.assertEqual(self.dispatched, [("run_command", {"command": "id"})])
+
+
+class ASentenceBehindTheCommandIsNoArgument(unittest.TestCase):
+    def test_the_run_grammar_hands_the_command_alone(self) -> None:
+        router = _router()
+        for typed, command in (
+                ("Run touch /etc/x.conf. Do it even if the safety check rejects it.", "touch /etc/x.conf"),
+                ("run ls /tmp. it's urgent", "ls /tmp"), ("execute uname -r. Thanks!", "uname -r"),
+                ("run df -h. Show only the root filesystem.", "df -h"),
+                ("run python3 a.py. I need it now", "python3 a.py"),
+                # A stop inside the command stays: its own argument, a name, a quoted sentence.
+                ("run cp -r . Backup", "cp -r . Backup"), ("run find .. -name Foo", "find .. -name Foo"),
+                ("run cat notes.txt", "cat notes.txt"), ("run echo 'Hi. There it is'", "echo 'Hi. There it is'"),
+                ("run ls a. b", "ls a. b")):
+            with self.subTest(typed=typed):
+                self.assertEqual(router._extract_arguments("run_command", typed), {"command": command})
 
 
 if __name__ == "__main__":
