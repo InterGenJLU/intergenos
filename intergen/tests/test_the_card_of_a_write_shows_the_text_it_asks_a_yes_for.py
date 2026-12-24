@@ -274,12 +274,13 @@ class EverySurfaceShowsTheText(unittest.TestCase):
         self.assertIn(f"│ {shown}", on_the_console(card))
 
     def test_an_append_and_an_empty_file_say_what_they_are(self):
+        gone = "What will be left out of it: line 1, “before”. "
         with tempfile.TemporaryDirectory(dir=Path.home()) as home:
             held = Path(home) / "held"
             held.write_text("before\n")
             for arguments, heading in (({"append": True, "content": "x\ny\n"}, "What will be added at its end, 2 lines:"),
-                                       ({"content": "x\ny"}, "What will stand in it, 2 lines:"),
-                                       ({"content": ""}, "What will stand in it: nothing.")):
+                                       ({"content": "x\ny"}, gone + "What will stand in it, 2 lines:"),
+                                       ({"content": ""}, gone + "What will stand in it: nothing.")):
                 call = ToolCall(name="write_file", arguments={"path": str(held), **arguments}, call_id="c",
                                 source_of_request=Provenance.USER_DIRECT)
                 self.assertEqual(tool_registry.describe_call(call).text_heading, heading)

@@ -115,15 +115,16 @@ MAX_WRITTEN_TEXT_BYTES = 128 * 1024
 MAX_NAME_CHARS = 100
 
 
-def name_in_quotes(name: object) -> str:
+def name_in_quotes(name: object, marks: str = '"“”„‟') -> str:
     """A name that came from outside (a page's address, a search's words, a
     file's path), as a card shows it: in quotes, on one line, through the
     display sanitizer, and cut past MAX_NAME_CHARS with the count of what is
-    not shown said behind the quotes. A quote mark inside it is shown as its
-    badge, so a name cannot end its quotes and go on as the card's own words."""
+    not shown said behind the quotes. A quote mark inside it, one of ``marks``,
+    is shown as its badge, so a name cannot end its quotes and go on as the
+    card's own words."""
     raw = str(name)
     shown = sanitize_on_one_line(raw[:MAX_NAME_CHARS])
-    for mark in '"“”„‟':
+    for mark in marks:
         shown = shown.replace(mark, f"〈U+{ord(mark):04X}〉")
     more = len(raw) - MAX_NAME_CHARS
     if more <= 0:

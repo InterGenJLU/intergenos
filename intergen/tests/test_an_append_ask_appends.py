@@ -203,12 +203,12 @@ class TheCardSaysWhatIsAppendedToWhichFile(_Case):
                         what)
         self.assertNotIn("replac", what)
 
-    def test_a_replace_is_carded_as_before(self):
+    def test_a_replace_is_carded_as_a_replace(self):
         target = self._file("notes.txt", "first line\n")
         self.assertEqual(
             self._what({"path": str(target), "content": "replaced\n"}),
             f"Write 9 characters to {target}; this file exists and its content "
-            f"will be replaced.")
+            f"will be replaced; no line of text in it stays.")
 
     def test_an_append_where_nothing_is_there_is_carded_as_a_new_file(self):
         target = self.home / "new-notes.txt"

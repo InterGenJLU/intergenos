@@ -5,16 +5,21 @@
 Asked to add a line to a file, a model calls write_file with the new line alone, and that call replaces the
 file: what stood there is lost. The tool has an append, and only the model's call does not say so. What the
 turn asks is read here from its own words, and what the file holds from the file, before any card is drawn:
-a write that would leave out what stands there becomes the append of what it adds.
+a write that would leave out what stands there becomes the append of what it adds. What any other write
+leaves out of the file it replaces is read here for its card (lines_left_out).
 """
 
 from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from typing import Any
 
 from intergen import dispatch_token
+
+#: The most bytes of a file that are read here: far more than a text a card shows may hold.
+MOST_READ = 1024 * 1024
 
 _ADDS = frozenset(("add", "append", "insert"))
 _WRITES = frozenset(("write", "save", "create", "put", "overwrite", "replace"))
@@ -62,8 +67,8 @@ def as_an_addition(arguments: dict[str, Any], asked: str) -> "dict[str, Any] | N
         named = dispatch_token.expanduser_for_install_owner(path)
         if not named.is_absolute():
             return None
-        held = dispatch_token.read_text_refusing_install_secrets(dispatch_token.resolved_for_a_write(named))
-    except PermissionError:
+        held = _held(dispatch_token.resolved_for_a_write(named), "replace")
+    except (PermissionError, _TooLarge):
         # Not to be seen from here: whatever stands there stays.
         return _appending(arguments, text)
     except (OSError, dispatch_token.InstallSecretRefused, dispatch_token.InstallOwnerUnresolved):
@@ -81,6 +86,40 @@ def as_an_addition(arguments: dict[str, Any], asked: str) -> "dict[str, Any] | N
             return None
     added = "".join(line for line in text.splitlines(keepends=True) if not line.strip() or line.strip() in new)
     return _appending(arguments, added.lstrip("\r\n") or text)
+
+
+def lines_left_out(path: object, text: str) -> "tuple[int, list[tuple[int, str]]] | None":
+    """(how many lines of text the file at ``path`` holds, those that ``text`` leaves out, each with its number
+    in the file), or None where the file cannot be read as text here. A blank line is no line of text, blanks
+    at the end of a line are no difference, and a line is left out as often as ``text`` lacks it."""
+    try:
+        held = _held(path, "strict")
+    except (OSError, UnicodeDecodeError, _TooLarge, dispatch_token.InstallSecretRefused,
+            dispatch_token.InstallOwnerUnresolved):
+        return None
+    lines = [(number, line.rstrip()) for number, line in enumerate(held.split("\n"), 1) if line.strip()]
+    stays = Counter(line.rstrip() for line in text.split("\n"))
+    gone = []
+    for number, line in lines:
+        if stays[line]:
+            stays[line] -= 1
+        else:
+            gone.append((number, line))
+    return len(lines), gone
+
+
+class _TooLarge(Exception):
+    """A file holds more than MOST_READ bytes."""
+
+
+def _held(path: object, errors: str) -> str:
+    """The text the file at ``path`` holds."""
+    fd = dispatch_token.opened_refusing_install_secrets(path, os.O_RDONLY | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        held = handle.read(MOST_READ + 1)
+    if len(held) > MOST_READ:
+        raise _TooLarge
+    return held.decode("utf-8", errors)
 
 
 def _stands(line: str, lines: "set[str]") -> bool:

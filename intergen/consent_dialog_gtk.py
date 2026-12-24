@@ -500,9 +500,10 @@ class _DialogApp(Gtk.Application):
         # scrollbar is always drawn, so the answer buttons stay on the screen
         # and it is seen that more follows.
         if text is not None:
-            box.append(_badge(
-                sanitize_for_display(str(s.get(proto.K_TEXT_HEADING) or "")),
-                ["igc-row"]))
+            shown = sanitize_for_display(str(s.get(proto.K_TEXT_HEADING) or ""))
+            said = _badge(shown, ["igc-row"])
+            box.append(said if len(shown) <= LONG_HEADLINE_CHARS
+                       else self._scrolling(said, LONG_READ_BEFORE_HEIGHT))
             if text:
                 view = self._payload_view(str(text), True, min_height=88,
                                           expand=True, max_height=150)

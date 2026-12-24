@@ -121,6 +121,7 @@ from intergen.provenance import (
 from intergen.audit_log import write_record
 from intergen.consent_dialog_sanitize import (
     MAX_WRITTEN_TEXT_BYTES, name_in_quotes, sanitize_for_display)
+from intergen.add_to_file import lines_left_out
 from intergen.dispatch_token import (secret_file_named_in_command,
                                      secret_file_reason)
 from intergen.trace import get_tracer
@@ -1087,7 +1088,7 @@ def describe_call(tool_call: "ToolCall",
                 f"the text is longer than a card can show you whole, and I write "
                 f"nothing you could not read first; ask for it in parts of at "
                 f"most {most}", "invalid_arguments")
-        there = _write_target_state(target)
+        there, left_out = _write_target_state(target), None
         if there == "directory":
             return ActDescription(
                 "", (), root,
@@ -1117,17 +1118,15 @@ def describe_call(tool_call: "ToolCall",
             sentence = (f"Write {chars} to {target}; whether a file is already "
                         f"there could not be checked, and one that is will "
                         f"have its content replaced")
-        elif size == 0:
-            sentence = (f"Write {chars} to {target}; this file exists and will "
-                        f"be emptied")
         else:
-            sentence = (f"Write {chars} to {target}; this file exists and its "
-                        f"content will be replaced")
+            left_out = lines_left_out(target, content)
+            sentence = (f"Write {chars} to {target}; this file exists and "
+                        f"{_what_stays(left_out, size)}")
         if args.get("create_dirs"):
             sentence += "; missing parent directories are created"
         added = bool(args.get("append")) and there is not None
         return ActDescription(sentence + ".", (), root, text=content,
-                              text_heading=_text_heading(content, added))
+                              text_heading=_text_heading(content, added, left_out))
     if name in ("read_file", "analyze_file"):
         path_text = str(args.get("path", "") or "")
         if path_text:
@@ -1165,10 +1164,51 @@ def _builtin_tool(name: str) -> "BaseTool | None":
             "write_file": WriteFileTool}.get(name, lambda: None)()
 
 
-def _text_heading(content: str, added: bool) -> str:
+#: The most lines of a file a card names by their words, and the most characters
+#: that a second one and the next may fill: the card's first line stays in view.
+_LINES_NAMED, _NAMED_CHARS = 5, 240
+
+
+def _what_stays(left_out: "tuple[int, list[tuple[int, str]]] | None", size: int) -> str:
+    """What the card's sentence says becomes of a file that a write of ``size`` characters replaces, by the
+    count of its lines alone (add_to_file.lines_left_out): the sentence is also told in the conversation and
+    on a notice's command line, so the words of the file stand in _text_heading."""
+    becomes = "its content will be replaced" if size else "will be emptied"
+    if left_out is None:
+        return (f"{becomes}; what it holds could not be read as text, so the "
+                f"lines that go are not named")
+    lines, gone = left_out[0], len(left_out[1])
+    if not size:
+        return becomes
+    if not lines:
+        return "holds no text now"
+    if not gone:
+        return f"{becomes}; every line of text in it stays"
+    if gone == lines:
+        return f"{becomes}; no line of text in it stays"
+    return (f"{becomes}; {gone} of its {lines} lines of text "
+            f"{'is' if gone == 1 else 'are'} left out")
+
+
+def _text_heading(content: str, added: bool,
+                  left_out: "tuple[int, list[tuple[int, str]]] | None") -> str:
     """The card's line above the text of a write, with the count of its lines:
-    a text that goes on below what a surface shows at once is seen to."""
-    where = "What will be added at its end" if added else "What will stand in it"
+    a text that goes on below what a surface shows at once is seen to. Before
+    it, the lines of the file that the text leaves out, the first in their
+    words, with the straight quotes a line of code is full of, and the rest
+    by their count."""
+    gone = left_out[1] if left_out else []
+    named: list[str] = []
+    for number, line in gone[:_LINES_NAMED]:
+        told = f"line {number}, {name_in_quotes(line, '“”„‟')}"
+        if named and len("; ".join((*named, told))) > _NAMED_CHARS:
+            break
+        named.append(told)
+    more = len(gone) - len(named)
+    if more:
+        named.append(f"and {more} more line{'' if more == 1 else 's'}")
+    where = f"What will be left out of it: {'; '.join(named)}. " if named else ""
+    where += "What will be added at its end" if added else "What will stand in it"
     if not content:
         return f"{where}: nothing."
     lines = content.count("\n") + (not content.endswith("\n"))
