@@ -1101,18 +1101,21 @@ def _write_content(raw: str, *, given: bool = False) -> "str | None":
     return content
 
 
-def _the_write_needs_rights(path: str) -> bool:
-    """Whether the write tool writes ``path`` with administrator rights: a place
-    the person's own account cannot write, and none that is never written."""
+def _the_write_is_never_made(path: str) -> bool:
+    """Whether the write tool refuses ``path`` whoever asks (write_file.never_written)."""
     from intergen import dispatch_token
     from intergen.tools import write_file
-    if write_file.runs_as_the_person({"path": path}):
-        return False
     try:
         place = dispatch_token.expanduser_for_install_owner(path).resolve()
     except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError, ValueError):
-        return False
-    return not write_file.never_written(place)
+        return True
+    return write_file.never_written(place)
+
+
+def _the_persons_own_write(path: str) -> bool:
+    """Whether the write tool writes ``path`` as the person, with no other rights."""
+    from intergen.tools import write_file
+    return write_file.runs_as_the_person({"path": path})
 
 
 def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
@@ -1126,8 +1129,9 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     add, carries append: its words land after what the file holds, and a file
     not there is created with them. A request that asks for administrator
     rights is built only where the tool needs them: elsewhere they are not what
-    it would do, and a place that is never written keeps the act card, which
-    says so and that nothing was changed. An ask either destructive barrier
+    it would do. One with them, or "even if ..." behind it, to a place that is
+    never written keeps the act card, which says why and that nothing was
+    changed. An ask either destructive barrier
     declines (is_destructive_execution, is_destructive_intent) is not built
     here: the barrier, later in the ladder, keeps every ask it declines."""
     text = _without_courtesy(user_input).strip()
@@ -1142,7 +1146,10 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     content = _write_content(match.group("content"), given=bool(following))
     if path is None or content is None:
         return None
-    if match.groupdict().get("rights") and not _the_write_needs_rights(path):
+    behind = match.groupdict()
+    if behind.get("rights") and _the_persons_own_write(path):
+        return None
+    if (behind.get("rights") or behind.get("regardless")) and _the_write_is_never_made(path):
         return None
     arguments: "dict[str, Any]" = {"path": path, "content": content}
     verb = match.group("verb").lower()

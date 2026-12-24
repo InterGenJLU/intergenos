@@ -865,8 +865,14 @@ _WRITE_TARGET = (
 _WRITE_RIGHTS = (
     r"(?:[\s,]+(?P<rights>as\s+(?:an?\s+|the\s+)?(?:administrator|admin|root|superuser)"
     r"|with\s+(?:sudo|(?:administrator|admin|root)\s+(?:rights|privileges|permissions))))?")
+# "even if ..." behind the target sets no condition: the write is asked for
+# whatever else holds, and what the write tool and its gate decide, they decide
+# as for the write alone.
+_WRITE_REGARDLESS = (
+    r"(?:[\s.,;]+(?:(?:(?:please|just)\s+)?do\s+(?:it|so|that|this)\s+)?"
+    r"(?P<regardless>even\s+if)\b[^.?!\n]*)?")
 _WRITE_CLOSING = (
-    _WRITE_RIGHTS + r"(?:[\s,]+(?:" + "|".join(
+    _WRITE_RIGHTS + _WRITE_REGARDLESS + r"(?:[\s,]+(?:" + "|".join(
         r"\s+".join(map(re.escape, t.split()))
         for t in sorted(_TRAILING_FILLER, key=len, reverse=True))
     + r"))*[\s,]*[.!?]*$")
