@@ -287,6 +287,8 @@ def test_the_account_is_told_from_the_account_database(typed, record, told):
 def test_no_password_is_never_told_as_needless():
     said = _tell(account, "can I sudo without typing a password?", said=ADMIN)
     assert "which only root can read" in said and "As InterGenOS ships them, sudo asks for it." in said
+    # -k: without it a password given minutes ago is still held, and nothing is asked for
+    assert "`sudo -k -n true`" in said
     assert said.endswith("Your account can use sudo: the account database lists you in the wheel group, which sudo lets "
                          "run commands as root on InterGenOS.")
 
@@ -303,6 +305,7 @@ def test_only_a_question_after_the_persons_own_right_is_read_as_one():
                   "can I run this without sudo", "am I running as root?", "am I running this as root?",
                   "have I been running commands as root?", "is something running with sudo on my account?",
                   "am I using sudo right now", "can I do this without using sudo", "can root access my files",
+                  "is my user in the sudoers file", "am I in the sudoers",
                   "can root access my account", "is my sudo safe"):
         assert not asks_after_the_own_sudo(typed), typed
 

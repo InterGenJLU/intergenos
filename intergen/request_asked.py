@@ -123,16 +123,16 @@ def asks_for_a_look(text: str) -> bool:
 # sudo or root's rights, and the person or their account as the one who has them.
 _OF_THE_OWN_SUDO = frozenset(
     "hey hi so ok okay please tell me if whether and or do does can could may am is are have has had been i i'm my "
-    "user account login name able allowed permitted need use run execute sudo sudoer sudoers root admin "
+    "user account login name able allowed permitted need use run execute sudo sudoer root admin "
     "administrator superuser rights right access privileges permission permissions as a an the to for of in on with "
     "without typing entering giving any this that it here machine computer laptop system pc commands command things "
-    "something anything password passwordless ask asks asked now right currently still file group".split())
+    "something anything password passwordless ask asks asked now right currently still group".split())
 _THE_OWN = re.compile(r"\b(?:i|my (?:user|account|login))\b")
-_SUDO = re.compile(r"\bsudo(?:er|ers)?\b|\broot (?:rights?|access|privileges|permissions?)\b"
+_SUDO = re.compile(r"\bsudo(?:er)?\b|\broot (?:rights?|access|privileges|permissions?)\b"
                    r"|\b(?:as|need) root\b")
 # Whether a thing runs without it, and what root may do with the person's own,
-# are other questions in the same words; so is what runs as root now, for which
-# "running" and "using" are none of the words above.
+# are other questions in the same words; so are what runs as root now and what
+# the file sudoers holds: "running", "using" and "sudoers" are none of them.
 _NOT_THE_OWN_SUDO = re.compile(r"\bwithout (?:any )?(?:sudo|root)\b|\broot (?:have )?access (?:my|this|the)\b")
 
 

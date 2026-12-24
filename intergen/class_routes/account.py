@@ -45,7 +45,7 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         told = _of_the_account(router, "am I an admin?")
         if told and asked.holds(words, _WITH_A_WORD):
             told = ("Whether sudo asks you for your password I have not read: that stands in this machine's sudo "
-                    "rules, which only root can read. As InterGenOS ships them, sudo asks for it. `sudo -n true` in "
+                    "rules, which only root can read. As InterGenOS ships them, sudo asks for it. `sudo -k -n true` in "
                     "a terminal shows it: it ends without a word where none is asked for, and says that a password "
                     f"is required where one is. {told}")
         elif told and asked.holds(words, ("need sudo", "need root")):
