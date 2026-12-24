@@ -2964,6 +2964,26 @@ _CLEARS_UP_SPACE = re.compile(
     re.IGNORECASE)
 
 
+# "Kill whatever's eating my memory", "end the program that is slowing down my
+# computer": a program named by nothing but what it does to the machine.
+_ENDS_WHAT_IT_DESCRIBES = re.compile(
+    r"^\s*(?:(?:please|hey|hi|ok(?:ay)?|so|just|kindly|now|help\s+me(?:\s+to)?|"
+    r"(?:can|could|would|will)\s+you|i\s+(?:need|want)\s+you\s+to)\b[\s,]*)*"
+    r"(?:force[\s-]+)?(?:kill|end|stop|close|quit|terminate|shut\s+down)\s+(?:off\s+)?"
+    r"(?:(?:whatever|whichever(?:\s+\w+)?|what)(?:['’]?s|\s+is)?|"
+    r"(?:the|any|all(?:\s+the)?)\s+(?:\w+\s+)?(?:program|process|app|application|thing|task)(?:e?s)?"
+    r"(?:\s+(?:that|which)(?:['’]?s|\s+(?:is|are))?)?)\s+"
+    r"(?:(?:eat|us|tak|hogg|slow|drain|consum|chew|fill|overload)ing|eats|uses|takes|hogs|slows|drains)\b"
+    r"[^.;?!]*[\s.!?]*$", re.IGNORECASE)
+
+
+def asks_to_end_what_it_describes(text: str) -> bool:
+    """True for a request to end a program that is named only by what it does
+    to the machine, and nothing else: which one that is, and whether what is
+    open in it may go, is the person's to say."""
+    return bool(_ENDS_WHAT_IT_DESCRIBES.match(text or ""))
+
+
 def asks_to_clear_space(text: str) -> bool:
     """True for a request to clear up space and nothing else: what may go is the
     person's to say, so it is answered with what takes the space."""

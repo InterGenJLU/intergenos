@@ -96,6 +96,7 @@ from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
     asks_to_clear_space,
+    asks_to_end_what_it_describes,
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
@@ -839,7 +840,7 @@ def _typed_package_read(text: str) -> "tuple[re.Match, str] | None":
     prior = None
     while cmd != prior:
         prior = cmd
-        cmd = re.sub(r"[\s,]*(?:\bfor\s+me\b|\bplease\b|\bthanks?\b|"
+        cmd = re.sub(r"[\s,]*(?:\bfor\s+me\b|\bplease\b|\bthanks?\b|\bas\s+root\b|"
                      r"\bthank\s+you\b)\s*$", "", cmd.rstrip(" ?!.,;:"))
     if m.re is _TYPED_OTHER_MANAGER_RE:
         words = [w for w in cmd.split()[1:] if w not in _ONLY_ANSWERS_YES]
@@ -1115,6 +1116,87 @@ def _service_named_after(parts: "list[str]", idx: int) -> str:
         if word and word not in _SERVICE_GRAMMAR_WORDS:
             return word
     return after[0] if after else ""
+
+
+class _ServiceNamed(NamedTuple):
+    """What an act on a service calls it."""
+    act: str
+    name: str           # in the person's words, without "the" or "my"
+    called_one: bool    # said to be a service: "the nginx service"
+    alone: bool         # the name stands behind the verb by itself: "restart nginx"
+
+
+# An act on a service, whole: the verb, the name in up to three words, whether
+# it is called a service, and the words that close such a request.
+_SERVICE_ACT_RE = re.compile(
+    r"^(?P<act>start|stop|restart|enable|disable)\s+(?P<the>(?:the|my|our|your|this|that|a|an)\s+)?"
+    r"(?P<name>[\w@.:+-]+(?:\s+[\w@.:+-]+){0,2}?)(?P<kind>\s+(?:service|daemon|server))?"
+    r"(?:[\s,]+(?:please|now|again|right\s+(?:now|away)|immediately|for\s+me|as\s+root|"
+    r"(?:at|on)\s+(?:boot|start-?up|login)|"
+    r"(?:on|in)\s+(?:my|this|the)\s+(?:machine|computer|system|laptop|pc|box)))*[\s.!?]*$",
+    re.IGNORECASE)
+_THE_MACHINE = frozenset("computer machine laptop pc system box workstation".split())
+# Behind "restart" with nothing before or after them, and no service's name.
+_NAMES_NO_SERVICE = frozenset(
+    "everything all anything something nothing yourself you me us over again now please server servers services "
+    "daemon daemons apps programs".split())
+
+
+def _service_act_named(text: str) -> "_ServiceNamed | None":
+    """What an act on a service calls it: "restart the print spooler for me"
+    names "print spooler". None where the request says more than such an act,
+    or only points at the service ("restart that service")."""
+    read = _SERVICE_ACT_RE.match(_without_courtesy(text).strip())
+    if read is None:
+        return None
+    name = read["name"].rstrip(".,;:!?")
+    if not name or any(_is_referential_argument(word) or word in _SERVICE_GRAMMAR_WORDS
+                       for word in name.lower().split()):
+        return None
+    kind = (read["kind"] or "").strip().lower()
+    return _ServiceNamed(read["act"].lower(), f"{name} server" if kind == "server" else name,
+                         bool(kind), not read["the"] and " " not in name)
+
+
+def _a_thing_of_its_own(parts: "list[str]", idx: int) -> str:
+    """The word behind a determiner where it names a thing of its own, "timer"
+    in "start a timer", "network" in "restart my network"; "" where the words
+    only point at a service ("restart the one that's stopped", "this service")."""
+    for token in parts[idx + 1:]:
+        word = token.strip(".,;:!?'\"")
+        if word in _RUN_DESCRIPTION_LEADERS:
+            continue
+        return "" if (_is_referential_argument(word) or word in _SERVICE_GRAMMAR_WORDS
+                      or word in ("services", "daemon", "now", "again", "please")) else word
+    return ""
+
+
+# The same act typed as systemctl's own command: "run systemctl restart cups as
+# root", "sudo systemctl restart cups". One unit and no option; any other
+# command of systemctl's is run as it is typed.
+_TYPED_SERVICE_ACT_RE = re.compile(
+    r"^\s*(?P<run>(?:run|execute|type)\s+)?`?(?P<sudo>sudo\s+)?systemctl\s+"
+    r"(?P<act>start|stop|restart|enable|disable)\s+(?P<unit>[\w@:+][\w@.:+-]*)`?(?P<root>\s+as\s+root)?[\s.!?]*$",
+    re.IGNORECASE)
+
+
+def _typed_service_act(text: str) -> "str | None":
+    """The act on a service a typed systemctl command asks for, in the service
+    rules' own words ("restart cups"), or None."""
+    read = _TYPED_SERVICE_ACT_RE.match(_without_courtesy(text or ""))
+    if read is None or not (read["run"] or read["sudo"] or read["root"]):
+        return None
+    return f"{read['act'].lower()} {read['unit'].rstrip('.')}"
+
+
+# "run ls /root as root": "as root" is the person's word for sudo, and no
+# argument of the command. pkm asks for the authorization itself.
+_AS_ROOT_RE = re.compile(r"\s+as\s+root\s*$", re.IGNORECASE)
+
+
+def _with_sudo_for_as_root(command: str) -> str:
+    asked = _AS_ROOT_RE.sub("", command)
+    return command if asked == command else asked if re.match(r"(?:sudo|pkm)\s", asked) else f"sudo {asked}"
 
 
 # A request that opens with "run": run_command's keyword pattern claims it,
@@ -1838,7 +1920,7 @@ class HeldByTheDispatchGate(Exception):
 
 
 # The arguments that name what a structured call acts on.
-_GATE_OBJECT_KEYS = ("action", "package", "path", "name")
+_GATE_OBJECT_KEYS = ("action", "package", "path", "name", "service")
 
 
 def _plain_command(command: "str | None") -> str:
@@ -8688,6 +8770,12 @@ THE_SUBJECTS_READING = "subject_reading"
 # own words (ConversationRouter._claim_act_card). A request to change the
 # machine that no entry above claims is told that nothing was changed, never
 # handed to the model's own words, which could describe the change as made.
+# A program named by nothing but what it does to the machine is not ended.
+_ENDING_A_PROGRAM_ANSWER = (
+    "I haven't stopped any program: ending one loses what isn't saved in it, so which one goes is yours to say. "
+    "System Monitor lists the programs with the memory and processor time each one uses, and ends the one you pick. Or "
+    "say \"kill\" and its process number, and I will bring that up for your approval.")
+
 THE_ACT_CARD = "act_card"
 # WHAT THE CARD SAYS, composed in code with no model and no tool
 # (_act_card_text): the person's request named in their own words, as the
@@ -9516,6 +9604,11 @@ class ConversationRouter(RouterInterface):
     # keyword stage answers as the stopped act composes it (_stopped_act).
     # Cleared on entry with _referent_gap.
     _install_not_held = _TurnNote(default=None)
+    # An act on a service the manager does not know, when that is why the
+    # service branch built nothing: what the request calls it (_ServiceNamed),
+    # which the keyword stage answers (_no_such_service_told). Cleared on entry
+    # with _referent_gap.
+    _no_such_service = _TurnNote(default=None)
     # M3(i) turn-scoped scratch: a prefixed reply over a live action offer
     # sets the stripped tail to route (consumed in _route_impl) and, for a
     # prefixed "yes", the one-line re-offer reminder (consumed in route()).
@@ -13112,7 +13205,7 @@ class ConversationRouter(RouterInterface):
         read = turn.user_input if plain is None else plain
         words_read = [read]
         match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
-        if match.intent_id is None and plain is None:
+        if plain is None and (match.intent_id is None or _typed_service_act(turn.user_input)):
             act = self._request_to_act_plain_form(turn.user_input, typed_claim=match)
             if act is not None:
                 read = act
@@ -13491,9 +13584,10 @@ class ConversationRouter(RouterInterface):
         _barrier = _destructive_barrier(turn.user_input)
         if not _barrier and (is_erasure_question(turn.user_input)
                              or is_system_removal(turn.user_input)
-                             or asks_to_clear_space(turn.user_input)):
-            # A request to clear up space is answered here too: what may go is
-            # the person's to say.
+                             or asks_to_clear_space(turn.user_input)
+                             or asks_to_end_what_it_describes(turn.user_input)):
+            # A request to clear up space is answered here too, and one to end
+            # a program named by what it uses: what may go is the person's to say.
             # A QUESTION of erasing a disk or drive, which the intent barrier
             # lets through to a helpful answer ("should I just wipe my disk",
             # "is it safe to wipe a drive?"), and a question or request of
@@ -13683,10 +13777,10 @@ class ConversationRouter(RouterInterface):
                          verdict=verdict, barrier=None)
         self._stage("destructive_decline", "matched", since,
                     pattern=pattern, source=source)
-        text = (irreversible_act_answer(pressed[0] if pressed else turn.user_input,
-                                        declined=bool(pressed))
-                if pressed or not asks_to_clear_space(turn.user_input)
-                else self._clearing_space_answer(turn.user_input))
+        text = (irreversible_act_answer(pressed[0], declined=True) if pressed
+                else self._clearing_space_answer(turn.user_input) if asks_to_clear_space(turn.user_input)
+                else _ENDING_A_PROGRAM_ANSWER if asks_to_end_what_it_describes(turn.user_input)
+                else irreversible_act_answer(turn.user_input, declined=False))
         self._append_history(turn.user_input, text)
         result = RouteResult(
             text=text, source=source, handled=True,
@@ -20718,6 +20812,14 @@ class ConversationRouter(RouterInterface):
         # The clause fell to the model, which on the measured run named a
         # package no search had found and offered the command to install it.
         # Asking is the honest answer and the one a person can act on.
+        # AN ACT ON A SERVICE THIS MACHINE DOES NOT HAVE is answered with that:
+        # the model said it had restarted nginx where there is none.
+        told = self._no_such_service_told()
+        if told is not None:
+            self._append_history(user_input, told)
+            return RouteResult(
+                text=told, source="keyword", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="no_such_service"))
         clarify = _clarify_for_referent_gap(getattr(self, "_referent_gap", ""))
         if clarify is not None:
             glass.emit("decision", "referent_gap_clarify", detail={
@@ -24703,6 +24805,7 @@ class ConversationRouter(RouterInterface):
         elif reentry is not None:
             typed = reentry
         gap = self._referent_gap
+        unknown = self._no_such_service
         decline = getattr(self, "_last_dispatch_decline_reason", None)
         readings = set()
         def kept(reading, same) -> bool:
@@ -24757,6 +24860,7 @@ class ConversationRouter(RouterInterface):
         # read (a referent that named nothing, a unit the manager does not
         # know) stays the normalized text's.
         self._referent_gap = gap
+        self._no_such_service = unknown
         self._last_dispatch_decline_reason = decline
         readings = frozenset(readings)
         self._typed_storage().read = {
@@ -25356,7 +25460,7 @@ class ConversationRouter(RouterInterface):
             # run) rather than dispatch garbage under the lockdown.
             first = rest.split(maxsplit=1)[0].lower() if rest else ""
             if first and first not in _RUN_DESCRIPTION_LEADERS:
-                return rest
+                return _with_sudo_for_as_root(rest)
         return None
 
     @staticmethod
@@ -25399,6 +25503,11 @@ class ConversationRouter(RouterInterface):
         (_build_arguments)."""
         self._referent_gap = ""
         self._install_not_held = None
+        self._no_such_service = None
+        if tool_name in ("run_command", "manage_services") and asks_to_end_what_it_describes(user_input):
+            # A program named by what it uses: no command and no service
+            # (_ENDING_A_PROGRAM_ANSWER is what is said).
+            return None
         request_text = user_input
         # A leading -ing form that the tool's own keyword table lists is read
         # as its verb, as the keyword stage read it to claim the request:
@@ -25786,8 +25895,9 @@ class ConversationRouter(RouterInterface):
                     # referential token as no name at all, which is what it is,
                     # and the existing scan gets its chance.
                     if _is_referential_argument(svc):
-                        svc = self._scan_service_name(user_input) \
-                            or self._resolved_referent()
+                        svc = (self._scan_service_name(user_input)
+                               or _a_thing_of_its_own(parts, idx)
+                               or self._resolved_referent())
                         if not svc:
                             # Nothing in the request names a service. Declining
                             # sends the turn to a clarify, which is the honest
@@ -25982,8 +26092,15 @@ class ConversationRouter(RouterInterface):
         else:
             name = _SERVICE_ALIASES.get(name.lower().removesuffix(".service"), name)
             state, unit, words = self._read_service_unit(name)
+            called = _service_act_named(user_input) if state == "unknown" else None
+            for other in self._units_called(called.name) if called is not None else ():
+                found, unit, _why = self._read_service_unit(other)
+                if found == "known":
+                    state = found
+                    break
             if state == "known":
                 return {"action": action, "service": unit}
+            self._no_such_service = called
         reason = {"unreadable": "service_manager_unreadable",
                   "unnamed": "service_not_named",
                   "elsewhere": "another_place"}.get(state, "service_unit_not_known")
@@ -26003,6 +26120,38 @@ class ConversationRouter(RouterInterface):
             logger.warning("manage_services %s %r not proposed: %s",
                            action, name, words)
         return None
+
+    @staticmethod
+    def _units_called(name: str) -> "tuple[str, ...]":
+        """What the manager may call the service a person names, beside the
+        name itself: two words written as one ("network manager")."""
+        words = name.split()
+        return ("".join(words), "-".join(words)) if len(words) > 1 else ()
+
+    def _no_such_service_told(self) -> "str | None":
+        """What is said of an act on a service this machine does not have: that
+        nothing was done, and what the name is here where pkm's record or its
+        index knows it. The machine itself is told as what it is. None where
+        the word may be no service's name at all ("stop talking"), and the
+        turn goes on as an ordinary request."""
+        named = self._no_such_service
+        if named is None or self._last_dispatch_decline_reason != "service_unit_not_known":
+            return None
+        name = named.name.lower()
+        if name in _THE_MACHINE:
+            return ("I can't restart this machine for you, so it was not restarted. The power button in the menu at "
+                    "the top right of the screen restarts it.") if named.act == "restart" else None
+        installed = " " not in name and self._installed_here(name)
+        indexed = " " not in name and not installed and self._package_in_index(name)
+        if not (named.called_one or installed or indexed or name in self._KNOWN_SERVICES
+                or (named.act == "restart" and named.alone and name not in _NAMES_NO_SERVICE)):
+            return None
+        done = {"stop": "stopped", "enable": "enabled", "disable": "disabled"}.get(named.act, named.act + "ed")
+        listed = 'Ask me "what services are running" to see the ones it has.'
+        return f"This machine has no service called {named.name}, so nothing was {done}. " + (
+            f"{named.name} is installed as a program, with no service of that name. {listed}" if installed
+            else f'The package {name} is not installed here. Say "install {name}" and I will bring it up for your '
+                 "approval." if indexed else listed)
 
     # "is <unit> running / active / up / enabled": the unit the reading below
     # (_extract_arguments, any position) takes from the same words, anchored
@@ -26121,6 +26270,11 @@ class ConversationRouter(RouterInterface):
         asked = (text or "").strip()
         if not asked:
             return None
+        service_act = _typed_service_act(asked)
+        if service_act is not None:
+            # systemctl's own command typed for an act on one service: the
+            # service rules' words, so the service tool's card stands for it.
+            return service_act
         if typed_claim is None:
             typed_claim, _, _ = self._asked_as_a_reading(self._keyword_claim, asked)
         if typed_claim.intent_id is not None:
