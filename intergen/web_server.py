@@ -2780,6 +2780,9 @@ class WebServer:
                 Message(role=MessageRole.USER,
                         content=f"[file: {filename}]\n{text}")
             )
+            # For the card of a write that comes after it to name.
+            ctx.conversation.ingress_tracker.record_read_from_outside(
+                "file", filename)
             await ctx.ws.send_json({
                 "type": "file_loaded",
                 "filename": filename,

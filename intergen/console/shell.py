@@ -772,6 +772,7 @@ class ConsoleShell:
             "  Ctrl+C         Cancel stream / exit (if idle)\n"
             "  Ctrl+D         Exit console\n"
             "  Ctrl+L         Clear the chat and the model's buffer (as /clear)\n"
+            "  PgUp, PgDn     Move back and on through the conversation\n"
             "  Esc            Dismiss gate prompt (deny)"
         )
         self._add_message("system", help_text, "help")

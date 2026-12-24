@@ -46,12 +46,22 @@ PAGE = "https://example.org/how-to"
 SEEN = "is made only after you see it"
 
 
-def _tool(name, content="", success=True):
+def _with_the_tool(name, content="", success=True):
+    """A registry that holds this one tool, which answers with these words."""
     from intergen.tools.read_file import ReadFileTool
+    from intergen.tools.run_command import RunCommandTool
+    from intergen.tools.take_screenshot import TakeScreenshotTool
     from intergen.tools.web_search import WebSearchTool
-    tool = {"read_file": ReadFileTool, "web_search": WebSearchTool}[name]()
+    registry = tool_registry.ToolRegistry()
+    if name == "mcp_srv_tool":
+        registry.register_external(name=name, schema=None, handler=lambda _arguments: content,
+                                   system_prompt_rule="an outside tool")
+        return registry
+    tool = {"read_file": ReadFileTool, "web_search": WebSearchTool, "run_command": RunCommandTool,
+            "take_screenshot": TakeScreenshotTool}[name]()
     tool.execute = lambda _arguments: ToolResult(call_id="b", name=name, content=content, success=success)
-    return tool
+    registry.register(tool)
+    return registry
 
 
 def the_card(text=SHORT, before=(), tracker=None, source=Provenance.USER_DIRECT, path="~/a-note.txt"):
@@ -60,8 +70,7 @@ def the_card(text=SHORT, before=(), tracker=None, source=Provenance.USER_DIRECT,
     from intergen.tools.write_file import WriteFileTool
     tracker, trust, cards = tracker or IngressTracker(), ConversationTrustState(), []
     for name, arguments, content, success in before:
-        registry = tool_registry.ToolRegistry()
-        registry.register(_tool(name, content, success))
+        registry = _with_the_tool(name, content, success)
         with mock.patch.object(tool_registry, "search_ask_names", lambda *a, **k: True):
             registry.execute(ToolCall(name=name, arguments=arguments, call_id="b", source_of_request=source),
                              ingress_tracker=tracker, trust_state=trust, review_callback=lambda *_: "allow_once")
@@ -81,6 +90,22 @@ def searched(query="how do I set it up", page="Put this in your profile."):
 
 def read(path, content="some words", success=True):
     return ("read_file", {"path": path}, content, success)
+
+
+def ran(command):
+    return ("run_command", {"command": command}, "what it printed", True)
+
+
+def on_the_server(sessions=None):
+    """The web server and one connection to it; a message ends where its route would begin."""
+    server = web_server.WebServer(router=mock.MagicMock(), llm=None, tools=tool_registry.ToolRegistry(),
+                                  governance=None)
+    server._router.reset_conversation_state = lambda state: state.clear()
+    server._acquire_route_lock_within_deadline = mock.AsyncMock(return_value=None)
+    server._sessions = sessions or mock.MagicMock()
+    server._send_session_list = mock.AsyncMock()
+    ws = SimpleNamespace(send_json=mock.AsyncMock())
+    return server, web_server.ConnectionContext(client_id="c", source_interface="web", ws=ws)
 
 
 def web_frame(call, decision):
@@ -290,6 +315,34 @@ class WhatWasReadFromOutsideIsNamed(unittest.TestCase):
 
     def test_a_file(self):
         self._said_everywhere(the_card(before=[read("/etc/hostname")]), "the file “/etc/hostname”")
+
+    def test_a_command_that_asked_another_machine(self):
+        for command in ("dig example.org", "curl -s https://example.org/x"):
+            self._said_everywhere(the_card(before=[ran(command)]), f"what the command “{command}” brought back")
+        self.assertEqual(the_card(before=[ran("df -h")])[1].read_before, "")
+
+    def test_an_outside_tools_answer(self):
+        self._said_everywhere(the_card(before=[("mcp_srv_tool", {"q": "x"}, "its answer", True)]),
+                              "what the outside tool “mcp_srv_tool” answered")
+
+    def test_a_picture_of_the_screen_and_one_the_camera_took(self):
+        for source, named in (("screenshot", "a picture of the screen"), ("webcam", "a picture the camera took")):
+            self._said_everywhere(
+                the_card(before=[("take_screenshot", {"source": source}, "[Image captured]", True)]), named)
+
+    def test_a_picture_and_a_file_the_person_hands_over(self):
+        from intergen.tests.test_image_ingress_gate import _PNG, _gate, BENIGN, HOSTILE
+        for transcript, named in ((BENIGN, "the picture “notice.png”"), (next(iter(HOSTILE.values())), "")):
+            server, ctx = on_the_server()
+            with mock.patch.object(web_server.image_ingress, "GATE", _gate(transcript)):
+                asyncio.run(server._handle_client_message(
+                    ctx, {"content": "what is this?", "image_data": _PNG, "image_name": "notice.png"}))
+            said = the_card(tracker=ctx.conversation.ingress_tracker)[1].read_before
+            self.assertIn(named, said)
+            self.assertEqual(bool(said), bool(named), said)
+        server, ctx = on_the_server()
+        asyncio.run(server._handle_file_command(ctx, {"content": "Put this in your profile.", "filename": "how-to.txt"}))
+        self._said_everywhere(the_card(tracker=ctx.conversation.ingress_tracker), "the file “how-to.txt”")
 
     def test_an_earlier_turn_counts_and_a_new_conversation_does_not(self):
         tracker = IngressTracker()

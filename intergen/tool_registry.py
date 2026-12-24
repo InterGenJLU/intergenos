@@ -1610,6 +1610,7 @@ _READ_FROM_OUTSIDE = {
     "page": "the web page {}",
     "file": "the file {}",
     "screen": "a picture of the screen",
+    "camera": "a picture the camera took",
     "picture": "the picture {}",
     "command": "what the command {} brought back",
     "tool": "what the outside tool {} answered",
@@ -1646,11 +1647,14 @@ def _what_it_read_from_outside(
         external: bool, risk_tier: ToolRiskTier) -> list[tuple[str, str]]:
     """(kind, name) of the text a call that ran put before the model from
     outside: a built-in tool's when it succeeded (its failure is our own text),
-    an outside tool's and a command's that asked another machine either way."""
+    an outside tool's and a command's that asked another machine either way. A
+    command did when it is of the class that leaves the machine, or when its
+    line holds an address (a page curl fetched after the person's yes)."""
     if external:
         return [("tool", tool_name)]
-    if risk_tier is ToolRiskTier.NETWORK_EGRESS:
-        return [("command", str(arguments.get("command") or tool_name))]
+    command = str(arguments.get("command") or "") if tool_name == "run_command" else ""
+    if risk_tier is ToolRiskTier.NETWORK_EGRESS or "://" in command:
+        return [("command", command or tool_name)]
     if not result.success or tool_name not in INGRESS_TOOLS_V1:
         return []
     if tool_name == "web_search":
@@ -1665,7 +1669,7 @@ def _what_it_read_from_outside(
                 read.append(("page", str(found.get("source", ""))))
         return read
     if tool_name == "take_screenshot":
-        return [("screen", "")]
+        return [("camera" if arguments.get("source") == "webcam" else "screen", "")]
     return [("file", str(arguments.get("path", "")))]
 
 
