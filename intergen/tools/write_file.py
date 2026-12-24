@@ -1419,6 +1419,9 @@ class WriteFileTool(BaseTool):
                 # the same boundary applies to it.
                 old_content = dispatch_token.read_text_refusing_install_secrets(
                     path)
+                if append and old_content and not old_content.endswith("\n"):
+                    # The words added begin a line of their own.
+                    content = "\n" + content
                 new_content = old_content + content if append else content
                 if old_content == new_content:
                     return ToolResult(
@@ -1625,7 +1628,7 @@ class WriteFileTool(BaseTool):
             )
 
         if diff_text and append:
-            size = len(content)
+            size = len(arguments["content"])
             result_text = (f"Appended {size} character{'' if size == 1 else 's'} "
                            f"to {path}:\n{diff_text}")
         elif diff_text:

@@ -1109,8 +1109,8 @@ def describe_call(tool_call: "ToolCall",
                             f"file is already there could not be checked, and "
                             f"one that is keeps what it holds")
             else:
-                sentence = (f"Append {chars} to the end of {target}, after what "
-                            f"it holds now")
+                sentence = (f"Append {chars} to the end of {target}, on a new "
+                            f"line after what it holds now")
         elif there is None:
             sentence = f"Write {chars} to {target}, a new file"
         elif there == "unknown":
@@ -1354,7 +1354,7 @@ _SUCCESS_LINE_TOOLS = frozenset({"write_file", "manage_services",
 
 def _the_write_told(args: dict[str, Any], content: str) -> str:
     """write_file's success from its own result: "Created P (N lines)",
-    "Updated P:" over a diff, or "No changes needed — … : P", with the
+    "Updated P:" or "Appended N characters to P:" over a diff, or "No changes needed — … : P", with the
     never-list's untrusted banner kept first when the result opens with it."""
     from intergen.tools.write_file import _UNTRUSTED_BANNER
     banner = ""
@@ -1375,6 +1375,13 @@ def _the_write_told(args: dict[str, Any], content: str) -> str:
         line = (f"Emptied {path}: what it held was replaced with nothing."
                 if size == 0 else
                 f"Wrote {chars} to {path}, replacing what it held.")
+    elif first.startswith("Appended ") and first.endswith(":") and " to " in first:
+        path = sanitize_for_display(first.split(" to ", 1)[1][:-1])
+        words = str(args.get("content", "") or "").strip("\n")
+        # A short line is told as it was added, a longer text by its size.
+        added = (f'"{sanitize_for_display(words)}"'
+                 if len(words) <= 60 and "\n" not in words else chars)
+        line = f"Added {added} to {path}, after what it held."
     elif first.startswith("No changes needed") and ": " in first:
         path = sanitize_for_display(first.split(": ", 1)[1])
         line = f"{path} already held exactly that, so nothing was changed."

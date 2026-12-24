@@ -306,8 +306,8 @@ def test_an_append_onto_a_file_already_there_is_carded_as_an_append(
     assert len(rec.cards) == 1 and rec.ran == [] and rec.privileged == []
     assert notes.read_text() == "milk\n"
     act = describe_call(call, rec.registry.get_tool("write_file"))
-    assert act.what == (f"Append 4 characters to the end of {notes}, after "
-                        f"what it holds now."), act
+    assert act.what == (f"Append 4 characters to the end of {notes}, on a new "
+                        f"line after what it holds now."), act
 
 
 def test_a_write_to_the_home_is_carded_with_its_target_whole(state, monkeypatch):

@@ -47,6 +47,7 @@ from intergen import route_classifier
 from intergen import route_dispatch
 from intergen import turn_work
 from intergen import verb_forms
+from intergen.add_to_file import as_an_addition
 from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
@@ -20139,7 +20140,17 @@ class ConversationRouter(RouterInterface):
         action: the model chose the act, and the person named its object. A
         call the tool accepts as it is, a call to another tool, and a call
         whose action the tool does not have are returned unchanged, and the
-        registry decides them as before."""
+        registry decides them as before.
+
+        A write of a file the person asked to add to is grounded here too, on
+        both paths: one that would leave out what the file holds becomes the
+        append of what it adds (add_to_file.as_an_addition)."""
+        if getattr(call, "name", "") == "write_file" and isinstance(call.arguments, dict):
+            adding = as_an_addition(call.arguments, user_input or "")
+            if adding is None:
+                return call
+            glass.emit("decision", "write_call_adds", detail={"path": adding["path"]})
+            return dataclasses.replace(call, arguments=adding)
         if getattr(call, "name", "") != "manage_packages":
             return call
         tools = getattr(self, "_tools", None)
