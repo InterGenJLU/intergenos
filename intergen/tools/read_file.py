@@ -63,6 +63,19 @@ def summarize_file_read(header: str, body: str, after: str = "") -> str | None:
     return f"{summary}\n{after}" if after else summary
 
 
+def may_not_be_looked_for(path: Path) -> bool:
+    """Whether a folder above ``path`` is closed to this account. A file that is
+    there and one that is not then look alike, and "not found" would tell the
+    person that theirs is gone."""
+    try:
+        path.stat()
+    except PermissionError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 class ReadFileTool(BaseTool):
     """Read a file and return its contents."""
 
@@ -147,6 +160,14 @@ class ReadFileTool(BaseTool):
             )
 
         if not path.exists():
+            if may_not_be_looked_for(path):
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=f"Cannot look for the file: {path}: permission denied on a folder above it",
+                    success=False, executed=False, outcome="unavailable",
+                    refusal=(f"whether there is a file at {str(path)!r} is not known: your account "
+                             f"may not look into the folder it would stand in"),
+                )
             return ToolResult(
                 call_id="", name=self.name,
                 content=f"File not found: {path}", success=False,

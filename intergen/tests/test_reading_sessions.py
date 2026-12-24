@@ -124,3 +124,74 @@ def test_a_source_cannot_escape_the_root(tmp_path, monkeypatch):
     monkeypatch.setattr(reader().subprocess, "run", unexpected)
     result = reader().read(root)
     assert result["status"] == "unavailable" and "outside" in result["errors"][0]["error"]
+
+
+BUS = "run/dbus/system_bus_socket"
+SAID = """
+Id=2
+Name=someone
+Timestamp=Wed 2026-12-16 10:27:43 UTC
+Remote=no
+RemoteHost=
+Class=user
+State=active
+
+Id=9797
+Name=someone
+Timestamp=Thu 2026-12-24 07:05:41 UTC
+Remote=yes
+RemoteHost=192.0.2.7
+Class=user
+State=active
+"""
+HELD = '[{"session":"2","uid":1000,"user":"someone"},{"session":"9797","uid":1000,"user":"someone"}]\n'
+
+
+def login_manager(root, monkeypatch, *answers):
+    """loginctl at the root's own bus, answering in turn: (exit code, what it prints)."""
+    put(root, BUS)
+    calls, left = [], list(answers)
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        assert argv[:2] == ["/usr/bin/loginctl", "--no-pager"]
+        assert kwargs["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC",
+                                 "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={root / BUS}"}
+        assert kwargs["stdin"] is subprocess.DEVNULL and kwargs["timeout"] == 5
+        code, said = left.pop(0)
+        return subprocess.CompletedProcess(argv, code, "" if code else said, said if code else "")
+    monkeypatch.setattr(reader().subprocess, "run", run)
+    return calls
+
+
+def test_the_login_managers_sessions_are_read_with_the_ones_that_have_no_terminal(tmp_path, monkeypatch):
+    calls = login_manager(tmp_path, monkeypatch, (0, HELD), (0, SAID))
+    assert reader().managed(tmp_path) == {"status": "ok", "errors": [], "readings": [
+        {"Id": "2", "Name": "someone", "Timestamp": "Wed 2026-12-16 10:27:43 UTC", "Remote": "no", "RemoteHost": "",
+         "Class": "user", "State": "active"},
+        {"Id": "9797", "Name": "someone", "Timestamp": "Thu 2026-12-24 07:05:41 UTC", "Remote": "yes",
+         "RemoteHost": "192.0.2.7", "Class": "user", "State": "active"}]}
+    assert calls[0][2:] == ["--json=short", "list-sessions"] and calls[1][2] == "show-session"
+    assert calls[1][-3:] == ["--", "2", "9797"]
+
+
+def test_a_session_that_ends_between_the_two_questions_is_asked_for_once_more(tmp_path, monkeypatch):
+    gone = (1, "Failed to get path for session '9797': No session '9797' known")
+    calls = login_manager(tmp_path, monkeypatch, (0, HELD), gone, (0, '[{"session":"2"}]'), (0, SAID.split("\n\n")[0]))
+    result = reader().managed(tmp_path)
+    assert result["status"] == "ok" and [row["Id"] for row in result["readings"]] == ["2"] and len(calls) == 4
+
+
+@pytest.mark.parametrize("answers", [
+    ((1, "no answer"), (1, "no answer")), ((0, "no json"), (0, "no json")), ((0, HELD), (0, "Id=2"), (0, HELD), (0, "Id=2"))])
+def test_a_login_manager_that_does_not_answer_is_told_as_unavailable(tmp_path, monkeypatch, answers):
+    login_manager(tmp_path, monkeypatch, *answers)
+    result = reader().managed(tmp_path)
+    assert result["status"] == "unavailable" and result["readings"] == [] and len(result["errors"]) == 1
+
+
+def test_a_root_without_a_bus_and_a_manager_without_a_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(reader().subprocess, "run", lambda *_a, **_k: pytest.fail("no bus, and a command ran"))
+    assert reader().managed(tmp_path) == {"status": "not present", "readings": [], "errors": []}
+    calls = login_manager(tmp_path, monkeypatch, (0, "[]\n"))
+    assert reader().managed(tmp_path) == {"status": "ok", "readings": [], "errors": []} and len(calls) == 1

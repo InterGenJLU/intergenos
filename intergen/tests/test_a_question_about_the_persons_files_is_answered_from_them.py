@@ -101,6 +101,20 @@ def test_a_folder_is_told_by_what_it_holds(home, typed, told):
     assert said is None if told is None else said.startswith(told), said
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("typed", ["list the files in ~/Locked", "how many files are in ~/Locked", "what's in my locked folder?"])
+def test_a_folder_that_may_not_be_read_is_not_told_as_empty(home, typed):
+    (home / "Locked").mkdir()
+    (home / "Locked/kept.txt").write_text("kept")
+    (home / "Locked").chmod(0)
+    try:
+        assert _tell(typed) == "The folder `~/Locked` is not one your account may read, so I have not seen what it holds."
+        assert _tell("list the files in ~/Locked/inside") == (
+            "I can't tell whether there is a folder `~/Locked/inside`: your account may not look where it would stand.")
+    finally:
+        (home / "Locked").chmod(0o700)
+
+
 def test_a_name_that_two_folders_have_is_asked_about(home):
     for top in ("work", "Documents"):
         (home / top / "taxes").mkdir()

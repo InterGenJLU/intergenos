@@ -27,6 +27,7 @@ from intergen import dispatch_token, engine_key, http_deadline, tool_process
 from intergen.held_open import HeldOpenRefused
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
+from intergen.tools.read_file import may_not_be_looked_for
 
 log = logging.getLogger(__name__)
 
@@ -128,6 +129,14 @@ class AnalyzeFileTool(BaseTool):
             )
 
         if not path.exists():
+            if may_not_be_looked_for(path):
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=f"Cannot look for the file: {path}: permission denied on a folder above it",
+                    success=False, executed=False, outcome="unavailable",
+                    refusal=(f"whether there is a file at {str(path)!r} is not known: your account "
+                             f"may not look into the folder it would stand in"),
+                )
             return ToolResult(
                 call_id="", name=self.name,
                 content=f"File not found: {path}", success=False,

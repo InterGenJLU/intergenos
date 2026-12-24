@@ -184,6 +184,22 @@ def test_the_record_reads_the_database_pkm_writes(repo, tmp_path, monkeypatch):
                          + package_questions.WHAT_PKM_CAN_DO)
 
 
+def test_the_history_is_read_to_its_oldest_row(repo, tmp_path, monkeypatch):
+    # What was installed last may stand behind hundreds of updates: cut at its
+    # newest 200 rows, the history was told to record no installation at all.
+    import pkm.database
+    path = tmp_path / "pkm.db"
+    db = pkm.database.PackageDB(db_path=path)
+    db.log_operation("install", "gimp", new_version="3.0", method="archive")
+    for _update in range(250):
+        db.log_operation("upgrade", "mesa", old_version="1", new_version="2", method="archive")
+    db.close()
+    monkeypatch.setattr(pkm.database, "DB_PATH", path)
+    record = package_questions.PackageRecord()
+    assert [row["package_name"] for row in record.history("")].count("gimp") == 1
+    assert len(record.history("")) == 251 and len(record.history("mesa")) == 250
+
+
 def test_a_database_pkm_has_not_written_is_said_unread(repo, tmp_path,
                                                          monkeypatch):
     import pkm.database

@@ -2,7 +2,7 @@
 the driver of its graphics card, and who is logged in. The version stands in
 /etc/os-release, the desktop in this session's own environment with its release
 by pkm's record, a card's driver at the card's place among the kernel's
-devices, and the logins in the record that who reads
+devices, and the logins with the login manager and in the record that who reads
 (intergen.readings.sessions).
 """
 
@@ -35,6 +35,9 @@ _SUBJECTS = (
 _WHICH = ("which", "what", "what's", "am i", "is this", "version", "do i have")
 _NAMED = {"gnome": ("GNOME", "gnome-shell"), "kde": ("KDE Plasma", "plasma-workspace"), "xfce": ("Xfce", "xfce4-session")}
 _AT_THE_MACHINE = re.compile(r"(?:login screen|:\d.*|tty\d+|tmux.*|screen.*|)", re.IGNORECASE)
+# Without the login manager's answer no word may say that the logins told are all.
+_MAY_BE_MISSING = (" The login manager gave no answer, so a connection without a terminal, as a file copy makes one, may be missing "
+                   "here.")
 _LOGIN = re.compile(r"(\S+)\s+\S+\s+([A-Z][a-z]{2} +\d+ \d\d:\d\d)(?:\s+\((.*)\))?\s*")
 
 
@@ -104,12 +107,25 @@ def _since(said: str) -> datetime:
 
 
 def _logins(_router) -> str | None:  # noqa: ANN001
-    """Who is logged in, from where, and since when."""
-    read = sessions.read(_ROOT)
-    if read["status"] != "ok":
+    """Who is logged in, from where, and since when. The login manager holds
+    every login, and the record that who reads only those with a terminal: a
+    command, a file copy or a forwarded port over ssh stands in none."""
+    read, managed = sessions.read(_ROOT), sessions.managed(_ROOT)
+    if read["status"] != "ok" and managed["status"] != "ok":
         return None
+    whole = managed["status"] == "ok"
     since: dict[tuple[str, str], datetime] = {}
-    for line in read["readings"][0]["records"]:
+    for row in managed["readings"]:
+        if not row["Class"].startswith("user") or row["State"] == "closing":
+            continue  # the login screen's own, a service's, or one that has ended
+        place = ("at this machine" if row["Remote"] != "yes" else
+                 f"from {asked.quoted(row['RemoteHost'])}" if row["RemoteHost"] else "from another machine")
+        try:
+            when = datetime.strptime(row["Timestamp"], "%a %Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc).astimezone()
+        except ValueError:
+            return None
+        since[row["Name"], place] = min(when, since.get((row["Name"], place), when))
+    for line in read["readings"][0]["records"] if read["status"] == "ok" else ():
         found = _LOGIN.fullmatch(line)
         if found is None:
             return None
@@ -117,12 +133,14 @@ def _logins(_router) -> str | None:  # noqa: ANN001
         when = _since(found[2])
         since[found[1], place] = min(when, since.get((found[1], place), when))
     if not since:
-        return "The record of the logins on this machine is empty: nobody stands in it as logged in."
+        return ("Nobody is logged in to this machine, by its login manager and its record of the logins." if whole else
+                "Nobody stands in this machine's record of the logins." + _MAY_BE_MISSING)
     you, names = pwd.getpwuid(os.getuid()).pw_name, list(dict.fromkeys(name for name, _place in since))
     told = [f"{name}{' (you)' if name == you and len(names) > 1 else ''}, {place}, since {when:%B %-d, %H:%M}"
             for (name, place), when in since.items()]
-    return (f"{'Nobody but you is' if names == [you] else 'One account is' if len(names) == 1 else f'{len(names)} accounts are'} "
-            f"logged in: {'; '.join(told)}.")
+    who = (f"{len(names)} accounts are" if len(names) > 1 else "One account is" if names != [you] else
+           "Only your account is" if whole else "Your account is")
+    return f"{who} logged in: {'; '.join(told)}." + ("" if whole else _MAY_BE_MISSING)
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201

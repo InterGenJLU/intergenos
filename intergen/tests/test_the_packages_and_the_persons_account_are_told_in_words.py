@@ -130,8 +130,8 @@ def test_the_files_of_a_package_are_checked_by_pkm_and_told_as_it_found_them(typ
     asked_of = _Router(said="✓ firefox: ok (39 files verified)\n")
     turn = SimpleNamespace(user_input=typed, t0=0.0)
     assert packages.answer(asked_of, turn, typed) == (
-        "firefox 140.9-2 is intact: pkm compared its 39 files with what it recorded when they were installed, and none is "
-        "missing or changed.")
+        "pkm found nothing wrong with firefox 140.9-2: it compared what its 39 files hold with what it recorded when they were "
+        "installed, and none is missing or changed. Their permissions and owners are not compared.")
     assert asked_of.ran == ["pkm verify firefox"]
     faulty = _tell(packages, typed, failed="missing (1):\n    /usr/bin/firefox\n[exit code: 1]")
     assert faulty == ("pkm checked the files of firefox 140.9-2 and not all is in order: missing (1): /usr/bin/firefox "

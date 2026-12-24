@@ -57,8 +57,8 @@ def _of(kind: str, found: list[dict]) -> str:
                     f" {asked.listed(made)} may be one: a virtual machine or a VPN makes such a link, and which of "
                     "them made it is not read here." if made else ""))
     thing = "Wi-Fi adapter" if kind == "wifi" else "wired network port"
-    if not here:
-        return f"This machine has no {thing}."
+    if not here:  # the kernel lists a link only where a driver runs it
+        return f"I see no {thing} on this machine. One without a driver would not show here."
     names = asked.listed([row["name"] for row in here])
     if up:
         return f"{'Wi-Fi' if kind == 'wifi' else 'The wired connection'} is up ({asked.listed(up)})."

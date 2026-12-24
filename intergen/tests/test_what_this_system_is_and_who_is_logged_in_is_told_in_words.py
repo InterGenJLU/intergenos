@@ -17,11 +17,19 @@ CARDS = ("06:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/A
          "0e:00.0 VGA compatible controller: NVIDIA Corporation AD107M [GeForce RTX 4060] (rev a1)")
 
 
+def _session(name, host=None, when="Tue 2026-06-16 10:25:40 UTC", kind="user", state="active"):  # noqa: ANN001, ANN202
+    """A session as the login manager holds it; ``host`` is where a remote one comes from, "" where it does not say."""
+    return {"Id": "1", "Name": name, "Timestamp": when, "Remote": "no" if host is None else "yes", "RemoteHost": host or "",
+            "Class": kind, "State": state}
+
+
 @pytest.fixture(autouse=True)
 def here(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
-    """This system, constructed: ``logins`` is what who prints, ``cards`` the lines of the graphics cards."""
+    """This system, constructed: ``logins`` is what who prints, ``sessions`` what the login manager holds, ``cards`` the lines of the
+    graphics cards."""
     held = SimpleNamespace(logins=["someone  seat0        Jun 16 10:25 (login screen)", "someone  tty2         Jun 16 10:26 (tty2)"],
-                           cards=CARDS[:1], packages={"gnome-shell": "49.4", "mesa": "25.3.5"}, root=tmp_path)
+                           cards=CARDS[:1], packages={"gnome-shell": "49.4", "mesa": "25.3.5"}, root=tmp_path,
+                           sessions=[_session("someone"), _session("someone", kind="manager"), _session("other", kind="manager")])
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc/os-release").write_text('NAME="InterGenOS"\nVERSION="R001.4 (Revival)"\nPRETTY_NAME="InterGenOS R001.4 (Revival)"\n')
     for slot, driver in (("0000:06:00.0", "amdgpu"), ("0000:0e:00.0", "nvidia")):
@@ -34,6 +42,8 @@ def here(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
     monkeypatch.setattr(this_system, "read_display_adapters", lambda: "\n".join(held.cards))
     monkeypatch.setattr(this_system.sessions, "read", lambda _root: {"status": "ok", "errors": [], "readings": [
         {"path": "run/utmp", "records": held.logins, "time_zone": "UTC"}]})
+    monkeypatch.setattr(this_system.sessions, "managed", lambda _root: {
+        "status": "unavailable" if held.sessions is None else "ok", "errors": [], "readings": held.sessions or []})
     monkeypatch.setattr(this_system.pwd, "getpwuid", lambda _uid: pwd.struct_passwd(("someone", "x", 1000, 1000, "", "/", "/bin/sh")))
     monkeypatch.setattr(this_system.os, "uname", lambda: SimpleNamespace(release="6.18.51-igos-11"))
     for name, value in (("XDG_CURRENT_DESKTOP", "GNOME"), ("WAYLAND_DISPLAY", "wayland-0"), ("DISPLAY", ":0")):
@@ -60,7 +70,7 @@ def _tell(typed, here):  # noqa: ANN001, ANN202
               "through Mesa 25.3.5.") for typed in (
         "which graphics driver am I using", "what graphics driver is in use", "which gpu driver do I have",
         "what video driver is loaded right now?")),
-    *((typed, "Nobody but you is logged in: someone, at this machine, since June 16, ") for typed in (
+    *((typed, "Only your account is logged in: someone, at this machine, since June 16, ") for typed in (
         "who is logged in", "who else is logged in", "is anyone else logged into this machine?", "who is using this computer",
         "which users are logged in right now")),
 ])
@@ -85,10 +95,45 @@ def test_others_who_are_logged_in_are_named_with_where_they_come_from(here):
     told = _tell("who is logged in", here)
     assert told.startswith("2 accounts are logged in: someone (you), at this machine, since June 16, ")
     assert "; other, from [x](evil.example), since June 4, " in drawn(told) and "; other, at this machine, since" in told
-    here.logins = []
-    assert _tell("who is logged in", here).startswith("The record of the logins on this machine is empty")
+    here.logins, here.sessions = [], []
+    assert _tell("who is logged in", here) == "Nobody is logged in to this machine, by its login manager and its record of the logins."
+    here.logins, here.sessions = [], None
+    assert _tell("who is logged in", here) == (
+        "Nobody stands in this machine's record of the logins. The login manager gave no answer, so a connection without a terminal, "
+        "as a file copy makes one, may be missing here.")
     here.logins = ["a line of another shape"]
     assert _tell("who is logged in", here) is None
+
+
+@pytest.mark.parametrize("typed", ["who is logged in", "is anyone else logged into this machine?", "who is using this computer"])
+def test_a_connection_without_a_terminal_is_told(here, typed):
+    """A command, a file copy or a forwarded port over ssh stands in no record that who reads."""
+    here.sessions.append(_session("someone", "192.0.2.7", "Thu 2026-06-18 07:05:41 UTC"))
+    told = _tell(typed, here)
+    assert told.startswith("Only your account is logged in: someone, at this machine, since June 16, ")
+    assert "; someone, from `192.0.2.7`, since June 18, " in told
+    here.sessions.append(_session("other", "[x](evil.example)", "Thu 2026-06-18 08:05:41 UTC"))
+    told = _tell(typed, here)
+    assert told.startswith("2 accounts are logged in: someone (you), at this machine, since June 16, ")
+    assert "; other, from [x](evil.example), since June 18, " in drawn(told)
+    here.sessions = [_session("other", "", "Thu 2026-06-18 08:05:41 UTC")]
+    here.logins = []
+    assert _tell(typed, here).startswith("One account is logged in: other, from another machine, since June 18, ")
+
+
+@pytest.mark.parametrize("held", [
+    dict(kind="greeter"), dict(kind="lock-screen"), dict(kind="background"), dict(kind="manager-early"), dict(state="closing")])
+def test_what_is_no_persons_login_is_not_told_as_one(here, held):
+    here.sessions.append(_session("other", **held))
+    assert _tell("who is logged in", here).startswith("Only your account is logged in: ")
+
+
+def test_without_the_login_manager_no_word_says_that_these_are_all(here):
+    here.sessions = None
+    told = _tell("who else is logged in", here)
+    assert told.startswith("Your account is logged in: someone, at this machine, since June 16, ")
+    assert told.endswith(" The login manager gave no answer, so a connection without a terminal, as a file copy makes one, may be "
+                         "missing here.")
 
 
 def test_the_day_of_a_login_is_the_last_one_that_is_not_to_come(monkeypatch):

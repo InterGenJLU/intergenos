@@ -26,6 +26,7 @@ from pathlib import Path
 from intergen.class_routes import asked
 from intergen.interfaces.semantic import MatchResult
 from intergen.tool_process import NAMESPACE_FACT
+from intergen.tools.read_file import may_not_be_looked_for
 
 # How a request opens and closes, saying nothing of what it asks.
 _OPEN = r"(?:(?:hey|hi|so|ok|okay|please|can you|could you|would you|will you|i want to|i need to|tell me)[, ]+)*"
@@ -171,7 +172,8 @@ def _of(name: str, paths: list[Path]) -> "tuple[Path | None, str]":
         return None, (f"{len(paths)} folders here are called {name}: {asked.listed([asked.quoted(_shown(path)) for path in paths])}. "
                       "Which one do you mean?")
     if "/" in name:
-        return None, f"There is no folder {asked.quoted(name)} here."
+        return None, (f"There is no folder {asked.quoted(name)} here." if not may_not_be_looked_for(Path(name).expanduser()) else
+                      f"I can't tell whether there is a folder {asked.quoted(name)}: your account may not look where it would stand.")
     return None, (f"I found no folder called {name}: I looked in your home folder and in the folders of it, hidden ones left out. "
                   "If it stands elsewhere, give me its whole path.")
 
@@ -222,7 +224,9 @@ def _holds(router, found: re.Match, listing: bool) -> "str | None":  # noqa: ANN
     read = _lines(router, f"ls -1Ap -- {shlex.quote(str(folder))}")
     if read is None or isinstance(read, str):
         return read
-    names, cut, _ = read
+    names, cut, unread = read
+    if unread and not names:
+        return f"{_said_name(folder)} is not one your account may read, so I have not seen what it holds."
     seen = [name for name in names if not name.startswith(".")]
     folders, hidden = sum(name.endswith("/") for name in seen), len(names) - len(seen)
     if not names:

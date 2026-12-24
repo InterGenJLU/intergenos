@@ -152,7 +152,8 @@ MOUSE = _row("usb", "A mouse", interfaces=["03"])
     ("Do I have a scanner attached?", [SCANNER, MOUSE], "This machine has a scanner: LiDE 300."),
     ("Do I have a scanner attached?", [MOUSE], "I see no scanner among this machine's USB devices: A mouse. A scanner on"),
     ("does this laptop have a fingerprint reader", [MOUSE], "I see no fingerprint reader among"),
-    ("do I have a webcam?", [], "This machine has no camera."),
+    ("do I have a webcam?", [], "I see no camera on this machine. One without a driver would not show here."),
+    ("do I have a sound card", [], "I see no sound card on this machine. One without a driver would not show here."),
     ("do I have a webcam?", [_row("camera", "HD Webcam")], "One camera is connected: HD Webcam."),
     ("what usb devices are plugged in", [MOUSE, SCANNER], "2 USB devices are connected: A mouse and LiDE 300."),
     ("what usb devices are plugged in", [], "This machine has no USB device connected."),
@@ -167,8 +168,9 @@ def test_what_is_connected_is_told_in_a_sentence(monkeypatch, typed, rows, told)
 
 
 @pytest.mark.parametrize("typed, rows, told", [
-    ("Is bluetooth on?", [], "This machine has no Bluetooth adapter."),
-    ("Is my mouse connected over bluetooth?", [], "This machine has no Bluetooth adapter, so nothing is paired"),
+    ("Is bluetooth on?", [], "I see no Bluetooth adapter on this machine. An adapter without a driver would not show here."),
+    ("Is my mouse connected over bluetooth?", [], "I see no Bluetooth adapter on this machine, so nothing can be connected over "
+     "Bluetooth. An adapter without a driver would not show here."),
     ("Is bluetooth on?", [_row("controller", "hci0"), _row("radio", "hci0", soft_blocked=True, hard_blocked=False)],
      "This machine has Bluetooth, and it is switched off."),
     ("Is bluetooth on?", [_row("radio", "x", soft_blocked=False, hard_blocked=True)],
@@ -176,7 +178,10 @@ def test_what_is_connected_is_told_in_a_sentence(monkeypatch, typed, rows, told)
     ("Is bluetooth on?", [_row("controller", "hci0"), _row("radio", "hci0", soft_blocked=False, hard_blocked=False)],
      "This machine has Bluetooth, and nothing blocks its radio."),
     ("what bluetooth devices are paired", [_row("controller", "hci0")],
-     "One device is connected over Bluetooth: MX Master. Paired devices that are not connected"),
+     "One device is connected over Bluetooth: MX Master. Speakers, headsets and paired devices that are not connected are "
+     "not read here: Settings, Bluetooth lists them, and so does `bluetoothctl devices Paired`."),
+    ("is my bluetooth speaker connected?", [_row("controller", "hci0")],
+     "One device is connected over Bluetooth: MX Master. Speakers, headsets and paired devices"),
 ])
 def test_bluetooth_is_told_as_its_adapter_stands(monkeypatch, typed, rows, told):
     _gives(monkeypatch, attached, _row("bluetooth device", "MX Master"))
@@ -204,7 +209,9 @@ WAY_OUT = {"destination": "0.0.0.0/0", "gateway": "192.0.2.1"}
     ("am I online?", [WIRED], [], "This machine is connected by a cable (enp1s0), but it has no route to the internet."),
     ("am I online?", [WIFI], [WAY_OUT], "This machine has no network connection"),
     ("Am I connected to wi-fi?", [WIFI], [], "Wi-Fi is not up. This machine has a Wi-Fi adapter (wlan0). Wi-Fi is switched off"),
-    ("Do I have a wifi card in this machine?", [WIRED], [], "This machine has no Wi-Fi adapter."),
+    ("Do I have a wifi card in this machine?", [WIRED], [], "I see no Wi-Fi adapter on this machine. One without a driver would not "
+     "show here."),
+    ("Is my ethernet connected?", [WIFI], [], "I see no wired network port on this machine. One without a driver would"),
     ("Is my ethernet connected?", [WIRED], [], "The wired connection is up (enp1s0)."),
     ("Is my VPN connected?", [WIRED], [], "This machine has no VPN link that is up."),
     ("Is my VPN connected?", [_row("vpn", "wg0", up=True)], [], "A VPN is connected (wg0)."),

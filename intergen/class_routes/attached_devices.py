@@ -40,7 +40,9 @@ _SUBJECTS = (
     ("usb", ("usb device", "usb", "devices are plugged in", "device is plugged in", "anything plugged in",
              "something plugged in", "have plugged in", "what's plugged in"), _THERE),
 )
-_NO_BLUETOOTH = "This machine has no Bluetooth adapter"
+# The kernel lists an adapter, a camera and a sound card only where a driver runs it.
+_NO_BLUETOOTH = "I see no Bluetooth adapter on this machine"
+_WITHOUT_A_DRIVER = " An adapter without a driver would not show here."
 _MAKERS = (("advanced micro devices", "AMD"), ("nvidia", "NVIDIA"), ("intel", "Intel"))
 
 
@@ -83,7 +85,7 @@ def _radio(_rows: list[dict]) -> str | None:
     held = [row for row in result["readings"] if row["kind"] == "controller"]
     radios = [row for row in result["readings"] if row["kind"] == "radio"]
     if not held and not radios:
-        return f"{_NO_BLUETOOTH}."
+        return f"{_NO_BLUETOOTH}.{_WITHOUT_A_DRIVER}"
     if any(row["hard_blocked"] for row in radios):
         return "This machine has Bluetooth, and a hardware switch keeps it off."
     if any(row["soft_blocked"] for row in radios) or not held:
@@ -95,12 +97,12 @@ def _radio(_rows: list[dict]) -> str | None:
 def _over_bluetooth(rows: list[dict]) -> str | None:
     radio = _radio(rows)
     if radio is None or radio.startswith(_NO_BLUETOOTH):
-        return radio and (_NO_BLUETOOTH + ", so nothing is paired or connected over Bluetooth.")
+        return radio and f"{_NO_BLUETOOTH}, so nothing can be connected over Bluetooth.{_WITHOUT_A_DRIVER}"
     names = _names(rows, "bluetooth device")
     told = (f"{_count(names, 'device', 'devices')} connected over Bluetooth: {asked.listed(names)}."
             if names else "This machine has no keyboard, mouse or other input device connected over Bluetooth.")
-    return told + (" Paired devices that are not connected are not read here: Settings, Bluetooth "
-                   "lists them, and so does `bluetoothctl devices Paired`.")
+    return told + (" Speakers, headsets and paired devices that are not connected are not read here: "
+                   "Settings, Bluetooth lists them, and so does `bluetoothctl devices Paired`.")
 
 
 def _names(rows: list[dict], kind: str) -> list[str]:
@@ -170,8 +172,9 @@ def _headphones(rows: list[dict]) -> str:
 def _listing(kind: str, one: str, more: str):  # noqa: ANN202
     def said(rows: list[dict]) -> str:
         names = _names(rows, kind)
-        return (f"{_count(names, one, more)} connected: {asked.listed(names)}." if names
-                else f"This machine has no {one}" + (" connected." if kind == "usb" else "."))
+        return (f"{_count(names, one, more)} connected: {asked.listed(names)}." if names else
+                "This machine has no USB device connected." if kind == "usb" else
+                f"I see no {one} on this machine. One without a driver would not show here.")
     return said
 
 

@@ -207,10 +207,11 @@ class PackageRecord:
 
     def history(self, name: str) -> "list[dict[str, Any]]":
         """pkm's history rows for ``name`` (every package's for ""), newest
-        first."""
+        first, and all of them: what an answer says of the last installation,
+        or that there was none, holds for no part of the history."""
         db = self._database()
         try:
-            return db.get_history(package_name=name or None, limit=200)
+            return db.get_history(package_name=name or None, limit=-1)  # SQLite: no limit
         finally:
             db.close()
 

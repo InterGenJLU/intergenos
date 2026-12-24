@@ -223,8 +223,8 @@ def _checked(router, record, name: str) -> str | None:  # noqa: ANN001
                 + (f"`sudo pkm verify {name}` checks those that only root may read." if "not readable by this user" in said
                    else f"`pkm verify {name}` in a terminal names the others.") + left_out)
     if not left_out:
-        return (f"{named} is intact: pkm compared its {compared} files with what it recorded when they were installed, "
-                "and none is missing or changed.")
+        return (f"pkm found nothing wrong with {named}: it compared what its {compared} files hold with what it recorded when they "
+                "were installed, and none is missing or changed. Their permissions and owners are not compared.")
     return (f"pkm compared {compared} files of {named} with what it recorded when they were installed, and none of them "
             f"is missing or changed.{left_out}")
 

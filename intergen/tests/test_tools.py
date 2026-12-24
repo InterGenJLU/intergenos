@@ -283,6 +283,24 @@ class TestReadFile(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("not found", result.content.lower())
 
+    @unittest.skipIf(os.geteuid() == 0, "root looks into every folder")
+    def test_a_file_behind_a_closed_folder_is_not_said_to_be_missing(self):
+        from intergen.tools.analyze_file import AnalyzeFileTool
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as held:
+            closed = Path(held, "closed")
+            closed.mkdir()
+            (closed / "kept.txt").write_text("kept")
+            closed.chmod(0)
+            try:
+                for tool in (self.tool, AnalyzeFileTool()):
+                    for name in ("kept.txt", "nothing.txt"):
+                        result = tool.execute({"path": str(closed / name)})
+                        self.assertEqual((result.success, result.executed, result.outcome), (False, False, "unavailable"))
+                        self.assertIn("is not known: your account may not look into the folder", result.refusal)
+                        self.assertNotIn("not found", result.content.lower())
+            finally:
+                closed.chmod(0o700)
+
     def test_read_line_range(self):
         result = self.tool.execute({"path": "/etc/hostname", "start_line": 1, "end_line": 1})
         self.assertTrue(result.success)
