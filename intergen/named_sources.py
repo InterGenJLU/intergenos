@@ -30,6 +30,9 @@ NO_SOURCE = (
     "check that it exists, so I left it out. To find one, say \"search the web "
     "for\" and what it should be about.")
 
+#: What stands for an item that was taken out of a sentence that stays.
+THE_ITEM_LEFT_OUT = "(a source that I left out)"
+
 _ADDRESS_RE = re.compile(
     r"(?:https?://|\bwww\.)[^\s<>()\[\]\"'`*|]+"
     r"|(?<![\w@./~$-])(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|int|io|dev|info|eu|uk"
@@ -221,15 +224,26 @@ def _without_marked(line: str, gone: bool = False) -> "tuple[str, bool]":
     return " ".join(s for s in left if s.strip()), gone
 
 
+def _the_item_alone(line: str) -> str:
+    """The line with words in place of each taken item: its brackets go with it,
+    the words of a link stay."""
+    line = re.sub(r"\[([^\[\]]+)\]\(\s*" + _MARKED_RE.pattern + r"[^()]*\)",
+                  lambda m: f"{m[1]} {THE_ITEM_LEFT_OUT}", line)
+    return re.sub(rf"\(\s*<?{_MARKED_RE.pattern}>?\s*\)|<{_MARKED_RE.pattern}>|{_MARKED_RE.pattern}",
+                  THE_ITEM_LEFT_OUT, line)
+
+
 def without_unheld_sources(
         draft: str, held: "Iterable[str]", *, question: str = "",
-        is_page: "Callable[[str], bool] | None" = None
-) -> "tuple[str, list[str], bool]":
+        is_page: "Callable[[str], bool] | None" = None,
+        every_sentence: bool = False) -> "tuple[str, list[str], bool]":
     """(the text to deliver, the items taken out, whether it names any).
 
     `held` are the texts that can give one: the request's messages and what the
     tools returned. `question` is the person's sentence of this turn. `is_page`
     says whether a path is a page of the manual, for an address of our own.
+    With `every_sentence` the item alone goes: of a text that destroys, the
+    sentence that names it may be the warning.
     With nothing to take out the draft comes back as it is."""
     text = draft or ""
     if not (_ADDRESS_RE.search(text) or _DOI_RE.search(text) or _ISBN_RE.search(text)
@@ -288,6 +302,9 @@ def without_unheld_sources(
             lines.append(line)
             continue
         taken.extend(items)
+        if every_sentence:
+            lines.append(_the_item_alone(marked))
+            continue
         kept, gone = ("", True) if fenced else _without_marked(marked, gone)
         if re.search(r"\w", re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s*", "", kept)):
             lines.append(kept)

@@ -12080,13 +12080,15 @@ def _takes_what_was_told(gone: str, rest: str) -> bool:
         for span, word in _TOLD_COMMAND_RE.findall(gone))
 
 
-def without_the_sentence(text: str, words: str, *, closing: bool = False) -> "str | None":
+def without_the_sentence(text: str, words: str, *, closing: bool = False,
+                         whatever_it_tells: bool = False) -> "str | None":
     """`text` without the sentence that says `words`, or with the part of it that
     says something else. None where that would break the text: the words stand in a
     code block or in a numbered step that others follow, the next sentence leans on
     them, what would go tells the person a command that stands nowhere else, a step or a
     warning, or, with `closing` (a letter or a script the person asked for), they stand
-    in any sentence but the last."""
+    in any sentence but the last. `whatever_it_tells` leaves out a step or a warning too: for
+    the question what would stand without it, never for a text that is served."""
     at = _lower_keeping_offsets(text).find(_lower_keeping_offsets(words or ""))
     if not words or at < 0 or text.count("```", 0, at) % 2:
         return None
@@ -12118,7 +12120,7 @@ def without_the_sentence(text: str, words: str, *, closing: bool = False) -> "st
     gone = (sentence if not kept else
             sentence[:behind.end()] if behind else sentence[before[-1].start():])
     head, rest = text[:start], text[end:]
-    if _takes_what_was_told(gone, head + kept + rest):
+    if not whatever_it_tells and _takes_what_was_told(gone, head + kept + rest):
         return None
     if not kept:
         if start == first and not text[end:closes].strip():

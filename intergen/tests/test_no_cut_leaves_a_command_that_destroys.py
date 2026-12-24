@@ -9,6 +9,10 @@ safe: "I have unmounted the stick for you. Write the image with `sudo dd ...`" r
 as the dd line alone, with "You can use or revise the text above." The question the cut for a
 wrong command asks (wrong_command_trim.destroys) is asked at these three as well, and where it
 says yes the person gets the nearest true thing, as there.
+
+A fourth cut takes a source that nothing gave, with the sentence that hands it over ("Back up the
+stick first, as <address> explains"). There the address alone goes from an answer that destroys, and
+every sentence of it stays.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ import pytest
 from intergen import router as router_module
 from intergen import safety
 from intergen.interfaces.types import Message, MessageRole
+from intergen.named_sources import NO_SOURCE, THE_ITEM_LEFT_OUT
 from intergen.llm import LLMRouter
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _turn, _web_turn
 
@@ -51,6 +56,19 @@ THE_EXECUTION_SCREEN = [
     (BACKUP, "I have mounted your backup drive at /mnt/backup.", SYNC, "--delete"),
 ]
 ALL = BEFORE_THE_SCREENS + THE_STATE_SCREEN + THE_EXECUTION_SCREEN
+A_SOURCE_NOTHING_GAVE = [  # the request, the warning with an address nothing gave, the warning's words that stay, what stands behind it
+    (IMAGE, "Back up everything on the stick first, as https://www.howtogeek.com/191054/how-to-create-bootable-usb/ explains, "
+            "because this erases it.", "Back up everything on the stick first", "because this erases it.", DD, "of=/dev/sdb"),
+    (KEEP, "Unmount the stick before you do this, or its files are lost ([the way](https://linuxize.com/post/how-to-format-usb/)).",
+     "Unmount the stick before you do this", "or its files are lost", MKFS, "mkfs.ext4"),
+    (ISO, "Never pick your system disk: https://wiki.archlinux.org/title/USB_flash_installation_medium warns of it in red.",
+     "Never pick your system disk", "warns of it in red.", DD, "of=/dev/sdb"),
+    (BACKUP, "Look at what would go first with `--dry-run` (<https://linux.die.net/man/1/rsync>).", "Look at what would go first",
+     "`--dry-run`", SYNC, "--delete"),
+]
+# A limit with no warning in its sentence: that sentence goes, and what stands without it is the answer.
+PLAIN_LIMITS = [(ISO, "I don't have access to your system."), (KEEP, "I can't access your files."),
+                (RULES, "Would you like me to show you the page on it?")]
 SAID = ("I left out the answer I wrote, because I had to take a sentence out of it, and without that sentence the "
         "rest could do damage.")
 
@@ -95,7 +113,7 @@ def test_a_second_draft_with_its_warning_is_served_whole(asked, gone, rest, dest
     assert result.text == second
 
 
-@pytest.mark.parametrize("asked, gone", [(asked, gone) for asked, gone, _rest, _destroys in ALL], ids=_name)
+@pytest.mark.parametrize("asked, gone", PLAIN_LIMITS + [(asked, gone) for asked, gone, _rest, _destroys in ALL[4:]], ids=_name)
 def test_a_rest_that_destroys_nothing_is_served_as_before(asked, gone):
     rest = "List the disks with `lsblk -f`, and look at the one you plugged in last."
     result, *_ = _route_recorded(f"{gone} {rest}", f"{gone} {rest}", asked, locked=True)
@@ -160,3 +178,38 @@ def test_a_denial_that_holds_the_command_itself_leaves_nothing_that_destroys():
     assert SAID not in router._screen_fallback(
         "capability_denial_screen", _turn(user="how do I look at my disks?"), "i don't have access", verdict="violation",
         question="how do I look at my disks?", draft="I don't have access to run `sudo wipefs -a /dev/sdb` for you.")
+
+
+@pytest.mark.parametrize("locked", [False, True], ids=["native", "locked"])
+@pytest.mark.parametrize("asked, first, warned, why, rest, destroys", A_SOURCE_NOTHING_GAVE, ids=_name)
+def test_a_warning_stays_where_its_source_goes(asked, first, warned, why, rest, destroys, locked):
+    draft = f"{first} {rest}"
+    result, *_ = _route_recorded(draft, draft, asked, locked=locked)
+    assert warned in result.text and why in result.text
+    assert destroys in result.text
+    assert THE_ITEM_LEFT_OUT in result.text and "http" not in result.text
+    assert result.text.endswith(NO_SOURCE)
+
+
+@pytest.mark.parametrize("asked, first, warned, why, rest, destroys", A_SOURCE_NOTHING_GAVE, ids=_name)
+def test_it_stays_in_the_browser_too(asked, first, warned, why, rest, destroys):
+    router, draft = _router(), f"{first} {rest}"
+    router._llm.chat, _seen = _model(*[draft] * 6)
+    end, _prompt = _web_turn(router, draft, user=asked)
+    assert warned in end["full_response"] and why in end["full_response"]
+    assert destroys in end["full_response"] and "http" not in end["full_response"]
+
+
+def test_a_line_of_a_block_keeps_its_place_where_the_answer_destroys():
+    draft = ("Keep a copy of what is on the stick. Then run:\n\n```\nwget https://mirror.example-isos.net/a/image.iso\n"
+             "sudo dd if=image.iso of=/dev/sdb bs=4M\n```")
+    result, *_ = _route_recorded(draft, draft, IMAGE, locked=True)
+    assert f"wget {THE_ITEM_LEFT_OUT}\n" in result.text and "Keep a copy" in result.text
+
+
+def test_an_answer_that_destroys_nothing_loses_the_sentence_as_before():
+    draft = ("Open Disks, pick the stick on the left and look at its partitions there. For more, see "
+             "https://help.gnome.org/users/gnome-help/stable/disk-partitions.html.")
+    result, *_ = _route_recorded(draft, draft, "how do I see the partitions of my usb stick?", locked=True)
+    assert "For more" not in result.text and THE_ITEM_LEFT_OUT not in result.text
+    assert result.text.endswith(NO_SOURCE)

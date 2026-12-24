@@ -23768,6 +23768,8 @@ class ConversationRouter(RouterInterface):
         nothing gave: not the person, the talk, the request's own messages, a
         tool's result or the manual (named_sources.without_unheld_sources).
         Where one was taken out the answer says that it has no source to give.
+        An answer that destroys (wrong_command_trim.destroys) loses the item alone
+        and no sentence: the one that names it may be the warning.
         The glass row is written wherever the answer names one at all."""
         conv = getattr(self, "_conv", None)
         talk = [*(messages or ()), *(getattr(conv, "history", None) or ())]
@@ -23777,7 +23779,8 @@ class ConversationRouter(RouterInterface):
         manual = getattr(self, "_wiki_citations", None)
         kept, taken, names_one = without_unheld_sources(
             text, held, question=question_text(messages),
-            is_page=manual.verify_page if manual is not None else None)
+            is_page=manual.verify_page if manual is not None else None,
+            every_sentence=destroys(text, question_text(messages)))
         if names_one:
             glass.emit("decision", "named_source_screen", detail={
                 "verdict": "taken_out" if taken else "clean",
@@ -23935,8 +23938,10 @@ class ConversationRouter(RouterInterface):
 
     @staticmethod
     def _rest_destroys(draft: str, marker: "str | None", messages: "list[Message]") -> bool:
-        """Whether `draft` destroys without the sentence a screen stopped for `marker`."""
-        rest = without_the_sentence(draft, (marker or "").split(": ", 1)[-1])
+        """Whether `draft` destroys without the sentence a screen stopped for `marker`, a
+        warning in it or not: with one that sentence stays (without_the_sentence), so nothing
+        of the draft is served, and the person reads why."""
+        rest = without_the_sentence(draft, (marker or "").split(": ", 1)[-1], whatever_it_tells=True)
         return bool(rest) and destroys(rest, question_text(messages))
 
     def _left_out_whole(self, messages: "list[Message]", *, search: bool = False) -> str:
