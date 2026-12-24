@@ -10,9 +10,18 @@ the record of test_a_wish_is_no_packages_name: it is on what the words name.
 
 import unittest
 
+from intergen.interfaces.types import HardwareTierLevel
+from intergen.router import _typed_command_clauses_read, _typed_package_command
 from intergen.tests.test_a_package_call_without_its_package_takes_the_one_named import _call as _models_call
 from intergen.tests.test_a_wish_is_no_packages_name import _call, _Machine
 from intergen.tests.test_truth_screens import _router
+
+
+def _answered(typed: str) -> "dict[str, str]":
+    """The code's own answer on each floor: a model that is asked fails the case."""
+    with _Machine():
+        return {floor: _router(tier=tier, locked=floor == "locked").route(typed).text for floor, tier in (
+            ("locked", HardwareTierLevel.TIER_1), ("native", HardwareTierLevel.TIER_2))}
 
 
 class AnUpdateOfTheWholeSystem(unittest.TestCase):
@@ -68,6 +77,42 @@ class AReadOfOnePackageByItsName(unittest.TestCase):
                 router = _router()
                 self.assertIsNone(router._keyword_claim(typed).intent_id)
                 self.assertIsNone(router._package_read_by_name(typed))
+
+
+class ACommandOfAnotherSystemsManager(unittest.TestCase):
+    """"just run sudo apt-get install spotify for me" was refused with "I don't do sudo"."""
+
+    def test_one_packages_install_or_removal_is_pkms(self):
+        for typed, command in (
+                ("just run sudo apt-get install steam for me", "pkm install steam"),
+                ("sudo apt install steam", "pkm install steam"),
+                ("sudo apt-get install -y steam", "pkm install steam"),
+                ("run `sudo dnf install steam`", "pkm install steam"),
+                ("pacman -S steam", "pkm install steam"), ("sudo pacman -R nano", "pkm remove nano"),
+                ("can you run apt-get remove nano please?", "pkm remove nano"),
+                ("snap install steam", "pkm install steam")):
+            with self.subTest(typed=typed):
+                self.assertEqual(_typed_package_command(typed), command)
+                self.assertEqual(_typed_command_clauses_read([typed]), (typed,))
+
+    def test_any_other_act_is_left_as_typed(self):
+        for typed in ("sudo apt-get install steam nano", "apt-get --simulate install steam", "apt -s install steam",
+                      "sudo apt upgrade", "apt-get update", "sudo apt install ./steam.deb",
+                      "apt install steam && reboot", "sudo apt install steam=1.0", "sudo apt autoremove",
+                      "how do i install steam with apt?", "what does apt-get install do?",
+                      "my friend said apt install steam works on ubuntu"):
+            with self.subTest(typed=typed):
+                self.assertIsNone(_typed_package_command(typed))
+
+    def test_the_person_is_told_of_pkm_and_asked_for_the_act(self):
+        for typed, manager in (("just run sudo apt-get install steam for me", "apt-get"),
+                               ("sudo dnf install steam", "dnf")):
+            for floor, text in _answered(typed).items():
+                with self.subTest(typed=typed, floor=floor):
+                    self.assertTrue(text.startswith(f"This system uses pkm, not {manager}. Install the package "
+                                                    "'steam' and the packages it needs."), text)
+        for text in _answered("sudo pkm install steam").values():
+            self.assertTrue(text.startswith("Install the package 'steam'"), text)
 
 
 if __name__ == "__main__":

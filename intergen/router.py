@@ -70,7 +70,7 @@ from intergen.memory import (MemoryManager, _FORGET_DECLINED, _RESET_RE,
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
-from intergen.reference import ReferenceIndex
+from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
@@ -793,6 +793,20 @@ _TYPED_PKM_COMMAND_RE = re.compile(
     r"(?:^|`|\b(?:run|execute|type)\s+(?:the\s+)?)\s*" + _COMMAND_PREFIX
     + r"(pkm\s+(?:install|remove|uninstall|update|upgrade|sync|search|info|"
     r"verify|list)\b[^`\n]*?)\s*(?:`|$)", re.IGNORECASE)
+# The same act in another system's words: "sudo apt-get install spotify" asks
+# for spotify's install, which pkm does here. Read for an install or a removal
+# of one package, with no flag that makes it another act ("--simulate").
+_TYPED_OTHER_MANAGER_RE = re.compile(
+    r"(?:^|`|\b(?:run|execute|type)\s+(?:the\s+)?)\s*" + _COMMAND_PREFIX
+    + r"((" + "|".join(map(re.escape, sorted(WRONG_PKG_MANAGERS, key=len, reverse=True)))
+    + r")\s+[^`\n]*?)\s*(?:`|$)", re.IGNORECASE)
+_OTHER_MANAGERS_ACT = {
+    "install": "install", "add": "install", "remove": "remove", "uninstall": "remove",
+    "purge": "remove", "erase": "remove",
+    # pacman's own, "-S" and "-R".
+    "-s": "install", "--sync": "install", "-r": "remove", "--remove": "remove",
+}
+_ONLY_ANSWERS_YES = frozenset(("-y", "--yes", "--assume-yes", "--assumeyes", "--noconfirm", "--needed"))
 
 
 def _forget_asks_for_more(text: str, verdict: "str | None") -> bool:
@@ -807,11 +821,14 @@ def _forget_asks_for_more(text: str, verdict: "str | None") -> bool:
         and _RESET_RE.search(_said_as_a_forget(text)) is not None)
 
 
-def _typed_package_command(text: str) -> "str | None":
-    """The pkm command the person typed, without its command prefix, or None."""
+def _typed_package_read(text: str) -> "tuple[re.Match, str] | None":
+    """(where it stands, the pkm command) for the package command the person
+    typed, without its command prefix: pkm's own, or the install or removal of
+    one package typed as another system's (_TYPED_OTHER_MANAGER_RE). None for
+    any other text."""
     if _ABILITY_ONLY_RE.match(text or ""):
         return None
-    m = _TYPED_PKM_COMMAND_RE.search(text or "")
+    m = _TYPED_PKM_COMMAND_RE.search(text or "") or _TYPED_OTHER_MANAGER_RE.search(text or "")
     if m is None:
         return None
     cmd = re.sub(r"\s+", " ", m.group(1)).strip().lower()
@@ -822,7 +839,20 @@ def _typed_package_command(text: str) -> "str | None":
         prior = cmd
         cmd = re.sub(r"[\s,]*(?:\bfor\s+me\b|\bplease\b|\bthanks?\b|"
                      r"\bthank\s+you\b)\s*$", "", cmd.rstrip(" ?!.,;:"))
-    return cmd or None
+    if m.re is _TYPED_OTHER_MANAGER_RE:
+        words = [w for w in cmd.split()[1:] if w not in _ONLY_ANSWERS_YES]
+        act = _OTHER_MANAGERS_ACT.get(words[0]) if len(words) == 2 else None
+        if (act is None or (words[0].startswith("-") and m.group(2).lower() != "pacman")
+                or not re.fullmatch(r"[a-z0-9][a-z0-9+._-]*", words[1])):
+            return None
+        cmd = f"pkm {act} {words[1]}"
+    return (m, cmd) if cmd else None
+
+
+def _typed_package_command(text: str) -> "str | None":
+    """The pkm command the person typed (_typed_package_read), or None."""
+    read = _typed_package_read(text)
+    return read[1] if read is not None else None
 
 
 _PACKAGE_NAME_SKIP = frozenset({
@@ -4061,9 +4091,8 @@ def _typed_command_clauses_read(clauses: "list[str]") -> "tuple[str, ...]":
     none whole."""
     read = []
     for clause in clauses:
-        cmd = _typed_package_command(clause)
-        m = _TYPED_PKM_COMMAND_RE.search(clause)
-        if cmd is None or m is None or not _TYPED_COMMAND_HEAD_RE.match(clause[:m.start()]):
+        m, cmd = _typed_package_read(clause) or (None, "")
+        if m is None or not _TYPED_COMMAND_HEAD_RE.match(clause[:m.start()]):
             continue
         parts = cmd.split()
         tail = (r"(?:\s+to\s+" + re.escape(parts[1]) + r"\s+(?:the\s+)?" + re.escape(parts[2])
@@ -11749,13 +11778,20 @@ class ConversationRouter(RouterInterface):
         command and nothing is answered: the ladder resumes at the next
         entry, on the person's own words."""
         _kind, since, typed = claim.act
+        read = _typed_package_read(turn.original_input)
+        other = read[0].group(2).lower() if read and read[0].re is _TYPED_OTHER_MANAGER_RE else ""
         acted = self._act_on_resolved(
             typed, turn.user_input, turn.t0, origin="typed_command",
             decide_only=turn.decide_only,
+            # Another system's command does not stand in the turn's text as
+            # pkm's: its reader makes it from that text.
+            typed=_typed_package_command if other else None,
             read=_typed_command_clauses_read(turn_clauses(self._turn_typed_text or "")))
         if acted is not None:
             self._stage("typed_package_command", "matched", since, acted,
                         command=typed)
+            if other and acted.text:
+                acted.text = f"This system uses pkm, not {other}. {acted.text}"
             return acted
         self._stage("typed_package_command", "declined", since,
                     command=typed, reason="the typed command was not acted on")
