@@ -4463,20 +4463,48 @@ def _points_to_the_offered_search(text: str) -> bool:
     was just offered ("google it", "search the web", "search the web to check that")."""
     asked = _web_request_text(text).strip()
     return any(form.fullmatch(asked) for form in (
-        _WEB_SEARCH_REFERENCE_RE, _WEB_SEARCH_ALONE_RE, _CHECKS_AN_EARLIER_CLAIM_RE))
+        _WEB_SEARCH_REFERENCE_RE, _WEB_SEARCH_ALONE_RE, _CHECKS_AN_EARLIER_CLAIM_RE, _THE_OFFERED_SEARCH_RE))
 
 
-# What may stand between two yeses, the "do" of "please do" among it.
-_BETWEEN_YESES_RE = re.compile(r"^[\s,.;:!–—-]*(?:(?:and|but|then|so|do(?!\s+(?:it|so)\b)|thanks?(?:\s+you)?)\b[\s,.;:!–—-]*)*", re.IGNORECASE)
+# The search just offered, asked for by no name of its own ("search for exactly
+# that", as the offer says it).
+_THE_OFFERED_SEARCH_RE = re.compile(
+    r"(?:search(?:\s+for)?(?:\s+exactly)?\s+(?:it|that|this)|(?:do|run|make)\s+(?:the|that|this)\s+search"
+    r"|send\s+(?:it|that|this))\s*[?!.]*", re.IGNORECASE)
+# What may stand in front of a yes or between two, the "do" of "please do" among it.
+_BETWEEN_YESES_RE = re.compile(
+    r"^[\s,.;:!–—-]*(?:(?:and|but|then|so|do(?!\s+(?:it|so|that|this|the|a)\b)|thanks?(?:\s+you)?"
+    r"|oh|well|um+|uh+|hmm+|actually|great|perfect|fine|cool)\b[\s,.;:!–—-]*)*", re.IGNORECASE)
+# A plain yes that is not among the words every offer hears (MemoryManager.is_affirmative).
+# It is read behind an offered search alone, whose yes sends the words shown and nothing else.
+_YES_IN_OTHER_WORDS_RE = re.compile(
+    r"(?:of\s+course|definitely|certainly|for\s+sure|sure\s+thing|al(?:l\s+)?right|by\s+all\s+means|go\s+on|do\s+that"
+    r"|yea|ya|y)\b(?!['\u2019]|\s+not\b)", re.IGNORECASE)
+# What says no more than the yes it stands behind ("yes I would", "yes, right now").
+_NO_MORE_THAN_THE_YES_RE = re.compile(
+    r"(?:i\s+(?:would|do)|you\s+(?:can|may|could)|if\s+you\s+(?:can|could|would|like|want)|(?:right\s+)?now|right\s+away"
+    r"|quickly|why\s+not)\b(?!['\u2019]|\s+not\b)", re.IGNORECASE)
+
+
+def _behind_a_yes(text: str) -> str:
+    """``text`` without the words at its start that say no more than a yes
+    before them does ("right now, thanks" leaves nothing)."""
+    rest = _BETWEEN_YESES_RE.sub("", text)
+    while (more := _NO_MORE_THAN_THE_YES_RE.match(rest)) is not None:
+        rest = _BETWEEN_YESES_RE.sub("", rest[more.end():])
+    return rest
 
 
 def _nothing_but_yes(text: str) -> bool:
-    """Whether ``text`` is a yes and nothing else, however often it is said
-    ("ok yes", "yes, and that would be great, thanks")."""
+    """Whether ``text``, a reply to an offered search, is a yes and nothing else,
+    however often and in whatever words it is said ("ok yes", "yes, and that would
+    be great, thanks", "oh of course you can", "yeah, go ahead and look it up")."""
     rest, yes = _BETWEEN_YESES_RE.sub("", text or ""), False
-    while MemoryManager.is_affirmative(rest):
-        rest, yes = _BETWEEN_YESES_RE.sub("", MemoryManager.strip_affirmative_prefix(rest)), True
-    return yes and not rest
+    while True:
+        other = _YES_IN_OTHER_WORDS_RE.match(rest)
+        if other is None and not MemoryManager.is_affirmative(rest):
+            return yes and (not rest or _points_to_the_offered_search(rest))
+        rest, yes = _behind_a_yes(MemoryManager.strip_affirmative_prefix(rest) if other is None else rest[other.end():]), True
 
 
 def _says_yes_to_the_offered_search(text: str, query: str) -> bool:
@@ -4504,7 +4532,8 @@ def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[
         if (_points_to_the_offered_search(bare)
                 or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" and " + clause.strip())):
             return True
-        if _nothing_but_yes(clause) or MemoryManager.is_acceptance_restating_tail(bare):
+        if (_nothing_but_yes(clause) or not _behind_a_yes(clause)
+                or MemoryManager.is_acceptance_restating_tail(bare)):
             return True
         lookup = re.fullmatch(
             r"(?:search(?:\s+(?:the\s+)?(?:web|internet))?(?:\s+for)?|look\s+up)\s+(.+)",

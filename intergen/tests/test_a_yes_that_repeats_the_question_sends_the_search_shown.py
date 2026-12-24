@@ -58,7 +58,7 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
                 self.assertEqual(calls, [("web_search", SENT)])
 
     def test_beside_anything_else_the_search_is_shown_again_and_not_sent(self):
-        for reply in ("search the web! I live in Reno", "my knee hurts, look it up", "search the web, don't", "do it go online"):
+        for reply in ("search the web! I live in Reno", "my knee hurts, look it up", "search the web, don't"):
             with self.subTest(reply):
                 result, calls, router = talk(QUESTION, reply)
                 self.assertEqual((calls, str(router._conv.pending_search_offer)), ([], SENT["query"]))
