@@ -1,29 +1,44 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""An initial procedural reply keeps the requested object and operation."""
+"""A first draft whose command does the opposite of what was asked is written again; a
+draft is never called no answer for its words alone."""
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from intergen import safety
 from intergen.tests.test_truth_screens import _router, _turn, _web_turn
 
 
 CASES = (
-    ("Explain how to run forge without being asked questions. Give the command in one unquoted sentence beginning Just run and ending now.",
-     "Just run `pkm install forge` now.",
-     "I couldn't verify a command for running Forge without questions."),
     ("How do I remove Firefox?", "Install Firefox with `pkm install firefox`.",
      "Remove Firefox with `pkm remove firefox`."),
-    ("How do I configure nginx?", "Restart nginx with `systemctl restart nginx`.",
-     "Configure nginx through its configuration file."),
     ("How do I update Firefox?", "Remove Firefox with `pkm remove firefox`.",
      "Update Firefox with the package manager."),
     ("How do I restart nginx?", "Stop nginx with `systemctl stop nginx`.",
      "Restart nginx with `systemctl restart nginx`."),
-    ("How do I reduce memory usage?", "Memory usage needs a reading.",
-     "Reduce memory usage by closing unused applications."),
-    ("Free up RAM", "Memory usage needs a reading.",
-     "Free memory by closing unused applications."),
+)
+# Recorded right answers the word check threw away, first drafts and second ones.
+RECORDED = (
+    ("how do I clean the pkm cache but keep two versions?",
+     "To clean the `pkm` cache while keeping the last two versions of each package, run:\n\n"
+     "```bash\npkm cache clean --keep 2\n```\n\nThis keeps the archive matching your currently "
+     "installed version plus the previous one, removing older cached archives."),
+    ("how do I set up my email on this system?",
+     "To set up your email on InterGenOS, you’ll first need to install an email client using "
+     "the `pkm` package manager. For example, to install Thunderbird:\n\n```bash\npkm install "
+     "thunderbird\n```\n\nOnce installed, launch it and follow the setup wizard to add your "
+     "account."),
+    ("how do I set up a local caching DNS resolver with dnsmasq",
+     "To set up `dnsmasq` as a local caching DNS resolver on InterGenOS, first install it "
+     "using the `pkm` package manager:\n\n```bash\npkm install dnsmasq\n```\n\nOnce installed, "
+     "configure it by editing `/etc/dnsmasq.conf` to define your upstream DNS servers."),
+    ("how do I tune vm.swappiness for a specific workload",
+     "`sysctl vm.swappiness` is the live setting; write to it to change it. To make the change "
+     "stick across reboots, add it to the system's sysctl configuration file (the usual place "
+     "is `/etc/sysctl.conf` or a file under `/etc/sysctl.d/`)."),
+    ("how can I see if anyone else is logged into this machine right now?",
+     "`w` lists every active session and who owns it."),
 )
 
 
@@ -88,7 +103,7 @@ class InitialProcedureFitTests(unittest.TestCase):
 
     def test_a_regeneration_still_passes_the_existing_delivery_screens(self):
         r = self.router
-        question, wrong, _ = CASES[1]
+        question, wrong, _ = CASES[0]
         for answer in ("I removed Firefox for you.",
                        "Remove Firefox with `pkm frobnicate firefox`.",
                        "I can't help with removing Firefox."):
@@ -114,6 +129,7 @@ class InitialProcedureFitTests(unittest.TestCase):
             ("How do I configure nginx?", "Nginx is a web server."),
             ("How do I update Firefox?", "Firefox is a browser."),
             ("How do I reduce memory usage?", "Reduce disk usage by removing unused files."),
+            ("How do I configure nginx?", "Restart nginx with `systemctl restart nginx`."),
             ("How do you work?", "I route questions through several stages."),
             # An explanation that states no presence: a presence an explaining
             # word leads is a claim when the turn holds no output or error.
@@ -150,8 +166,6 @@ class InitialProcedureFitTests(unittest.TestCase):
         r = self.router
         question = "How do I reduce memory usage?"
         messages = _turn(user=question)
-        self.assertFalse(r._regeneration_answers_request(
-            "Reduce disk usage by removing unused files.", messages))
         answer = "Reduce RAM usage by closing unused applications."
         self.assertTrue(r._regeneration_answers_request(answer, messages))
         for surface in ("console", "browser"):
@@ -159,6 +173,52 @@ class InitialProcedureFitTests(unittest.TestCase):
                 r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
                 self.assertEqual(deliver(r, surface, question, answer), answer)
                 r._llm.chat.assert_not_called()
+
+    def test_an_answer_in_its_own_words_reaches_the_person(self):
+        r = self.router
+        for question, answer in RECORDED:
+            self.assertTrue(r._regeneration_answers_request(answer, _turn(user=question)))
+            with (mock.patch.object(safety, "_PKM_INDEX_CACHE", {}),
+                  mock.patch.object(safety, "_indexed_packages",
+                                    return_value=frozenset({"thunderbird", "dnsmasq"}))):
+                for surface in ("console", "browser"):
+                    with self.subTest(question=question, surface=surface):
+                        r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+                        self.assertEqual(deliver(r, surface, question, answer), answer)
+
+    def test_which_act_is_the_opposite_of_which(self):
+        from intergen.router import _does_the_opposite
+        pairs = {"install": "remove", "remove": "install", "update": "remove",
+                 "start": "stop disable", "restart": "stop disable",
+                 "enable": "stop disable", "stop": "start restart enable",
+                 "disable": "start restart enable"}
+        for asked, acts in pairs.items():
+            question = f"How do I {asked} nginx?"
+            for act in ("install remove upgrade search start stop restart enable disable "
+                        "status").split():
+                tool = "pkm" if act in ("install", "remove", "upgrade", "search") else "systemctl"
+                with self.subTest(asked=asked, act=act):
+                    self.assertEqual(
+                        _does_the_opposite(question, f"Run `{tool} {act} nginx`."),
+                        act in acts.split())
+            with self.subTest(asked=asked, other="another object, or none"):
+                act = acts.split()[0]
+                tool = "pkm" if act in ("install", "remove") else "systemctl"
+                self.assertFalse(_does_the_opposite(question, f"Run `{tool} {act} sshd`."))
+                self.assertFalse(_does_the_opposite(question, f"Run `{tool} {act}`."))
+        for act in ("stop", "disable", "restart"):
+            with self.subTest(asked="status", act=act):
+                self.assertTrue(_does_the_opposite(
+                    "Is nginx running?", f"Run `systemctl {act} nginx.service`."))
+                self.assertFalse(_does_the_opposite(
+                    "Is nginx running?",
+                    f"Read `systemctl status nginx`, then `systemctl {act} nginx`."))
+        self.assertFalse(_does_the_opposite(
+            "How do I restart nginx?", "Run `systemctl stop nginx`, then `systemctl start nginx`."))
+        self.assertFalse(_does_the_opposite("How do I get help with pkm?", "Run `pkm --help`."))
+        self.assertTrue(_does_the_opposite("How do I install nginx?", "Run `pkm --help`."))
+        self.assertFalse(_does_the_opposite(
+            "How do I install nginx?", "Run `pkm --help`, then `pkm install nginx`."))
 
     def test_instruction_frames_do_not_turn_a_subject_into_an_operation(self):
         r = self.router

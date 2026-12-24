@@ -33,9 +33,3 @@ class RegeneratedServiceStates(unittest.TestCase):
         self.assertTrue(self.router._regeneration_answers_request(
             "The SSH daemon has failed.",
             _turn(user="What is the current status of the SSH daemon?")))
-
-    def test_another_service_does_not_answer_the_question(self):
-        for state in STATES:
-            with self.subTest(state=state):
-                self.assertFalse(self.router._regeneration_answers_request(
-                    "The nginx.service is " + state + ".", _turn(user="Is SSH running?")))

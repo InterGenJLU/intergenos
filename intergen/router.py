@@ -3202,89 +3202,41 @@ def _request_fit_command_parts(tool: str, args: list[str]) -> "tuple[str | None,
     return _PKM_ACTION_OF_VERB.get(operation, operation), words[1:]
 
 
-def _request_fit_commands_agree(question: str, text: str,
-                                objects: "list[tuple[str, ...]]",
-                                operations: "list[tuple[str, ...]]") -> bool:
-    """A readable counter-operation cannot be repaired by surrounding words."""
-    requested = {tool for tool, *_ in _iter_invocations(question)}
-    if not requested and all(set(group) <= _SUBJECT_STOPWORDS for group in operations):
-        # A request wrapper alone does not identify a counter-operation.
+# The acts that undo or withhold the one asked for: "Remove Firefox with `pkm remove
+# firefox`" is no answer to how it is installed, whatever its words say. The words
+# themselves are not read. "Keep two versions" is not the word "clean", and "a mail
+# client" is not "email": of the 1,163 recorded drafts of a night 172 were no answer by
+# their words, and one of them was none.
+_COUNTER_ACTS = {
+    "install": {"remove"}, "update": {"remove"}, "remove": {"install"},
+    "start": {"stop", "disable"}, "restart": {"stop", "disable"},
+    "enable": {"stop", "disable"}, "stop": {"start", "restart", "enable"},
+    "disable": {"start", "restart", "enable"},
+    "status": {"stop", "disable", "restart", "remove"},
+}
+
+
+def _does_the_opposite(question: str, text: str) -> bool:
+    """Whether the commands `text` serves do the opposite of the act `question` asks
+    for, on the thing it asks about, and none of them does the act; or all they do is
+    print a program's help, which was not asked for ("Just run `forge --help` now." to
+    how Forge runs without questions)."""
+    parts = _request_fit_parts(question)
+    if parts is None:
+        return False
+    objects = {name for group in parts[0] for name in group}
+    asked = {word for group in parts[1] for word in group}
+    asked |= {"start"} if "restart" in asked else set()
+    commands = [(tool, *_request_fit_command_parts(tool, args))
+                for tool, args in _request_fit_commands(text)]
+    if commands and "help" not in asked and all(act == "help" for _, act, _ in commands):
         return True
-    commands = _request_fit_commands(text)
-    has_requested_operation = any(
-        operation is not None and any(operation in group for group in operations)
-        and (not targets or all(set(group) & set(targets) or tool in group for group in objects))
-        for tool, args in commands
-        for operation, targets in [_request_fit_command_parts(tool, args)])
-    for tool, args in commands:
-        operation, targets = _request_fit_command_parts(tool, args)
-        if operation is None:
-            continue
-        if requested and tool not in requested:
-            return False
-        package_reading = (tool == "pkm" and operation in {"info", "list", "search"}
-                           and any("availability" in group for group in operations))
-        preparatory_reading = (has_requested_operation and (
-            operation in {"read", "usage"}
-            or tool == "pkm" and operation in {"info", "list", "search"}))
-        if not (package_reading or preparatory_reading
-                or any(operation in group for group in operations)):
-            return False
-        if (targets and tool in {"pkm", "systemctl"}
-                and not all(set(names) & set(targets) or tool in names for names in objects)):
-            return False
-    return True
-
-
-def _request_fit_reading_command(text: str, objects: "list[tuple[str, ...]]") -> bool:
-    """A reading command can name its subject through the program it invokes."""
-    subjects = {
-        "df": {"disk", "disks", "filesystem", "filesystems", "storage", "space"},
-        "du": {"disk", "disks", "filesystem", "filesystems", "storage", "space"},
-        "lsblk": {"disk", "disks", "filesystem", "filesystems", "storage", "space"},
-        "free": {"memory", "ram"},
-        "uname": {"kernel", "system", "version"},
-        "hostname": {"hostname"},
-        "lscpu": {"cpu", "processor", "processors"},
-        "uptime": {"uptime"},
-    }
-    for tool, args in _request_fit_commands(text):
-        operation, targets = _request_fit_command_parts(tool, args)
-        if operation not in {"read", "usage"} and not (
-                tool == "pkm" and operation in {"info", "list", "search"}):
-            continue
-        names = subjects.get(tool, set())
-        if tool in {"systemctl", "pkm"}:
-            names = set(targets)
-        if names and all(set(group) & names for group in objects):
-            return True
-    return False
-
-
-def _request_fit_state_answer(text: str, operations: "list[tuple[str, ...]]",
-                              reading_command: bool) -> bool:
-    """A recognized state answer names a reading or says that it is missing."""
-    if reading_command:
-        return True
-    if re.search(
-            r"\b(?:needs?|requires?|awaits?)\b[^.!?\n]*\b(?:reading|measurement|check)\b"
-            r"|\b(?:haven['’]?t|have\s+not|has\s+not|not\s+yet|couldn['’]?t|could\s+not"
-            r"|cannot|can['’]?t)\b[^.!?\n]*\b(?:read|check(?:ed)?|measure(?:d)?"
-            r"|verif(?:y|ied)|determine(?:d)?)\b",
-            text, re.I):
-        return True
-    states = "|".join(re.escape(state) for state in _REQUEST_FIT_SERVICE_STATES)
-    if any("maintenance" in group for group in operations):
-        return bool(re.search(
-            r"\b(?:is|are|was|were|has|have|remains?)\s+"
-            r"(?:(?:not|currently|now|still|already|been)\s+)*(?:" + states + r")\b",
-            text, re.I))
-    if operations == [_REQUEST_FIT_OPERATION_WORDS["usage"]]:
-        from . import safety
-        return bool(re.search(r"\b(?:is|are|was|were|has|have|shows?|reads?|reports?)\b|:", text, re.I)
-                    and (safety._STATE_FIGURE_RE.search(text)
-                         or re.search(r"\b(?:full|empty|available|used|free|low|high)\b", text, re.I)))
-    return bool(re.search(r"\b(?:is|are|was|were|shows?|reads?|reports?)\s+\S", text, re.I))
+    served = [(act, targets) for tool, act, targets in commands
+              if tool in ("pkm", "systemctl")]
+    counter = {act for word in asked for act in _COUNTER_ACTS.get(word, ())} - asked
+    return (not any(act in asked for act, _ in served) and any(
+        act in counter and objects & {t.removesuffix(".service") for t in targets}
+        for act, targets in served))
 
 
 def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
@@ -23140,14 +23092,9 @@ class ConversationRouter(RouterInterface):
         return regen.text
 
     def _regeneration_answers_request(self, text: str, messages: "list[Message]") -> bool:
-        """The original object and operation must survive a model regeneration.
-
-        A complete curated procedure for its own exact trigger is already an
-        answer to that request, including commands that name the operation in
-        the tool's vocabulary. Otherwise read the explicit objects and acts.
-        Model-authored regenerations and initial procedural drafts use this
-        predicate; client failures retain their separate return path.
-        """
+        """Whether a draft can stand as the answer to the request: its commands do not
+        do the opposite of what was asked. A curated procedure for its own exact
+        trigger is an answer as it is."""
         question = next((m.content for m in reversed(messages)
                          if m.role == MessageRole.USER), "")
         normal = lambda value: " ".join(value.casefold().split()).rstrip(".?!")
@@ -23156,26 +23103,7 @@ class ConversationRouter(RouterInterface):
             if (normal(text) == normal(entry.answer)
                     and any(normal(question) == normal(trigger) for trigger in entry.triggers)):
                 return True
-        parts = _request_fit_parts(question)
-        if parts is None:
-            return True
-        objects, operations = parts
-        if not objects or not operations or any(not group for group in objects + operations):
-            return False
-        names_object = lambda names: any(re.search(
-            r"(?<![\w.+-])" + re.escape(name) + r"(?![\w+-]|\.[\w])", text, re.I) for name in names)
-        words = _request_fit_words(text)
-        state = (len(operations) == 1 and (
-            operations[0] in (_REQUEST_FIT_OPERATION_WORDS["usage"],
-                              _REQUEST_FIT_OPERATION_WORDS["read"])
-            or "maintenance" in operations[0] or "availability" in operations[0]))
-        reading_command = state and _request_fit_reading_command(text, objects)
-        state_answer = state and _request_fit_state_answer(text, operations, reading_command)
-        return ((reading_command or all(names_object(names) for names in objects))
-                and (state_answer or all(
-                    words & _request_fit_words(" ".join(names)) for names in operations))
-                and _request_fit_commands_agree(question, text, objects, operations)
-                and (not state or state_answer))
+        return not _does_the_opposite(question, text)
 
     def _screen_and_correct_request_fit(self, draft: str, messages: "list[Message]", *,
                                         source: str, dispatched: bool = False,
@@ -23202,44 +23130,6 @@ class ConversationRouter(RouterInterface):
         if self._regeneration_answers_request(draft, messages):
             glass.emit("decision", "request_fit", detail={
                 "verdict": "clean", "source": source})
-            return draft
-        # Absence of a literal word is not evidence of a different procedure.
-        # Ask for a correction only when both readings name the same object
-        # and the draft supplies an operation outside the requested groups.
-        # This leaves an unresolved referent, a subject-only description and
-        # an unrecognized paraphrase with the existing delivery path.
-        asked = _request_fit_parts(question)
-        answered = _request_fit_parts(draft)
-        same_object = (asked is not None and answered is not None
-                       and bool(asked[0]) and bool(answered[0])
-                       and all(any(set(names) & set(other) for other in answered[0])
-                               for names in asked[0]))
-
-        def operation_kind(names):
-            for kind, group in _REQUEST_FIT_OPERATION_WORDS.items():
-                if tuple(names) == group:
-                    return kind
-            if tuple(names) == (*_REQUEST_FIT_OPERATION_WORDS["read"], "find", "inspect", "see"):
-                return "read"
-            return tuple(sorted(_request_fit_words(" ".join(names))))
-
-        draft_words = _request_fit_words(draft)
-
-        def names_an_operation(names):
-            words = ("read reading check measure show list display"
-                     if operation_kind(names) in {"usage", "read"}
-                     else " ".join(names))
-            return bool(draft_words & _request_fit_words(words))
-
-        different_operation = (same_object and any(
-            names_an_operation(names)
-            and operation_kind(names) not in {operation_kind(wanted) for wanted in asked[1]}
-            and not (operation_kind(names) == "run"
-                     and any(operation_kind(wanted) in {"read", "usage"} for wanted in asked[1]))
-            for names in answered[1]))
-        if not different_operation:
-            glass.emit("decision", "request_fit", detail={
-                "verdict": "abstained", "source": source})
             return draft
         corrective = Message(role=MessageRole.USER, content=(
             "The draft did not address the object and operation in the user's "

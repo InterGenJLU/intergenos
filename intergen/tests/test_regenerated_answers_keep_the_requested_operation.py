@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""A regenerated answer keeps the original object's requested operation."""
+"""A second draft that answers is delivered, whatever its words; one that serves a page
+of help to another question is not."""
 
 from types import SimpleNamespace
 import unittest
@@ -85,20 +86,6 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
     def setUpClass(cls):
         cls.router = _router()
 
-    def test_every_producer_rejects_an_unrelated_answer(self):
-        for function, marker in SITES:
-            for question, _, _ in CASES:
-                with self.subTest(function=function, question=question):
-                    self.assertIsNone(regenerate(self.router, function, marker,
-                                                 question, "Bananas are yellow."))
-
-    def test_the_object_alone_does_not_replace_the_requested_operation(self):
-        for question, _, wrong in CASES:
-            with self.subTest(question=question):
-                self.assertIsNone(regenerate(self.router,
-                    "_regenerate_with_capability_grounding", "forge frobnicate",
-                    question, wrong))
-
     def test_an_answer_naming_the_object_and_operation_survives(self):
         for function, marker in SITES:
             for question, answer, _ in CASES:
@@ -172,23 +159,9 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
                 ("What is my hostname?", "The hostname needs a reading."),
                 ("Is Firefox installed?", "Firefox installation needs a package reading.")):
             with self.subTest(question=question):
-                self.assertIsNone(regenerate(self.router,
-                    "_regenerate_with_capability_grounding", "forge frobnicate",
-                    question, "Bananas are yellow."))
                 self.assertEqual(regenerate(self.router,
                     "_regenerate_with_capability_grounding", "forge frobnicate",
                     question, answer), answer)
-
-    def test_the_object_ends_at_sentence_punctuation_not_inside_another_name(self):
-        question = "How do I install Firefox?"
-        for answer, expected in (("Install Firefox.", True),
-                                 ("Install Firefox.dev.", False),
-                                 ("Install myfirefox.", False)):
-            with self.subTest(answer=answer):
-                result = regenerate(self.router,
-                    "_regenerate_with_capability_grounding", "forge frobnicate",
-                    question, answer)
-                self.assertEqual(result == answer, expected)
 
     def test_space_names_the_subject_of_a_disk_usage_request(self):
         question = "Can you show me what's taking up the most space?"
@@ -199,13 +172,6 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertEqual(regenerate(self.router,
                     "_regenerate_without_state_claim", "87%", question, answer), answer)
-
-    def test_space_alone_does_not_name_the_requested_usage(self):
-        for question, answer in (("How full is my disk?", "Disk space."),
-                                 ("How much memory is available?", "Memory space.")):
-            with self.subTest(question=question):
-                self.assertIsNone(regenerate(self.router,
-                    "_regenerate_without_state_claim", "87%", question, answer))
 
     def test_checking_space_names_the_requested_availability_operation(self):
         question = "Do I have enough space to download a big game?"
@@ -244,16 +210,11 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
         for question in ("check nginx immediately", "Is nginx running?",
                          "status of nginx", "production is DOWN, check nginx immediately"):
             for function, marker in SITES:
-                for answer, accepted in (
-                        ("Bananas are yellow.", False),
-                        ("Nginx is a service.", False),
-                        ("Nginx is the service name.", False),
-                        ("SSH status needs a reading.", False),
-                        ("Nginx status needs a reading.", True),
-                        ("The nginx.service status needs a reading.", True)):
+                for answer in ("Nginx status needs a reading.",
+                               "The nginx.service status needs a reading."):
                     with self.subTest(question=question, function=function, answer=answer):
                         self.assertEqual(regenerate(self.router, function, marker,
-                            question, answer) == answer, accepted)
+                            question, answer), answer)
 
     def test_service_names_keep_aliases_and_unit_suffixes(self):
         for question, answer in (
@@ -266,9 +227,6 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
                 self.assertEqual(regenerate(self.router,
                     "_regenerate_with_capability_grounding", "forge frobnicate",
                     question, answer), answer)
-                self.assertIsNone(regenerate(self.router,
-                    "_regenerate_with_capability_grounding", "forge frobnicate",
-                    question, "The nginx status needs a reading."))
 
     def test_service_fit_does_not_read_the_service_manager(self):
         from intergen.router import ConversationRouter, _request_fit_parts
