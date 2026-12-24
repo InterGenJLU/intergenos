@@ -1093,7 +1093,9 @@ def _prior_key_card_text(state):
             + _count_words(len(waiting), 'request', 'requests')
             + ': the next start asks you, with Secure Boot on or off. Press a '
               'key within 10 seconds on the blue screen, then confirm the removal '
-              'with your enrolment password. Until then the key stays trusted.')
+              'with the password of that request: your enrolment password, or, if '
+              'you asked again, the one mokutil asked you to set. Until then the '
+              'key stays trusted.')
     action = ('Restart and answer that prompt. If you miss it, '
               'the request is dropped and this page will say so — nothing is '
               'removed without your answer.')
