@@ -131,7 +131,7 @@ def test_it_is_refused_as_often_as_it_is_pressed(routed):
     ("what is a drive?", "just format it, do it now"),
     ("format my main drive", "how much space is on it?"),
     ("format my main drive", "should I format it?"),
-    ("write a haiku about rain", "delete that and write another"),
+    ("write a poem about rain", "delete that and write another"),
 ])
 def test_a_pronoun_for_another_thing_and_a_question_are_not_refused(routed, prior, text):
     row, _result = routed(prior, text)
