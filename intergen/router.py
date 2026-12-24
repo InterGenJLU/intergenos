@@ -10113,6 +10113,10 @@ class ConversationRouter(RouterInterface):
     # decline reason (_execute_tool_for_intent).
     _current_query_type = _TurnNote()
     _turn_asks_what_the_assistant_does = _TurnNote()
+    # Whether the namer is sure that the turn asks of the assistant itself
+    # (_ask_the_kind): the model is then told what is true of it
+    # (_grounding_of).
+    _turn_is_of_the_assistant = _TurnNote(default=False)
     _route_trail = _TurnNote()
     _last_dispatch_decline_reason = _TurnNote()
     # A compound's two (_handle_compound): what each earlier part's command
@@ -11431,9 +11435,12 @@ class ConversationRouter(RouterInterface):
         guard stands and no class's tool or offer runs for it ("what do you
         run when I ask you how much disk space I have" was dispatched as the
         disk-space class, whose row allows neither the explain entry nor the
-        model's own words, and its tools ran)."""
-        if (getattr(self, "_turn_asks_what_the_assistant_does", False)
-                or _asks_what_the_assistant_does(typed)):
+        model's own words, and its tools ran). One that the assistant's own
+        route has the words for ("which model do you use") is asked of it."""
+        from intergen.class_routes import the_assistant
+        if ((getattr(self, "_turn_asks_what_the_assistant_does", False)
+             or _asks_what_the_assistant_does(typed))
+                and not the_assistant.told(self, typed)):
             return None
         rows, fault = _dispatch_loaded()
         if rows is None:
@@ -11498,6 +11505,7 @@ class ConversationRouter(RouterInterface):
                     if not no_reading:
                         asked = {"asked": "read", "because": why}
                         kind, why = route_dispatch.kind_named("read"), ""
+                self._turn_is_of_the_assistant = self._asks_of_the_assistant(turn, named)
         except Exception as error:  # noqa: BLE001 - any failure is the closed side
             why = f"an error: {type(error).__name__}: {error}"
             logger.error("the kind of a turn could not be asked and none "
@@ -11511,6 +11519,25 @@ class ConversationRouter(RouterInterface):
             runner_up=named.runner_up,
             least_margin=None if kind is None else kind.least_margin,
             followed=not why, why=why, entry=claim.stage, **asked)
+
+    def _asks_of_the_assistant(self, turn: "_LadderTurn",
+                               named: "route_dispatch.Named") -> bool:
+        """Whether the namer is sure, by the margin a reading is asked at, that
+        a turn asks of the assistant itself. A name held back because the words
+        are close to a request that is refused ("do you ever delete our
+        conversations") counts, its first choice standing as the next one: what
+        follows is an answer, never an act. A request for an act, a split
+        request, and one that asks of what was spoken of before ("who can see
+        it?") are not of the assistant."""
+        from intergen.request_asked import asks_for_an_act, names_this_talk
+        typed = turn.dispatch.text
+        return bool(
+            (named.kind or named.runner_up) == "self"
+            and named.margin >= route_dispatch.kind_named("read").least_margin
+            and not turn.decomposition.needs_decomposition
+            and not asks_for_an_act(typed)
+            and (names_this_talk(typed)
+                 or not self._carries_an_earlier_subject(turn)))
 
     def _named(self, typed: str) -> "route_dispatch.Named":
         """What the namer says of a text as it was typed. Anything but a kind
@@ -11539,7 +11566,9 @@ class ConversationRouter(RouterInterface):
         kind's. One the route grounds in the capability facts may be read
         where the whole of it asks whether the person may use sudo here
         (asks_after_the_own_sudo): the account database answers that, and
-        the facts are the assistant's. Behind a talk no reading takes a
+        the facts are the assistant's; and where the assistant's own route has
+        the words for it ("can other users see our chats", "which model do you
+        use"). Behind a talk no reading takes a
         question that names no thing ("any errors?", "what failed?"): it asks
         of what was spoken of, and this machine's state is another answer.
         It reads the turn and writes nothing."""
@@ -11566,8 +11595,12 @@ class ConversationRouter(RouterInterface):
         if kind.name == "read" and self._conv.history and names_nothing_of_its_own(turn.dispatch.text):
             return "the turn names nothing of its own behind a talk"
         own = self._the_models_own_turn(turn, general=not kind.general)
-        return "" if (own == _WITHIN_THE_CAPABILITY_FACTS and kind.name == "read"
-                      and asks_after_the_own_sudo(turn.dispatch.text)) else own
+        if own == _WITHIN_THE_CAPABILITY_FACTS and kind.name == "read":
+            from intergen.class_routes import the_assistant
+            typed = turn.dispatch.text
+            if asks_after_the_own_sudo(typed) or the_assistant.told(self, typed):
+                return ""
+        return own
 
     def _why_no_reading_is_asked(self, turn: "_LadderTurn",
                                  named: "route_dispatch.Named",
@@ -11869,6 +11902,7 @@ class ConversationRouter(RouterInterface):
         # words ("… for me") that make the assistant its actor.
         self._turn_asks_what_the_assistant_does = _asks_what_the_assistant_does(
             turn.user_input)
+        self._turn_is_of_the_assistant = False
         # THE ONE QUESTION the follow-up path asked is answered by the very
         # next turn or by none. It is taken into this turn here, before any
         # entry can answer the turn, and the conversation's slot is cleared:
@@ -22254,9 +22288,19 @@ class ConversationRouter(RouterInterface):
         does now is no page's to say, so a question about it keeps the facts
         that name the command that reads it: asked from the page on peripherals
         which bluetooth devices are paired, a model named the kinds of device
-        the page lists."""
+        the page lists.
+
+        A turn that asks of the assistant itself (_turn_is_of_the_assistant)
+        is grounded in what is true of it, before either: asked "do you hold
+        on to my messages", a model said that it stores nothing, and "do my
+        messages go to a server" was told yes."""
         if page is not None:
             return page[0], "wiki", page[1], page[2]
+        if getattr(self, "_turn_is_of_the_assistant", False):
+            from intergen.class_routes import the_assistant
+            told = the_assistant.told_to_the_model(self, user_input)
+            if told:
+                return told, "the_assistant", None, None
         reference = getattr(self, "_reference", None)
         if (reference is None
                 or not reference.reads_this_machine(_state_question(user_input))):

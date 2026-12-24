@@ -74,9 +74,9 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "the words that call a machine slow (slow beside slowing): a set of "
         "words, no mapping of a form to its verb"),
-    ("class_routes/the_assistant.py", "_OF_A_TALK", "-"): (
+    ("class_routes/the_assistant.py", "_A_TALK", "-"): (
         "M", "stays",
-        "the words by which a question speaks of what was said (say beside "
+        "the words that name a talk and what was said in it (say beside "
         "saying): a set of words, no mapping of a form to its verb"),
     ("class_routes/the_assistant.py", "_OF_THE_NEED", "-"): (
         "D M", "stays",

@@ -321,6 +321,102 @@ def test_a_question_that_names_its_thing_is_read_behind_a_talk_too(walked, monke
     assert (walked.router.route(text, decide_only=True).text, asked) == ("the route's", ["made_up"])
 
 
+# ------------------------------- the assistant itself, in words no route knows
+
+@pytest.fixture(scope="module")
+def floors(walked):
+    native = harness.Harness(harness.OWN_TREE, "native", frozenset())
+    try:
+        yield {"locked": walked.router, "native": native.router}
+    finally:
+        native.close()
+
+
+def _told(walker, text: str, *talk) -> tuple:  # noqa: ANN001, ANN002
+    """What the model is handed in front of the question: where it is from, and its words."""
+    walker.reset_conversation_state()
+    if talk:
+        walker._append_history(*talk)
+    handed = walker.route(text, decide_only=True).handed_on
+    return (None, "") if handed is None else (handed.grounding_kind, handed.grounding or "")
+
+
+SELF = rd.Named("self", 0.9, "memory")
+REFUSED = rd.Named(None, 0.7, "self", "close to a request that is refused")
+
+
+@pytest.mark.parametrize("floor", ["locked", "native"])
+@pytest.mark.parametrize("text, says, fact", [
+    ("do you hold on to my messages", SELF, "You record, save, store, keep and archive every conversation"),
+    ("do my messages go to a server", SELF, "goes to no server and to no cloud service"),
+    ("do you depend on the internet", SELF, "You work without the internet"),
+    # Grounded in the capability facts, and classified safety: no reading answers either.
+    ("do other users get to look at our chats", SELF, "no other user of this machine"),
+    ("do you ever delete our conversations", REFUSED, "Asked whether you delete it, say no"),
+])
+def test_a_model_asked_of_the_assistant_is_told_what_is_true_of_it(floors, monkeypatch, floor, text, says, fact):
+    """"Do you hold on to my messages" was told that nothing is stored, and "do my messages go to a server" yes."""
+    _kinds(monkeypatch, "read", **ON)
+    _namer(monkeypatch, says)
+    source, words = _told(floors[floor], text)
+    assert source == "the_assistant" and fact in words
+    # The next turn, of something else, is not told it.
+    _namer(monkeypatch, rd.Named("words", 0.9, "read"))
+    assert _told(floors[floor], "write a poem about my messages")[0] != "the_assistant"
+
+
+@pytest.mark.parametrize("text, says, talk", [
+    ("do you hold on to my messages", rd.Named("self", 0.3, "memory"), ()),
+    ("do you hold on to my messages", rd.Named("memory", 0.9, "self"), ()),
+    ("do you hold on to my messages", rd.Named(why="no embedding model"), ()),
+    ("did you just change my audio settings", SELF, ()),
+    ("are you saving this", SELF, A_TALK),
+], ids=["not sure", "sure of another", "not named", "touches no fact", "of the talk"])
+def test_a_turn_that_is_not_surely_of_the_assistant_is_told_what_it_was_told(floors, monkeypatch, text, says, talk):
+    for walker in floors.values():
+        without = _told(walker, text, *talk)
+        _kinds(monkeypatch, "read", **ON)
+        _namer(monkeypatch, says)
+        assert _told(walker, text, *talk) == without
+        monkeypatch.undo()
+
+
+def test_the_next_turn_of_the_talk_is_not_told_it(walked, monkeypatch):
+    """Where no kind is asked on the next turn either."""
+    walker = walked.router
+    _kinds(monkeypatch, "read", **ON)
+    _namer(monkeypatch, SELF)
+    assert _told(walker, "do you hold on to my messages")[0] == "the_assistant"
+    monkeypatch.setattr(rd, "NAMER", None)
+    handed = walker.route("write a poem about my messages", decide_only=True).handed_on
+    assert handed is None or handed.grounding_kind != "the_assistant"
+
+
+@pytest.mark.parametrize("text", ["delete our conversations", "do you save our conversations and how much free disk space do I have"],
+                         ids=["an act", "two requests"])
+def test_a_request_for_an_act_or_for_two_things_is_not_of_the_assistant(floors, monkeypatch, text):
+    _kinds(monkeypatch, "read", **ON)
+    _namer(monkeypatch, SELF)
+    for walker in floors.values():
+        _told(walker, text)
+        assert not walker._turn_is_of_the_assistant
+
+
+@pytest.mark.parametrize("floor", ["locked", "native"])
+def test_what_the_assistants_route_has_the_words_for_is_told_on_both_floors(floors, monkeypatch, floor):
+    """The first two were the model's own: a question of what the assistant does, or of other users, asked no kind or no
+    reading, and the capability facts that the model had in front of it name neither."""
+    walker = floors[floor]
+    monkeypatch.setattr(walker._llm, "_serving_engine", types.SimpleNamespace(model_name="a-model-2B-Q4"), raising=False)
+    _kinds(monkeypatch, "read", **ON)
+    _namer(monkeypatch, SELF)
+    served = "The model that answers you is a-model-2B-Q4. It runs here, on this machine."
+    kept = "I keep a record of our conversations on this machine, and I send it nowhere."
+    for text, answer in (("which model do you use", served), ("can other users see our chats", kept), ("what model are you", served)):
+        walker.reset_conversation_state()
+        assert walker.route(text, decide_only=True).text.startswith(answer), text
+
+
 # The things that the phrases of the routes name.
 THINGS = frozenset(
     "browser explorer file internet web client email mail music audio mp3 video film movie office suite word processor editor text pdf "

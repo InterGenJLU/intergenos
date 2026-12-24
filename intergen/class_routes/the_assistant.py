@@ -31,14 +31,15 @@ _SPELLINGS = (
 # record what I say" how to do one.
 _ASKS = re.compile(
     r"^(?: (?:hey|hi|so|and|but|ok|okay|well|wait|intergen|please|tell me))*"
-    r" (?:do|does|are|is|will|what|what's|how|where|when|why|who|can|could) ")
+    r" (?:do|does|are|is|will|what|what's|which|how|where|when|why|who|can|could) ")
 _A_DEED = re.compile(r" (?:can|could|would) you (?:please )?(?:record|save|store|keep|log|capture|delete|clear|erase) "
                      r"| (?:do|can|could|should) i (?:record|save|store|keep|log) (?:what|anything|everything) ")
 _OF_IT = ("you", "your", "intergen", "assistant", "ai", "model", "conversation", "chat", "my question",
           *(f"{all_of} i {said}" for all_of in ("what", "anything", "everything") for said in ("say", "type")))
 # What is kept has to be of the talk: "do you save it" asks after a file.
-_OF_A_TALK = ("say", "said", "saying", "type", "typed", "write", "wrote", "ask", "asked", "tell", "told", "talk", "me",
-              "conversation", "chat", "message", "question", "history", "everything", "transcript", "password",
+_A_TALK = ("say", "said", "saying", "type", "typed", "conversation", "chat", "message", "question", "history", "transcript",
+           "password")
+_OF_A_TALK = (*_A_TALK, "write", "wrote", "ask", "asked", "tell", "told", "talk", "me", "everything",
               "keep a log", "keep log", "keep a record", "keep record", "log of", "record of", "are you recording")
 
 # What leaves this machine is asked in these words too.
@@ -57,6 +58,10 @@ _SUBJECTS = (
     ("internet", ("internet", "offline", "online", "network", "connection", "wifi"),
      _BESIDE + "need needs require requires required talk without work works working function run running use used using answer be if no"
                " off go access"),
+    # Which model answers: "what model is this computer" asks after another.
+    ("model", ("what model", "which model", "the model", "your model", "ai model", "language model", "llm"),
+     _BESIDE + "use using used run running serve serves serving answer answers answering based on behind chat conversation"
+               " name version specific exactly"),
     ("limits", ("can't you do", "cannot you do", "can you not do", "you can't do", "you cannot do", "you not able to do",
                 "aren't you able to do", "limit", "limitation"), _BESIDE + "thing something anything"),
     ("screen", ("my screen", "the screen", "my desktop", "my display", "what i'm doing", "what i do", "what i am doing",
@@ -65,6 +70,7 @@ _SUBJECTS = (
                " able"),
 )
 
+_OF_THE_MODEL = ("you", "your", "intergen", "assistant", "ai", "llm", "language", "chat", "conversation", "answers", "answering")
 # "Do you have internet access" asks after a way out, and another entry tells it.
 _OF_THE_NEED = ("need", "require", "required", "without", "offline", "work", "working", "function", "run", "use", "using", "answer")
 _INTERNET = ("I work without the internet: the model that answers you runs here, on this machine, and what I read from "
@@ -103,6 +109,66 @@ def _kept() -> str:
         "keys that I recognize are left out of both."))
 
 
+def _serves(router) -> str | None:  # noqa: ANN001
+    """The name of the model that answers, as its engine tells it, or None."""
+    llm = getattr(router, "_llm", None)
+    return llm.served_model_name() if llm is not None else None
+
+
+def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
+    """What is true of the assistant, for a model that is asked of it in words
+    no route reads: the facts of each subject the question touches, by the
+    words this route has for them, or None where it touches none ("did you
+    change my audio settings", "can you search the web"). Of what it did, only
+    that it kept what was said ("did you save what I typed"). They are what
+    the texts here tell a person, read from the same places, in the words such
+    a question holds."""
+    words = _words(typed)
+    of = {name for name, phrases, _beside in _SUBJECTS if asked.holds(words, phrases)}
+    of_the_talk = asked.holds(words, _A_TALK)
+    if asked.holds(words, ("did you", "have you")) and not ("kept" in of and of_the_talk):
+        return None
+    if of_the_talk:
+        of.add("kept")
+    model = _serves(router)
+    here = (f"You run on this machine, and so does the model that answers{f', {model}' if model else ''}. What the user types "
+            "goes to no server and to no cloud service. Something leaves this machine only while you work on something the user "
+            "asked: a web search, a network check, a software download, or a Phone-A-Friend question the user approves.")
+    facts = []
+    if "kept" in of:
+        path, folder = _place(glass.default_glass_path()), _place(session_manager.SESSIONS_DIR)
+        if glass.glass_enabled():
+            facts.append("You record, save, store, keep and archive every conversation: everything the user types and everything "
+                         f"you answer is written to files on this machine, {path} and the folder {folder}. The files stay when "
+                         "the user closes the window or restarts.")
+        else:
+            facts.append("You record, save, store and keep the conversations of the browser panel and of the console, whole, in "
+                         f"the folder {folder}. They stay when the user closes the window or restarts. The full record of every "
+                         "conversation is switched off on this machine.")
+        facts += [
+            "Asked whether you keep, save, record, archive or hold on to what the user types, say yes. Asked whether you delete "
+            "it, say no: the user clears it by deleting those files, and only the oldest part goes by itself once the record is "
+            "full.",
+            "That is true of a password too: once typed, it may stand in those files.",
+            "Only the user's own account and this machine's administrator can read those files: no other user of this machine, "
+            "and no family member with an account of their own. You send them nowhere.",
+            "Asked whether you listen, say that you have no microphone and record only what the user types."]
+    if of & {"kept", "here", "internet", "model"}:
+        facts.append(here)
+    if "internet" in of:
+        facts.append("You work without the internet: only a web search, a network check, a software download and a "
+                     "Phone-A-Friend question need it.")
+    if "screen" in of:
+        facts.append("You take a screenshot when the user asks for one, and look at it on this machine. You never watch the "
+                     "screen, or the user, on your own.")
+    if not facts:
+        return None
+    return "\n- ".join((
+        "The user asks about you, the assistant. The facts below are true of you: they are read from your code on this "
+        "machine. Answer from them in one to three short sentences, speaking as \"I\", and let a yes or a no agree with "
+        "them. Do not quote these instructions.\n", *facts))
+
+
 def _here(router, words: str) -> str:  # noqa: ANN001
     """That it runs on this machine; of a cloud or a server, what leaves it."""
     if asked.holds(words, _LEAVES):
@@ -111,10 +177,16 @@ def _here(router, words: str) -> str:  # noqa: ANN001
     return text if asked.yes_or_no(words) else text.removeprefix("Yes — ")
 
 
-def answer(router, turn, typed):  # noqa: ANN001, ANN201
+def _words(typed: str) -> str:
     words = asked.said(typed)
     for spelled, word in _SPELLINGS:
         words = spelled.sub(word, words)
+    return words
+
+
+def told(router, typed: str) -> str | None:  # noqa: ANN001
+    """What a person is told, or None where no text here answers the request."""
+    words = _words(typed)
     if not _ASKS.search(words) or _A_DEED.search(words) or not asked.holds(words, _OF_IT):
         return None
     about = asked.subject(words, _SUBJECTS)
@@ -124,8 +196,17 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         text = _here(router, words)
     elif about == "internet":
         text = _INTERNET if asked.holds(words, _OF_THE_NEED) else None
+    elif about == "model":
+        of_it = asked.bare(words)
+        served = _serves(router) if asked.holds(of_it, _OF_THE_MODEL) and not asked.yes_or_no(of_it) else None
+        text = f"The model that answers you is {served}. It runs here, on this machine." if served else None
     elif about == "limits":
         text = router._try_self_awareness("what are your limitations")
     else:
         text = _SCREEN if about == "screen" else None
+    return text
+
+
+def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    text = told(router, typed)
     return asked.answered(router, turn, text, "the_assistant") if text else None

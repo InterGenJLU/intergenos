@@ -152,3 +152,80 @@ def test_the_route_stands_among_the_readings():
     machine ("is the model running locally"), reaches it."""
     assert "the_assistant" in class_routes.ROUTES
     assert "the_assistant" in route_dispatch.kind_named("read").routes
+
+
+# ------------------------------------------------------ which model answers
+
+class _Served(_Router):
+    _llm = SimpleNamespace(served_model_name=lambda: "a-model-2B-Q4")
+
+
+def _of_served(typed: str) -> "str | None":
+    return the_assistant.answer(_Served(), SimpleNamespace(user_input=typed, t0=0.0), typed)
+
+
+@pytest.mark.parametrize("typed", (
+    "which model do you use", "what model are you", "What model are you running?", "which AI model is this",
+    "what language model do you run on", "do you know which model you are", "can you tell me what model you use",
+    "what llm are you", "what's the name of the model you use", "which version of the model are you",
+    "hey, what model is answering me", "what model does intergen use"))
+def test_the_model_that_answers_is_named_as_its_engine_names_it(typed):
+    """One model said "I use models from InterGenOS.", another that it needs "about 1.2 GB of space"."""
+    assert _of_served(typed) == "The model that answers you is a-model-2B-Q4. It runs here, on this machine."
+    assert told(typed) is None  # no engine tells its name: none is guessed
+
+
+@pytest.mark.parametrize("typed", (
+    "what model is this computer", "do you know which model my laptop is", "what model is my graphics card",
+    "can you tell me what model my printer is", "is the model big", "how do I delete the model", "what is a language model",
+    "are you an AI model", "which model should I buy", "what model of laptop do you recommend", "can you download another model"))
+def test_another_model_or_question_is_left_to_the_ladder(typed):
+    assert _of_served(typed) is None
+
+
+# ---------------------------- what a model is told that is asked of the assistant
+
+def of_it(typed: str) -> "str | None":
+    return the_assistant.told_to_the_model(_Served(), typed)
+
+
+@pytest.mark.parametrize("typed", (
+    "do you hold on to my messages", "do you archive our conversations", "do you write down what I say", "are you saving this",
+    "can my family read what I type to you", "where do my typed words actually go", "did you save the text I typed earlier"))
+def test_a_model_is_told_what_is_kept_where_and_who_reads_it(monkeypatch, tmp_path, typed):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(session_manager, "SESSIONS_DIR", tmp_path / "sessions")
+    text = of_it(typed)
+    assert f"is written to files on this machine, {glass.default_glass_path()} and the folder {tmp_path / 'sessions'}." in text
+    for fact in ("say yes", "true of a password too", "no other user of this machine", "You send them nowhere",
+                 "goes to no server and to no cloud service", "you have no microphone"):
+        assert fact in text, fact
+    assert "You take a screenshot" not in text and "You work without the internet" not in text
+
+
+@pytest.mark.parametrize("typed, fact, others", (
+    ("do my chats go to a server", "goes to no server and to no cloud service", ("You take a screenshot",)),
+    ("is everything done local", "so does the model that answers, a-model-2B-Q4", ("You record, save", "You take a screenshot")),
+    ("do you depend on the internet", "You work without the internet", ("You record, save", "You take a screenshot")),
+    ("do you take pictures of my screen", "You never watch the screen, or the user, on your own", ("You record, save", "goes to no server")),
+))
+def test_a_model_is_told_of_the_subject_the_question_touches_and_no_other(typed, fact, others):
+    text = of_it(typed)
+    assert fact in text
+    assert [other for other in others if other in text] == []
+
+
+@pytest.mark.parametrize("typed", (
+    "did you just change my audio settings", "did you just change the resolution of my screen", "can you search the web",
+    "did you just execute a command to check the system logs", "did you check gimp", "what can you do for me", "how do you work"))
+def test_a_model_is_told_nothing_where_the_question_touches_no_fact(typed):
+    """With facts in front that do not answer it, a small model said of such a question "I don't execute commands"."""
+    assert of_it(typed) is None
+
+
+def test_a_model_is_told_that_the_record_is_switched_off(monkeypatch):
+    monkeypatch.setattr(glass, "glass_enabled", lambda: False)
+    text = of_it("do you hold on to my messages")
+    assert "The full record of every conversation is switched off on this machine." in text
+    assert "You record, save, store and keep the conversations of the browser panel and of the console" in text
+    assert str(glass.default_glass_path().name) not in text
