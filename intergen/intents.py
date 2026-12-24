@@ -859,11 +859,17 @@ _WRITE_TARGET = (
     r"|/[^\s\"']+"
     r"|[\w.-]+/[^\s\"']+"
     r"|[\w-][\w.-]*\.\w+)")
+# The rights a request asks for behind its target ("as administrator"). They are
+# read past, never followed: who a write runs as is the write tool's decision,
+# told on its card, and the builder takes them only where the tool needs them.
+_WRITE_RIGHTS = (
+    r"(?:[\s,]+(?P<rights>as\s+(?:an?\s+|the\s+)?(?:administrator|admin|root|superuser)"
+    r"|with\s+(?:sudo|(?:administrator|admin|root)\s+(?:rights|privileges|permissions))))?")
 _WRITE_CLOSING = (
-    r"(?:[\s,]+(?:" + "|".join(
+    _WRITE_RIGHTS + r"(?:[\s,]+(?:" + "|".join(
         r"\s+".join(map(re.escape, t.split()))
         for t in sorted(_TRAILING_FILLER, key=len, reverse=True))
-    + r"))*\s*[.!?]*$")
+    + r"))*[\s,]*[.!?]*$")
 WRITE_CONTENT_FIRST = (
     r"^(?P<verb>write|save|append|put|store)\s+(?P<content>.+)\s+"
     r"(?:to|into|in)\s+(?:" + _WRITE_TARGET_INTRO + r")?" + _WRITE_TARGET

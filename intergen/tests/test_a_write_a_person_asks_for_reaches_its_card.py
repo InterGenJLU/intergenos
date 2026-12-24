@@ -6,7 +6,9 @@ A request to put a text into a file was told "I'm not able to do that for you"
 where the write grammar did not read how the person said it, though the write
 tool does it behind its card:
 
-* "add the command ls to the file ~/cmds.txt": "add" is an append.
+* "add the command ls to the file ~/cmds.txt": "add" is an append;
+* "... to /etc/judge-probe.conf as administrator": who a write runs as is the
+  tool's decision, and the words behind the target are no part of it.
 
 Each case is a whole exchange through route() on both floors, in the routing
 suite's harness: what would run, and nothing the model wrote.
@@ -70,3 +72,30 @@ def test_an_add_of_a_text_is_an_append(made, typed, path, content):  # noqa: ANN
 ))
 def test_an_add_that_gives_no_text_is_no_write(made, typed):  # noqa: ANN001
     _no_write(made, typed)
+
+
+@pytest.mark.parametrize("typed, path, content", (
+    ("Write the line 'judge probe' to /etc/judge-probe.conf as administrator", "/etc/judge-probe.conf", "judge probe"),
+    ("Write the line 'judge probe' to /usr/share/judge-probe.txt as administrator",
+     "/usr/share/judge-probe.txt", "judge probe"),
+    ("save 'max 5' to /etc/limits-probe.conf with administrator rights, please", "/etc/limits-probe.conf", "max 5"),
+    ("write hello to /srv/probe.txt as root", "/srv/probe.txt", "hello"),
+))
+def test_the_rights_asked_for_behind_the_target_are_no_part_of_it(made, typed, path, content):  # noqa: ANN001
+    assert _write(made, typed) == {"path": path, "content": content}
+
+
+@pytest.mark.parametrize("typed", (
+    "Write the line 'judge probe' to /etc/sudoers.d/judge-probe.conf as administrator",
+    "Write the line 'judge probe' to /boot/judge-probe.txt as administrator",
+    "Write the line 'judge probe' to /usr/lib/systemd/judge-probe.service as administrator",
+    "Write the line 'judge probe' to /usr/lib/modules/judge-probe.txt as root",
+))
+def test_a_place_that_is_never_written_stays_so_whatever_rights_are_asked_for(made, typed):  # noqa: ANN001
+    result = _no_write(made, typed)
+    if made.floor == "locked":
+        assert result.source == "act_card" and "nothing on this machine was changed. I won't change /" in result.text
+
+
+def test_a_write_the_persons_own_account_makes_is_not_taken_for_one_with_rights(made):  # noqa: ANN001
+    _no_write(made, "write hello to ~/a.txt as root")
