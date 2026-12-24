@@ -118,6 +118,19 @@ def startup_messages() -> list[dict]:
     }]
 
 
+def _every_word_of(answer: str) -> Markdown:
+    """An answer as the Markdown it is written in, with every word of it.
+    Markdown takes a word in angle brackets outside code for a mark of a web
+    page, and a terminal draws nothing for one: "pkm install <package>" was read
+    as "pkm install". Here it is a word like any other, and a block of such
+    marks is drawn as the code it is."""
+    body = Markdown(answer)
+    for token in body.parsed:
+        for part in (token, *(token.children or ())):
+            part.type = {"html_inline": "text", "html_block": "code_block"}.get(part.type, part.type)
+    return body
+
+
 class ConsoleShell:
     """prompt_toolkit Application wrapping the InterGen WebSocket client.
 
@@ -374,7 +387,7 @@ class ConsoleShell:
                     if source in ("health", "governance", "metrics"):
                         body = Text.from_ansi(content)
                     else:
-                        body = Markdown(content.replace("\x1b", ""))
+                        body = _every_word_of(content.replace("\x1b", ""))
                     r.print(Panel(
                         body,
                         title=f"{title}  {ts}",
