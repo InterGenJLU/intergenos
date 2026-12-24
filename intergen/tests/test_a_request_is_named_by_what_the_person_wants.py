@@ -90,7 +90,16 @@ def test_the_layer_was_made_with_the_embedding_model_that_is_shipped():
     shipped = recipe.DATA / "models-manifest.json"
     if not shipped.exists():
         shipped = Path("/usr/share/intergen/models-manifest.json")
-    assert note["embedder"] in shipped.read_text()
+    assert note["embedder_sha256"] in shipped.read_text()
+
+
+def test_every_hash_says_that_it_is_one():
+    """Sixty-four hexadecimal digits without a word on what they are read as a
+    key, to a person and to the check of what the public tree may hold."""
+    lines = (recipe.DATA / recipe.MADE_OF).read_text().splitlines()
+    hashes = [line for line in lines if re.search(r"[0-9a-f]{64}", line)]
+    assert len(hashes) == 4
+    assert [line for line in hashes if "sha256" not in line] == []
 
 
 def test_the_set_aside_side_is_not_taught():
@@ -152,7 +161,7 @@ def test_a_file_that_differs_names_nothing(files, caplog, name, said):
 
 def test_a_script_that_differs_names_nothing(files):
     note = json.loads((files / recipe.MADE_OF).read_text())
-    note["script"] = "0" * 64
+    note["script_sha256"] = "0" * 64
     (files / recipe.MADE_OF).write_text(json.dumps(note))
     named = request_kinds.name_the_kind(ASKED, _model)
     assert named.kind is None and "the script is not the one" in named.why

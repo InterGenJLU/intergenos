@@ -247,7 +247,7 @@ def make(taught: list[Example], embed: Callable[[list[str]], list],
     written = [one for one in taught if one.side == "written"]
     return data, {
         **made_of,
-        "layer": hashlib.sha256(data).hexdigest(),
+        "layer_sha256": hashlib.sha256(data).hexdigest(),
         "taught": dict(sorted(Counter(one.kind for one in real).items())),
         "written": dict(sorted(Counter(one.kind for one in written).items())),
         # The layer was measured on real requests up to this length.
@@ -335,9 +335,9 @@ def main(arguments: list[str] | None = None) -> int:
     chosen = parser.parse_args(arguments)
     every = examples(chosen.data / EXAMPLES)
     taught = [one for one in every if chosen.all or one.side != "aside"]
-    made_of = {"examples": sha256(chosen.data / EXAMPLES),
-               "script": sha256(Path(__file__)),
-               "embedder": sha256(chosen.model),
+    made_of = {"examples_sha256": sha256(chosen.data / EXAMPLES),
+               "script_sha256": sha256(Path(__file__)),
+               "embedder_sha256": sha256(chosen.model),
                "set_aside_taught": chosen.all}
     with OwnModel(chosen.model) as model:
         vectors: dict[str, list] = {}

@@ -74,7 +74,7 @@ class _Layer:
         for name, path in (("examples", recipe.DATA / recipe.EXAMPLES),
                            ("script", recipe.__file__),
                            ("layer", recipe.DATA / recipe.LAYER)):
-            if recipe.sha256(path) != note[name]:
+            if recipe.sha256(path) != note[name + "_sha256"]:
                 raise ValueError(f"the {name} is not the one it was made with")
         with np.load(recipe.DATA / recipe.LAYER, allow_pickle=False) as file:
             self.arrays = dict(file)
