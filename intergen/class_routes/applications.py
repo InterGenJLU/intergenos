@@ -62,10 +62,11 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     if names:
         told = (f"One application on this machine is {about}: {names[0]}." if len(names) == 1 else
                 f"{len(names)} applications on this machine are {several}: {asked.listed(names)}.")
-        return asked.answered(router, turn, told, "applications")
+        return asked.answered(router, turn, told, "applications", *(("application", name) for name in names))
     told = f"No application on this machine calls itself {about}."
     try:
-        told = f"{told} {packages._wished(router, router._pkm_record, phrases[0])}"
+        offered, names = packages._wished(router, router._pkm_record, phrases[0])
+        told = f"{told} {offered}"
     except RecordUnreadable:
         pass
-    return asked.answered(router, turn, told, "applications")
+    return asked.answered(router, turn, told, "applications", *(("package", name) for name in names))

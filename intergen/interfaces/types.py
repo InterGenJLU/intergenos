@@ -43,6 +43,10 @@ class Message:
     tool_call_id: str | None = None
     name: str | None = None
     image_data: str | None = None
+    # What an answer of ours names, by code: (kind, name) pairs, the kind
+    # "package", "service" or "application". What "it" means is read from them
+    # (router._last_names); no model is given them.
+    names: "tuple[tuple[str, str], ...]" = field(default=(), compare=False)
 
 
 @dataclass

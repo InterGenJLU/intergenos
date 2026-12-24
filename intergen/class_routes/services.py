@@ -201,16 +201,49 @@ def _of_everything(units: dict[str, dict]) -> str | None:
             f"{', '.join(programs[:8])}. {_of_all('', units)}")
 
 
+# What is asked next of a thing that was just named, in words that leave its name out: whether it runs, or starts by itself.
+_IT = r"(?:it|that|this|(?:the|that|this) (?:one|service|daemon|server|app|application|program))"
+_NEXT = (("enabled", re.compile(rf"^(?:is {_IT} (?:still |already |even )?enabled|does {_IT} (?:start|run) (?:by itself|automatically|"
+                                r"at (?:boot|startup|start)|on (?:boot|startup)|when (?:i|the (?:machine|computer|system)) (?:starts?|boots?)))$")),
+         ("running", re.compile(rf"^(?:is {_IT} (?:still |already |even |currently |actually )?(?:running|active|up|started)"
+                                r"(?: (?:now|again|right now|at the moment))?)$")))
+
+
+def next_ask(typed: str) -> str | None:
+    """What a request that leaves the name out asks of the thing just named;
+    None where it is no such request."""
+    return next((how for how, form in _NEXT if form.search(asked.in_short(typed))), None)
+
+
+def of_it(router, turn, how: str, name: str):  # noqa: ANN001, ANN201
+    """The answer to such a request, with the name that the talk gives. Where
+    nothing here has that name, that is said of a name in one word: a program
+    can run by another one than its package's."""
+    result = answer(router, turn, f"is {name.lower()} {how}")
+    if result is not None or " " in name or not of_this_machine():
+        return result
+    return asked.answered(router, turn, f"No service and no program named {name} is running on this machine right now.",
+                          "services", ("service", name))
+
+
+def _names_told(named: list[str], units: dict[str, dict]) -> list[tuple[str, str]]:
+    """The services an answer names, by their units where they have one."""
+    rows = [(name, _unit_of(name, units)) for name in named]
+    return [("service", row["name"].removesuffix(".service") if row else name) for name, row in rows]
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     about = asked.subject(typed, _SUBJECTS)
     named = None if about else _named(typed)
     if about is None and named is None:
         return None
-    told = asked.ran_nothing(router, "which services are running")
+    told, names = asked.ran_nothing(router, "which services are running"), []
     if told is None:
         units = of_this_machine()
         if units is None:
             return None
         told = (_of_the_named(*named, units) if named else
                 _of_all(asked.said(typed), units) if about == "all" else _of_everything(units))
-    return told and asked.answered(router, turn, told, "services")
+        names = _names_told(named[0] if named else [
+            row["name"] for row in units.values() if row["active_state"] == "failed"], units)
+    return told and asked.answered(router, turn, told, "services", *names)

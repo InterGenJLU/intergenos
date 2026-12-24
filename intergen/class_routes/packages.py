@@ -118,13 +118,16 @@ _SUBJECTS = (
      "installed what which total short sample few examples example names see"),
     ("installed", ("what's installed",), ""),
 )
-_DAY = " what what's which when was were did i been package packages program programs app apps software time history yesterday today"
+_DAY = (" what what's which when was were did i been package packages program programs app apps software thing things one ones time "
+        "history yesterday today")
 # By what pkm's history calls it: what was done last, and on a day.
 _LAST = (
     ("upgrade", ("last update", "latest update", "recent update", "last updated", "updated last", "recently updated", "updated recently",
-                 "last upgrade", "upgraded last", "last upgraded", "updated today", "updated yesterday", "update last"), _DAY),
+                 "last upgrade", "upgraded last", "last upgraded", "updated today", "updated yesterday", "update last",
+                 "update today", "update yesterday", "update recently", "last thing i updated", "last thing updated"), _DAY),
     ("install", ("installed last", "install last", "last installed", "last install", "recently installed", "installed recently",
                  "install recently", "installed today", "installed yesterday", "install yesterday", "install today", "last package",
+                 "last thing i installed", "last thing installed",
                  "newest package", "latest package"), _DAY),
 )
 _KERNEL = (("kernel", ("newer kernel", "new kernel", "kernel update", "newest kernel", "latest kernel"),
@@ -189,9 +192,10 @@ def _when(row: dict) -> datetime:
     return datetime.fromisoformat(str(row["timestamp"])).astimezone()
 
 
-def _last(_router, record, asks: tuple[str, str]) -> str:  # noqa: ANN001
-    """What was installed or updated last, or on the day that is named. The
-    install that an update makes is no install of its own."""
+def _last(_router, record, asks: tuple[str, str]) -> tuple[str, list[str]]:  # noqa: ANN001
+    """What was installed or updated last, or on the day that is named, and
+    the packages it names. The install that an update makes is no install of
+    its own."""
     operation, words = asks
     rows, updated = [], set()
     for row in record.history(""):  # the newest first
@@ -203,7 +207,7 @@ def _last(_router, record, asks: tuple[str, str]) -> str:  # noqa: ANN001
     one = "update" if operation == "upgrade" else "installation"
     done = "updated" if operation == "upgrade" else "installed"
     if not rows:
-        return f"pkm's history records no {one} on this machine."
+        return f"pkm's history records no {one} on this machine.", []
     told, last = "", _when(rows[0])
     for name, back in ((" today ", 0), (" yesterday ", 1)):
         if name in words:
@@ -213,9 +217,11 @@ def _last(_router, record, asks: tuple[str, str]) -> str:  # noqa: ANN001
                 rows, last = of_the_day, _when(of_the_day[0])
             else:
                 told = f"pkm's history records nothing {done}{name.rstrip()}. "
-    names = dict.fromkeys(f"{row['package_name']} {row['new_version'] or ''}".strip() for row in rows if _when(row).date() == last.date())
+    rows = [row for row in rows if _when(row).date() == last.date()]
+    names = dict.fromkeys(f"{row['package_name']} {row['new_version'] or ''}".strip() for row in rows)
     return (f"{told}The last {one} {'of that day ' if rows and not told and re.search(' (?:today|yesterday) ', words) else ''}was on "
-            f"{last:%B %-d at %H:%M}. {done.capitalize()} that day: {asked.listed(list(names))}. `pkm history` in a terminal shows the rest.")
+            f"{last:%B %-d at %H:%M}. {done.capitalize()} that day: {asked.listed(list(names))}. `pkm history` in a terminal shows the rest.",
+            [row["package_name"] for row in rows])
 
 
 def _kernel(_router, record, _what) -> str:  # noqa: ANN001
@@ -388,9 +394,10 @@ def _told_of(rows: list[dict]) -> str:
                      for row in rows)
 
 
-def _wished(_router, record, wish: str) -> str:  # noqa: ANN001
+def _wished(_router, record, wish: str) -> tuple[str, list[str]]:  # noqa: ANN001
     """The packages that fit a wish, or that none is described so and what
-    comes nearest: what has to do with the thing it names."""
+    comes nearest: what has to do with the thing it names; and the names of
+    those it lists."""
     here = {row["name"]: {**row, "here": True} for row in record.all_installed()}
     rows = list({**{row["name"]: {**row, "here": False} for row in record.all_offered()}, **here}.values())
     words = [word for word in wish.split() if word not in _JOINS and _one(word) not in _ANY_PROGRAM]
@@ -398,17 +405,18 @@ def _wished(_router, record, wish: str) -> str:  # noqa: ANN001
     if fitting:
         said = (f"One package fits “{wish}”" if len(fitting) == 1 else f"{len(fitting)} packages fit “{wish}”")
         more = "" if len(fitting) <= 8 else " The first 8:"
-        told = f"{said}, by its name and description:{more}\n{_told_of(fitting[:8])}"
+        fitting = fitting[:8]
+        told = f"{said}, by its name and description:{more}\n{_told_of(fitting)}"
     else:
         thing = next((word for word in words if _stem(word) not in _DEEDS), words[0])
         near = _for_a_person(_fit(rows, [thing])) if len(words) > 1 else []
         told = f"pkm offers no package here that is described as “{wish}”."
         if near:
-            told += f" These have to do with {thing}:\n{_told_of(near[:6])}"
-            fitting = near
-    if any(not row["here"] for row in fitting[:8]):
+            fitting = near[:6]
+            told += f" These have to do with {thing}:\n{_told_of(fitting)}"
+    if any(not row["here"] for row in fitting):
         told += "\n`sudo pkm install NAME` installs one."
-    return told
+    return told, [row["name"] for row in fitting]
 
 
 def _beside(text: str, found: re.Match, known: str) -> bool:
@@ -465,16 +473,83 @@ def _asks(typed: str, known):  # noqa: ANN001, ANN202
     return None if wish is None else (_wished, wish)
 
 
+def _rolled_back(_router, record, name: str) -> str | None:  # noqa: ANN001
+    """What this machine holds to put a package back to an earlier release."""
+    return package_questions.rollback_answer(name, record)
+
+
+# WHAT IS ASKED NEXT OF A PACKAGE THAT WAS JUST NAMED, in words that leave its name out: "what version is it", "is it up to
+# date", "what does it do". The whole request is one of these forms, and the name is the one the talk gives (of_it).
+_IT = r"(?:it|that|this|(?:the|that|this) (?:one|package|app|application|program|software))"
+_HERE_NOW = r"(?: (?:do i have|have i|have i got|i have|is installed|am i (?:on|using|running)))?(?: installed)?"
+_NEWEST = r"(?:the )?(?:latest|newest|current|most recent)(?: (?:version|release|one))?"
+_NEXT = tuple((tell, re.compile(rf"^(?:{form}){_CLOSES}")) for tell, form in (
+    (_version, rf"(?:(?:what|which|what's the|what is the|the) )?version(?: number)?(?: (?:is|of|does) {_IT}(?: (?:have|on|at))?| {_IT} is)?{_HERE_NOW}"),
+    (_version, r"(?:what's |what is )?its version(?: number)?"),
+    (_current, rf"is {_IT} (?:(?:still|already|all|fully|currently|really) )*(?:up to date|up-to-date|outdated|out of date|current|{_NEWEST})"),
+    (_current, rf"(?:is there )?(?:a |any )?(?:newer|later|more recent|new) (?:version|release|one)(?: (?:of|for) {_IT})?(?: (?:available|out))?"),
+    (_current, rf"(?:(?:is|are) there )?(?:an |any )?(?:update|upgrade)s? (?:available )?for {_IT}(?: (?:available|out))?"),
+    (_current, rf"do i have {_NEWEST}(?: of {_IT})?"),
+    (_current, rf"does {_IT} (?:need|have) (?:an |any )?(?:updates?|upgrades?|updating|upgrading|to be (?:updated|upgraded))"),
+    (_current, rf"(?:do i (?:need|have) to|should i) (?:update|upgrade) {_IT}"),
+    (_is_it_there, rf"is {_IT} (?:(?:already|still|even|really|actually|currently) )*installed"),
+    (_is_it_there, rf"do i (?:(?:already|still|even|really|actually) )*have {_IT}(?: installed)?"),
+    (_about, rf"(?:what(?:'s|s| is) {_IT}(?: (?:for|used for|good for|about))?|what {_IT} (?:is|does)|what does {_IT} do)(?: exactly| actually| anyway)?"),
+    (_about, rf"(?:a bit |a little |something )?(?:more )?about {_IT}|(?:more )?(?:info|information|details)(?: (?:on|about|of) {_IT})?|(?:describe|explain) {_IT}"),
+    (_about, rf"what (?:kind|sort|type) of (?:{_KIND}|tool|thing) is {_IT}|what can i (?:do with|use) {_IT}(?: for)?|when did i (?:install|get) {_IT}|"
+             rf"when was {_IT} installed"),
+    (_checked, rf"verify (?:{_IT}|its files)|(?:is {_IT}|are its files) (?:all )?{_INTACT}"),
+    (_rolled_back, rf"(?:(?:can|could) (?:i|you|we) |how (?:do|can) i |i want to |let's )?(?:roll {_IT} back|roll back(?: {_IT})?|downgrade {_IT}|"
+                   rf"(?:go|get|switch|(?:put|bring|change|set) {_IT}) back to the (?:old|older|previous|earlier|last|former) (?:version|release|one)(?: of {_IT})?)")))
+
+
+def next_ask(typed: str):  # noqa: ANN201
+    """What a request that leaves the name out asks of the package just named,
+    as the function that tells it; None where it is no such request."""
+    text = asked.in_short(typed)
+    return next((tell for tell, form in _NEXT if form.search(text)), None)
+
+
+def known_as(record, called: str) -> str | None:  # noqa: ANN001
+    """The package of what a talk calls so ("Google Chrome", "gimp"), or None
+    where pkm knows none by such a name."""
+    words = called.lower().split()
+    one = next((one for said, one in _IN_MORE_WORDS if said == " ".join(words)), "")
+    for name in filter(None, (" ".join(words), one, _ALSO_CALLED.get(one or " ".join(words)), "-".join(words), "".join(words))):
+        if record.installed(name) is not None or record.index_entry(name) is not None:
+            return name
+    return None
+
+
+def of_it(router, turn, tell, called: str):  # noqa: ANN001, ANN201
+    """The answer to such a request (next_ask) with the name that the talk
+    gives; None where pkm knows no package of that name, or its record cannot
+    be read."""
+    record, told = router._pkm_record, asked.ran_nothing(router, "this machine's packages")
+    try:
+        name = called if told else known_as(record, called)
+        told = told or (name and tell(router, record, name))
+    except package_questions.RecordUnreadable:
+        return None
+    return told and asked.answered(router, turn, told, "packages", ("package", name))
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
-    record, untold = router._pkm_record, asked.ran_nothing(router, "this machine's packages")
+    record, told, names = router._pkm_record, asked.ran_nothing(router, "this machine's packages"), []
     own = package_questions.asked(typed)
     if own is not None and (own[0] != "availability_if_known"
                             or package_questions.availability_answer(own[1], record, said_absent=False) is not None):
         return None  # what the record's own reader answers stays its own
     try:
-        asks = _asks(typed, lambda name: not untold and (
+        asks = _asks(typed, lambda name: not told and (
             record.installed(name) is not None or record.index_entry(name) is not None))
-        told = asks and (untold or asks[0](router, record, asks[1]))
+        if asks and not told:
+            tell, what = asks
+            told = tell(router, record, what)
+            if tell in (_last, _wished):
+                told, names = told
+            elif tell is not _installed:
+                names = ["linux-kernel" if tell is _kernel else _ALSO_CALLED.get(what, what)]
     except package_questions.RecordUnreadable:
         return None
-    return told and asked.answered(router, turn, told, "packages")
+    return asks and told and asked.answered(router, turn, told, "packages", *(("package", name) for name in dict.fromkeys(names)))

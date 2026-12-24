@@ -2104,6 +2104,8 @@ class WebServer:
             ctx.conversation.ingress_tracker.record_read_from_outside(
                 "picture", _image_name)
 
+        ctx.conversation.with_a_picture = bool(image_data)
+
         # Try keyword/semantic/cache fast paths first (P0-P2)
         # These are non-streaming and return complete results
         route_start = time.monotonic()

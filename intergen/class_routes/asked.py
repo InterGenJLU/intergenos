@@ -57,6 +57,19 @@ def said(typed: str) -> str:
     return " " + " ".join(_WORD.findall(text)) + " "
 
 
+_OPENS = re.compile(
+    r"^(?:(?:hey|hi|so|and|but|then|also|ok|okay|well|oh|ah|cool|great|nice|good|thanks|thank you|please|now|just|yes|yeah|"
+    r"(?:can|could|would|will) you(?: please)?(?= (?:tell|show|check|verify|say|look))|tell me|show me|check|say|do you know|"
+    r"any idea|i (?:want|need|would like|'d like) to know|i'd like to know|i wonder|let me know) )+")
+
+
+def in_short(typed: str) -> str:
+    """A request in lower case without its marks, and without the words that
+    only open it."""
+    text = " ".join(re.sub(r"[?!,;:]+|\.(?=\s|$)", " ", typed.lower().replace("’", "'")).split())
+    return _OPENS.sub("", f"{text} ").strip()
+
+
 def holds(words: str, phrases: tuple[str, ...]) -> bool:
     """Whether one of the phrases stands in the words, or its plural."""
     return any(f" {phrase} " in words or f" {phrase}s " in words
@@ -125,9 +138,11 @@ def listed(names: list[str]) -> str:
 
 
 def answered(router: walk.ConversationRouter, turn: walk._LadderTurn, text: str,
-             reading: str) -> walk.RouteResult:
+             reading: str, *names: tuple[str, str]) -> walk.RouteResult:
     """The answer, given as the direct answer gives one: composed by code from
-    a reading of this machine, with no model."""
+    a reading of this machine, with no model. ``names`` is what it names, as
+    (kind, name) pairs, which "it" means in the turn behind it."""
     return router._direct_answer_result(
         turn.user_input, text, reading, "local", turn.t0,
-        linkage=walk.AnswerLinkage(kind="code", renderer=reading))
+        linkage=walk.AnswerLinkage(kind="code", renderer=reading),
+        **({"names": names} if names else {}))

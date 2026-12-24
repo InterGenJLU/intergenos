@@ -1945,37 +1945,55 @@ def _package_of_command(cmd: str) -> str:
     return m.group(1).lower().rstrip("-") if m else ""
 
 
-def _last_named_package(history: "list") -> str:
-    """The most recent package either side NAMED — in a pkm command it showed
-    or typed, in "<verb> <name>" ("install the steam package"), or as the one
-    bare name the person answered with — or ""."""
-    msgs = list(history or [])
-    for i in range(len(msgs) - 1, -1, -1):
-        msg = msgs[i]
-        content = getattr(msg, "content", "") or ""
-        role = getattr(getattr(msg, "role", None), "value", str(getattr(msg, "role", "")))
-        for cmd in _commands_shown_in(content):
-            pkg = _package_of_command(cmd)
-            if pkg:
-                return pkg
-        typed = _typed_package_command(content)
-        if typed:
-            pkg = _package_of_command(typed)
-            if pkg:
-                return pkg
-        named = _named_action_target(content)
-        if named and _ACTION_VERB_KIND.get(named[0]) == "package":
-            return named[1]
-        # One bare word from the person names a package ONLY as the answer to
-        # the question the assistant had just asked ("which package …?") — a
-        # "hello" is not a package.
-        if role == "user" and i > 0:
-            asked = getattr(msgs[i - 1], "content", "") or ""
-            if asked.startswith("I could not tell which package"):
-                bare = _bare_name(content)
-                if bare:
-                    return bare
-    return ""
+# Words that stand behind such a verb and name nothing: "what did I install
+# last", "the last update was on December 24", "`sudo pkm install NAME`".
+_NO_NAME_BEHIND_A_VERB = frozenset(
+    "last latest first next lately recently today yesterday tonight earlier before after already just ever never since "
+    "until ago then once is are was were be been has have had did does do done will would can could should may might "
+    "must by at as into over up out off via using than that which what who how where why when it its something anything "
+    "everything nothing name names package packages today's yesterday's".split())
+# A question about what was done: the word behind its verb is no name unless
+# pkm knows it ("which ones did I update myself").
+_ASKS_OF_THE_PAST_RE = re.compile(
+    r"\b(?:did|have|has|had|was|were)\s+(?:i|we|you|it|they)\b", re.IGNORECASE)
+# The whole of a question about one thing: "what is gimp", "tell me about vlc".
+_ASKS_ABOUT_ONE_THING_RE = re.compile(
+    r"^\s*(?:(?:so|and|ok|okay|hey|please)[\s,]+)*(?:what(?:['’]?s|\s+is)|what\s+does|(?:can\s+you\s+)?tell\s+me\s+about|"
+    r"describe|explain|do\s+you\s+know|have\s+you\s+heard\s+of)\s+(?:the\s+)?([a-z0-9][\w.+-]*)"
+    r"(?:\s+(?:package|app|application|program))?(?:\s+do)?\s*[?.!]*\s*$", re.IGNORECASE)
+
+
+def _the_one_thing_asked_about(content: str) -> str:
+    """The package that the whole of a question is about, by a name pkm knows, or ""."""
+    about = _ASKS_ABOUT_ONE_THING_RE.match(content or "")
+    name = about.group(1).lower() if about else ""
+    return name if name in (_indexed_packages() or ()) else ""
+
+
+def _package_in_words(msgs: "list", i: int) -> str:
+    """The package the words of one message name: in a pkm command it shows or
+    types, in "<verb> <name>" ("install the steam package"), as the one thing a
+    question is about, or as the one bare name the person answered with; or ""."""
+    content = getattr(msgs[i], "content", "") or ""
+    role = getattr(getattr(msgs[i], "role", None), "value", str(getattr(msgs[i], "role", "")))
+    for cmd in (*_commands_shown_in(content), _typed_package_command(content)):
+        pkg = _package_of_command(cmd or "")
+        if pkg and pkg not in _NO_NAME_BEHIND_A_VERB:
+            return pkg
+    named = _named_action_target(content)
+    if (named and _ACTION_VERB_KIND.get(named[0]) == "package" and named[1] not in _NO_NAME_BEHIND_A_VERB
+            and (not _ASKS_OF_THE_PAST_RE.search(content) or named[1] in (_indexed_packages() or ()))):
+        return named[1]
+    if role != "user":
+        return ""
+    about = _the_one_thing_asked_about(content)
+    if about:
+        return about
+    # One bare word from the person names a package ONLY as the answer to the
+    # question the assistant had just asked ("which package …?") — a "hello" is
+    # not a package.
+    asked = (getattr(msgs[i - 1], "content", "") or "") if i else ""
+    return _bare_name(content) if asked.startswith("I could not tell which package") else ""
 
 
 _SERVICE_MENTION_RE = re.compile(
@@ -1987,15 +2005,84 @@ _APPLICATION_MENTION_RE = re.compile(
     re.IGNORECASE)
 
 
-def _last_named(history: "list", pattern: "re.Pattern[str]") -> str:
-    """The most recent concrete name ``pattern`` finds on either side, or ""."""
-    for msg in reversed(history or []):
-        for m in pattern.finditer(getattr(msg, "content", "") or ""):
-            name = next((g for g in m.groups() if g), "")
-            name = name.lower().rstrip(".,;:!?-")
-            if name and name not in _GENERIC_ACTION_OBJECTS:
-                return name
+def _mentioned(content: str, pattern: "re.Pattern[str]") -> str:
+    """The first concrete name ``pattern`` finds in the words, or ""."""
+    for m in pattern.finditer(content or ""):
+        name = next((g for g in m.groups() if g), "")
+        name = name.lower().rstrip(".,;:!?-")
+        if name and name not in _GENERIC_ACTION_OBJECTS and name not in _NO_NAME_BEHIND_A_VERB:
+            return name
     return ""
+
+
+# A message that only takes up what was said, and is about nothing itself.
+_ONLY_TAKES_IT_UP_RE = re.compile(
+    r"^\s*(?:(?:ok(?:ay)?|thanks|thank\s+you|thx|cool|great|nice|good|perfect|awesome|al\s?right|got\s+it|i\s+see|hm+|ah|oh|"
+    r"right|sure|yes|yeah|yep|no|nope|never\s?mind|so\s+much|a\s+lot|very\s+much|then)\b[\s,.!]*)+$", re.IGNORECASE)
+
+
+def _last_names(history: "list", kind: str, *, near: bool = False) -> "tuple[str, ...]":
+    """WHAT "IT" MEANS to an act on a ``kind`` (package, service, application),
+    or, with none, to a question: the names of the most recent message that
+    gives any, or ().
+
+    An answer that named something by code (Message.names) is read by that
+    alone, whatever its kind: behind "is firefox installed" firefox is what
+    "open it" opens. Its words are not read, and the question it answers comes
+    after it: "what did I install last", answered with exim, named a package
+    "last", and "the last update was on ..." one called "was". Any other
+    message is read by its words, as the kind has them; for a question only
+    the person's.
+
+    ``near``, for a question and a removal: only what was named last of all. An
+    exchange that names nothing is passed over where the person's words in it
+    themselves only said "it", or thanked, and ends the walk where they were
+    about something else."""
+    msgs = list(history or [])
+    for i in range(len(msgs) - 1, -1, -1):
+        told = getattr(msgs[i], "names", ())
+        if told:
+            return tuple(dict.fromkeys(
+                [name for what, name in told if what == kind] or [name for _what, name in told]))
+        content = getattr(msgs[i], "content", "") or ""
+        asked = getattr(msgs[i], "role", None) == MessageRole.USER
+        name = ""
+        if kind in ("service", "application"):
+            name = (_mentioned(content, _SERVICE_MENTION_RE if kind == "service" else _APPLICATION_MENTION_RE)
+                    or (_the_one_thing_asked_about(content) if asked else ""))
+        elif kind or asked:
+            name = _package_in_words(msgs, i)
+        if name:
+            return (name,)
+        if near and asked and not (depends_on_an_earlier_turn(content) or _acts_on_a_referent(content)
+                                   or _ONLY_TAKES_IT_UP_RE.match(content)):
+            return ()
+    return ()
+
+
+_PLACE_IN_A_LIST = {"first": 0, "1st": 0, "1": 0, "former": 0, "second": 1, "2nd": 1, "2": 1, "third": 2, "3rd": 2, "3": 2,
+                    "last": -1, "latter": -1}
+
+
+def _name_answered(gap: "tuple[str, ...]", reply: str) -> str:
+    """The one name a reply gives to the one question of a follow-up: one of
+    those it named (_which_of_them), in its words or by its place there ("the
+    second one"), else a bare name; or ""."""
+    names = gap[2:]
+    said = re.sub(r"^(?:(?:the|just|only|please|yes|ok|number)\s+)+|(?:\s+(?:one|please|thanks))+$", "",
+                  " ".join(re.findall(r"[^\s,.!?]+", (reply or "").lower())))
+    called = next((name.lower() for name in names if name.lower() == said), "")
+    place = _PLACE_IN_A_LIST.get(said)
+    if not called and names and place is not None and -1 <= place < len(names):
+        called = names[place].lower()
+    return called or _bare_name(reply)
+
+
+# "How do I update it?": the way to an act, asked of what was named.
+_HOW_TO_ACT_ON_IT_RE = re.compile(
+    r"^\s*(?:(?:so|and|but|ok|okay|then|please)[\s,]+)*how\s+(?:do|can|would|should|could)\s+(?:i|we|you)\s+(?:then\s+)?"
+    r"(install|remove|uninstall|update|upgrade)\s+(?:it|that|this|(?:the|that|this)\s+(?:one|package|app|application|program))"
+    r"(?:\s+(?:then|myself|please|now))*\s*[?.!]*\s*$", re.IGNORECASE)
 
 
 _PKM_ACTION_OF_VERB = {"install": "install", "remove": "remove",
@@ -8991,6 +9078,28 @@ _REFERENT_GAP_CLARIFY: dict[str, str] = {
         "them. Which service did you mean?"
     ),
 }
+_REMOVES = ("remove", "uninstall")
+
+
+def _in_one_word(name: str) -> str:
+    """What a program is called for short ("google chrome": chrome)."""
+    from intergen.class_routes import packages
+    return dict(packages._IN_MORE_WORDS).get(name.lower(), name)
+
+
+def _which_of_them(verb: str, kind: str, names: "tuple[str, ...]") -> "RouteResult | None":
+    """The one question of a follow-up whose object is not known: which of the
+    several the talk named last, or which at all, in the act it asks for."""
+    question = _clarify_for_referent_gap(kind)
+    if question is None or not (len(names) > 1 or (kind == "package" and verb != "install")):
+        return question
+    if len(names) > 1:
+        told = ", ".join(names[:-1]) + " and " + names[-1]
+        text = f"More than one was named: {told}. Which one would you like me to {verb}?"
+    else:
+        text = (f"I could not tell which package you meant, so nothing has been {_ACTION_VERB_FORMS[verb][2]}. "
+                f"Which package would you like me to {verb}?")
+    return dataclasses.replace(question, text=text)
 
 
 # The one question a model-built package call that names no package is answered
@@ -9364,7 +9473,7 @@ LADDER_ACTS = (
     "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_ask_once",
     "follow_up_why_told",
-    "follow_up_question", "asked_act_changed",
+    "follow_up_question", "asked_act_changed", "asked_of_it",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
@@ -10531,6 +10640,11 @@ class ConversationRouter(RouterInterface):
     # writer (_append_history) knows which exchanges are this turn's. None
     # before a conversation's first turn.
     _turn_exchanges = _TurnNote(default=None)
+
+    # WHAT THIS TURN'S ANSWER NAMES, BY CODE, as (kind, name) pairs
+    # (ConversationState.keep_names): the packages, services and applications
+    # it tells of or acts on. The turn's exchange is written with them.
+    _answers_names = _TurnNote(default=())
 
     """Routes user input through a priority chain to produce a response."""
 
@@ -12496,6 +12610,7 @@ class ConversationRouter(RouterInterface):
         # delivering service's write of the person's message replaces it. The
         # message is kept as the service writes it, without its outer spaces.
         self._turn_exchanges = (turn.user_input.strip(), len(self._conv.transcript))
+        self._answers_names = ()
         turn.user_input = strip_command_frame(turn.user_input)
         self._current_query_type = self._classify_query_type(turn.user_input)
         self._trail_note("classify", "info", query_type=self._current_query_type)
@@ -12938,7 +13053,7 @@ class ConversationRouter(RouterInterface):
         if gap is None:
             return Claim("referent_gap_answer", why=(
                 "skipped", _s, (("reason", "no question is pending"),)))
-        name = _bare_name(turn.user_input)
+        name = _name_answered(gap, turn.user_input)
         if not name:
             return Claim(
                 "referent_gap_answer",
@@ -12947,7 +13062,7 @@ class ConversationRouter(RouterInterface):
         # The tool the resolved ask reaches is not known before the act: the
         # re-entered ladder's own routes choose it, and a dispatch there
         # passes every gate the claim names.
-        resolved = f"{gap[0]} {name}"
+        resolved = f"{gap[0]} {_in_one_word(name)}"
         return Claim("referent_gap_answer", "conditional", answerer="re-entry",
                      arguments=(("text", resolved),), gates=LADDER_GATES,
                      declining=(("conv:pending_referent_gap", None),),
@@ -12968,12 +13083,15 @@ class ConversationRouter(RouterInterface):
         # The answer is the name alone, every word of it read
         # (_bare_name), so each of its typed clauses is carried.
         answer = turn_clauses(self._turn_typed_text or "")
-        name = _bare_name(turn.user_input)
+        name = _name_answered(gap, turn.user_input) if gap else ""
+        # One of the names the question gave is the question's own word; any
+        # other is the person's, read as it was typed.
+        of_the_named = bool(gap) and name in [one.lower() for one in gap[2:]]
         answered = self._act_on_resolved(
             resolved, turn.user_input, turn.t0,
             origin="referent_gap_answered", decide_only=turn.decide_only,
-            typed=_the_name_as_typed(gap[0], _bare_name) if gap else None,
-            read=(tuple(answer) if name and _bare_name(" ".join(answer)) == name else ()))
+            typed=(resolved if of_the_named else _the_name_as_typed(gap[0], _bare_name)) if gap else None,
+            read=(tuple(answer) if name and _name_answered(gap, " ".join(answer)) == name else ()))
         if answered is not None:
             self._stage("referent_gap_answer", "matched", since, answered,
                         resolved=resolved)
@@ -13581,6 +13699,9 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("direct_answer", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
+        if self._asked_of_it(turn.user_input) is not None:
+            return Claim("direct_answer", why=("skipped", _s, (
+                ("reason", "the question is of what the talk named last"),)))
         if (getattr(self, "_turn_asks_what_the_assistant_does", False)
                 or _asks_what_the_assistant_does(turn.user_input)):
             return Claim("direct_answer", why=("skipped", _s, (
@@ -13707,8 +13828,10 @@ class ConversationRouter(RouterInterface):
         may handle nothing, so the claim is conditional and the ladder then
         resumes at the next entry. Where nothing names it and the action's
         kind has a question, the claim is firm: its act asks ONE question. A
-        follow-up that asks for no action is declined and goes on with its
-        subject carried. Whether the message carries an earlier subject is a
+        question that leaves out the name of what the talk named last ("what
+        version is it") is answered by the route that reads it (_asked_of_it).
+        Any other follow-up that asks for no action is declined and goes on
+        with its subject carried. Whether the message carries an earlier subject is a
         reading the later entries share: the walk commits it for an entry
         that does not claim, and the entry's act sets it otherwise. The claim
         reads the turn and the conversation and writes nothing."""
@@ -13732,6 +13855,11 @@ class ConversationRouter(RouterInterface):
                          gates=("turn_forbids_tools", "registry"),
                          declining=(("note:_reoffer_reminder", None),),
                          act=("asked_act_changed", _s, _held(spec), how))
+        of_it = self._asked_of_it(turn.user_input)
+        if of_it is not None:
+            return Claim("follow_up_action", "conditional", answerer="code",
+                         declining=(("turn:carried_subject", True),),
+                         act=("asked_of_it", _s, *of_it))
         runs_its_own = _runs_what_it_names(turn.user_input)
         # The wish to see the result ("run that command and show me the output")
         # names no other object than the one the turn refers to.
@@ -13779,6 +13907,11 @@ class ConversationRouter(RouterInterface):
         # for no action still goes to the model with its subject carried.
         verb, kind = _follow_up_action(said)
         resolved, origin = "", ""
+        way = _HOW_TO_ACT_ON_IT_RE.match(said) if verb is None else None
+        if way is not None:
+            it = self._the_one_it_asks_of()
+            if it:
+                resolved, origin = f"how do i {way.group(1).lower()} {it}", "named_earlier"
         if verb is not None:
             # The object the turn names comes before the history: "open the
             # application calculator" after any earlier turn asked which
@@ -13995,6 +14128,55 @@ class ConversationRouter(RouterInterface):
                     carried_subject=carried)
         return result
 
+    def _named_last(self, kind: str, *, near: bool) -> "tuple[str, ...]":
+        """What this conversation named last (_last_names)."""
+        return _last_names(self._the_talk(), kind, near=near)
+
+    def _the_one_it_asks_of(self) -> str:
+        """The one thing a question that leaves the name out ("what version is
+        it") is about; "" where the talk named none last, or more than one."""
+        names = self._named_last("", near=True)
+        return names[0] if len(names) == 1 else ""
+
+    def _asked_of_it(self, text: str, names: "tuple | None" = None
+                     ) -> "tuple[str, str] | None":
+        """(route, name) where the whole of a request asks something of a thing
+        it leaves unnamed ("what version is it", "is it running"), as a route of
+        class_routes answers it by name, and the talk names that one thing last
+        (_the_one_it_asks_of); else None. ``names`` is what this turn's earlier
+        parts named, for a later part of the same request. Beside a picture
+        "it" is the picture."""
+        from intergen.class_routes import packages, services
+        route = next((name for name, reader in (("packages", packages), ("services", services))
+                      if reader.next_ask(text) is not None), None)
+        if route is None or self._conv.with_a_picture:  # "what is this", asked of the picture
+            return None
+        named = tuple(dict.fromkeys(name for _kind, name in names or ()))
+        one = (named[0] if len(named) == 1 else "") if names is not None else self._the_one_it_asks_of()
+        return (route, one) if one else None
+
+    def _tell_of_it(self, turn: "_LadderTurn", route: str, name: str) -> "RouteResult | None":
+        """That route's answer with the name in its place, or None where it has none."""
+        from intergen.class_routes import packages, services
+        reader = {"packages": packages, "services": services}[route]
+        return reader.of_it(self, turn, reader.next_ask(turn.user_input), name)
+
+    def _act_asked_of_it(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult | None":
+        """The follow_up_action entry's act on a question about what the talk
+        named last: the answer the same question gets with the name in it.
+        Where the route has none (pkm knows no such package, its record cannot
+        be read) nothing is answered, and the ladder resumes at the next entry
+        with the subject carried."""
+        _kind, since, route, name = claim.act
+        turn.carried_subject = True
+        result = self._tell_of_it(turn, route, name)
+        if result is None:
+            self._stage("follow_up_action", "declined", since, carried_subject=True,
+                        reason="no reading of what the talk named last answers this")
+            return None
+        self._stage("follow_up_action", "matched", since, result, carried_subject=True, resolved=name)
+        return result
+
     def _act_follow_up_question(self, turn: "_LadderTurn", claim: "Claim"
                                 ) -> "RouteResult":
         """The follow_up_action entry's act where nothing names what the
@@ -14003,8 +14185,9 @@ class ConversationRouter(RouterInterface):
         that the reply to it is read as its answer."""
         _name, since, verb, kind, carried = claim.act
         turn.carried_subject = carried
-        question = _clarify_for_referent_gap(kind)
-        self._conv.pending_referent_gap = (verb, kind)
+        names = () if kind == "command" else self._named_last(kind, near=verb in _REMOVES)
+        question = _which_of_them(verb, kind, names)
+        self._conv.pending_referent_gap = (verb, kind, *(names if len(names) > 1 else ()))
         glass.emit("decision", "follow_up_unresolved", detail={
             "user_msg": turn.user_input, "verb": verb, "kind": kind})
         self._trail_note("follow_up", "asked", verb=verb, kind=kind)
@@ -18030,11 +18213,13 @@ class ConversationRouter(RouterInterface):
     def _direct_answer_result(self, user_input: str, text: str, intent: str,
                               cls: str, t0: float,
                               linkage: "AnswerLinkage | None" = None,
-                              *, deliver: bool = True, **fields: "Any") -> "RouteResult":
+                              *, deliver: bool = True, names: "tuple[tuple[str, str], ...]" = (),
+                              **fields: "Any") -> "RouteResult":
         """Emit a D1 local-basic answer with its glass decided/source events (D4).
         Not delivered (``deliver`` False), it is only composed: nothing is
         written to the conversation or recorded, for an answer that names it
-        as this machine's (_another_place_direct). ``fields`` carries the probe
+        as this machine's (_another_place_direct). ``names`` is what it names,
+        by code (ConversationState.keep_names). ``fields`` carries the probe
         runs an answer reports (tool_calls, tool_results, full_output)."""
         result = RouteResult(text=text, source="direct_answer", handled=True,
                              answer_linkage=linkage, **fields)
@@ -18042,6 +18227,7 @@ class ConversationRouter(RouterInterface):
             return result
         glass.emit("decision", "direct_answer", detail={
             "class": cls, "intent": intent, "verdict": "answered"})
+        self._conv.keep_names(*names)
         self._append_history(user_input, text)
         self._record(result, t0, "direct_answer")
         return result
@@ -19077,10 +19263,12 @@ class ConversationRouter(RouterInterface):
                 "\n\n".join(earlier_results)
                 if earlier_results and refers_back(sub_query) else "")
             self._compound_earlier_parts = decomposition.sub_queries[:i - 1]
+            _named_before = tuple(self._answers_names)
+            _of_it = self._asked_of_it(sub_query, _named_before) if _named_before else None
             try:
-                sub_result = self._route_single(sub_query,
-                                                trail_scope=f"sub_query:{i}",
-                                                decide_only=decide_only)
+                sub_result = (self._tell_of_it(types.SimpleNamespace(user_input=sub_query, t0=_tsub), *_of_it)
+                              if _of_it else None) or self._route_single(
+                                  sub_query, trail_scope=f"sub_query:{i}", decide_only=decide_only)
             finally:
                 self._compound_back_reference = ""
                 self._compound_earlier_parts = []
@@ -19108,6 +19296,11 @@ class ConversationRouter(RouterInterface):
                     getattr(_call, "arguments", None))
                 if _name:
                     self._compound_referent = _name
+            # What the part's answer named by code is "it" for the next one too
+            # ("is vlc installed, and if not install it").
+            _told = [name for pair in self._answers_names if pair not in _named_before for name in pair[1:]]
+            if len(_told) == 1:
+                self._compound_referent = _told[0]
             # M1 (bullet 4): each decomposed sub-query and its individual
             # round-trip — the (f) misroute's cost is visible here.
             # `tools` is what this CLAUSE dispatched, recorded before the calls
@@ -19687,12 +19880,22 @@ class ConversationRouter(RouterInterface):
         """(the text to act on, where it came from), or ("", "").
 
         A command: the offer that lapsed this turn, else the last command either
-        side showed. A package: the lapsed offer's package, else the last package
-        either side named. A service or an application: the last one named. No
-        kind ("do it"): the person's own previous ask, done.
+        side showed. A package: the lapsed offer's package, else the one the talk
+        named last (_last_names), as a service or an application is. Where it
+        named more than one, none is taken: the one question names them. No kind
+        ("do it"): the person's own previous ask, done.
         """
         history = self._the_talk()
         lapsed = getattr(self._conv, "last_lapsed_offer", None)
+        if kind and kind != "command":
+            pkg = _package_of_command(lapsed[0]) if lapsed and kind == "package" else ""
+            if pkg:
+                return f"{verb} {pkg}", "lapsed_offer"
+            names = self._named_last(kind, near=verb in _REMOVES)
+            name = _in_one_word(names[0].lower()) if len(names) == 1 else ""
+            if kind == "package" and name:
+                name = self._package_called(name)
+            return (f"{verb} {name}", "named_earlier") if name else ("", "")
         if kind == "command":
             if lapsed:
                 return _command_as_request(lapsed[0]), "lapsed_offer"
@@ -19718,21 +19921,18 @@ class ConversationRouter(RouterInterface):
                         return message.content, "reading_asked_earlier"
                 break
             return "", ""
-        if kind == "package":
-            if lapsed:
-                pkg = _package_of_command(lapsed[0])
-                if pkg:
-                    return f"{verb} {pkg}", "lapsed_offer"
-            name = _last_named_package(history)
-            return (f"{verb} {name}", "named_earlier") if name else ("", "")
-        if kind == "service":
-            unit = _last_named(history, _SERVICE_MENTION_RE)
-            return (f"{verb} {unit}", "named_earlier") if unit else ("", "")
-        if kind == "application":
-            app = _last_named(history, _APPLICATION_MENTION_RE)
-            return (f"{verb} {app}", "named_earlier") if app else ("", "")
         previous = self._previous_ask_as_action()
         return (previous, "previous_ask") if previous else ("", "")
+
+    def _package_called(self, name: str) -> str:
+        """The package of a name the talk gave ("google chrome" is chrome's), or
+        the name itself where it is one word pkm does not know."""
+        from intergen.class_routes import packages
+        try:
+            known = packages.known_as(self._pkm_record, name)
+        except _package_questions.RecordUnreadable:
+            known = None
+        return known or ("" if " " in name else name)
 
     def _previous_ask_as_action(self) -> str:
         """The most recent thing the person asked for that names its own
@@ -22062,6 +22262,19 @@ class ConversationRouter(RouterInterface):
         return _package_questions.availability_answer(
             name, self._pkm_record, said_absent=(kind in {"availability", "installed"}))
 
+    def _package_it_asks_of(self, user_input: str) -> str:
+        """The package such a question is about: the one it names, an earlier
+        clause's behind "it", or that of the last upgrade for a roll-back that
+        names none; "" where pkm's history cannot be read."""
+        kind, name = _package_questions.asked(user_input)
+        if kind == "installed" and _is_referential_argument(name):
+            return self._resolved_referent()
+        try:
+            return name or str((_package_questions._last_upgrade(
+                self._pkm_record.history("")) or {}).get("package_name") or "")
+        except _package_questions.RecordUnreadable:
+            return ""
+
     def ground_model_call(self, call: ToolCall,
                           user_input: str) -> "ToolCall | str":
         """A call the model built, as it is dispatched: the bus and the panel
@@ -22724,6 +22937,7 @@ class ConversationRouter(RouterInterface):
                     and getattr(self, "_last_dispatch_decline_reason", None) is None):
                 told = self._package_question_answer(read)
                 if told is not None:
+                    self._conv.keep_names(("package", self._package_it_asks_of(read)))
                     self._append_history(user_input, told)
                     return RouteResult(
                         text=told, source="keyword", handled=True,
@@ -30797,7 +31011,8 @@ class ConversationRouter(RouterInterface):
             del conv.transcript[-written:]
             replaced = written
         hist.append(Message(role=MessageRole.USER, content=user_input))
-        hist.append(Message(role=MessageRole.ASSISTANT, content=response))
+        hist.append(Message(role=MessageRole.ASSISTANT, content=response,
+                            names=tuple(conv.turn.get("_answers_names") or ())))
         # The verbatim, in-order, never-trimmed record of the conversation —
         # written HERE, past the idempotency guard and BEFORE the window trim
         # below, so it holds exactly the exchanges the buffer held and holds

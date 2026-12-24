@@ -27,6 +27,7 @@ construction, because a router that is not shared is not multiplexed.
 
 from __future__ import annotations
 
+import re
 import shlex
 from dataclasses import dataclass, field
 from typing import Any
@@ -200,6 +201,23 @@ def _package_sequence_runs(call: Any, content: Any) -> list[tuple[str, str]] | N
             for index, (start, end) in enumerate(zip(starts, ends))]
 
 
+#: The argument by which a call names what it acts on, and of what kind it is.
+_NAMING_ARGUMENTS = {"manage_packages": ("package", "package"),
+                     "manage_services": ("service", "service"),
+                     "open_application": ("name", "application")}
+
+
+def _names_of_call(call: Any) -> "tuple[tuple[str, str], ...]":
+    """What a call names, as (kind, name) pairs; a package call may name more
+    than one. A model may have made the call: a text that is no name is none."""
+    key, kind = _NAMING_ARGUMENTS.get(getattr(call, "name", ""), ("", ""))
+    arguments = getattr(call, "arguments", None)
+    said = str(arguments.get(key) or "").strip() if key and isinstance(arguments, dict) else ""
+    return tuple((kind, name) for name in (
+        said.replace(",", " ").split() if kind == "package" else [said.removesuffix(".service")])
+        if re.fullmatch(r"[\w@.+:-]+(?: [\w@.+:-]+){0,4}", name))
+
+
 @dataclass
 class ConversationState:
     """The state of one conversation.
@@ -257,10 +275,11 @@ class ConversationState:
     # install" names exactly the command that just lapsed. Cleared at the
     # start of every turn. ``pending_referent_gap`` is the ONE question the
     # resolver asked when a follow-up named nothing it could find —
-    # (verb, kind), so a bare name on the next turn answers it. Cleared by
+    # (verb, kind), and behind them the names where the talk had named more
+    # than one, so a bare name on the next turn answers it. Cleared by
     # any other turn.
     last_lapsed_offer: tuple | None = None
-    pending_referent_gap: tuple[str, str] | None = None
+    pending_referent_gap: tuple[str, ...] | None = None
     # The action offer the person declined or let lapse, carried to the very
     # next turn and no further: a reply there that names its act with a
     # negation or as a question ("you didn't install it") is asked once about
@@ -273,6 +292,9 @@ class ConversationState:
     # a no, a stop or a change answers; one the person declined can only be
     # changed (ConversationRouter._take_the_act_just_asked).
     acts_not_run: list[tuple] = field(default_factory=list)
+    # Whether the turn being served came with a picture (the panel's image
+    # button), which "what is this" then asks of.
+    with_a_picture: bool = False
     action_offer_ttl: int = 0
     offer_in_recent_history: bool = False
     offer_topic_terms: frozenset[str] = frozenset()
@@ -361,6 +383,13 @@ class ConversationState:
         # named is not what the fresh one's "it" refers to.
         self.turn.clear()
 
+    def keep_names(self, *named: "tuple[str, str]") -> None:
+        """Keep what the turn being served names by code, as (kind, name)
+        pairs: its exchange is written with them (Message.names)."""
+        held = tuple(self.turn.get("_answers_names") or ())
+        self.turn["_answers_names"] = held + tuple(
+            pair for pair in dict.fromkeys(named) if pair[1] and pair not in held)
+
     def record_execution(self, result: Any, call: Any = None) -> None:
         """Keep what a tool that RAN returned, failed or not: its full content,
         and the summary the model was given when the tool made one, beside the
@@ -369,7 +398,8 @@ class ConversationState:
         commands as one run per command that ran, each beside its own output
         (_package_sequence_runs). A result the gate refused, the person denied
         or the safety classifier blocked ran nothing, so nothing of it is
-        kept."""
+        kept but what its call acts on (keep_names)."""
+        self.keep_names(*_names_of_call(call))
         if result is None or not getattr(result, "executed", False):
             self._keep_the_act_not_run(result, call)
             return
