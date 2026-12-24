@@ -32,7 +32,7 @@ WEATHER_QUESTIONS = (
     "movie showtimes near me tonight", "ok moving on, whats the weather",
     "restaurants near me", "somewhere good to eat around here", "tomorrows weather",
     "top rated sushi place near me", "urgent care near me open late",
-    "weather in miami", "wen is da nex bus near me",
+    "what's the weather in my area", "wen is da nex bus near me",
 )
 WEATHER_STATEMENTS = (
     "The weather was nice yesterday.", "I read the forecast yesterday.",

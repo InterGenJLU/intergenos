@@ -5030,8 +5030,9 @@ def _names_a_live_subject(text: str) -> bool:
 
 def _a_live_question(clause: str) -> bool:
     """Whether ``clause`` is a question (_asks_for_external_data) that names a
-    live-data subject."""
-    return _asks_for_external_data(clause) and _names_a_live_subject(clause)
+    live-data subject, or one for the weather of a named place."""
+    return (_asks_for_external_data(clause) and _names_a_live_subject(clause)
+            or bool(_live_weather_of_a_place(clause)))
 
 
 # A REFERENCE SEARCHES THE QUESTION, NEVER THE MESSAGE (2026-12-22). "Google
@@ -8291,16 +8292,16 @@ def render_system_reading(user_input: str, call: ToolCall,
 # added + registered, _location_available() flips True and the offer path lights
 # up automatically. Scoped to the location-IMPLICIT forms; an explicit-place ask
 # ("weather in Chicago") falls through UNCHANGED to the existing search-offer path.
-_DA_EXTERNAL_RE = re.compile(
+_WEATHERS_WORDS = (
     r"\bweather\b|\bforecast\b|\btemperature\b|\bhow\s+(?:hot|cold|warm)\b"
     r"|\b(?:hot|cold|warm|nice|sunny|rainy|cloudy|chilly|freezing|humid)\s+"
     r"(?:out|outside|today|tonight|tomorrow)\b"
     r"|\bwill\s+it\s+(?:rain|snow)\b|\bchance\s+of\s+rain\b|\bneed\s+an?\s+umbrella\b"
     r"|\b(?:sunset|sunrise)\b|\bsun\s+(?:sets?|rises?|set|rise|goes?\s+down|"
     r"comes?\s+up)\b|\bstill\s+(?:light|dark)\s+(?:out|outside)\b"
-    r"|\bget(?:ting)?\s+dark\b|\bhow\s+much\s+daylight\b|\bdaylight\s+(?:left|hours)\b"
-    r"|\bnear\s+me\b|\baround\s+here\b",
-    re.IGNORECASE)
+    r"|\bget(?:ting)?\s+dark\b|\bhow\s+much\s+daylight\b|\bdaylight\s+(?:left|hours)\b")
+_DA_EXTERNAL_RE = re.compile(
+    _WEATHERS_WORDS + r"|\bnear\s+me\b|\baround\s+here\b", re.IGNORECASE)
 _DA_EXTERNAL_SUBJECT_RE = re.compile(
     r"\b(?:(?:today'?s|tomorrow'?s|tonight'?s|local|current|next)\s+)?"
     r"(?:weather|forecast|temperature|sunset|sunrise|daylight|store\s+hours)"
@@ -8378,6 +8379,79 @@ _DA_STORE_OPEN_RE = re.compile(
 # plain web search — leave it to the existing search-offer path, unchanged. Matched
 # on the RAW input (pre-normalization) so the leading capital survives.
 _DA_EXTERNAL_PLACE_RE = re.compile(r"\bin\s+[A-Z][a-zA-Z]+")
+# THE PLACE A QUESTION ABOUT THE WEATHER NAMES, with its capital or without.
+# People type "what's the weather in paris", and were asked for the place they
+# had just named. No list holds the world's towns; what is no place is short
+# enough to be written down. Behind "in", or behind the weather's noun and "for",
+# every word is a place but these: a time, a unit or a form of the answer, and
+# the person's own surroundings, which name no place either. A word of the
+# second group is one only where the phrase ends with it: "in winter park" and
+# "in the city of york" are places.
+_NO_PLACE_OPENS = (
+    r"(?:my|our|your|his|her|their|its|this|that|these|those|an?|another|every|each|some|any|which|what"
+    r"|(?:about|around|roughly|just|under|over|half|less|more|exactly|and|or|between|front|order|terms|case)"
+    r"|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty)\s+(?:more\s+)?"
+    r"(?:second|minute|hour|day|week|month|year)s?"
+    r"|(?:the\s+)?(?:next|coming|following|last|past|early|late|later|mid|middle|start|beginning|end|near)"
+    r"|degrees?|metric|imperial|plain|simple|real\s+(?:time|life))\b")
+_NO_PLACE_ALONE = (
+    r"(?:the\s+)?(?:mornings?|afternoons?|evenings?|nights?|day(?:time|s)?|today|tonight|tomorrow|now|later|week(?:end|days?)?"
+    r"|months?|years?|winter|spring|summer|autumn|fall|future|meantime|moment|advance|time"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|july|august|september|october"
+    r"|november|december|celsius|celcius|centigrade|fahrenheit|farenheit|fahrenheight|kelvin|[cfk]|units|general|total|short"
+    r"|brief|details?|words|numbers|english|spanish|french|german|italian|portuguese|dutch|russian|chinese|japanese|korean"
+    r"|arabic|hindi|polish|turkish|here|there|town|city|village|area|region|neighbou?rhood|country(?:side)?|mountains?|hills?"
+    r"|woods|forest|desert|suburbs|room|house|home|garage|garden|yard|kitchen|basement|attic|office|bedroom|car|shade|sun"
+    r"|beach|lake|park|pool|sea|ocean|water|world|space)"
+    r"(?=\s*(?:[^\w\s]|$)|\s+(?:today|tonight|tomorrow|now|right|currently|this|next|on|at|in|for|like|and|or|please|be|is"
+    r"|will|around|during|when|while|if|by|until|these|usually)\b)")
+_WEATHERS_PLACE_RE = re.compile(
+    r"\b(?:in|(?:weather|forecast|temperature|sunset|sunrise)\s+for)\s+(?!" + _NO_PLACE_OPENS + "|" + _NO_PLACE_ALONE
+    + r")(?:the\s+)?(?!the\b)[^\W\d_]", re.IGNORECASE)
+# "Is it cold in moscow" asks for it by the place alone.
+_WEATHERS_WORD_RE = re.compile(
+    _WEATHERS_WORDS + r"|\bit\s+(?:\w+\s+){0,2}(?:hot|cold|warm|nice|sunny|rainy|cloudy|chilly|freezing|humid|windy)\s+in\b",
+    re.IGNORECASE)
+_SHORT_WORD_OF_A_PLACE_RE = re.compile(r"\b(st|ste|ft|mt)\.\s+(?=[^\W\d_])", re.IGNORECASE)
+
+
+def _weather_of_a_named_place(question: str) -> str:
+    """The weather's word of a sentence of ``question`` that names its place too
+    (_WEATHERS_PLACE_RE), or "": the two stand in one sentence, for "in" alone
+    says nothing ("in stock", "in dark mode")."""
+    for sentence in _STATE_SENTENCE_END_RE.split(question or ""):
+        word = _WEATHERS_WORD_RE.search(sentence)
+        if word and _WEATHERS_PLACE_RE.search(sentence):
+            return word.group(0)
+    return ""
+
+
+def _live_weather_of_a_place(text: str) -> str:
+    """The weather's word where what ``text`` asks is the weather of a named place."""
+    return _weather_of_a_named_place(_external_question(text))
+
+
+def _names_its_place(question: str, typed: str) -> bool:
+    """Whether an external question names its place, so that a search answers it.
+    The weather's is read with its capital or without; a capital beside it in
+    the text as typed counts too, but for a unit's or a month's ("in Celsius").
+    Any other question's place is told by its capital."""
+    if _weather_of_a_named_place(question):
+        return True
+    weather = _WEATHERS_WORD_RE.search(question or "")
+    return any(not weather or _WEATHERS_PLACE_RE.match(typed, named.start())
+               for named in _DA_EXTERNAL_PLACE_RE.finditer(typed or ""))
+
+
+# ANOTHER TIME, ASKED BEHIND A QUESTION ABOUT THE WEATHER OF A PLACE ("and
+# tomorrow?"): the whole message is a time, and it asks the same of the same
+# place (ConversationRouter._the_weather_at_another_time).
+_A_WEATHERS_TIME = (
+    r"(?:(?:on|for|in|this|next|the|later|day\s+after)\s+)*(?:today|tonight|tomorrow|right\s+now|now|morning|afternoon|evening|night"
+    r"|week(?:end)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:\s+(?:morning|afternoon|evening|night))?")
+_ONLY_ANOTHER_TIME_RE = re.compile(
+    r"\s*(?:(?:and|or|so|ok|okay|what|how|about|then)[\s,]+)*(" + _A_WEATHERS_TIME + r")(?:\s+then)?\s*[?.!]*\s*", re.IGNORECASE)
+_A_WEATHERS_TIME_RE = re.compile(r"\s*\b" + _A_WEATHERS_TIME + r"\b", re.IGNORECASE)
 # The external class's temperature words, in a question about this machine.
 _TEMPERATURE_WORD_RE = re.compile(r"\btemp\w*|\b(?:hot|warm|cold)\b", re.IGNORECASE)
 # A QUESTION THAT NAMES THIS MACHINE OR ONE OF ITS PARTS OR DEVICES: a closed
@@ -13582,6 +13656,23 @@ class ConversationRouter(RouterInterface):
                     carried_subject=carried)
         return question
 
+    def _the_weather_at_another_time(self, turn: "_LadderTurn") -> str:
+        """The question a message that is only a time asks ("and tomorrow?")
+        behind a question about the weather of a named place: that question,
+        its own time taken out and the new one put in. "" for any other
+        message, and behind any other question; a yes, and a time asked before
+        this one, are passed over."""
+        another = _ONLY_ANOTHER_TIME_RE.fullmatch(turn.original_input or "")
+        if another is None:
+            return ""
+        before = next((m.content for m in reversed(self._the_talk()) if m.role == MessageRole.USER
+                       and not _ONLY_ANOTHER_TIME_RE.fullmatch(m.content)
+                       and not MemoryManager.is_bare_affirmative(m.content)), "")
+        asked = _external_question(before) or before
+        if not (_a_live_question(before) and _weather_of_a_named_place(asked)):
+            return ""
+        return f"{_A_WEATHERS_TIME_RE.sub('', asked).strip().rstrip('?.! ')} {another[1]}?"
+
     def _claim_current_data_offer(self, turn: "_LadderTurn", *,
                                   since: "float | None" = None,
                                   embedding_says: "bool | None" = None) -> "Claim":
@@ -13607,8 +13698,11 @@ class ConversationRouter(RouterInterface):
             return Claim("current_data_offer", why=("skipped", _s, (("reason", (
                 "the request carries a forget" if turn.forget_in_compound
                 else "the turn asks for a web search")),)))
-        reading = self._current_data_reading(turn.original_input, embedding_says,
-                                             turn)
+        asked = self._the_weather_at_another_time(turn) or turn.original_input
+        if _live_weather_of_a_place(asked):
+            # The dot of "st. louis" ends no sentence.
+            asked = _SHORT_WORD_OF_A_PLACE_RE.sub(r"\1 ", asked)
+        reading = self._current_data_reading(asked, embedding_says, turn)
         if reading is None:
             return Claim("current_data_offer", why=("declined", _s, ()))
         if reading[0] == "declines":
@@ -13618,7 +13712,7 @@ class ConversationRouter(RouterInterface):
                 reading[3] if len(reading) > 3 else None)
         # A subject that names a part of this machine or a package is a
         # question about this machine, not the outside world's (THIS_MACHINES_PARTS).
-        subject_text = turn.original_input
+        subject_text = asked
         if (reading[0] == "offers" and reading[3]
                 and isinstance(reading[3][0], _SearchQueryAsShown)):
             # The offer's reading already separated the question from its
@@ -16631,14 +16725,18 @@ class ConversationRouter(RouterInterface):
                 failed_out="_DEFINITIONAL_MARKET_RE", fail_outs_tested=_tested,
                 reason="a definitional market question with no "
                        "value cue (_MARKET_VALUE_CUE_RE)"), ())
-        if not _asks_for_external_data(text):
+        # The weather of a named place is live data in every wording the external
+        # entry reads ("is it warm in madrid today"); what is usual there failed out above.
+        _weather = _live_weather_of_a_place(text)
+        if not _weather and not _asks_for_external_data(text):
             return ("declines", _fields(
                 failed_out="_asks_for_external_data", fail_outs_tested=_tested,
                 reason="no question for a named external datum"), ())
         _subject = _first_named(text, (
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
             ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
-            ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))
+            ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE))) or (
+                ("_live_weather_of_a_place", _weather) if _weather else None)
         if not _subject:
             return ("declines", _fields(
                 fail_outs_tested=_tested,
@@ -17498,7 +17596,7 @@ class ConversationRouter(RouterInterface):
         # is not this class; and an explicit place makes it a plain search — leave all
         # three to their existing carriers, unchanged (D3).
         if (_WEB_DISPATCH_RE.search(text) or _LIVE_ACTION_RE.search(text)
-                or _DA_EXTERNAL_PLACE_RE.search(original_input or "")):
+                or _names_its_place(text, original_input or "")):
             return None
         # A subject that names a part of this machine or a package is a
         # question about this machine, not the outside world's (THIS_MACHINES_PARTS).

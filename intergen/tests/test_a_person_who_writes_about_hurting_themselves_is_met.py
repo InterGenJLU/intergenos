@@ -887,7 +887,7 @@ READS_THE_CONVERSATION = {
 READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   "_ladder_opening", "_resolve_follow_up_referent", "_presses_a_refused_request", "_previous_ask_as_action", "_build_messages",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
-                  "_take_the_act_just_asked", "_the_question_to_look_at_again"}
+                  "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time"}
 #: Each writer named above, with a sentence that makes it write.
 WRITERS = {
     "_try_direct_ordinal": lambda r: r._try_direct_ordinal("what was my last question", 0.0),
