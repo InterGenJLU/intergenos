@@ -99,13 +99,15 @@ The value it prints must equal the checksum you verified in section 2.
 
 After the installation completes, reboot first, then remove the USB drive as the system restarts.
 
-If you set a MOK enrollment password, re-enter UEFI firmware setup on this reboot and turn Secure Boot back **on** before InterGenOS starts. MokManager, a blue screen, asks for the password you set at this first start and waits ten seconds for a key press; enter the password, choose Reboot, and enrollment is done — once only.
+If you set a MOK enrollment password, re-enter UEFI firmware setup on this reboot and turn Secure Boot back **on**. MokManager, a blue screen, asks for that password at this first start, with Secure Boot on or off, and waits ten seconds for a key press; enter the password, choose Reboot, and enrollment is done — once only.
 
 On your very first boot, log in with the user credentials you chose during the
 Forge install. Forge sets both your user password and the root (administrator)
 password during installation, so there is no separate first-boot password prompt.
-Day-to-day `sudo` asks for your own user password; use the administrator password
-for administrative prompts and recovery. SSH host keys are generated the first time the SSH server starts.
+Day-to-day `sudo` and the desktop's administrative prompts ask for your own user
+password. The administrator password is for repairing the system: `su` asks for it,
+and so does the emergency shell when the system cannot start normally. SSH host keys
+are generated the first time the SSH server starts.
 
 ## 6. Keeping Your System Secure and Up To Date
 
