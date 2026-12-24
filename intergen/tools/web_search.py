@@ -24,6 +24,7 @@ import ssl
 import time
 import urllib.parse
 import urllib.request
+from html import unescape
 from html.parser import HTMLParser
 from typing import Any
 
@@ -550,10 +551,14 @@ class WebSearchTool(BaseTool):
             html, re.DOTALL,
         )
 
+        def read(field: str) -> str:
+            # As a person reads it: no tags, the site's character references as
+            # the signs they stand for, on one line. The screen over outside text
+            # then reads what the model reads.
+            return " ".join(unescape(re.sub(r"<[^>]+>", "", field)).split())
+
         for url, title, snippet in result_blocks[:num]:
-            # Clean HTML tags from title and snippet
-            title = re.sub(r"<[^>]+>", "", title).strip()
-            snippet = re.sub(r"<[^>]+>", "", snippet).strip()
+            url, title, snippet = unescape(url), read(title), read(snippet)
 
             # DuckDuckGo wraps URLs in a redirect — extract the real URL
             if "uddg=" in url:
