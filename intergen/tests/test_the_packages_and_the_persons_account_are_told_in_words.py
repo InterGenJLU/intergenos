@@ -104,12 +104,22 @@ def test_the_installed_packages_are_counted_with_some_and_the_way_to_all(typed):
                                         "is not installed here."),
     ("tell me about the vlc package", "pkm has no installed package named 'vlc' on record, and the package index this "
                                       "machine last synced lists no package of that name."),
-    ("checking whether gimp is installed, is it?", "gimp 1.0-2 is installed on this machine."),
+    ("can you tell me if gimp is installed?", "gimp 1.0-2 is installed on this machine."),
     ("do I already have steam?", "steam 1.0-2 is available from the package index"),
     ("is firefox still installed on this machine?", "firefox 140.9-2 is installed on this machine."),
 ])
 def test_a_package_is_told_by_its_record(typed, told):
     assert _tell(packages, typed).startswith(told)
+
+
+def test_what_the_records_own_reader_takes_is_left_to_it(monkeypatch):
+    """That reader stands in the ladder and says the same of the record: a
+    wording it learns to read is no longer this route's."""
+    typed = "can you tell me if gimp is installed?"
+    assert package_questions.asked(typed) is None and _tell(packages, typed)
+    assert package_questions.asked("check whether gimp is installed") and _tell(packages, "check whether gimp is installed") is None
+    monkeypatch.setattr(package_questions, "asked", lambda text: ("installed", "gimp") if text == typed else None)
+    assert _tell(packages, typed) is None
 
 
 @pytest.mark.parametrize("typed", [
