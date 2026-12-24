@@ -102,14 +102,18 @@ def asks_for_an_act(text: str) -> bool:
 
 
 # A look at how the machine is, though an act word opens it ("give me a status
-# overview of my system"). The words are the whole request: with anything
-# beside them it is none, so no act passes for a look.
+# overview of my system", "run a health check"). The words are the whole
+# request: with anything beside them it is none, so no act passes for a look.
+_THE_MACHINE = r"(?:my|this|the) (?:system|machine|computer|laptop|pc)"
+_A_CHECK = (r"(?:(?:a|an|the|some|quick|short|brief|full|complete|general|basic) )*"
+            r"(?:(?:system |machine |computer )?health check|system (?:health )?check|(?:system )?diagnostics?|check ?up)")
 _LOOK = re.compile(
-    r"(?:(?:hey|hi|so|ok|okay|please|just|can you|could you|would you|will you) )*"
+    r"(?:(?:hey|hi|so|ok|okay|please|just|can you|could you|would you|will you) )*(?:"
     r"(?:give|get|show|tell|send) (?:me|us) (?:(?:a|an|the|my|quick|short|brief|full|complete|current|general|"
     r"overall|system|machine|computer|health) )*"
     r"(?:status|state|health|overview|summary|report)(?: (?:overview|summary|report))?"
-    r"(?: (?:of|on|for|about) (?:my|this|the) (?:system|machine|computer|laptop|pc))"
+    rf"(?: (?:of|on|for|about) {_THE_MACHINE})"
+    rf"|run {_A_CHECK}(?: (?:of|on|for) {_THE_MACHINE})?|give {_THE_MACHINE} {_A_CHECK})"
     r"(?: (?:please|now|right now|today))*")
 
 
@@ -219,7 +223,8 @@ _NAMES_NO_THING = frozenset(
     "freeze freezing froze hang hung restart restarted restarting shut turn turned switch switched "
     "running run runs happening happened happen happens occur occurs occurred going go went gone on up down working works work doing "
     "smoothly properly correctly changed change changes connected "
-    "status state health healthy overview summary report log logs full quick short brief general overall".split())
+    "status state health healthy overview summary report log logs full quick short brief general overall "
+    "having sure matter diagnostic diagnostics checkup".split())
 
 
 #: "Am I signed in?" behind a talk of an account asks of that account; who is logged in here is asked by "who" or "anyone".

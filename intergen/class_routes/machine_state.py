@@ -23,22 +23,34 @@ from intergen.readings import memory
 # state tells how a disk is, or that nobody has been at the machine.
 _MACHINE = [f"{whose} {what}" for whose in ("my", "this", "the")
             for what in ("system", "machine", "computer", "laptop", "pc")]
+_GOOD = ("ok", "okay", "alright", "all right", "fine", "good", "healthy")
 _SUBJECTS = (
-    ("errors", ("recent error", "system error", "error on this", "error on my", "any error", "error log",
+    ("errors", ("recent error", "system error", "error on this", "error on my", "errors on this", "errors on my",
+                "errors on the", "any error", "error log", "for error",
                 "errors lately", "last errors", "latest errors", "recent crash", "today's error", "error today",
                 "error from today", "yesterday's error", "error yesterday", "error from yesterday"),
-     "log journal system have been new were was did today yesterday happen happened occur occurred logged what which since midnight"),
+     "log journal system have been new were was did today yesterday happen happened occur occurred logged what which since midnight scan find look"),
     ("state", ("system status", "system health", "health check", "status overview", "anything wrong",
                "something wrong", "anything is wrong", "something is wrong", "any problem", "any issue", "any trouble",
-               *(f"everything {good}" for good in ("ok", "okay", "alright", "all right", "fine", "good")),
+               "for problem", "for issue", "for trouble", "having problem", "having issue", "having trouble",
+               "diagnostic", "checkup", "check up", "system check",
+               *(f"everything {good}" for good in _GOOD[:-1]),
+               *(f"{asks} {what} is {good}" for asks in ("if", "whether", "sure", "that") for what in ("everything", *_MACHINE) for good in _GOOD),
+               *(f"{what} {where} {machine}" for what in ("what's wrong", "matter", "problem", "problems", "issue", "issues", "trouble")
+                 for where in ("with", "on", "in") for machine in _MACHINE),
+               *(f"{verb} {machine}" for verb in ("check", "diagnose", "troubleshoot", "test") for machine in _MACHINE),
                *(form.format(machine) for machine in _MACHINE for form in (
                    "status of {}", "state of {}", "health of {}", "overview of {}", "how's {}",
-                   "{} ok", "{} okay", "{} healthy", "{} health"))),
-     "doing running smoothly well fine good right full quick short general overall summary report"),
+                   "{} ok", "{} okay", "{} healthy", "{} health", "{}'s health", "{}'s status", "{}'s state"))),
+     "doing running smoothly well fine good right full quick short general overall summary report what what's something make see run perform "
+     "scan find look"),
     ("failed", (*(f"{what} {how}" for what in ("anything", "something", "what's", "what has", "what", "service",
                                                "services", "unit") for how in ("failing", "failed", "broken")),
                 "failed service", "failing service", "failed unit"), "which what's been"),
 )
+# "I have a problem with my computer" and "my computer is ok" tell; what they ask is still to come.
+_A_REPORT = re.compile(r"^ (?:(?:hey|hi|so|ok|okay|well|but|and) )*(?:(?:i|we) (?:still )?(?:have|got|had)|there(?:'s| is| are| was| were)"
+                       rf"|(?:{'|'.join(_MACHINE)}) (?:is|has|have)) ")
 # "Is anything wrong with this?" asks of what was shown or said before.
 _OF_ANOTHER_THING = re.compile(r" (?:with|in|about|of) (?:this|that|it|these|those|them) $")
 # The newest first: what is cut from a long log is its oldest part.
@@ -147,7 +159,7 @@ def errors_of(router, of_the_day: str, since: str) -> str | None:  # noqa: ANN00
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     about = asked.subject(typed, _SUBJECTS)
-    if about is None or _OF_ANOTHER_THING.search(asked.said(typed)):
+    if about is None or _OF_ANOTHER_THING.search(asked.said(typed)) or _A_REPORT.search(asked.said(typed)):
         return None
     told = asked.ran_nothing(router, "the errors in this machine's log" if about == "errors"
                              else "how this machine is")

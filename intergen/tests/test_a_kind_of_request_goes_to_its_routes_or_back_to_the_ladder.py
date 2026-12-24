@@ -439,7 +439,7 @@ def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
         module = sys.modules[class_routes.answerer(route).__module__]
         for row, phrases, _beside in getattr(module, "_SUBJECTS", ()):
             for phrase in phrases:
-                held = {word.removesuffix("s") for word in phrase.split()} | set(phrase.split())
+                held = {word.removesuffix(end) for word in phrase.split() for end in ("s", "'s", "")}
                 if held & THINGS:
                     named.add(phrase)
                     assert not names_nothing_of_its_own(phrase), (route, row, phrase)
