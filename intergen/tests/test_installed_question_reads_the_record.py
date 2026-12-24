@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen.package_questions import PackageRecord
+from intergen.package_questions import PackageRecord, asked
 from intergen.router import ConversationRouter
 from intergen.tests.test_an_availability_question_is_answered_from_the_package_record import (
     ABSENT, AVAILABLE, INSTALLED, _Record, _answered_in_code,
@@ -19,7 +19,18 @@ FORMS = [
     "do I have {name} installed?", "do we have the {name} package installed?",
     "do you have {name} installed?", "is {name} app installed?",
     "is {name} installed please?",
+    # Asked once more at its end, or told as a statement with that question.
+    "checking whether {name} is installed, is it?", "is {name} installed, or not?",
+    "I'm checking whether {name} is installed", "check whether {name} is installed, is it",
+    "{name} is installed, isn't it?", "the {name} package is installed on this machine, right?",
 ]
+
+
+@pytest.mark.parametrize("typed", [
+    "everything is installed, right?", "htop is installed", "it is installed, isn't it?",
+    "the update is installed and running, isn't it?"])
+def test_a_statement_is_the_question_only_with_a_name_and_the_question_behind_it(typed):
+    assert asked(typed) is None
 
 
 @pytest.mark.parametrize("form", FORMS)

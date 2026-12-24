@@ -51,7 +51,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from intergen.intents import (_ON_THIS_MACHINE, _REQUEST_END, _SOFTWARE_NOUN,
+from intergen.intents import (_NOT_A_PACKAGE, _ON_THIS_MACHINE, _REQUEST_END,
+                              _SOFTWARE_NOUN,
                               PACKAGE_AVAILABLE_QUESTION,
                               PACKAGE_CURRENCY_QUESTION,
                               PACKAGE_HAVE_QUESTION,
@@ -79,14 +80,23 @@ INSTALLED_CHECK_FORMS = tuple(sorted(
     if verb in INSTALLED_CHECK_VERBS))
 _INSTALLED_CHECK_LEAD = (r"(?:" + "|".join(
     map(re.escape, INSTALLED_CHECK_VERBS + INSTALLED_CHECK_FORMS)) + r")")
-_INSTALLED = tuple(re.compile(expression + r"(?:\s+" + _ON_THIS_MACHINE
-                              + r")?" + _REQUEST_END, re.IGNORECASE)
-                   for expression in (
-    r"^is\s+(?:the\s+)?([\w.+-]+)\s+(?:" + _SOFTWARE_NOUN + r"\s+)?installed",
-    r"^" + _INSTALLED_CHECK_LEAD + r"\s+(?:if|whether)\s+(?:the\s+)?([\w.+-]+)\s+"
-    r"(?:" + _SOFTWARE_NOUN + r"\s+)?is\s+installed",
-    r"^do\s+(?:i|we|you)\s+have\s+(?:the\s+)?([\w.+-]+)\s+"
-    r"(?:" + _SOFTWARE_NOUN + r"\s+)?installed",
+# What a person closes such a question with, asking it once more: "checking
+# whether htop is installed, is it?", "is htop installed, or not?". A statement
+# is this question only with one of them ("htop is installed, isn't it?").
+_ASKED_AGAIN = (r"\s*,?\s+(?:is\s+it|isn['’]?t\s+it|is\s+that\s+(?:right|so)|"
+                r"(?:am\s+i\s+)?right|correct|or\s+not|yet)")
+_INSTALLED = tuple(re.compile(expression + r"(?:\s+" + _ON_THIS_MACHINE + r")?"
+                              + r"(?:" + _ASKED_AGAIN + r")" + again
+                              + _REQUEST_END, re.IGNORECASE)
+                   for expression, again in (
+    (r"^is\s+(?:the\s+)?([\w.+-]+)\s+(?:" + _SOFTWARE_NOUN + r"\s+)?installed", "?"),
+    (r"^(?:i(?:['’]?m|\s+am)\s+(?:just\s+)?|just\s+)?" + _INSTALLED_CHECK_LEAD
+     + r"\s+(?:if|whether)\s+(?:the\s+)?([\w.+-]+)\s+"
+     r"(?:" + _SOFTWARE_NOUN + r"\s+)?is\s+installed", "?"),
+    (r"^do\s+(?:i|we|you)\s+have\s+(?:the\s+)?([\w.+-]+)\s+"
+     r"(?:" + _SOFTWARE_NOUN + r"\s+)?installed", "?"),
+    (r"^(?:the\s+)?" + _NOT_A_PACKAGE + r"([\w.+-]+)\s+(?:" + _SOFTWARE_NOUN
+     + r"\s+)?is\s+installed", ""),
 ))
 
 
