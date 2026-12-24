@@ -196,7 +196,7 @@ def _browser_model_call(result):
 # it, and a way to drive it with the registry's result.
 WRITERS = {
     ("router.py", "_run_staged_action"): _staged_action,
-    ("router.py", "_run_code_call"): _fixed_command,
+    ("router.py", "_run_fixed_call"): _fixed_command,
     # The model's call is dispatched by _execute_the_models_call, which the
     # tool route's loop and a screen's regeneration both reach (the later
     # design); route() drives it through the loop.

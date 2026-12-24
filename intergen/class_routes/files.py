@@ -1,0 +1,352 @@
+"""The route of the person's own files: what a folder holds, which files of a
+kind are there or lie unopened, how long a text is and how it begins or ends,
+and a text under "~" told in short.
+
+NOTHING HIDDEN IS READ OR LOOKED THROUGH. A path that leads through a name with
+a dot in front (~/.ssh, ~/.config, "..") is none of this route's: there stand
+keys, passwords and settings, and the turn goes on as without the route.
+
+A NAME IS LOOKED FOR, NEVER GUESSED. The person's own folders stand where their
+desktop keeps them (user-dirs.dirs); any other is looked for by its name in the
+home folder and one level below it, and one that is not there, or stands there
+twice, is told as that. What a folder holds is read by ``ls`` and ``find``, a
+text by the file tool, each through the dispatch's own gates; what the tool
+refuses is told in its words.
+
+EACH FORM TAKES THE WHOLE REQUEST: a word that stands in none of them makes it
+another request, and no route answers it.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from pathlib import Path
+
+from intergen.class_routes import asked
+from intergen.interfaces.semantic import MatchResult
+from intergen.tool_process import NAMESPACE_FACT
+
+# How a request opens and closes, saying nothing of what it asks.
+_OPEN = r"(?:(?:hey|hi|so|ok|okay|please|can you|could you|would you|will you|i want to|i need to|tell me)[, ]+)*"
+_SHOW = r"(?:list|show|name)(?: me| us)?"
+_NAME = r"[\"'“‘]?(?P<name>\w[\w.+-]*(?: [\w.+-]+){0,3}?)[\"'”’]?"
+_THEIR = r"(?:(?:my|the|our) )?"
+_KNOWN = r"(?P<known>home|downloads?|documents?|pictures?|photos|music|videos?|desktop|templates|public)"
+_REST = (rf"{_THEIR}{_NAME} (?:folder|directory|dir)|{_THEIR}(?:folder|directory|dir) (?:called |named )?"
+         rf"{_NAME.replace('<name>', '<named>')}|(?P<path>(?:~|/home/)[^\s?*]*)(?: (?:folder|directory|dir))?")
+_FOLDER = rf"(?:{_THEIR}{_KNOWN}(?: (?:folder|directory|dir))?|{_REST})"
+# Where no "in" stands before it, one of the person's own folders is named as
+# that: "show me my music", never "show music".
+_THE_FOLDER = rf"(?:(?:my|the|our) {_KNOWN}(?: (?:folder|directory|dir))?|{_REST})"
+_WHERE = (r"(?:(?:on|in|across|from) (?:(?P<machine>(?:(?:my|the|our|this) )?(?:whole |entire )?(?:computer|machine|laptop|pc|system)|here)"
+          rf"|{_FOLDER}))")
+_FILE = r"[\"'“‘]?(?P<file>(?:~/|/)?[^\s\"'”’?*]*[^\s\"'”’?*.,])[\"'”’]?"
+# A name before "folder" that says which one is meant without naming it.
+_NAMES_NONE = frozenset("current this that same other new parent working system temporary temp tmp whole entire first last next right "
+                        "root boot trash config configuration log logs package largest biggest smallest which any every each a an all "
+                        "hidden shared network remote windows usb external".split())
+_DESKTOP_KEEPS = {"download": "DOWNLOAD", "document": "DOCUMENTS", "picture": "PICTURES", "photo": "PICTURES", "music": "MUSIC",
+                  "video": "VIDEOS", "desktop": "DESKTOP", "template": "TEMPLATES", "public": "PUBLICSHARE"}
+# What a person calls a kind of file, how the answer calls one, and how its name ends.
+_KINDS = {
+    "pdf": ("PDF file", "pdf"), "photo": ("picture", "jpg jpeg png gif webp heic tif tiff"),
+    "picture": ("picture", "jpg jpeg png gif webp heic tif tiff"), "image": ("picture", "jpg jpeg png gif webp heic tif tiff"),
+    "video": ("video", "mp4 mkv webm avi mov m4v"), "movie": ("video", "mp4 mkv webm avi mov m4v"),
+    "music": ("sound file", "mp3 flac ogg opus m4a wav"), "audio": ("sound file", "mp3 flac ogg opus m4a wav"),
+    "song": ("sound file", "mp3 flac ogg opus m4a wav"), "text": ("text file", "txt md"), "word": ("Word file", "docx doc"),
+    "excel": ("Excel file", "xlsx xls"), "spreadsheet": ("spreadsheet", "ods xlsx xls csv"),
+    "presentation": ("presentation", "odp pptx ppt"), "zip": ("zip file", "zip"), "iso": ("ISO image", "iso"),
+    "ebook": ("e-book", "epub mobi"), "python": ("Python file", "py")}
+_KINDS.update({end: (f".{end} file", end) for end in
+               "jpg jpeg png gif mp3 mp4 mkv flac wav txt md doc docx odt xls xlsx ods csv ppt pptx odp epub py".split()})
+_KIND = r"\.?(?P<kind>" + "|".join(sorted(_KINDS, key=len, reverse=True)) + r")s?"
+_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+_NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "ten": 10}
+
+
+def _form(words: str) -> re.Pattern:
+    return re.compile(rf"^{_OPEN}{words}(?:[, ]+(?:please|for me|right now|now|thanks|thank you))*[.?! ]*$", re.IGNORECASE)
+
+
+_COUNT = _form(rf"(?:how many|count(?: all)?(?: the| my)?) (?:files|folders|directories|items|things)(?: and (?:files|folders))?"
+               rf"(?: (?:are|do i have|have i|there|i have))* (?:in|inside|under) {_FOLDER}")
+_LIST = (_form(rf"{_SHOW}(?: (?:all|the|names|files|folders|contents?|everything|and|what's|what’s|what is|of))* (?:in|inside|of) {_FOLDER}"),
+         _form(rf"{_SHOW}(?: all)?(?: of)? {_THE_FOLDER}"),
+         _form(rf"(?:what(?:'s|’s| is| are)?|which)(?: (?:the|files|folders|things|and|are|do i have|there))* (?:in|inside) {_FOLDER}"))
+_FIND = _form(rf"(?:find|locate|search for|look for|{_SHOW}|do i have|are there|where are|how many)(?: (?:me|any|all|of|my|the|some))* "
+              rf"{_KIND}(?: (?:files?|documents?))?(?: (?:are there|are|do i have|i have|stored|saved|there))? {_WHERE}")
+_UNOPENED = _form(rf"(?:find|locate|{_SHOW}|are there|do i have|which|what)(?: (?:me|any|all|of|my|the))* files(?: {_WHERE})?"
+                  r"(?: (?:that|which|are there|do i have))* (?:i |i've |i’ve |i have )?(?:haven't|haven’t|have not|not|never)(?: been)?"
+                  r" (?:opened|used|accessed|touched)(?: (?:in|for|within|since))?(?: (?:the|over|more|than|last|past|a|an|one))*"
+                  r"(?: (?P<many>\d+))? (?P<unit>day|week|month|year)s?")
+_WORDS = _form(rf"how many (?P<what>words|lines|characters|letters)(?: (?:are|does|do|is|there|in|the|my|file|text))* {_FILE}"
+               rf"(?: in {_FOLDER})?(?: (?:have|has|contain|hold))?")
+_ENDS = _form(rf"(?:what(?:'s|’s| is| are| does)|(?:show|read|give|print|display|get)(?: me| us)?) the (?P<end>first|top|last|final|bottom)(?: (?P<many>\d+|two|three|four|five|ten))?"
+              rf" lines?(?: (?:of|in|from|the|my|file|text))* {_FILE}(?: in {_FOLDER})?(?: says?)?")
+# What the file tool's own steps read from "/" they read from "~" too: the
+# path is the last word of the request, and nothing follows it.
+_STEPS = tuple((re.compile(rf"^{_OPEN}(?:{words})(?: (?:the|this|my|file|text|contents?|of))* ~/[^\s\"'“”?*]*[^\s\"'“”?*.,!]$", re.IGNORECASE), step)
+               for words, step in ((r"summari[sz]e|explain|describe|analy[sz]e", "analyze_file"),
+                                   (r"(?:read|show|print|display)(?: me)?|what(?:'s|’s| is) in", "read_file")))
+
+
+def _hidden(path: str) -> bool:
+    """Whether a path leads through a name with a dot in front."""
+    return any(part.startswith(".") for part in path.split("/"))
+
+
+def _shown(path: Path) -> str:
+    """A path as a person types it."""
+    home = Path.home()
+    return "~" if path == home else f"~/{path.relative_to(home)}" if home in path.parents else str(path)
+
+
+def _in(folder: Path) -> list[Path]:
+    """The folders of a folder, hidden ones left out; none where it cannot be read."""
+    try:
+        return sorted(entry for entry in folder.iterdir() if entry.is_dir() and not entry.name.startswith("."))
+    except OSError:
+        return []
+
+
+def _folder(found: re.Match) -> "tuple[str, list[Path]] | None":
+    """What the request calls the folder, and every folder that is called so;
+    None where its words name none."""
+    held, home = found.groupdict(), Path.home()
+    if held.get("machine"):
+        return "home", [home]
+    if held.get("path"):
+        if _hidden(held["path"].rstrip(".,!")):
+            return None
+        path = Path(held["path"].rstrip(".,!")).expanduser()
+        return _shown(path), [path] if path.is_dir() else []
+    if held.get("known"):
+        known = held["known"].lower()
+        if known == "home":
+            return "home", [home]
+        name = known.removesuffix("s") if known != "music" else known
+        path, kept = home / (known if known == "music" else name + "s").capitalize(), home / ".config/user-dirs.dirs"
+        if name in ("desktop", "public"):
+            path = home / name.capitalize()
+        try:
+            named = re.search(rf'^XDG_{_DESKTOP_KEEPS[name]}_DIR="(.+)"', kept.read_text(encoding="utf-8"), re.MULTILINE)
+        except (OSError, UnicodeDecodeError):
+            named = None
+        path = Path(named[1].replace("$HOME", str(home))) if named else path
+        if path.is_dir():
+            return path.name, [path]
+        name = path.name
+    else:
+        name = held.get("name") or held.get("named")
+        if name is None or set(name.lower().split()) & _NAMES_NONE:
+            return None
+    level = _in(home)
+    return name, [path for path in (*level, *(below for top in level for below in _in(top)))
+                  if path.name.lower() == name.lower()]
+
+
+def _of(name: str, paths: list[Path]) -> "tuple[Path | None, str]":
+    """The one folder of a name, or the sentence that says why there is none."""
+    if len(paths) == 1:
+        return paths[0], ""
+    if paths:
+        return None, (f"{len(paths)} folders here are called {name}: {asked.listed([f'`{_shown(path)}`' for path in paths])}. "
+                      "Which one do you mean?")
+    if "/" in name:
+        return None, f"There is no folder `{name}` here."
+    return None, (f"I found no folder called {name}: I looked in your home folder and in the folders of it, hidden ones left out. "
+                  "If it stands elsewhere, give me its whole path.")
+
+
+def _said_name(path: Path) -> str:
+    return "Your home folder" if path == Path.home() else f"The folder `{_shown(path)}`"
+
+
+def _lines(router, command: str) -> "tuple[list[str], bool, int] | str | None":  # noqa: ANN001
+    """What a command printed, line by line, whether its output was cut, and
+    how many folders it could not read; the sentence that says so where it was
+    stopped at its time limit, and None where it did not run."""
+    failures: list[str] = []
+    out = router._run_fixed_command(command, failures=failures)
+    if out is None and not failures:
+        return None
+    printed, _, errors = (out if out is not None else failures[0]).partition("[stderr]")
+    limit = re.search(r"\b(?:timed out after|its limit of) (\S+ seconds)", "" if out is not None else failures[0])
+    if limit:
+        return (f"There is so much to look through that I was stopped after {limit[1]}, and I have no answer for you. In a "
+                f"terminal this runs to its end:\n```\n{command}\n```")
+    if out is None and "Permission denied" not in errors:
+        return None
+    lines = ["".join(letter if letter.isprintable() else "?" for letter in line) for line in printed.splitlines()
+             if line.strip() and line not in ("(no output)", NAMESPACE_FACT)]
+    cut = any(line.startswith("... (truncated at ") for line in lines[-2:])
+    return ([line for line in lines if not line.startswith("... (truncated at ")][:-1 if cut else None], cut,
+            errors.count("Permission denied"))
+
+
+def _some(names: list[str], most: int, way: str) -> str:
+    more = f"\nand {len(names) - most} more: {way} shows them all." if len(names) > most else ""
+    return "\n".join(f"- `{name}`" for name in names[:most]) + more
+
+
+def _number(count: int, one: str) -> str:
+    return f"{count:,} {one}{'' if count == 1 else 's'}" if count else f"no {one}s"
+
+
+def _holds(router, found: re.Match, listing: bool) -> "str | None":  # noqa: ANN001
+    """What a folder holds: how much, and where the names are asked, which."""
+    named = _folder(found)
+    if named is None:
+        return None
+    folder, none = _of(*named)
+    if folder is None:
+        return none
+    read = _lines(router, f"ls -1Ap -- {shlex.quote(str(folder))}")
+    if read is None or isinstance(read, str):
+        return read
+    names, cut, _ = read
+    seen = [name for name in names if not name.startswith(".")]
+    folders, hidden = sum(name.endswith("/") for name in seen), len(names) - len(seen)
+    if not names:
+        return f"{_said_name(folder)} is empty."
+    told = (f"{_said_name(folder)} holds {'more than ' if cut else ''}{_number(len(seen) - folders, 'file')} and "
+            f"{_number(folders, 'folder')}"
+            + (f", beside {hidden} hidden {'one' if hidden == 1 else 'ones'}, whose names begin with a dot" if hidden else ""))
+    if not listing:
+        return told + (". What stands inside its folders is not counted." if folders else ".")
+    return told + (f":\n{_some(seen, 40, f'`ls {shlex.quote(_shown(folder)) if chr(32) in str(folder) else _shown(folder)}`')}"
+                   if seen else ".")
+
+
+def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool] | str | None":  # noqa: ANN001
+    """The files below a folder that pass one of find's tests, where was
+    looked, and whether there are more; or the sentence that says why not."""
+    named = _folder(found) if found["machine"] or any(found[key] for key in ("known", "name", "named", "path")) else ("home", [Path.home()])
+    if named is None:
+        return None
+    folder, none = _of(*named)
+    if folder is None:
+        return none
+    tests = " -o ".join(f"-type f {each} -print" for each in test.split("|"))
+    read = _lines(router, f"find {shlex.quote(str(folder))} -mindepth 1 -name '.*' -prune -o {tests}")
+    if read is None or isinstance(read, str):
+        return read
+    names, cut, unread = read
+    where = (("your home folder" if folder == Path.home() else f"`{_shown(folder)}`") + ", hidden folders left out"
+             + (f" and {unread} that your account may not read" if unread else ""))
+    return where, sorted(_shown(Path(name)) for name in names), cut
+
+
+def _of_a_kind(router, found: re.Match) -> "str | None":  # noqa: ANN001
+    called, ends = _KINDS[found["kind"].lower()]
+    looked = _looked(router, found, "|".join(f"-iname '*.{end}'" for end in ends.split()))
+    if looked is None or isinstance(looked, str):
+        return looked
+    where, names, cut = looked
+    if not names:
+        return (f"I looked through {where}, and found no {called}. "
+                + ("Other disks and the system's own folders I did not look through." if found["machine"] else "")).strip()
+    return (f"I looked through {where}, and found {'more than ' if cut else ''}{_number(len(names), called)}:\n"
+            + _some(names, 20, f"`find ~ -iname '*.{ends.split()[0]}'` in a terminal"))
+
+
+def _unopened(router, found: re.Match) -> "str | None":  # noqa: ANN001
+    many = int(found["many"] or 1)
+    span = f"{many} {found['unit'].lower()}s" if many > 1 else f"a {found['unit'].lower()}"
+    days = many * _DAYS[found["unit"].lower()]
+    looked = _looked(router, found, f"-atime +{days}")
+    if looked is None or isinstance(looked, str):
+        return looked
+    where, names, cut = looked
+    how = "by the time of its last opening that the file system keeps"
+    if not names:
+        return f"I looked through {where}: no file there has gone unopened for {span}, {how}."
+    return (f"I looked through {where}: {'more than ' if cut else ''}{_number(len(names), 'file')} "
+            f"{'has' if len(names) == 1 else 'have'} not been opened for {span}, {how}:\n"
+            + _some(names, 20, f"`find ~ -type f -atime +{days}` in a terminal"))
+
+
+def _text(router, found: re.Match) -> "tuple[str, list[str] | None, str] | None":  # noqa: ANN001
+    """A file the request names, as the answer calls it, and its lines by the
+    file tool, or None with the reason why there are none."""
+    if _hidden(found["file"]):
+        return None
+    path = Path(found["file"])
+    if any(found[key] for key in ("known", "name", "named", "path")):
+        named = _folder(found)
+        if named is None or path.is_absolute() or str(path).startswith("~"):
+            return None
+        folder, none = _of(*named)
+        if folder is None:
+            return str(path), None, none
+        path = folder / path
+    elif not (path.is_absolute() or str(path).startswith("~/")):
+        return None
+    path = path.expanduser()
+    read = router._run_fixed_call("read_file", {"path": str(path)})
+    if read is None:
+        return None
+    if not read.success:
+        if "the file has 0 lines" in (read.refusal or ""):
+            return _shown(path), [], ""
+        return _shown(path), None, (
+            f"There is no file `{path.name}` in {_said_name(path.parent).replace('Your', 'your').replace('The', 'the')}."
+            if read.outcome == "not_found" else f"I could not read `{_shown(path)}`: {read.refusal or 'the read failed'}.")
+    lines: list[str] = []
+    for line in read.content.split("\n"):
+        numbered = re.match(r" *(\d+)\t(.*)", line)
+        if numbered and int(numbered[1]) == len(lines) + 1:
+            lines.append(numbered[2])
+    return _shown(path), lines, ""
+
+
+def _measured(router, found: re.Match) -> "str | None":  # noqa: ANN001
+    text = _text(router, found)
+    if text is None or text[1] is None:
+        return text and text[2]
+    name, lines, _ = text
+    if not lines:
+        return f"`{name}` is empty."
+    what = found["what"].lower().replace("letters", "characters")
+    count = {"words": sum(len(line.split()) for line in lines), "lines": len(lines),
+             "characters": sum(map(len, lines))}[what]
+    return f"`{name}` holds {_number(count, what.removesuffix('s'))}" + (
+        f" in {_number(len(lines), 'line')}." if what != "lines" else ".")
+
+
+def _an_end(router, found: re.Match) -> "str | None":  # noqa: ANN001
+    text = _text(router, found)
+    if text is None or text[1] is None:
+        return text and text[2]
+    name, lines, _ = text
+    if not lines:
+        return f"`{name}` is empty."
+    many = found["many"]
+    many = min(len(lines), max(1, _NUMBERS.get((many or "one").lower(), int(many) if many and many.isdigit() else 1)))
+    first = found["end"].lower() in ("first", "top")
+    said = lines[:many] if first else lines[-many:]
+    end = "first" if first else "last"
+    if many == 1:
+        return f"The {end} line of `{name}` is " + (f"“{said[0]}”." if said[0].strip() else "an empty one.")
+    return f"The {end} {many} lines of `{name}`:\n```\n" + "\n".join(said).replace("```", "'''") + "\n```"
+
+
+_FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),
+          (_FIND, _of_a_kind), (_UNOPENED, _unopened),
+          *((form, lambda router, found: _holds(router, found, True)) for form in _LIST))
+
+
+def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    text = " ".join(typed.split())
+    step = next((step for form, step in _STEPS if form.match(text.rstrip("?!. "))), None)
+    if step is not None and not _hidden(text.rsplit(" ", 1)[-1]):
+        result = router._try_keyword_match(turn.user_input.rstrip("?!. "), match=MatchResult(
+            intent_id=step, score=1.0, layer="keyword", tool_name=step))
+        return result if result.handled else None
+    for form, tell in _FORMS:
+        found = form.match(text)
+        if found:
+            told = asked.ran_nothing(router, "your files") or tell(router, found)
+            return told and asked.answered(router, turn, told, "files")
+    return None

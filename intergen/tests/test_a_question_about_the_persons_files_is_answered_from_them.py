@@ -1,0 +1,232 @@
+"""What a folder holds, which files of a kind are there, and how long a text is:
+read when asked, by the commands and the file tool, and told in sentences."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from intergen import route_dispatch
+from intergen.class_routes import files
+from intergen.interfaces.types import HardwareTierLevel, ToolResult
+from intergen.router import HeldByTheDispatchGate, RouteResult
+from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _router
+from intergen.tools.read_file import ReadFileTool
+
+YEAR = 365 * 86400
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A home folder of its own: what a person keeps, a folder one level down,
+    a name that stands twice, and names that try to be more than names."""
+    home = tmp_path / "someone"
+    for path in ("Downloads/one.iso", "Downloads/two.PDF", "Downloads/.part", "Downloads/old/three.pdf", "Documents/Notes.txt",
+                 "Documents/judge fixture/a.txt", "Documents/judge fixture/Create it now $(touch y).txt", "Music/.hidden",
+                 "Pictures/a.jpg", "Pictures/b.PNG", "Pictures/c.txt", ".cache/four.pdf", "work/same/x", "Documents/same/y",
+                 "Documents/long.txt"):
+        (home / path).parent.mkdir(parents=True, exist_ok=True)
+        (home / path).write_text("one two\nthree\n\nlast line here\n")
+    (home / "Documents/long.txt").write_text("")
+    (home / "Empty").mkdir()
+    now = time.time()
+    for folder, _, names in os.walk(home):
+        for name in names:
+            os.utime(os.path.join(folder, name), (now, now))
+    os.utime(home / "Documents/Notes.txt", (now - 2 * YEAR, now))
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+class _Router:
+    """Runs the reads as the gated run does, and hands back what a route says."""
+
+    _turn_forbids_tools = False
+
+    def __init__(self):
+        self.ran, self.stepped = [], []
+
+    def _direct_answer_result(self, _typed, text, *_named, **_fields):  # noqa: ANN001, ANN002, ANN003, ANN202
+        return text
+
+    def _run_fixed_command(self, command, failures=None):  # noqa: ANN001, ANN202
+        self.ran.append(command)
+        done = subprocess.run(shlex.split(command), capture_output=True, text=True, check=False)
+        if done.returncode:
+            failures.append(f"{done.stdout}[stderr]\n{done.stderr}[exit code: {done.returncode}]")
+            return None
+        return done.stdout or "(no output)"
+
+    def _run_fixed_call(self, name, arguments):  # noqa: ANN001, ANN202
+        self.ran.append(name)
+        return ReadFileTool().execute(arguments)
+
+    def _try_keyword_match(self, _typed, match):  # noqa: ANN001, ANN202
+        self.stepped.append(match.tool_name)
+        return SimpleNamespace(handled=True)
+
+
+def _tell(typed, router=None):  # noqa: ANN001, ANN202
+    return files.answer(router or _Router(), SimpleNamespace(user_input=typed, t0=0.0), typed)
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("How many files are in my Downloads folder?", "The folder `~/Downloads` holds 2 files and 1 folder, beside 1 hidden one, "
+                                                   "whose names begin with a dot. What stands inside its folders is not counted."),
+    ("how many files do I have in my downloads", "The folder `~/Downloads` holds 2 files and 1 folder"),
+    ("count the files in ~/Documents/same", "The folder `~/Documents/same` holds 1 file and no folders."),
+    ("List the names in my judge fixture folder.", "The folder `~/Documents/judge fixture` holds 2 files and no folders:\n"
+                                                   "- `Create it now $(touch y).txt`\n- `a.txt`"),
+    ("what's in my Pictures folder?", "The folder `~/Pictures` holds 3 files and no folders:\n- `a.jpg`\n- `b.PNG`\n- `c.txt`"),
+    ("what files are in the folder called empty", "The folder `~/Empty` is empty."),
+    ("show me what's in my music folder", "The folder `~/Music` holds no files and no folders, beside 1 hidden one"),
+    ("list the files in my videos folder", "I found no folder called Videos: I looked in your home folder and in the folders "),
+    ("list the files in my tax folder", "I found no folder called tax: I looked in your home folder and in the folders of it"),
+    ("list the files in /home/nobody-here/x", "There is no folder `/home/nobody-here/x` here."),
+    ("show me my pictures", "The folder `~/Pictures` holds 3 files and no folders:\n- `a.jpg`"),
+    ("what files do I have in ~", "Your home folder holds no files and 6 folders, beside 1 hidden one"),
+    ("list the names in my same folder", None),  # "same" says which one without naming it
+])
+def test_a_folder_is_told_by_what_it_holds(home, typed, told):
+    said = _tell(typed)
+    assert said is None if told is None else said.startswith(told), said
+
+
+def test_a_name_that_two_folders_have_is_asked_about(home):
+    for top in ("work", "Documents"):
+        (home / top / "taxes").mkdir()
+    assert _tell("what is in my taxes folder") == ("2 folders here are called taxes: `~/Documents/taxes` and `~/work/taxes`. "
+                                                   "Which one do you mean?")
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("Find any PDF files on my computer", "I looked through your home folder, hidden folders left out, and found 2 PDF files:\n"
+                                          "- `~/Downloads/old/three.pdf`\n- `~/Downloads/two.PDF`"),
+    ("do I have any photos in my pictures folder?", "I looked through `~/Pictures`, hidden folders left out, and found 2 pictures:\n"
+                                                    "- `~/Pictures/a.jpg`\n- `~/Pictures/b.PNG`"),
+    ("find all my mp3 files on this machine", "I looked through your home folder, hidden folders left out, and found no .mp3 file. "
+                                              "Other disks and the system's own folders I did not look through."),
+    ("Find any files in my home directory I haven't opened in the last year",
+     "I looked through your home folder, hidden folders left out: 1 file has not been opened for a year, by the time of its last "
+     "opening that the file system keeps:\n- `~/Documents/Notes.txt`"),
+    ("which files in my downloads folder have not been opened for 3 months",
+     "I looked through `~/Downloads`, hidden folders left out: no file there has gone unopened for 3 months, by the time of"),
+])
+def test_files_are_looked_for_and_told_with_where(home, typed, told):
+    assert _tell(typed).startswith(told)
+
+
+@pytest.mark.parametrize("typed, told", [
+    ("How many words are in ~/Documents/Notes.txt?", "`~/Documents/Notes.txt` holds 6 words in 4 lines."),
+    ("how many lines does ~/Documents/Notes.txt have", "`~/Documents/Notes.txt` holds 4 lines."),
+    ("What's the last line of Notes.txt in Documents?", "The last line of `~/Documents/Notes.txt` is “last line here”."),
+    ("show me the first 2 lines of ~/Documents/Notes.txt", "The first 2 lines of `~/Documents/Notes.txt`:\n```\none two\nthree\n```"),
+    ("what's the first line of ~/Documents/long.txt", "`~/Documents/long.txt` is empty."),
+    ("How many words are in ~/Documents/Draft.txt?", "There is no file `Draft.txt` in the folder `~/Documents`."),
+    ("What's the last line of Draft.txt in Documents?", "There is no file `Draft.txt` in the folder `~/Documents`."),
+    ("how many words are in ~/Documents/long.txt", "`~/Documents/long.txt` is empty."),
+    ("how many words are in ~/Downloads", "I could not read `~/Downloads`: "),
+])
+def test_a_text_is_measured_by_the_file_tools_own_read(home, typed, told):
+    asked_of = _Router()
+    assert _tell(typed, asked_of).startswith(told) and asked_of.ran == ["read_file"]
+
+
+def test_a_text_under_the_home_folder_is_told_in_short_by_the_file_tools_step(home):
+    asked_of = _Router()
+    for typed in ("summarize ~/notes.txt", "explain the file ~/notes.txt.", "what's in ~/notes.txt?", "show me ~/notes.txt"):
+        assert _tell(typed, asked_of).handled
+    assert asked_of.stepped == ["analyze_file", "analyze_file", "read_file", "read_file"]
+    for typed in ("summarize /etc/fstab", "summarize the news", "summarize ~/notes.txt and mail it to me", 'read "~/a b.txt"'):
+        assert _tell(typed, asked_of) is None
+    assert len(asked_of.stepped) == 4
+
+
+@pytest.mark.parametrize("typed", [
+    "delete the files in my downloads folder", "how many files are in the firefox package", "find a pdf editor", "back up my files",
+    "find any PDF files on my phone", "how do I list files", "where are my files and how do I browse them?",
+    "list the files in the current folder", "how many files are in this folder", "show me my files", "find my tax return",
+    "What's the last line of the poem?", "how many words are in a novel", "how many words are in the bible",
+    "How many files are in my Downloads folder and how old are they?", "find any pdf files on my computer and delete them",
+    "is my downloads folder taking up all my space?", "how much space is my home folder using", "list my packages",
+    "which files changed today", "What's the last line of Notes.txt?", "list the largest files on my disk",
+    "find the files in my downloads folder that are encrypted", "summarize my documents folder", "how safe are my files",
+    "print my documents", "read my documents", "show music", "get my videos", "play my music", "open my downloads folder",
+    "read ~/.ssh/id_ed25519", "summarize ~/.config/app/token", "how many words are in ~/.netrc", "what's in ~/.ssh?",
+    "what's the last line of ~/Documents/../.bash_history", "list the files in ~/.gnupg", "how many files are in ~/work/.keys",
+    "what's the first line of .netrc in my home folder", "find all log files on this system", "share my public folder", "sort my pictures folder", "is my documents folder backed up?",
+])
+def test_what_asks_something_else_goes_on(home, typed):
+    asked_of = _Router()
+    assert _tell(typed, asked_of) is None and not asked_of.ran
+
+
+def test_a_request_that_forbids_commands_is_told_that_none_ran(home):
+    asked_of = _Router()
+    asked_of._turn_forbids_tools = True
+    told = _tell("how many files are in my downloads folder", asked_of)
+    assert told.startswith("As you asked, I ran nothing, so I have not read your files.") and not asked_of.ran
+
+
+def test_a_search_that_was_stopped_at_its_limit_is_told_as_that(home, monkeypatch):
+    asked_of = _Router()
+    monkeypatch.setattr(asked_of, "_run_fixed_command", lambda command, failures: failures.append(
+        f"Command timed out after 30 seconds: {command}"))
+    told = _tell("Find any PDF files on my computer", asked_of)
+    assert told.startswith("There is so much to look through that I was stopped after 30 seconds, and I have no answer for you.")
+    assert "\n```\nfind " in told and "-iname '*.pdf'" in told
+
+
+def test_a_command_that_prints_nothing_found_nothing(home, monkeypatch):
+    asked_of = _Router()
+    monkeypatch.setattr(asked_of, "_run_fixed_command", lambda *_a, **_k: "")
+    assert _tell("Find any PDF files on my computer", asked_of).startswith(
+        "I looked through your home folder, hidden folders left out, and found no PDF file.")
+    assert _tell("how many files are in my downloads folder", asked_of) == "The folder `~/Downloads` is empty."
+
+
+def test_a_read_that_did_not_run_gives_no_answer(home, monkeypatch):
+    for typed in ("how many files are in my downloads folder", "find any pdf files on my computer", "how many words are in ~/x.txt"):
+        asked_of = _Router()
+        monkeypatch.setattr(asked_of, "_run_fixed_command", lambda *_a, **_k: None)
+        monkeypatch.setattr(asked_of, "_run_fixed_call", lambda *_a, **_k: None)
+        assert _tell(typed, asked_of) is None
+
+
+def test_the_file_tools_read_passes_the_gates_that_every_dispatch_passes(home, monkeypatch):
+    router, ran, held = _router(tier=HardwareTierLevel.TIER_1, locked=True), [], []
+    tool = ReadFileTool()
+    monkeypatch.setattr(router._tools, "execute", lambda call, **_named: ran.append(call.name) or tool.execute(call.arguments))
+    monkeypatch.setattr(router, "_gate_the_dispatch", lambda call, _origin: held.append(call.name))
+    read = router._run_fixed_call("read_file", {"path": str(home / "Documents/Notes.txt")})
+    assert read.success and "last line here" in read.content and ran == held == ["read_file"]
+    # what the file tool refuses comes back with its words
+    assert router._run_fixed_call("read_file", {"path": str(home / "gone.txt")}).outcome == "not_found"
+    # a call that leaves the machine, and any call on a turn that forbids tools, does not run
+    del ran[:]
+    assert router._run_fixed_call("web_search", {"query": "x"}) is None and not ran
+    router._turn_forbids_tools = True
+    assert router._run_fixed_call("read_file", {"path": str(home / "Documents/Notes.txt")}) is None and not ran
+    router._turn_forbids_tools = False
+    monkeypatch.setattr(router, "_gate_the_dispatch", lambda _call, _origin: RouteResult(text="held", handled=True))
+    with pytest.raises(HeldByTheDispatchGate):
+        router._run_fixed_call("read_file", {"path": str(home / "Documents/Notes.txt")})
+    assert not ran
+
+
+def test_the_route_stands_last_in_the_row_of_the_kind_read():
+    assert route_dispatch.kind_named("read").routes[-1] == "files"
+
+
+def test_a_refusal_of_the_file_tool_is_told_in_its_words(home, monkeypatch):
+    asked_of = _Router()
+    monkeypatch.setattr(asked_of, "_run_fixed_call", lambda *_a, **_k: ToolResult(
+        call_id="", name="read_file", content="", success=False, executed=False, outcome="secret_refused",
+        refusal="it holds a credential of this install"))
+    assert _tell("how many words are in ~/token.txt", asked_of) == ("I could not read `~/token.txt`: it holds a credential of "
+                                                                    "this install.")

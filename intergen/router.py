@@ -19909,18 +19909,27 @@ class ConversationRouter(RouterInterface):
             if residue is not None:
                 self._withhold_network_call(command, residue, path="code_owned_fixed_command")
                 return None
+        return self._run_code_call(
+            ToolCall(name="run_command", arguments={"command": command},
+                     call_id=uuid.uuid4().hex[:16],
+                     source_of_request=Provenance.USER_DIRECT),
+            keep_failed=keep_failed, failures=failures)
+
+    def _run_fixed_call(self, tool: str, arguments: "dict[str, Any]"
+                        ) -> "ToolResult | None":
+        """Run a read that CODE makes, through the dispatch's gates: a fixed
+        command (_run_fixed_command, which reads the turn first) or the file
+        tool's read of a file that the person named. Returns the tool's own
+        result, a refusal with its words; None where the turn forbids tools,
+        where the call would leave the machine, or where it raised."""
+        if (getattr(self, "_tools", None) is None or getattr(self, "_turn_forbids_tools", False)
+                or (tool != "run_command" and call_leaves_the_machine(declared_tool(self._tools, tool), arguments))):
+            return None
         # A call id, stamped as the fast path stamps one, so an answer composed
         # from the probe's result names this run.
-        call = ToolCall(name="run_command", arguments={"command": command},
+        call = ToolCall(name=tool, arguments=arguments,
                         call_id=uuid.uuid4().hex[:16],
                         source_of_request=Provenance.USER_DIRECT)
-        return self._run_code_call(call, keep_failed=keep_failed, failures=failures)
-
-    def _run_code_call(self, call: ToolCall, *, keep_failed: bool = False,
-                       failures: "list[str] | None" = None) -> str | None:
-        """What a call the code built returned, run through the dispatch gate
-        and kept on the record of what ran; its keep_failed, its failures and
-        its None are _run_fixed_command's."""
         # A direct-answer attempt keeps every probe it runs (_try_direct_answer
         # opens the record), so the run is on its answer and its row.
         runs = getattr(self, "_probe_runs", None)
@@ -19934,13 +19943,20 @@ class ConversationRouter(RouterInterface):
                 origin=CallOrigin.CODE)
             self._conv.record_execution(tr, call)
         except Exception as e:  # noqa: BLE001 — a probe failure must not crash the turn
-            logger.error("a call the code built failed (%s %s): %s",
-                         call.name, call.arguments, e)
+            logger.error("A read of code's own failed (%s %s): %s", tool, arguments, e)
             if runs is not None:
                 runs.append((call, None))
             return None
         if runs is not None:
             runs.append((call, tr))
+        return tr
+
+    def _run_code_call(self, call: ToolCall, *, keep_failed: bool = False,
+                       failures: "list[str] | None" = None) -> str | None:
+        """What a call the code built returned, run through the dispatch gate
+        and kept on the record of what ran (_run_fixed_call); its keep_failed,
+        its failures and its None are _run_fixed_command's."""
+        tr = self._run_fixed_call(call.name, call.arguments)
         # A refusal is not a reading: a call the classifier blocked, or one a
         # boundary refused before its process started (executed False), never
         # ran, so its text is never taken for the command's output. It is kept
@@ -19948,9 +19964,10 @@ class ConversationRouter(RouterInterface):
         # from a command that ran and found nothing.
         never_ran = (tr is None or getattr(tr, "blocked", False)
                      or not getattr(tr, "executed", True))
-        local = self._typed_storage()
-        local.refused = {**(getattr(local, "refused", None) or {}),
-                         command: tr if never_ran else None}
+        if call.name == "run_command":
+            local = self._typed_storage()
+            local.refused = {**(getattr(local, "refused", None) or {}),
+                             str(call.arguments.get("command")): tr if never_ran else None}
         if never_ran:
             return None
         if not getattr(tr, "success", False):
