@@ -1,19 +1,29 @@
 {
  "embedder": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
- "examples": "6ccf1c32121a5dfae8242798ea381c286b022f55f6c54a444298c1cb2ef410dc",
- "layer": "7f555cd60884bd8e6f918ec84d2d4d25f8b3094220a90b9fb0b76c09dc5639a2",
+ "examples": "2ae51a649d4bbb7ae68a2a339bf382810c7b3f34497e328f5f5e0855dd3c4c4a",
+ "layer": "e00bfe6c20d852a1673ff9db252d6b56394a5a46973dccfc443ce2b54f965b1d",
  "longest": 146,
- "script": "240834dde5f6fa3851e4a79b33b434aa4807c799922ae802511bd23c8e9bf0f6",
+ "script": "583ca588bae0ffecaa2b6eaf7af1084dd1ead678d73395b1f1401625f9912cec",
  "set_aside_taught": false,
  "taught": {
   "act": 65,
   "manual": 168,
   "memory": 15,
   "read": 120,
-  "refuse": 61,
+  "refuse": 73,
   "self": 28,
   "two": 24,
   "web": 46,
   "words": 89
+ },
+ "written": {
+  "act": 165,
+  "manual": 342,
+  "memory": 45,
+  "read": 416,
+  "self": 161,
+  "two": 97,
+  "web": 515,
+  "words": 232
  }
 }

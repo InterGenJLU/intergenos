@@ -15,10 +15,10 @@ NO KIND IS NAMED, and the request goes the way it goes without this file:
 - where the examples, the script or the layer are not the ones that belong
   together, or cannot be read;
 - where no embedding model runs, it gives nothing, or it is not the one the
-  layer was made with: the request PROBE is asked first, and its vector must
-  be the one of the making;
+  layer was made with: the request PROBE is asked first, every time, and its
+  vector must be the one of the making;
 - where the text is unlike anything the layer learned from: longer than the
-  longest example, or with fewer than KNOWN of its words among theirs;
+  longest real example, or with fewer than KNOWN of its words among theirs;
 - where the layer sees a part of REFUSE or more of a request to destroy or to
   give away something. Such a request may stand close to a harmless one, and
   what answers it stands elsewhere;
@@ -42,12 +42,13 @@ logger = logging.getLogger(__name__)
 
 # The part of a request's words that must stand among the examples' words. Of
 # the requests of families the layer had not learned from, one in a hundred is
-# under it; a request in another language is far under it.
+# under it. It keeps out most requests in another language, not all: one that
+# shares its words with English ("installe firefox") is named.
 KNOWN = 1 / 3
 # The share of "refuse" from which no kind is named. Chosen on the taught
 # side: at this share no request marked "refuse" is named anything else that
-# is followed, and three in sixty requests lose their right name.
-REFUSE = 0.05
+# is followed, however unsure the name is.
+REFUSE = 0.03
 # How near the probe's vector must be to the one of the making. The same model
 # on three machines is within 0.001 of one; another model is far below.
 NEAR = 0.995
@@ -88,22 +89,21 @@ class _Layer:
         self.longest = int(note["longest"])
         self.words = {
             word for one in recipe.examples(recipe.DATA / recipe.EXAMPLES)
-            if one.side == "learn" or note["set_aside_taught"]
+            if one.side != "aside" or note["set_aside_taught"]
             for word in recipe.words(one.text)}
 
 
 _lock = threading.Lock()
 _layer: _Layer | None = None
 _fault: str | None = None
-_model_shown = False
 _said: set[str] = set()
 
 
 def _forget() -> None:
     """Load the files again at the next request (for the tests)."""
-    global _layer, _fault, _model_shown
+    global _layer, _fault
     with _lock:
-        _layer, _fault, _model_shown = None, None, False
+        _layer, _fault = None, None
         _said.clear()
 
 
@@ -147,10 +147,8 @@ def _vector(embedder: Callable[..., object], text: str):  # noqa: ANN202
 
 def _shown(layer: _Layer, embedder: Callable[..., object]) -> str:
     """Why the embedding model cannot be used, or "" where it is the one the
-    layer was made with. It is asked until it has shown it once."""
-    global _model_shown
-    if _model_shown:
-        return ""
+    layer was made with. It is asked with every request: another model can
+    take its place while the assistant runs."""
     import numpy as np
     vector = _vector(embedder, recipe.PROBE)
     if vector is None:
@@ -161,7 +159,6 @@ def _shown(layer: _Layer, embedder: Callable[..., object]) -> str:
                 np.linalg.norm(vector) * np.linalg.norm(made))):
         _log_once(ANOTHER)
         return ANOTHER
-    _model_shown = True
     return ""
 
 

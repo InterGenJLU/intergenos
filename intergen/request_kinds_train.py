@@ -25,6 +25,11 @@ THE SET-ASIDE SIDE. An example marked "aside" is not taught: it is what the
 layer is measured on. --all teaches those too, for a layer that is measured on
 other requests.
 
+THE WRITTEN SIDE. An example marked "written" was written by the assistant's
+own local model, from a list of subjects, and read by hand before it came in.
+It is taught beside the real ones and weighs a part of one (WRITTENS_WEIGHT);
+nothing is ever measured on it.
+
 WHAT IS WRITTEN. data/request-kinds.npz is the layer; data/request-kinds.json
 says what it was made of: the hash of the examples, of this file, of the
 embedding model and of the layer. request_kinds.py names nothing where one of
@@ -64,11 +69,13 @@ KINDS = ("read", "manual", "web", "act", "memory", "self", "two", "words",
 PREFIX = "classification: "
 # The places the words and letter groups are hashed into.
 PLACES = 8192
-# How much the embedding model's reading weighs beside the words, the pull of
-# every weight towards nought, and the steps of the fit. Chosen on the taught
-# side alone, by ten parts split by family; more steps change nothing.
+# How much the embedding model's reading weighs beside the words, how much a
+# written example weighs beside a real one, the pull of every weight towards
+# nought, and the steps of the fit. Chosen on the real examples of the taught
+# side alone, by ten parts split by family; more steps change no name.
 MODELS_WEIGHT = 5.0
-PULL = 5e-4
+WRITTENS_WEIGHT = 0.25
+PULL = 2.5e-4
 STEPS = 400
 # A request the embedding model is asked at every start, with the vector it
 # gave here: another model, or another way of serving it, shows at once.
@@ -80,7 +87,7 @@ _WORD = re.compile(r"[a-z0-9']+")
 
 class Example(NamedTuple):
     kind: str
-    side: str    # "learn" or "aside"
+    side: str    # "learn", "aside" or "written"
     family: str  # requests written together, never split between the sides
     text: str
 
@@ -124,7 +131,8 @@ def examples(path: Path) -> list[Example]:
     for number, line in enumerate(lines[1:], 2):
         cells = line.split("\t")
         if (len(cells) != 4 or cells[0] not in KINDS
-                or cells[1] not in ("learn", "aside") or not cells[3].strip()):
+                or cells[1] not in ("learn", "aside", "written")
+                or not cells[3].strip()):
             raise ValueError(f"{path.name} line {number} is no example")
         found.append(Example(*cells[:3], cells[3].replace("\\n", "\n")))
     return found
@@ -160,12 +168,14 @@ def shares(scores):  # noqa: ANN001, ANN201
     return raised / raised.sum(axis=1, keepdims=True)
 
 
-def fit(texts: list[str], kinds: list[str], vectors) -> dict:  # noqa: ANN001
+def fit(texts: list[str], kinds: list[str], vectors,  # noqa: ANN001
+        parts: list[float] | None = None) -> dict:
     """The layer of these examples: a weight for every place of the vector and
     of the features, a kind a column.
 
     The fit is the plain softmax regression with the pull of PULL, every kind
-    weighing the same however many examples it has. With fewer examples than
+    weighing the same however many examples it has, and each example weighing
+    its part (``parts``, one where none are given). With fewer examples than
     places every weight is a sum over the examples, so the sums' shares are
     fitted, which is the same fit and far less work."""
     import numpy as np
@@ -178,7 +188,8 @@ def fit(texts: list[str], kinds: list[str], vectors) -> dict:  # noqa: ANN001
         there = np.nonzero(values)[0]
         alike[row] += word[:, there] @ values[there]
     owed = np.array([KINDS.index(kind) for kind in kinds])
-    weight = 1.0 / np.maximum(1, np.bincount(owed, minlength=len(KINDS)))[owed]
+    part = np.ones(len(texts)) if parts is None else np.asarray(parts, float)
+    weight = part / np.bincount(owed, part, len(KINDS))[owed]
     weight = (weight / weight.mean())[:, None]
     target = np.eye(len(KINDS))[owed]
     share = np.zeros((len(texts), len(KINDS)))
@@ -228,14 +239,19 @@ def make(taught: list[Example], embed: Callable[[list[str]], list],
     import numpy as np
     vectors = [embed([PREFIX + one.text])[0] for one in taught]
     layer = fit([one.text for one in taught], [one.kind for one in taught],
-                vectors)
+                vectors, [WRITTENS_WEIGHT if one.side == "written" else 1.0
+                          for one in taught])
     layer["probe"] = np.asarray(embed([PREFIX + PROBE])[0], dtype="<f4")
     data = packed(layer)
+    real = [one for one in taught if one.side != "written"]
+    written = [one for one in taught if one.side == "written"]
     return data, {
         **made_of,
         "layer": hashlib.sha256(data).hexdigest(),
-        "taught": dict(sorted(Counter(one.kind for one in taught).items())),
-        "longest": max(len(one.text) for one in taught),
+        "taught": dict(sorted(Counter(one.kind for one in real).items())),
+        "written": dict(sorted(Counter(one.kind for one in written).items())),
+        # The layer was measured on real requests up to this length.
+        "longest": max(len(one.text) for one in real),
     }
 
 
@@ -289,9 +305,8 @@ class OwnModel:
                 for row in sorted(rows, key=lambda row: row["index"])]
 
 
-def compare(every: list[Example], old: dict, new: dict, embed) -> int:  # noqa: ANN001
-    """How two layers name the examples: prints it and gives how many of them
-    they name differently."""
+def compare(every: list[Example], old: dict, new: dict, embed) -> None:  # noqa: ANN001
+    """Prints how two layers name the examples."""
     other = 0
     furthest = 0.0
     for one in every:
@@ -303,7 +318,6 @@ def compare(every: list[Example], old: dict, new: dict, embed) -> int:  # noqa: 
         furthest = max(furthest, abs(float((a[-1] - a[-2]) - (b[-1] - b[-2]))))
     print(f"of {len(every)} examples {other} are named differently; the "
           f"largest change of a margin is {furthest:.4f}")
-    return other
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -320,13 +334,22 @@ def main(arguments: list[str] | None = None) -> int:
                         help="the embedding model's file")
     chosen = parser.parse_args(arguments)
     every = examples(chosen.data / EXAMPLES)
-    taught = [one for one in every if chosen.all or one.side == "learn"]
+    taught = [one for one in every if chosen.all or one.side != "aside"]
     made_of = {"examples": sha256(chosen.data / EXAMPLES),
                "script": sha256(Path(__file__)),
                "embedder": sha256(chosen.model),
                "set_aside_taught": chosen.all}
     with OwnModel(chosen.model) as model:
-        data, said = make(taught, model.embed, made_of)
+        vectors: dict[str, list] = {}
+
+        def embed(texts: list[str]) -> list:
+            """The vectors of texts, each asked alone and asked once."""
+            for text in texts:
+                if text not in vectors:
+                    vectors[text] = model.embed([text])[0]
+            return [vectors[text] for text in texts]
+
+        data, said = make(taught, embed, made_of)
         text = json.dumps(said, indent=1, sort_keys=True) + "\n"
         print(f"made of {len(taught)} of {len(every)} examples: "
               f"{hashlib.sha256(data).hexdigest()}")
@@ -343,8 +366,8 @@ def main(arguments: list[str] | None = None) -> int:
                                           else "another file"))
         with np.load(layer, allow_pickle=False) as old, \
                 np.load(io.BytesIO(data), allow_pickle=False) as new:
-            other = compare(every, dict(old), dict(new), model.embed)
-    return 0 if same or not other else 1
+            compare(every, dict(old), dict(new), embed)
+    return 0 if same else 1
 
 
 if __name__ == "__main__":

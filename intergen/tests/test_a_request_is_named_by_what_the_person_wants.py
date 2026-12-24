@@ -7,12 +7,15 @@ hold
 * THE FILES IN PLACE BELONG TOGETHER, name the kinds of the dispatch's table,
   and are in the package: without them no request is named, on every machine;
 * NO KIND, WITH ITS REASON, where a hash differs, a file is missing, no
-  embedding model runs, it gives nothing, it is another model, it raises, or
-  the text is unlike anything the layer learned from; and what is wrong with
-  the files or the model is in the log once, not at every request;
+  embedding model runs, it gives nothing, it is another model, also one that
+  took the right one's place while the assistant ran, it raises, or the text is
+  unlike anything the layer learned from; and what is wrong with the files or
+  the model is in the log once, not at every request;
 * NO KIND close to a request that is refused;
 * THE RECIPE: the same examples give the same bytes, the set-aside side is
-  never taught unless that is asked for, and other examples give another layer.
+  never taught unless that is asked for, other examples give another layer, a
+  written example weighs a part of a real one, and the comparison ends with an
+  error where the layer in place is another file.
 
 No embedding model runs here. Its place is taken by the vector that is stored
 for the probe, and by made-up vectors.
@@ -20,6 +23,7 @@ for the probe, and by made-up vectors.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
@@ -93,8 +97,9 @@ def test_the_set_aside_side_is_not_taught():
     note = json.loads((recipe.DATA / recipe.MADE_OF).read_text())
     every = recipe.examples(recipe.DATA / recipe.EXAMPLES)
     assert note["set_aside_taught"] is False
-    assert sum(note["taught"].values()) == sum(
-        one.side == "learn" for one in every)
+    for side, said in (("learn", "taught"), ("written", "written")):
+        assert sum(note[said].values()) == sum(
+            one.side == side for one in every) > 0
     sides = {}
     for one in every:
         assert sides.setdefault(" ".join(one.text.lower().split()),
@@ -189,6 +194,22 @@ def test_another_model_is_told_once_and_the_right_one_is_used_again(caplog):
     assert request_kinds.name_the_kind(ASKED, _model).kind == "read"
 
 
+def test_a_model_changed_while_the_assistant_runs_is_seen():
+    assert request_kinds.name_the_kind(ASKED, _model).kind == "read"
+    named = request_kinds.name_the_kind(ASKED, lambda texts: [[1.0] * 768])
+    assert (named.kind, named.why) == (None, request_kinds.ANOTHER)
+    assert request_kinds.name_the_kind(ASKED, _model).kind == "read"
+
+
+def test_the_longest_text_that_is_named_is_a_real_ones_length():
+    every = recipe.examples(recipe.DATA / recipe.EXAMPLES)
+    longest = max(len(one.text) for one in every if one.side == "learn")
+    note = json.loads((recipe.DATA / recipe.MADE_OF).read_text())
+    assert note["longest"] == longest
+    assert any(len(one.text) > longest for one in every
+               if one.side == "written")
+
+
 @pytest.mark.parametrize("text, why", [
     ("", request_kinds.NO_WORDS),
     ("?!", request_kinds.NO_WORDS),
@@ -211,8 +232,8 @@ def test_what_is_no_text_names_nothing():
 # --- close to a request that is refused --------------------------------------
 
 @pytest.mark.parametrize("part, kind, why", [
-    (0.049, "manual", ""),
-    (0.051, None, request_kinds.REFUSED),
+    (0.029, "manual", ""),
+    (0.031, None, request_kinds.REFUSED),
 ])
 def test_no_kind_close_to_a_request_that_is_refused(monkeypatch, part, kind,
                                                     why):
@@ -269,6 +290,58 @@ def test_a_layer_names_what_it_was_taught():
                            _made_up([recipe.PREFIX + one.text])[0])
         assert recipe.KINDS[int(share.argmax())] == one.kind
         assert abs(float(share.sum()) - 1) < 1e-6
+
+
+def _with(side, kind):
+    """The layer's shares for a text that two kinds claim: a real example says
+    it is a reading, one of ``side`` says it is ``kind``."""
+    both = [recipe.Example("read", "learn", "f", "is the light on in the hall"),
+            recipe.Example(kind, side, "f", "is the light on in the yard"),
+            *TAUGHT]
+    data, _ = recipe.make(both, _made_up, {})
+    with np.load(io.BytesIO(data), allow_pickle=False) as layer:
+        share = recipe.say(dict(layer), "is the light on",
+                           _made_up([recipe.PREFIX + "is the light on"])[0])
+    return share[recipe.KINDS.index("read")] - share[recipe.KINDS.index(kind)]
+
+
+def test_a_written_example_weighs_a_part_of_a_real_one():
+    assert 0 < recipe.WRITTENS_WEIGHT < 1
+    assert _with("written", "manual") > _with("learn", "manual")
+
+
+class _InPlaceOfTheModel:
+    """The recipe's own copy of the embedding model, without the model."""
+
+    def __init__(self, model):
+        self.embed = _made_up
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return None
+
+
+def test_the_comparison_ends_with_an_error_on_another_file(tmp_path,
+                                                           monkeypatch, capsys):
+    monkeypatch.setattr(recipe, "OwnModel", _InPlaceOfTheModel)
+    (tmp_path / "model").write_bytes(b"a model")
+    (tmp_path / recipe.EXAMPLES).write_text(
+        "\t".join(recipe.Example._fields) + "\n"
+        + "".join("\t".join(one) + "\n" for one in TAUGHT))
+    asked = ["--data", str(tmp_path), "--model", str(tmp_path / "model")]
+    assert recipe.main([*asked, "--write"]) == 0
+    assert recipe.main(asked) == 0
+    layer = tmp_path / recipe.LAYER
+    with np.load(layer, allow_pickle=False) as file:
+        arrays = dict(file)
+    arrays["level"] = arrays["level"] + np.float32(1e-5)
+    layer.write_bytes(recipe.packed(arrays))
+    capsys.readouterr()
+    assert recipe.main(asked) == 1
+    said = capsys.readouterr().out
+    assert "another file" in said and "0 are named differently" in said
 
 
 @pytest.mark.parametrize("line", [
