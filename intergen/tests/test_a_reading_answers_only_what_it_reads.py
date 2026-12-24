@@ -59,7 +59,7 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
     monkeypatch.setattr(earlier_run.starts, "read", _read({"kind": "start", "at": "2026-12-16T10:24:39+00:00"},
                                                           {"kind": "shutdown", "at": "2026-12-14T03:56:28+00:00"}))
     monkeypatch.setattr(disks, "_takes", lambda: "What takes the space.")
-    monkeypatch.setattr(logins.logins, "read", _read({"kind": "since", "at": "2026-12-16T10:24:39+00:00"}, {
+    monkeypatch.setattr(logins.logins, "read", _read({"kind": "since", "door": "system", "at": "2026-12-16T10:24:39+00:00"}, {
         "kind": "let in", "door": "here", "account": "anna", "host": "", "tries": 1, "at": "2026-12-16T10:25:24+00:00"}))
     monkeypatch.setattr(disks, "_files", lambda _words: "The largest files.")
     monkeypatch.setattr(attached_devices, "read_display_adapters",
@@ -238,7 +238,7 @@ def test_what_no_reading_holds_goes_on(typed):
     ("ok, what's taking up all the space on this laptop?", "disks", "What takes the space."),
     ("list the biggest files on this machine", "disks", "The largest files."),
     ("was the last shutdown clean?", "earlier_run", "The last time this machine went off it was shut down in order, on December "),
-    ("were there any failed logins?", "logins", "No refused login stands in the system's log, which goes back to December 16 at "),
+    ("were there any failed logins?", "logins", "No refused login stands in this machine's log, which goes back to December 16 at "),
     ("who logged in last?", "logins", "The last logins on record, the newest first:"),
     ("does my user have sudo?", "account", "Your account can use sudo: the account database lists you in the wheel group"),
 ])

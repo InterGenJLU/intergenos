@@ -428,7 +428,7 @@ THINGS = frozenset(
     "dns nameserver server resolver vpn tunnel wireguard wifi wireless ethernet lan cable wired network online "
     "system computer laptop machine pc service services unit swap ram printer print cpu resource process processes daemon "
     "driver graphic desktop gnome wayland x11 xorg distribution distro intergenos kernel os version release installed logged signed "
-    "boot reboot rebooted rebooting shutdown login logon password ssh".split())
+    "boot reboot rebooted rebooting shutdown login logon password ssh sudo".split())
 
 
 def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
