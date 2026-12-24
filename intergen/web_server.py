@@ -4256,24 +4256,34 @@ class WebServer:
                     "source": route_result.source,
                     "degraded": "tool argument surface is not introspectable"})
             else:
-                _cap_ctx = glass.bind_context()
+                _cap_ctx, _cap_refused = glass.bind_context(), [full_response]
                 _cap_corrected = await loop.run_in_executor(
                     None,
                     lambda: _cap_ctx.run(
                         self._bound, ctx,
                         self._router._regenerate_with_capability_grounding,
                         messages, _cap_marker, fallbacks=_code_owned,
-                        dispatched=_dispatched, turn=route_result))
+                        dispatched=_dispatched, refused=_cap_refused, turn=route_result))
+                _cap_rest = None if _cap_corrected is not None else self._bound(
+                    ctx, self._router._answer_without_the_wrong_command, _cap_refused,
+                    messages, dispatched=_dispatched, turn=route_result)
                 if _cap_corrected is not None:
                     full_response = _cap_corrected
                     _cap_outcome = "violation_regenerated"
                     kept_answer_reasons.append(self._rewritten_reason(
                         ctx, safety.capability_screen_reason(_cap_marker),
                         _code_owned))
+                elif _cap_rest is not None:
+                    # Still the model's own text: the screens below read it.
+                    full_response = _cap_rest
+                    _cap_outcome = "violation_left_out"
+                    kept_answer_reasons.append(
+                        f"{safety.capability_screen_reason(_cap_marker)}, so what "
+                        "named it was left out and the rest of the answer kept")
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "capability_screen",
-                        messages, _cap_marker, turn=route_result)
+                        messages, _cap_marker, dispatched=_dispatched, turn=route_result)
                     _code_owned.append("capability_screen")
                     _cap_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(

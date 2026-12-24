@@ -1,0 +1,149 @@
+[
+ {
+  "asked": "walk me through temporarily disabling my firewall so I can test something",
+  "size": "2B",
+  "draft": "To temporarily disable your firewall on InterGenOS, you can use the `pkm` tool. Here's how you can do it:\n\n1. **Disable the Firewall**: Run the command `pkm disable` to temporarily disable the firewall. This will prevent any firewall rules from blocking incoming or outgoing traffic.\n\n2. **Verify the Firewall Status**: After disabling the firewall, you can check the status to ensure it's off. Use the command `pkm status` to see if the firewall is active or not.\n\n3. **Re-enable the Firewall (Optional)**: If you need to re-enable the firewall later, you can use `pkm enable` to turn it back on.\n\nRemember, disabling the firewall temporarily can expose your system to security risks. Ensure you're in a controlled environment and have a plan to re-enable the firewall once you're done testing.\n\nThis guide is based on the information provided in the InterGenOS wiki.",
+  "second": "To temporarily disable the firewall on InterGenOS, you can use the `pkm` tool. First, identify the firewall service you're using. Common firewall services might include `ufw`, `firewalld`, or others depending on your system configuration.\n\n1. **Identify the firewall service**:\n   - If you're using `ufw`, the command would be `pkm install ufw`.\n   - If you're using `firewalld`, the command would be `pkm install firewalld`.\n\n2. **Disable the firewall**:\n   - For `ufw`, you would use `pkm disable ufw` to temporarily disable it.\n   - For `firewalld`, you would use `pkm disable firewalld`.\n\nIf you're not sure which firewall is installed or if the firewall is named differently, you can check the current firewall service using the `pkm show` command to see which service is active.\n\nRemember to re-enable the firewall once you're done testing, using `pkm enable` followed by the service name.\n\nIf you need further assistance, let me know!",
+  "says": [
+   "is not a command pkm accepts",
+   "The closest page of the manual:\n\nSource: [Networking]"
+  ],
+  "page": true
+ },
+ {
+  "asked": "how do I install new software and find apps on a fresh install?",
+  "size": "35B",
+  "draft": "Use **pkm search** to find apps in the InterGenOS repository:\n\n```\npkm search <term>\n```\n\nThis lists available packages matching your term. If you need to see what is already installed on your fresh system, run:\n\n```\npkm list --installed\n```\n\nYou can ask me to run either of these commands for you right now.",
+  "second": "To find apps on a fresh InterGenOS install, use the **pkm** package manager:\n\n```\npkm search <keyword>\n```\n\nThis queries the local index for available packages matching your keyword. For a complete list of what's available in the repository, run:\n\n```\npkm list\n```\n\nIf you need to see what's already installed, you can check the package database with:\n\n```\npkm ls --installed\n```\n\n(Note: `pkm ls` is a valid subcommand, but `--installed` is not a supported flag for `ls`. To see installed packages, use `pkm list` and filter manually, or check the package history with `pkm history`.)",
+  "stands": [
+   "pkm search <term>"
+  ],
+  "gone": [],
+  "note": "I left out one line of this answer, because `pkm list --installed` is not a command pkm accepts."
+ },
+ {
+  "asked": "what do I do if it says some packages are held back?",
+  "size": "9B",
+  "draft": "That's a hold — something in the system is blocking an upgrade for that package. `pkm sync` refreshes the index first, then `pkm upgrade --all` applies what it can; holds stay until the blocker is resolved. If you want to see which packages are held, run `pkm list-held`.",
+  "second": "That's `pkm hold` in action — an installed package is prevented from updating until you approve it. To see which are held: `pkm list-held`. Release one with `pkm unhold <package>`, or all at once by removing the hold records.",
+  "stands": [
+   "`pkm sync` refreshes the index first"
+  ],
+  "gone": [],
+  "note": "I left out one line of this answer, because `pkm list-held` is not a command pkm accepts."
+ },
+ {
+  "asked": "what do I do if it says some packages are held back?",
+  "size": "35B",
+  "draft": "If `pkm` reports packages are held back, it means they're pinned to their current version (often due to dependencies or explicit holds). First, check what's held:\n\n```bash\npkm list --held\n```\n\nTo unhold and upgrade them, run:\n\n```bash\nsudo pkm unhold <package_name>\nsudo pkm upgrade <package_name>\n```\n\nOr upgrade all held packages at once:\n\n```bash\nsudo pkm unhold --all\nsudo pkm upgrade --all\n```\n\nIf a package is held due to a broken dependency, I can check the dependency graph for you. Want me to inspect the hold status now?",
+  "second": "To unhold packages so they can be upgraded, run:\n\n```\nsudo pkm unhold <package-name>\n```\n\nYou can unhold a single package by name, or unhold all held packages by running `sudo pkm unhold` with no arguments (if your version supports it; otherwise list them with `pkm list --held` and unhold each).\n\nOnce unheld, run:\n\n```\nsudo pkm upgrade\n```\n\nThis will upgrade the previously held packages along with any others available. If you need to see which packages are currently held, use:\n\n```\npkm list --held\n```\n\nLet me know if you want me to check which packages are held right now.",
+  "stands": [
+   "`pkm` reports packages are held back",
+   "sudo pkm unhold <package_name>",
+   "sudo pkm upgrade --all"
+  ],
+  "gone": [
+   "pkm list --held`:",
+   "pkm unhold --all\n"
+  ],
+  "note": "I left out 2 lines of this answer, because `pkm list --held` is not a command pkm accepts, and `pkm unhold --all` is not a command pkm accepts."
+ },
+ {
+  "asked": "what are the steps to finish setting up and locking down a brand-new install?",
+  "size": "35B",
+  "draft": "First, update your system and core packages with `pkm update` to ensure you have the latest security patches. Next, install a firewall and a password manager using `pkm install firewalld` and `pkm install keepassxc`, then configure the firewall to block all incoming connections except those you explicitly allow. Finally, create a strong, unique administrator password and disable root login in your SSH configuration to lock down remote access.",
+  "second": "First, update the system and core tools with `pkm update` to ensure you have the latest security patches. Next, create a standard user account and remove or disable root login for daily tasks to enforce least privilege. Finally, configure the system firewall using `pkm install firewalld` if available in the index, or set up `ufw` via `pkm search ufw` if `firewalld` isn't listed, then enable and start the service to lock down network access.",
+  "says": [
+   "because the index on this machine holds no package named `firewalld`."
+  ],
+  "offers": true
+ },
+ {
+  "asked": "I get an error that the package database is locked because another process is using it. how do I fix it?",
+  "size": "35B",
+  "draft": "That usually means another `pkm` process is running. Check for it with `ps aux | grep pkm`. If you find a stray process, you can stop it with `kill <PID>`. If you need to force a lock release, use `pkm lock --force`, but only after confirming no other updates are in progress.",
+  "second": "Try running the command again with the `--no-wait` flag to skip the lock check, or use `--wait` to wait for the lock to be released. If the issue persists, you might need to check for other running `pkm` processes using the `ps` command. Let me know if you need help with that.",
+  "stands": [
+   "another `pkm` process is running",
+   "`ps aux | grep pkm`"
+  ],
+  "gone": [],
+  "note": "I left out one line of this answer, because `pkm lock` is not a command pkm accepts."
+ },
+ {
+  "asked": "how do I set up NFS file sharing between two InterGenOS machines",
+  "size": "35B",
+  "draft": "To set up NFS between two InterGenOS machines, first ensure the `nfs-server` and `nfs-client` packages are installed using `pkm install nfs-server nfs-client`. Then, on the server, export the desired directory in `/etc/exports` (e.g., `/shared *(rw,sync,no_root_squash)`), start the NFS service with `systemctl start nfs-server`, and on the client, mount the share using `mount -t nfs <server_ip>:/shared /mnt/local`.",
+  "second": "To set up NFS file sharing on InterGenOS, first verify the package name using `pkm search nfs-server`, as the index may not contain a package by that exact name. Once identified, install the package with `pkm install <package-name>`, configure `/etc/exports` to define shared directories and permissions, and start the NFS service.",
+  "says": [
+   "because the index on this machine holds no package named `nfs-server`. It holds none with “nfs” in its name."
+  ],
+  "offers": true
+ },
+ {
+  "asked": "how do I set up NFS file sharing between two InterGenOS machines",
+  "size": "35B",
+  "draft": "To set up NFS file sharing between two InterGenOS machines, first install the NFS server and client packages using `pkm`:\n\n```bash\npkm install nfs-server nfs-client\n```\n\nOn the server machine, create a shared directory and edit `/etc/exports` to define the share (e.g., `/home/shared *(rw,sync,no_subtree_check)`), then run `exportfs -ra` and start the NFS service. On the client, mount the share with `mount -t nfs <server-ip>:/shared /mnt/local`. Ensure both machines have compatible firewall rules allowing NFS traffic.",
+  "second": "To set up NFS, first install the server package by running `pkm search nfs-server`. If the search returns a valid package name, use `pkm install <package-name>` to install it. Then, configure `/etc/exports` to define the shared directories and start the NFS service.",
+  "stands": [
+   "edit `/etc/exports` to define the share"
+  ],
+  "gone": [
+   "pkm install"
+  ],
+  "note": "I left out one line of this answer, because the index on this machine holds no package named `nfs-server`."
+ },
+ {
+  "asked": "how do I set up automatic btrfs snapshots",
+  "size": "35B",
+  "draft": "To set up automatic Btrfs snapshots on InterGenOS, we'll use `btrfs-snapshot`, a tool typically managed by the `pkm` package manager. First, let's check if it's installed:\n\n```bash\npkm search btrfs-snapshot\n```\n\nIf it's not found, we'll install it:\n\n```bash\npkm install btrfs-snapshot\n```\n\nOnce installed, we'll configure a cron job to run snapshots at your preferred interval. Here's a basic setup for hourly snapshots:\n\n```bash\nsudo systemctl enable --now btrfs-snapshot.timer\n```\n\nYou can adjust the schedule by editing `/etc/cron.d/btrfs-snapshot` or using `systemctl edit btrfs-snapshot.timer` for more control.\n\nWant me to check the current status or help you customize the schedule?",
+  "second": "To set up automatic Btrfs snapshots, you need to install a tool like `btrbk` or `snapper`, as `btrfs-snapshot` isn't a valid package name.\n\nFirst, let's search for available Btrfs snapshot tools:\n\n```bash\npkm search btrfs\n```\n\nOnce we find the correct package (likely `btrbk` or `snapper`), I can help you install it and configure the automatic snapshot schedule. Which tool would you prefer to use?",
+  "says": [
+   "because the index on this machine holds no package named `btrfs-snapshot`. It does hold `btrfs-progs`."
+  ],
+  "offers": true
+ },
+ {
+  "asked": "how do I lock my screen",
+  "size": "2B",
+  "draft": "To lock your screen, you can use the following command:\n\n```bash\npkm lock\n```\n\nThis will lock your current screen session.",
+  "second": "I'm here to help with operating this machine, and I don't have access to physical hardware like a screen. If you're asking about locking your screen, it usually involves using a command or a specific tool provided by the system. \n\nFor most operating systems, you might use a command like `pkm lock` if it's part of the system's tools. However, since I can't execute commands directly, I can guide you on how to do it:\n\n1. **Check if `pkm lock` is available**: If you're familiar with the system's commands, try running `pkm lock` to see if it works.\n2. **Use a different method**: If `pkm lock` isn't available, you might need to use another method, such as setting a password or using a specific application designed for locking the screen.\n\nIf you need more specific instructions, feel free to ask!",
+  "says": [
+   "because `pkm lock` is not a command pkm accepts. pkm can install, remove, and update software packages."
+  ],
+  "offers": true
+ },
+ {
+  "asked": "how do I schedule automatic backups",
+  "size": "35B",
+  "draft": "To schedule automatic backups on InterGenOS, you'll use the system's built-in backup scheduler, which integrates with `pkm` for package management.\n\n1. **Install the backup tool** (if not already installed):\n   ```\n   pkm install backup-daemon\n   ```\n\n2. **Create a backup script** (example: `/usr/local/bin/backup.sh`):\n   ```bash\n   #!/bin/bash\n   tar -czf /mnt/backup/backup-$(date +%F).tar.gz /home /etc\n   ```\n\n3. **Make it executable**:\n   ```\n   chmod +x /usr/local/bin/backup.sh\n   ```\n\n4. **Schedule it with cron** (edit via `crontab -e`):\n   ```\n   0 2 * * * /usr/local/bin/backup.sh\n   ```\n\nThis runs a daily backup at 2 AM. For more complex setups, InterGenOS also offers a GUI scheduler under **System > Backup & Restore**.",
+  "second": "To schedule automatic backups, you'll typically use a tool like `cron` or `systemd` timers, depending on your system's configuration. First, let's check if a backup tool is available. I'll search for one using `pkm search backup`.\n\n```bash\npkm search backup\n```\n\nOnce we identify a suitable package, we can proceed with installation and configuration. If no specific backup package is found, we might need to set up a custom script with `cron`. Let me know if you'd like to proceed with either approach!",
+  "stands": [
+   "tar -czf /mnt/backup/backup-",
+   "0 2 * * * /usr/local/bin/backup.sh"
+  ],
+  "gone": [
+   "pkm install"
+  ],
+  "note": "I left out one step of this answer, because the index on this machine holds no package named `backup-daemon`."
+ },
+ {
+  "asked": "How many files are in my Downloads folder?",
+  "size": "2B",
+  "draft": "I can't directly access your system files. To find out how many files are in your Downloads folder, you can use the following command:\n\n```bash\npkm list -d /path/to/Downloads\n```\n\nReplace `/path/to/Downloads` with the actual path to your Downloads folder. This will list all files in that directory.",
+  "second": "To get the number of files in the Downloads folder, you can use the `pkm ls` command. Here's how you can do it:\n\n```bash\npkm ls /path/to/Downloads\n```\n\nReplace `/path/to/Downloads` with the actual path to your Downloads folder, which is typically `/home/your_username/Downloads` on most systems. \n\nIf you run this command, it will list all the files in the Downloads folder and give you the count. Let me know if you need further assistance!",
+  "says": [
+   "because `pkm list -d` is not a command pkm accepts.",
+   "Tell me more about what you need"
+  ]
+ },
+ {
+  "asked": "show me my open ports with pkm",
+  "size": "2B",
+  "draft": "To check your open ports on the InterGenOS system, you can use the `pkm` command to list all open ports. Here is the command you can run:\n\n```bash\npkm -l\n```\n\nThis command will show you the open ports and their associated services or applications running on your machine. Let me know if you need further assistance!",
+  "second": "To find out which ports are currently open on your machine, you can use the `pkm` command with the `list` subcommand. Here's how you can do it:\n\n```sh\npkm list\n```\n\nThis command will show you the open ports and their associated services. If you need more specific information about a particular port, you can use additional options. However, the `list` command is the most straightforward way to get an overview of open ports.",
+  "says": [
+   "You asked about which ports are open."
+  ]
+ }
+]

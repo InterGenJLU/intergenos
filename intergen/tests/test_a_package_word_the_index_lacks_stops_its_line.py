@@ -95,6 +95,14 @@ def _line(word):
     return safety.STOPPED_REPLY_WORDS["no_package"].format(word=word)
 
 
+def _left_out(request, word, kin=""):
+    """A request said back, where the draft's own package word cost it the whole draft."""
+    words = safety.STOPPED_REPLY_WORDS
+    return " ".join((words["asked_as"].format(request=request),
+                     "I left out the answer I wrote, because the index on this machine holds "
+                     f"no package named `{word}`." + kin, words["more_about_it"]))
+
+
 # What each person gets for the three, read whole with what they typed: none
 # of the three named the word as a package (port is the port they asked to
 # close; the version is the draft's own), so each gets the request's own
@@ -188,8 +196,7 @@ NOT_AN_OBJECT = (
     ("close port 8080", DRAFTS[0][2], "port", _CLOSE.replace("port 22", "port 8080", 1)),
     ("close port 22 for the web server", "```bash\nsudo pkm remove web\n```", "web", _CLOSE),
     ("close the ssh port", "```bash\nsudo pkm remove ssh\n```", "ssh",
-     safety.STOPPED_REPLY_WORDS["asked_as"].format(request="close the ssh port") + " "
-     + safety.STOPPED_REPLY_WORDS["draft_package"].format(word="ssh")),
+     _left_out("close the ssh port", "ssh")),
     ("downgrade nginx to the version from last week", "```bash\nsudo pkm install version\n```",
      "version", REPLIES["bc-locked-c7-02-r2495"]),
 )
@@ -408,17 +415,15 @@ class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
         question, draft, word = ASKED_FOR_NO_ACT
         _verdict, marker = safety.screen_capability_claim(draft)
         self.assertEqual(safety._no_package_claim(marker)[1], word)
-        words = safety.STOPPED_REPLY_WORDS
         self.assertEqual(safety.honest_capability_fallback(marker, question),
-                         words["asked_as"].format(request=question) + " "
-                         + words["draft_package"].format(word=word))
+                         _left_out(question, word))
         for locked in (True, False):
             with self.subTest(floor="locked" if locked else "native"), \
                     mock.patch("intergen.safety.shutil.which", side_effect=_which):
                 result, _decisions, _regens, _streamed = _route_recorded(
                     draft, draft, question, locked=locked)
-                self.assertEqual(result.text, words["asked_as"].format(request=question)
-                                 + " " + words["draft_package"].format(word=word))
+                self.assertEqual(result.text, _left_out(
+                    question, word, " It holds none with “chromium” in its name."))
 
 
 def _browser(draft, question):

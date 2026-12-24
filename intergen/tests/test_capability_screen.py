@@ -161,8 +161,7 @@ class RouterCapabilityWiring(unittest.TestCase):
         # No message of the person's holds the command: the text says the
         # command was the draft's own.
         self.assertEqual(out, honest_capability_fallback("pkm frobnicate", ""))
-        self.assertTrue(out.endswith(
-            "`pkm frobnicate` is not a command pkm accepts."), out)
+        self.assertIn("because `pkm frobnicate` is not a command pkm accepts.", out)
         screened = glass_rows.last(self._cap_rows())
         self.assertEqual(screened["detail"]["verdict"],
                          "violation_regen_failed_fallback")

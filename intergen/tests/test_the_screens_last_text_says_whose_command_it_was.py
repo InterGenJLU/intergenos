@@ -26,16 +26,17 @@ from intergen.tests.routing_suite import harness
 
 ASKED = "what's consuming space on the root partition"
 DRAFTED = ("pkm df", "pkm disk_usage", "pkm ls -l", "pkm search -s")
-WITHHELD = ("I don't have an answer I can give you for that. My own draft of "
-            "one named a command that does not exist, so I have withheld it: ")
-POINTED = ("I don't have an answer I can give you for that. My own draft of "
-           "one pointed to ")
+LEFT_OUT = "I left out the answer I wrote, because "
 
 
 @pytest.mark.parametrize("command", DRAFTED)
 def test_a_command_the_person_never_typed_is_said_to_be_the_drafts_own(command):
     text = safety.honest_capability_fallback(command, ASKED)
-    assert text == WITHHELD + f"`{command}` is not a command pkm accepts."
+    assert text == " ".join((
+        safety.STOPPED_REPLY_WORDS["asked_as"].format(request=ASKED),
+        LEFT_OUT + f"`{command}` is not a command pkm accepts.",
+        f"pkm can {safety._registry_phrase('pkm')}.",
+        safety.STOPPED_REPLY_WORDS["more_about_it"]))
     assert "real subcommands" not in text and "To be accurate" not in text
 
 
@@ -50,7 +51,8 @@ def test_a_command_the_person_typed_is_corrected_as_before(asked):
 
 def test_a_command_that_only_begins_as_the_typed_one_is_the_drafts_own():
     for asked in ("what does pkm dfx do", "what does xpkm df do", "pkm d"):
-        assert safety.honest_capability_fallback("pkm df", asked).startswith(WITHHELD), asked
+        text = safety.honest_capability_fallback("pkm df", asked)
+        assert LEFT_OUT + "`pkm df` is not a command pkm accepts." in text, asked
 
 
 @pytest.mark.parametrize("marker, named, typed", (
@@ -63,8 +65,7 @@ def test_a_purpose_the_draft_gave_a_command_is_said_to_be_the_drafts_own(
     before = safety.honest_capability_fallback(marker)
     assert before.startswith(f"To be accurate: I can't confirm that {named} can ")
     text = safety.honest_capability_fallback(marker, ASKED)
-    assert text.startswith(POINTED + f"{named} to ")
-    assert f"which I can't confirm {named} does, so I have withheld it. " in text
+    assert LEFT_OUT + f"I can't confirm that {named} can " in text
     assert "real subcommands" not in text and "To be accurate" not in text
     assert safety.honest_capability_fallback(marker, typed) == before
 
@@ -87,9 +88,13 @@ def test_the_route_hands_the_screen_the_persons_own_question():
         walker = made.router
         never_typed = [Message(role=MessageRole.USER, content=ASKED)]
         typed = [Message(role=MessageRole.USER, content="what does pkm df do")]
+        # A question about the machine gets its reading in place of the draft, and
+        # none where the turn has run one already.
+        read = walker._screen_fallback("capability_screen", never_typed, "pkm df")
+        assert read.startswith("You asked about ") and "GiB" in read, read
         assert walker._screen_fallback(
-            "capability_screen", never_typed, "pkm df"
-        ) == WITHHELD + "`pkm df` is not a command pkm accepts."
+            "capability_screen", never_typed, "pkm df", dispatched=True
+        ) == safety.honest_capability_fallback("pkm df", ASKED)
         assert walker._screen_fallback(
             "capability_screen", typed, "pkm df"
         ) == safety.honest_capability_fallback("pkm df")

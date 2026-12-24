@@ -100,6 +100,8 @@ from intergen.llm import (
     question_text, system_prompt_char_budget)
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
+from intergen.wrong_command_trim import (
+    command_named_by_the_person, kin_in_the_index, left_out_sentence, trim_wrong_commands)
 from intergen.safety import (
     asks_to_clear_space,
     asks_to_end_what_it_describes,
@@ -132,7 +134,7 @@ from intergen.safety import (
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
     STOPPED_READ_FAILED, STOPPED_REPLY_WORDS, _STOPPED_ACTS, _STOPPED_SUBJECTS, _as_asked,
-    _indexed_packages, services_asked,
+    _indexed_packages, services_asked, _STATE_PASSAGE_LEADS,
     is_unread_claim_marker,
     capability_claim_is_the_drafts_own, _no_package_claim,
     stopped_act_named, stopped_act_objects, stopped_act_reply, stopped_act_without_object,
@@ -23713,7 +23715,8 @@ class ConversationRouter(RouterInterface):
                          verdict: str = "violation_regen_failed_fallback",
                          refusal: str = "", tool_results=(),
                          reach: "TurnReach | None" = None,
-                         question: str | None = None, draft: str = "") -> str:
+                         question: str | None = None, draft: str = "",
+                         dispatched: bool = False) -> str:
         """The code-owned text the delivery screen `screen` serves in place of
         a draft it could not let on, chosen here for both paths that run the
         screens: the route's and the web panel's streamed copy of them
@@ -23737,7 +23740,8 @@ class ConversationRouter(RouterInterface):
         question); the question is the last user message when none is given.
         `draft` is the turn's last draft the state screen stopped: with it, a
         sentence stopped as unread is answered with what fits the request
-        (_stopped_reply)."""
+        (_stopped_reply). `dispatched`: whether a tool of the turn ran, for
+        the capability screen, which then takes no reading of its own."""
         if screen == "claim_screen" and refusal:
             return refusal
         ran = self._dispatch_output_served(screen, tool_results)
@@ -23795,6 +23799,15 @@ class ConversationRouter(RouterInterface):
                         "kind": "c", "act": act[0], "subjects": [], "readings": [],
                         "screen": "capability_screen"})
                     return stopped_act_reply(*parts)
+            if marker and not command_named_by_the_person(marker, asked):
+                # Nothing of the draft was left to serve: a question on this
+                # machine's state gets its reading, where the turn has not run
+                # one already, any other the nearest true thing the code holds.
+                if (kind == "a" and not dispatched and not _EXPLAIN_PRIOR_RE.search(asked)
+                        and stopped_subjects(asked, "")[2]):
+                    return self._stopped_reply(messages, None, "")
+                nearest, page = self._nearest_true_thing(marker, asked, messages)
+                return honest_capability_fallback(marker, asked, nearest=nearest, page=page)
             return honest_capability_fallback(marker, asked)
         if screen == "refusal_screen":
             return honest_scope_steer()
@@ -24886,12 +24899,15 @@ class ConversationRouter(RouterInterface):
     def _regenerate_with_capability_grounding(self, messages: "list[Message]",
                                               marker: str | None, *,
                                               fallbacks: "list[str] | None" = None,
-                                              dispatched: bool = False
+                                              dispatched: bool = False,
+                                              refused: "list[str] | None" = None
                                               ) -> str | None:
         """M4: regenerate a freeform draft ONCE with the real pkm surface grounded
         in, accepting it only if it no longer names a non-existent pkm subcommand.
-        Returns the grounded text, or None if it still fabricates (the caller then
-        serves the deterministic capability fallback)."""
+        Returns the grounded text, or None if it still fabricates, its text then
+        added to `refused`: the caller serves what stands of the drafts without the
+        wrong command (_answer_without_the_wrong_command), else the capability
+        fallback."""
         corrective = Message(role=MessageRole.USER,
                              content=capability_grounding_note(marker))
         try:
@@ -24912,8 +24928,70 @@ class ConversationRouter(RouterInterface):
                 regen.text, messages, dispatched=dispatched,
                 screen="capability_screen",
                 correctives=(corrective,)):
+            if refused is not None:
+                refused.append(regen.text)
             return None
         return self._accepted_regeneration(regen, fallbacks)
+
+    def _answer_without_the_wrong_command(self, drafts: "list[str]",
+                                          messages: "list[Message]", *,
+                                          dispatched: bool = False) -> str | None:
+        """The first of `drafts` that still answers without its wrong command
+        (wrong_command_trim), with one sentence on what was left out and why; None
+        where none does. What stands is the model's own text: the screens that ran
+        before the capability screen read it here, and the ones after it read it as
+        the chain goes on. A request whose own words hold the command is told about
+        that command, and a request for an act is told that nothing was done
+        (_screen_fallback): neither is answered by a draft with a line taken out."""
+        asked = question_text(messages)
+        kind, act = stopped_request_kind(asked)
+        if kind == "c" and (stopped_act_objects(act, asked)
+                            or stopped_act_without_object(act, asked) is not None):
+            return None
+        for draft in drafts:
+            rest = trim_wrong_commands(draft, asked)
+            if rest is None or not (rest.markers and rest.answers):
+                continue
+            if any(command_named_by_the_person(marker, asked) for marker in rest.markers):
+                return None
+            failed = self._regeneration_fails_the_chain(
+                rest.text, messages, dispatched=dispatched, screen="capability_screen")
+            text = f"{rest.text}\n\n{left_out_sentence(rest)}"
+            if failed not in (None, "request_fit") or screen_capability_claim(text)[0] != "clean":
+                continue
+            glass.emit("decision", "wrong_command_left_out", detail={
+                "markers": list(rest.markers), "pieces": rest.pieces,
+                "draft": drafts.index(draft) + 1})
+            return text
+        return None
+
+    def _nearest_true_thing(self, marker: str, asked: str,
+                            messages: "list[Message]") -> "tuple[tuple[str, ...], str | None]":
+        """What the code holds that is nearest to `asked`, where nothing of the draft
+        was left to serve: (sentences, the citation line of the manual's page). The page
+        is the one this turn's model was given; without one, the packages the index does
+        hold by the first word of the one it lacks, and the search of the web that a yes
+        starts, where this machine has a route and the request asks how or what. A turn
+        classified safety gets neither page nor search: it asked for what neither gives."""
+        if getattr(self, "_current_query_type", "") == "safety":
+            return (), None
+        if any(_STATE_PASSAGE_LEADS[0] in (m.content or "") for m in messages):
+            try:
+                hit = self._wiki_retrieval.retrieve(asked)
+                glass.path_take_note("retrieval", store="wiki", query=asked)
+            except Exception:  # noqa: BLE001 — a page is an addition, never a broken reply
+                hit = None
+            if hit is not None and hit.citation:
+                return (), hit.citation
+        says = kin_in_the_index(marker, _indexed_packages())
+        registry = getattr(self, "_tools", None)
+        if ((stopped_request_kind(asked)[0] == "b" or _EXPLAIN_PRIOR_RE.search(asked))
+                and registry is not None and "web_search" in registry.get_all_names()
+                and not web_search_route_notice()):
+            says += (self._offer_a_held_search(asked),)
+        elif says:
+            says += (STOPPED_REPLY_WORDS["more_about_it"],)
+        return says, None
 
     def _screen_and_correct_capability(self, draft: str, messages: "list[Message]",
                                        *, source: str,
@@ -24970,13 +25048,19 @@ class ConversationRouter(RouterInterface):
             if fallbacks is not None:
                 fallbacks.append("capability_screen")
             return _after
+        refused = [draft]
         corrected = self._regenerate_with_capability_grounding(
-            messages, marker, fallbacks=fallbacks, dispatched=dispatched)
+            messages, marker, fallbacks=fallbacks, dispatched=dispatched, refused=refused)
+        rest = None if corrected is not None else self._answer_without_the_wrong_command(
+            refused, messages, dispatched=dispatched)
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
+        elif rest is not None:
+            outcome, text = "violation_left_out", rest
         else:
             outcome, text = "violation_regen_failed_fallback", (
-                self._screen_fallback("capability_screen", messages, marker))
+                self._screen_fallback("capability_screen", messages, marker,
+                                      dispatched=dispatched))
             if fallbacks is not None:
                 fallbacks.append("capability_screen")
         glass.path_note("screens", screen="capability_screen", before=draft,

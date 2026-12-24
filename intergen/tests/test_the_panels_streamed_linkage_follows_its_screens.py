@@ -45,11 +45,13 @@ from intergen.tests.test_a_claim_after_a_dispatch_is_read_against_what_ran impor
     ACTS_NOTHING_PERFORMED,
     READINGS_NOTHING_TOOK,
 )
-from intergen.tests.test_truth_screens import (
+from intergen.tests.test_truth_screens import (  # noqa: F401 (the hooks: a route of the case's own)
     PRINTER_CALL,
     _RecordingWS,
     _model_answers_it,
     _router,
+    setUpModule,
+    tearDownModule,
 )
 from intergen.web_server import ConnectionContext, WebServer
 

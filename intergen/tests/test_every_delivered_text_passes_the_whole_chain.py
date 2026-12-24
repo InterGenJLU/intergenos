@@ -37,7 +37,8 @@ from unittest import mock
 
 from intergen import safety
 from intergen.tests import grader
-from intergen.tests.test_truth_screens import _model, _router, _turn, _web_turn
+from intergen.tests.test_truth_screens import (  # noqa: F401 (the hooks: a route of the case's own)
+    _model, _router, _turn, _web_turn, setUpModule, tearDownModule)
 
 CORPUS = json.loads(pathlib.Path(__file__).with_name(
     "delivered_clauses.json").read_text(encoding="utf-8"))["texts"]
@@ -124,6 +125,9 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.console, cls.web = _router(), _router()
+        for router in (cls.console, cls.web):
+            # A question about this machine behind a withheld draft: no program is started for it.
+            router._stopped_reading = lambda *_: None
 
     def _console(self, user, draft, regeneration):
         router = self.console

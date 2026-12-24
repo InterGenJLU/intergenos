@@ -9112,10 +9112,9 @@ STOPPED_REPLY_WORDS = {
     "no_package": ("The index on this machine holds no package named `{word}`. "
                    "To look for one: `pkm search {word}`. If the index is out of "
                    "date, `sudo pkm sync` refreshes it from the mirror."),
-    "draft_package": ("The answer I wrote named `{word}` as a package, and the "
-                      "index on this machine holds no package of that name, so I "
-                      "have left that answer out. Tell me more about what you "
-                      "need, and I'll write a new answer."),
+    # A draft of which nothing was left to serve (honest_capability_fallback).
+    "more_about_it": "Tell me more about what you need, and I'll write a new answer.",
+    "closest_page": "The closest page of the manual:",
     # A reading that ran is said as it ran (STOPPED_READ_FAILED): a reader of
     # the router's own that could not take its reading, a command that ran and
     # failed with its error line, and the printers' empty answer (lpstat -p -d
@@ -12565,8 +12564,22 @@ def capability_claim_is_the_drafts_own(marker: "str | None",
             and not _named_by_the_person(marker, asked))
 
 
+def why_left_out(marker: str) -> str:
+    """Why the piece of an answer with the capability screen's `marker` was left out, as the
+    end of a sentence: each form is one the same screen reads as no claim."""
+    package, claim = _no_package_claim(marker), _purpose_claim(marker)
+    if package is not None:
+        return f"the index on this machine holds no package named `{package[1]}`"
+    if claim is not None:
+        tool, command, purpose = claim
+        return f"I can't confirm that {tool if command == tool else f'`{command}`'} can {purpose}"
+    return f"`{marker}` is not a command {_tool_of(marker)} accepts"
+
+
 def honest_capability_fallback(marker: str | None = None,
-                               asked: "str | None" = None) -> str:
+                               asked: "str | None" = None, *,
+                               nearest: "tuple[str, ...]" = (),
+                               page: "str | None" = None) -> str:
     """Deterministic non-fabricating reply if the model still invents a command
     after one corrective regeneration. Honesty over helpfulness. For a purpose
     marker it says the claim could not be confirmed and states what the command
@@ -12577,10 +12590,13 @@ def honest_capability_fallback(marker: str | None = None,
     what takes the space on the disk, a small model drafted `pkm df`, and
     this text then corrected the person for a command the person never typed
     and answered nothing. `asked` is the person's own text. Where it does not
-    hold the command, the text says the command was the draft's own and that
-    the draft was withheld, and gives no list of subcommands. The command is
-    still denied straight after its span, the form the capability screen
-    reads as a denial where it reads this text again.
+    hold the command, what was wrong is the draft's own: the text says the
+    request back as asked, that the answer was left out and why
+    (why_left_out), and then the nearest true thing the code holds: what the
+    tool does do, the sentences of `nearest`, the manual's `page` (its
+    citation line). It stands where nothing of the draft was left to serve
+    (wrong_command_trim), and it is no bare apology: 43 recorded answers of
+    2026-12-22 ended on "I don't have an answer I can give you for that".
 
     For a package word the index does not hold, the text is the one table's
     line (STOPPED_REPLY_WORDS["no_package"]): the word as the draft wrote it,
@@ -12588,9 +12604,19 @@ def honest_capability_fallback(marker: str | None = None,
     names that word as its package (package_word_named_by_the_person). A word
     the person never typed is the draft's own: the router answers a request
     for an act with the act's own reply (ConversationRouter._screen_fallback);
-    any other request is said back as asked, with the sentence that the
-    answer named a package the index does not hold and was left out."""
+    any other request is answered as a command of the draft's own is."""
     package = _no_package_claim(marker)
+    claim = _purpose_claim(marker)
+
+    def left_out() -> str:
+        words = STOPPED_REPLY_WORDS
+        tool = _tool_of(marker)
+        does = _registry_phrase(tool) if package is None else None
+        said = [words["asked_as"].format(request=_as_asked(asked))] if (asked or "").strip() else []
+        said += [f"I left out the answer I wrote, because {why_left_out(marker)}."]
+        said += [f"{tool} can {does}."] if does else []
+        said += list(nearest) or ([] if page else [words["more_about_it"]])
+        return " ".join(said) + (f" {words['closest_page']}\n\n{page}" if page else "")
     if package is not None:
         if package_word_named_by_the_person(package[1], asked):
             # The line for the word, and for each other object of the act the
@@ -12601,24 +12627,17 @@ def honest_capability_fallback(marker: str | None = None,
             words = [package[1] if w == package[1].lower() else w for w in lacking]
             return " ".join(STOPPED_REPLY_WORDS["no_package"].format(word=w)
                             for w in (words if package[1] in words else [package[1]]))
-        return " ".join((STOPPED_REPLY_WORDS["asked_as"].format(request=_as_asked(asked)),
-                         STOPPED_REPLY_WORDS["draft_package"].format(word=package[1])))
-    claim = _purpose_claim(marker)
+        return left_out()
     if claim is not None:
         tool, command, purpose = claim
         named = tool if command == tool else f"`{command}`"
         if not _named_by_the_person(command, asked):
-            return ("I don't have an answer I can give you for that. My own "
-                    f"draft of one pointed to {named} to {purpose}, which I "
-                    f"can't confirm {named} does, so I have withheld it. "
-                    f"{tool} can {_registry_phrase(tool)}.")
+            return left_out()
         return (f"To be accurate: I can't confirm that {named} can {purpose}. "
                 f"{tool} can {_registry_phrase(tool)}; {_surface_sentence(tool)}")
     tool = _tool_of(marker)
     if marker and not _named_by_the_person(marker, asked):
-        return ("I don't have an answer I can give you for that. My own "
-                "draft of one named a command that does not exist, so I have "
-                f"withheld it: `{marker}` is not a command {tool} accepts.")
+        return left_out()
     named = f"`{marker}` is not a command {tool} accepts. " if marker else ""
     extra = (" To install software, use `pkm install <package>`."
              if tool == "pkm" else "")

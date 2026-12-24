@@ -64,6 +64,21 @@ from intergen.tests.test_curated_route_regressions import route_row
 from intergen.web_server import ConnectionContext, WebServer
 from intergen.wiki_retrieval import WikiHit
 
+# Behind a withheld draft the reply may offer a web search, and asks for this machine's
+# default route first, which starts a program. The cases here, and the suites that take
+# these two hooks from here, have a route, whatever the machine under the test has.
+_A_ROUTE = mock.patch.object(router_module, "web_search_route_notice", lambda: None)
+#: The reading that answers a question about this machine behind a withheld draft.
+READ_HERE = "Here is what this machine says."
+
+
+def setUpModule():
+    _A_ROUTE.start()
+
+
+def tearDownModule():
+    _A_ROUTE.stop()
+
 
 def _with_every_row_at_the_tables_least_margin(test):
     """RESTATED for the cases it marks. Their turn (TURN14_USER) is a true
@@ -858,17 +873,12 @@ class PurposeClaimTests(unittest.TestCase):
     def test_a_regeneration_repeating_the_claim_gets_the_fallback(self):
         router = _router()
         router._llm.chat, _ = _model(BARE_PKM_PURPOSE)
+        router._stopped_reply = lambda *_: READ_HERE
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_capability(
                 BARE_PKM_PURPOSE, _turn(user=TURN14_USER), source="llm_freeform")
-        # The person's question named no pkm command: the claim is said to
-        # be the draft's own.
-        self.assertEqual(out, safety.honest_capability_fallback(
-            "pkm (to list disk usage)", TURN14_USER))
-        self.assertTrue(out.startswith(
-            "I don't have an answer I can give you for that. My own draft of "
-            "one pointed to pkm to list disk usage, which I can't confirm pkm "
-            "does, so I have withheld it."), out)
+        # The question is about this machine: a reading answers it.
+        self.assertEqual(out, READ_HERE)
         self.assertEqual(
             [r["verdict"] for r in _rows(emit, "capability_screen")],
             ["violation_regen_failed_fallback"])
@@ -908,13 +918,12 @@ class PurposeClaimTests(unittest.TestCase):
     def test_a_regeneration_onto_a_real_subcommand_is_not_served(self):
         router = _router()
         router._llm.chat, _ = _model(PKM_LIST_REGEN)
+        router._stopped_reply = lambda *_: READ_HERE
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_capability(
                 BARE_PKM_PURPOSE, _turn(user=TURN14_USER), source="llm_freeform")
-        self.assertTrue(out.startswith(
-            "I don't have an answer I can give you for that. My own draft of "
-            "one pointed to pkm to list disk usage, which I can't confirm pkm "
-            "does, so I have withheld it."), out)
+        # The question is about this machine: a reading answers it.
+        self.assertEqual(out, READ_HERE)
         self.assertEqual(
             [r["verdict"] for r in _rows(emit, "capability_screen")],
             ["violation_regen_failed_fallback"])
@@ -959,6 +968,7 @@ def _screen_decisions(emit):
     return out
 
 
+@mock.patch.object(ConversationRouter, "_stopped_reply", lambda *_: READ_HERE)
 def _both_paths(draft, replies, user):
     """The browser streamer and the router's freeform screens on one draft,
     each with its own router and the same model replies; the console side is
@@ -1036,12 +1046,8 @@ class BothPathsTests(unittest.TestCase):
             ("state_claim_screen", "violation_regenerated"),
             ("model_offer_screen", "violation_regenerated"),
             ("capability_screen", "violation_regen_failed_fallback")])
-        # "check the printers" named no pkm command: the text says the
-        # command was the draft's own.
-        self.assertEqual(text, safety.honest_capability_fallback(
-            "pkm add", "check the printers"))
-        self.assertTrue(text.endswith(
-            "`pkm add` is not a command pkm accepts."), text)
+        # "check the printers" is about this machine: a reading answers it.
+        self.assertEqual(text, READ_HERE)
 
     def test_a_general_turn_regenerates_at_most_once_per_screen_on_both_paths(self):
         # On a general turn the refusal screen runs after the four claim
