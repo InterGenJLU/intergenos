@@ -103,13 +103,24 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
                 ("restart pipewire", "restart", "pipewire"), ("restart the pipewire service", "restart", "pipewire"),
                 ("can you restart wireplumber for me?", "restart", "wireplumber"),
                 ("restart wire plumber", "restart", "wireplumber"), ("Restart PipeWire.", "restart", "pipewire"),
-                ("stop the intergen service", "stop", "intergen"), ("enable pipewire for me", "enable", "pipewire"),
+                ("enable pipewire for me", "enable", "pipewire"),
                 ("restart gnome-keyring-daemon", "restart", "gnome-keyring-daemon")):
             self._acts((text,), "manage_services", {"action": action, "service": unit, "user_mode": True})
         # A name both managers know is the machine's, as it was.
         both = mock.patch(f"{__name__}.OWN_UNITS", (*OWN_UNITS, "cups"))
         with both:
             self._acts(("restart cups",), "manage_services", {"action": "restart", "service": "cups"})
+
+    def test_the_assistants_own_service_is_changed_by_no_act_and_never_told_as_missing(self):
+        def check(result, calls):
+            self.assertEqual(calls, [], result.text)
+            self.assertNotIn("no service called", result.text)
+        # Known to the person's manager as it is installed, to the machine's, and to neither.
+        for machines, persons in ((UNITS, OWN_UNITS), ((*UNITS, "intergen"), ("pipewire",)), (UNITS, ("pipewire",))):
+            with mock.patch(f"{__name__}.UNITS", machines), mock.patch(f"{__name__}.OWN_UNITS", persons):
+                for text in ("stop the intergen service", "start intergen", "restart InterGen", "enable intergen.service",
+                             "disable the InterGen service", "restart inter gen", "run systemctl stop intergen as root"):
+                    self._each_floor(text, check)
 
     def test_the_card_names_the_persons_own_manager(self):
         what = describe_gate_action("manage_services", {"action": "restart", "service": "pipewire", "user_mode": True})

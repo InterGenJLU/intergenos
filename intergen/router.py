@@ -27102,7 +27102,8 @@ class ConversationRouter(RouterInterface):
         the tool's refusal, and the clause goes on to the model's turn instead.
         A change (start, stop, restart, enable, disable) is built only when the
         machine's service manager or the person's own knows the unit, and then
-        names it as that manager does and says whose it is (user_mode).
+        names it as that manager does and says whose it is (user_mode). For the
+        service the assistant itself runs in none is built, whoever knows it.
         Either way nothing is built, the reason is recorded in words, and the
         clause goes on to the model's turn as an ordinary request.
         `_KNOWN_SERVICES` above cannot answer this: it is a list of names to
@@ -27133,6 +27134,9 @@ class ConversationRouter(RouterInterface):
                 if found == "known":
                     state = found
                     break
+            # The switch of the assistant's own service stays in the person's hands.
+            if any(one.lower().removesuffix(".service") == "intergen" for one in asked):
+                state, words, called = "its_own", "the assistant does not change the service it runs in", None
             if state == "known":
                 return {"action": action, "service": unit}
             # The sound, the keyring and this assistant are services of the
@@ -27147,6 +27151,7 @@ class ConversationRouter(RouterInterface):
                 self._no_such_service = called
         reason = {"unreadable": "service_manager_unreadable",
                   "unnamed": "service_not_named",
+                  "its_own": "the_assistants_own_service",
                   "elsewhere": "another_place"}.get(state, "service_unit_not_known")
         self._last_dispatch_decline_reason = reason
         self._trail_step("dispatch", "rejected", tool="manage_services",
