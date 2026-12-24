@@ -427,7 +427,8 @@ THINGS = frozenset(
     "camera webcam scanner card disk drive ssd usb plugged sound graphics gpu video memory microsd sd "
     "dns nameserver server resolver vpn tunnel wireguard wifi wireless ethernet lan cable wired network online "
     "system computer laptop machine pc service services unit swap ram printer print cpu resource process processes daemon "
-    "driver graphic desktop gnome wayland x11 xorg distribution distro intergenos kernel os version release installed logged signed".split())
+    "driver graphic desktop gnome wayland x11 xorg distribution distro intergenos kernel os version release installed logged signed "
+    "boot reboot rebooted rebooting shutdown".split())
 
 
 def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
@@ -446,7 +447,7 @@ def test_every_phrase_the_routes_know_names_a_thing_or_is_known_to_name_none():
                     loose.setdefault((route, row), []).append(phrase)
                     assert names_nothing_of_its_own(phrase), (route, row, phrase)
     assert len(named) > 200
-    assert sorted(loose) == [("connection", "online"), ("machine_state", "errors"), ("machine_state", "failed"), ("machine_state", "state"),
+    assert sorted(loose) == [("connection", "online"), ("earlier_run", "ended"), ("machine_state", "errors"), ("machine_state", "failed"), ("machine_state", "state"),
                              ("processor_use", "slow"), ("services", "everything")]
 
 
