@@ -6,10 +6,12 @@ InterGenOS ships GNOME 49 on Wayland by default — a modern, fast, and privacy-
 
 InterGenOS runs **GNOME 49** on the **Wayland** display protocol. The default visual experience is tuned with the first-party **InterGenOS** icon theme (the default; it inherits Adwaita/hicolor for full application coverage), the **Bibata-Modern-Classic** cursor, and a system-wide prefer-dark color scheme. The **Papirus-Dark** and **Cybernetic Blue** icon themes ship as featured alternates — selectable in the first-boot Welcomer or later with GNOME Tweaks. System typography is **Inter** (clean geometric sans, used for UI + documents + titlebars) paired with **JetBrains Mono** (programming-ligature monospace, used for terminal + text editor + code surfaces). Inter ships as its variable release, so the family name the desktop defaults ask for is `Inter Variable`; `fc-match 'Inter Variable'` on an installed system resolves it to `InterVariable.ttf`. These choices reflect the InterGenOS visual language — clean, modern, and distinctly ours.
 
-The Adwaita widget theme ships as the GTK4 baseline and is customized through a GSettings override file that applies at user-session start. This means the theme is consistent whether you are using core GNOME apps or third-party GTK4 applications installed through pkm.
+The widget theme is InterGenOS's own, named **InterGenOS** and set as the system's default through a GSettings override file. It reaches GTK3 and GTK4 applications alike, so the look is consistent whether you are using core GNOME apps or applications installed through pkm.
 
 ### Key Desktop Features
 
+- **Top bar and dock**: From R001.5 on the desktop starts with the GNOME top bar and a dock for your apps; in R001.4 it started without the dock. The Welcome app's layout page offers two other arrangements, the top bar alone or a Windows-style bottom taskbar with a start menu and system tray. Run the Welcome app again to change it later.
+- **Extensions**: Six GNOME Shell extensions with a switch of their own are on from the start: Blur my Shell, Burn My Windows, Coverflow Alt-Tab, Dash to Dock, AppIndicator Support and Bluetooth Quick Connect. Turn any of them off, or others on, in the Extensions app.
 - **Activities Overview**: Press the Super key (Windows key) to open the overview. Your open windows, workspace thumbnails, and the application dash are all visible at once.
 - **Multi-monitor support**: During installation, Forge attempts to read the live display state and seeds the new user's first-login layout with every connected output that reports a current mode. If that state cannot be read, Forge records a skipped seed and leaves GNOME to configure the displays normally. GNOME supports later hot-plug, mixed-DPI, and mixed-refresh-rate layouts through Settings → Displays.
 - **Touch and touchpad gestures**: Three-finger swipe to switch workspaces. Pinch-to-zoom in compatible applications. Touch scrolling works out of the box on touchscreen hardware.
@@ -69,7 +71,7 @@ The desktop installation provides a fully functional workstation out of the box 
 | **GNOME Calendar** | Local and online calendar with Nextcloud and Google integration |
 | **GNOME Contacts** | Address book with CardDAV sync |
 | **Evince (Document Viewer)** | PDF and comic-book viewer |
-| **Celluloid (Videos)** | GTK4 video player (mpv frontend) with hardware-accelerated decoding |
+| **Celluloid (Videos)** | GTK4 video player (mpv frontend) with hardware-accelerated decoding on AMD graphics |
 
 System utilities are also included: disk usage analyzer, system monitor, screenshot tool, font viewer, and a GNOME-optimized archive manager.
 
@@ -118,7 +120,12 @@ A set of modern command-line utilities ships by default in the base tier:
 
 These ship on the ISO and are installed by default:
 
+- **bottom** (`bottom`) — Process and resource monitor; the command is `btm`
+- **dust** (`dust`) — Shows what fills a disk
+- **eza** (`eza`) — `ls` replacement
+- **tealdeer** (`tealdeer`) — Short examples for a command; the command is `tldr`
 - **zoxide** (`zoxide`) — Smart `cd` command
+- **lazygit** (`lazygit`) — Git in a terminal window
 
 The following are optional, installed on demand:
 
@@ -170,7 +177,7 @@ runtime configuration.
 
 ### NVIDIA GPUs
 
-NVIDIA's proprietary driver is available as the `nvidia` package — an explicit, user-initiated opt-in. The base image does ship the redistributable vendor firmware blobs in `linux-firmware` and related firmware packages that common Wi-Fi, graphics, audio, and other devices require; it does not include NVIDIA's proprietary driver. The driver is offered only on hardware with an NVIDIA GPU present. If you need CUDA or hardware-accelerated rendering on NVIDIA hardware, run `sudo pkm install nvidia`, accept the NVIDIA license when prompted, and follow the post-install instructions for enrolling the NVIDIA kernel module with your Machine Owner Key.
+NVIDIA's proprietary driver is available as the `nvidia` package — an explicit, user-initiated opt-in. The base image does ship the redistributable vendor firmware blobs in `linux-firmware` and related firmware packages that common Wi-Fi, graphics, audio, and other devices require; it does not include NVIDIA's proprietary driver. The driver is offered only on hardware with an NVIDIA GPU present. If you need CUDA or hardware-accelerated rendering on NVIDIA hardware, run `sudo pkm install nvidia`, and accept the NVIDIA license when prompted. The package builds its kernel modules on your machine and signs them with your Machine Owner Key, whose passphrase it asks for. The kernel loads them only with Secure Boot on and that key enrolled.
 
 ## 6. Switchable Desktop Environments
 
