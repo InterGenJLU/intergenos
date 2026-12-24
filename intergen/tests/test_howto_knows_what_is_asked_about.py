@@ -369,6 +369,14 @@ def test_whoever_asks_to_format_or_encrypt_one_still_gets_it(both_floors, asked)
         assert answer is not None and answer[1].id == "disk-encrypt-a-usb-stick", answer
 
 
+@pytest.mark.parametrize("asked", ["what desktop is this", "which desktop is this", "what desktop am I using"])
+def test_a_question_of_one_word_is_not_covered_by_a_trigger_that_ends_in_it(both_floors, asked):
+    # Where only words are compared, "... the font size of the desktop" held the whole of it, and the question on the desktop's name got the text on bigger letters.
+    for router in both_floors:
+        _prior, _records, _notes, answer = router._explain_reading(asked)
+        assert answer is None, answer
+
+
 def test_what_a_step_costs_or_cannot_do_stands_before_the_step():
     stick = _said("disk-encrypt-a-usb-stick")
     assert stick.startswith("**This erases everything on the stick.**") and stick.index("erases") < stick.index("**Disks**")

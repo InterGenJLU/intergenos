@@ -50,7 +50,7 @@
     "triggers": [
       "how do I make everything bigger",
       "the text on my screen is too small",
-      "how do I change the font size of the desktop"
+      "how do I change the font size"
     ],
     "answer": "Open GNOME Settings → Displays and increase the \"Scale\" (e.g. 125% / 150% / 200%) — this enlarges everything crisply, and fractional scaling works on Wayland. For just larger text, use Settings → Accessibility → \"Large Text\". Zoom for part of the screen is also under Accessibility → Zoom.",
     "doc_source": "tools/intergen-coverage/drafts",
