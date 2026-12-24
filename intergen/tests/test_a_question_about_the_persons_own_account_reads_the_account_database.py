@@ -55,6 +55,20 @@ from intergen.tool_registry import ToolRegistry
 from intergen.tests.tool_process_fixture import systemd_run_answer
 from intergen.tools.run_command import RunCommandTool
 
+
+#: Every group asked about here is one the machine has; a word that names none is held
+#: in test_the_named_group_answer_says_only_what_the_record_holds.
+_A_GROUP_THERE_IS = mock.patch("intergen.router._a_group_of_this_machine", return_value=True)
+
+
+def setUpModule() -> None:
+    _A_GROUP_THERE_IS.start()
+
+
+def tearDownModule() -> None:
+    _A_GROUP_THERE_IS.stop()
+
+
 NAME = pwd.getpwuid(os.getuid()).pw_name
 ID_READ = f"id {NAME}"
 ENTRY_READ = f"grep ^{NAME.replace('.', '[.]')}: /etc/passwd"

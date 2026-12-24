@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import grp
 import hashlib
 import importlib
 import ipaddress
@@ -865,6 +866,18 @@ _PACKAGE_NAME_SKIP = frozenset({
 # what it asked for, and nothing the code offers in its place.
 _REMOVAL_WISH = ("remove", re.compile(r"\b(?:remove|uninstall)\b", re.IGNORECASE),
                  "to have {object} removed", "", "", "")
+
+
+def _a_group_of_this_machine(name: str) -> bool:
+    """Whether the group database holds a group of that name, as asked or in
+    small letters."""
+    for spelled in dict.fromkeys((name, name.lower())):
+        try:
+            grp.getgrnam(spelled)
+            return True
+        except KeyError:
+            continue
+    return False
 
 
 def _the_removals_names(text: str) -> "tuple[str, ...]":
@@ -26208,6 +26221,12 @@ class ConversationRouter(RouterInterface):
                 continue
             uid, main_gid, main = m.group(1), m.group(3), m.group(4)
             groups = re.findall(r"\d+\(([^()]+)\)", m.group(5) or "") or [main]
+            others = [g for g in groups if g != main]
+            listed = ", ".join(others[:-1]) + (" and " if len(others) > 1 else "") + (
+                others[-1] if others else "")
+            listing = (f"The account database lists you in {len(groups)} group"
+                       f"{'s' if len(groups) != 1 else ''}: {main}, your main group"
+                       + (f", and {listed}." if others else "."))
             if arm == "admin":
                 if "wheel" in groups:
                     return ("Yes. The account database lists you in the wheel "
@@ -26226,8 +26245,10 @@ class ConversationRouter(RouterInterface):
                     return f"Yes, you are in the {named} group."
                 if folded:
                     return None
-                # What the record holds and nothing more: the word may name no
-                # group at all ("the required group"), and the read does not say.
+                if not _a_group_of_this_machine(asked):
+                    # The word names no group at all ("the required group"):
+                    # the person's groups, and the question which one is meant.
+                    return f"There's no group named {asked}. {listing} Which group do you mean?"
                 return ("The account database does not list you in a group "
                         f"named {asked}.")
             if arm == "uid":
@@ -26236,14 +26257,8 @@ class ConversationRouter(RouterInterface):
             if arm == "user":
                 return (f"You are {m.group(2)}, user id {uid}, and your main "
                         f"group is {main}.")
-            others = [g for g in groups if g != main]
-            listed = ", ".join(others[:-1]) + (" and " if len(others) > 1 else "") + (
-                others[-1] if others else "")
             every = bool(re.search(r"\bevery\s+groups?\b", user_input, re.IGNORECASE))
-            return (("No. " if every else "")
-                    + f"The account database lists you in {len(groups)} group"
-                    f"{'s' if len(groups) != 1 else ''}: {main}, your main group"
-                    + (f", and {listed}." if others else "."))
+            return ("No. " if every else "") + listing
         return None
 
     @staticmethod

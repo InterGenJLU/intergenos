@@ -11,6 +11,10 @@ of words that name no group cannot close the slot, so the reply states the recor
 fact instead, which holds of any word, a real group or none: "The account database
 does not list you in a group named required."
 
+A WORD THAT NAMES NO GROUP OF THE MACHINE is told so since, by the group database and by
+no list of words: "am I in the required group?" gets the person's groups and the question
+which one is meant (AWordThatIsNoGroup). The sentence above stays for a group there is.
+
 THE CELLS, red at the tree before this reply: the named-group shapes crossed with
 words no group on a default install holds, for an account in wheel and one outside
 it, through the template; the same words through the router, the model stubbed and
@@ -42,13 +46,30 @@ No for a group the record does not hold:
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
-from intergen import intents, tool_process
+from intergen import intents, router, tool_process
 from intergen.router import ConversationRouter
 from intergen.tests.test_the_own_account_gate_claims_only_a_question_about_the_account import (  # noqa: E501
     _Turns)
 from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
     ID_READ)
+
+_READ_THE_GROUP_DATABASE = router._a_group_of_this_machine
+
+
+#: Every group asked about here is one the machine has; a word that names none is held
+#: in test_the_named_group_answer_says_only_what_the_record_holds.
+_A_GROUP_THERE_IS = mock.patch("intergen.router._a_group_of_this_machine", return_value=True)
+
+
+def setUpModule() -> None:
+    _A_GROUP_THERE_IS.start()
+
+
+def tearDownModule() -> None:
+    _A_GROUP_THERE_IS.stop()
+
 
 #: The three ways the arm asks it, with and without "the".
 SHAPES = ("am I in the {} group?", "am I in {} group?", "am I a member of the {} group?",
@@ -111,6 +132,24 @@ class TheReplyStatesTheRecordsFact(unittest.TestCase):
     def test_the_reply_is_only_a_record_of_the_database(self) -> None:
         self.assertIsNone(ConversationRouter._template_synthesis(
             "am I in the required group?", OUTSIDE_WHEEL, "run_command"))
+
+
+class AWordThatIsNoGroup(unittest.TestCase):
+    def test_the_persons_groups_are_told_and_the_group_asked_for(self) -> None:
+        with mock.patch("intergen.router._a_group_of_this_machine", return_value=False):
+            for word in ("required", "Required", "main", "docker"):
+                for shape in SHAPES:
+                    with self.subTest(question=shape.format(word)):
+                        self.assertEqual(
+                            _synth(shape.format(word), IN_WHEEL),
+                            f"There's no group named {word}. The account database lists you in 3 groups: person, "
+                            "your main group, and audio and wheel. Which group do you mean?")
+            self.assertEqual(_synth("am I in the audio group?", IN_WHEEL), "Yes, you are in the audio group.")
+
+    def test_the_group_database_says_which_words_name_one(self) -> None:
+        for name, there in (("root", True), ("Root", True), ("required", False)):
+            with self.subTest(name=name):
+                self.assertIs(_READ_THE_GROUP_DATABASE(name), there)
 
 
 class TheRouterAnswersIt(_Turns):

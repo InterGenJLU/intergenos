@@ -63,6 +63,20 @@ from intergen.router import ConversationRouter
 from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
     ENTRY_READ, ID_READ, _Case, _printed, _truth)
 
+
+#: Every group asked about here is one the machine has; a word that names none is held
+#: in test_the_named_group_answer_says_only_what_the_record_holds.
+_A_GROUP_THERE_IS = mock.patch("intergen.router._a_group_of_this_machine", return_value=True)
+
+
+def setUpModule() -> None:
+    _A_GROUP_THERE_IS.start()
+
+
+def tearDownModule() -> None:
+    _A_GROUP_THERE_IS.stop()
+
+
 #: The class in the shapes it is asked, each with the arm that asks it.
 ASKED = (
     ("what groups am I in?", "groups"), ("Which groups am I in", "groups"),
