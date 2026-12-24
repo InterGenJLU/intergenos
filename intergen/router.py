@@ -8757,8 +8757,14 @@ def _decline_answer(reason: str,
             answer_linkage=AnswerLinkage(
                 kind="code", tool=getattr(tool_result, "name", "") or "",
                 call_id=getattr(tool_result, "call_id", "") or "", renderer="failed_run"))
+    # An act that ran and failed is told in the code's line, as every other
+    # route tells it; the tool's own text stays beside it.
+    told = ""
+    if tool_call is not None:
+        from intergen.tool_registry import failure_line
+        told = failure_line(tool_call, tool_result, tool_obj)
     return RouteResult(
-        text=text,
+        text=told or text,
         source="keyword",
         handled=True,
         full_output=text,
@@ -8771,7 +8777,7 @@ def _decline_answer(reason: str,
             kind="dispatch",
             tool=getattr(tool_result, "name", "") or "",
             call_id=getattr(tool_result, "call_id", "") or "",
-            renderer="tool_refusal",
+            renderer="template" if told else "tool_refusal",
         ),
     )
 
@@ -19517,7 +19523,8 @@ class ConversationRouter(RouterInterface):
         # there is one rule rather than one rule and one local convention.
         response = self._template_synthesis(
             display, tool_result.content, tool,
-            executed_command=command, succeeded=tool_result.success, call=call)
+            executed_command=command, succeeded=tool_result.success, call=call,
+            tool_result=tool_result)
         used_llm = False
         fallbacks: list[str] = []
         if response is None:
@@ -21291,7 +21298,7 @@ class ConversationRouter(RouterInterface):
                     response = self._template_synthesis(
                         asked, tool_result.content, match.tool_name,
                         executed_command=(call.arguments or {}).get("command"),
-                        succeeded=False)
+                        succeeded=False, call=call, tool_result=tool_result)
                 else:
                     response = self._template_synthesis(
                         asked, tool_result.content, match.tool_name,
@@ -22511,35 +22518,35 @@ class ConversationRouter(RouterInterface):
                     answer_linkage=AnswerLinkage(
                         kind="dispatch", tool=tool_results[0].name,
                         call_id=tool_results[0].call_id, renderer="system_reading"))
-        # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the code's
-        # words from the tool's own result (tool_registry.success_line), as
-        # the template step tells it on the other routes: asked to say what
-        # a write did, the model said "the command was added to the file"
-        # over a result that said the file was created.
-        if tool_results[0].success:
-            from intergen.tool_registry import success_line
-            # getattr-safe: a registry stand-in need not carry get_tool.
-            _get_tool = getattr(self._tools, "get_tool", None)
-            _told = success_line(
-                tool_calls[0], tool_results[0].content,
-                _get_tool(tool_calls[0].name) if callable(_get_tool) else None)
-            if _told:
-                self._append_history(user_input, _told)
-                return RouteResult(
-                    text=_told,
-                    source="llm_tools",
-                    handled=True,
-                    full_output=tool_results[0].content,
-                    tool_calls=tool_calls,
-                    tool_results=tool_results,
-                    used_llm=True,
-                    # Composed from the dispatch's own result by a template,
-                    # as the keyword path's success is.
-                    answer_linkage=AnswerLinkage(
-                        kind="dispatch", tool=tool_results[0].name,
-                        call_id=tool_results[0].call_id,
-                        renderer="template"),
-                )
+        # A CALL THAT CHANGED SOMETHING, OR FAILED TO, is told in the code's
+        # words from the tool's own result (tool_registry.success_line and
+        # failure_line), as the template step tells it on the other routes:
+        # asked to say what a write did, the model said "the command was added
+        # to the file" over a result that said the file was created.
+        from intergen.tool_registry import failure_line, success_line
+        # getattr-safe: a registry stand-in need not carry get_tool.
+        _get_tool = getattr(self._tools, "get_tool", None)
+        _tool = _get_tool(tool_calls[0].name) if callable(_get_tool) else None
+        _told = (success_line(tool_calls[0], tool_results[0].content, _tool)
+                 if tool_results[0].success else
+                 failure_line(tool_calls[0], tool_results[0], _tool))
+        if _told:
+            self._append_history(user_input, _told)
+            return RouteResult(
+                text=_told,
+                source="llm_tools",
+                handled=True,
+                full_output=tool_results[0].content,
+                tool_calls=tool_calls,
+                tool_results=tool_results,
+                used_llm=True,
+                # Composed from the dispatch's own result by a template,
+                # as the keyword path's success is.
+                answer_linkage=AnswerLinkage(
+                    kind="dispatch", tool=tool_results[0].name,
+                    call_id=tool_results[0].call_id,
+                    renderer="template"),
+            )
 
         # Feed the model the structured summary when present (G3-22 real
         # fix); the full `content` still reaches the user via tool_results.
@@ -27186,7 +27193,8 @@ class ConversationRouter(RouterInterface):
                             tool_name: str | None = None, *,
                             executed_command: str | None = None,
                             succeeded: bool | None = None,
-                            call: "ToolCall | None" = None) -> str | None:
+                            call: "ToolCall | None" = None,
+                            tool_result: "ToolResult | None" = None) -> str | None:
         """Template-based synthesis for P1 matches — instant, no LLM.
 
         Maps known query patterns to natural language templates.
@@ -27224,7 +27232,14 @@ class ConversationRouter(RouterInterface):
         passes it. It is asked first: the readings below decline by the words of
         a question, and an act whose request names this machine or a time
         ("enable bluetooth on this machine") was handed to the model by them.
+        ONE THAT RAN AND FAILED is told the same way (tool_registry.failure_line),
+        from the result the caller hands beside the call.
         """
+        if call is not None and succeeded is False and tool_result is not None:
+            from intergen.tool_registry import failure_line
+            told = failure_line(call, tool_result)
+            if told:
+                return told
         if call is not None and succeeded is True:
             from intergen.tool_registry import success_line
             told = success_line(call, output.strip())

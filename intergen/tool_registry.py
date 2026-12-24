@@ -1470,6 +1470,28 @@ _SUCCESS_LINE_TOOLS = frozenset({"write_file", "manage_services",
                                  "manage_packages", "run_command"})
 
 
+def _the_held_act(tool_call: "ToolCall", tool_obj: "BaseTool | None" = None) -> str:
+    """How the code names an act it tells the outcome of: the command line of
+    its card, or a write by its path, shown through the display sanitizer as
+    every consent surface shows it. "" for a call the code does not tell: one
+    of another tool, one that changes nothing (its tier), and one its own tool
+    refuses before any card."""
+    name = tool_call.name
+    args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
+    if name not in _SUCCESS_LINE_TOOLS:
+        return ""
+    tool_obj = tool_obj if isinstance(tool_obj, BaseTool) else _builtin_tool(name)
+    if _classify_risk_tier(tool_obj, args, name) not in (
+            ToolRiskTier.USER_SCOPE_STATE_CHANGING,
+            ToolRiskTier.PRIVILEGED_STATE_CHANGING):
+        return ""
+    if name == "write_file":
+        path = sanitize_for_display(str(args.get("path", "") or ""))
+        return f"The write to {path}" if path else "The write"
+    act = describe_call(tool_call, tool_obj)
+    return "" if act.refusal else sanitize_for_display(act.command_line or "")
+
+
 def _the_write_told(args: dict[str, Any], content: str) -> str:
     """write_file's success from its own result: "Created P (N lines)",
     "Updated P:" or "Appended N characters to P:" over a diff, or "No changes needed — … : P", with the
@@ -1523,28 +1545,120 @@ def success_line(tool_call: "ToolCall", content: str,
     that ran nothing: the router's template step, its model tool route and the
     browser's stream path all tell a success from here, so the model is never
     asked to say what a state-changing act did."""
-    name = tool_call.name
-    args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
-    if name not in _SUCCESS_LINE_TOOLS:
-        return ""
-    tool_obj = tool_obj if isinstance(tool_obj, BaseTool) else _builtin_tool(name)
-    tier = _classify_risk_tier(tool_obj, args, name)
-    if tier not in (ToolRiskTier.USER_SCOPE_STATE_CHANGING,
-                    ToolRiskTier.PRIVILEGED_STATE_CHANGING):
+    act = _the_held_act(tool_call, tool_obj)
+    if not act:
         return ""
     content = str(content or "")
-    if name == "write_file":
-        return _the_write_told(args, content)
-    act = describe_call(tool_call, tool_obj)
-    if act.refusal or not act.command_line:
-        return ""
-    # The act's command line is shown through the display sanitizer, as every
-    # consent surface shows it; what the command printed is its own output.
-    command_line = sanitize_for_display(act.command_line)
+    if tool_call.name == "write_file":
+        return _the_write_told(
+            tool_call.arguments if isinstance(tool_call.arguments, dict) else {}, content)
+    # What the command printed is its own output.
     printed = content.strip()
     if not printed or printed == "(no output)":
-        return f"{command_line} finished successfully, with no output."
-    return f"{command_line} finished successfully. It printed:\n{printed}"
+        return f"{act} finished successfully, with no output."
+    return f"{act} finished successfully. It printed:\n{printed}"
+
+
+# ── A HELD ACT THAT FAILED, TOLD IN THE CODE'S WORDS (2026-12-23) ─────────────
+#
+# The other half of the line above. A held act that ran and did not succeed was
+# still handed to the model: over an install that ended with exit 1 it said the
+# package was installed, over a password request the person had dismissed that
+# the safety layer had blocked the write, and where the tool asked for a
+# terminal it left that step out. The tool's own words give the reason; what is
+# written around them for the record (the labels of the streams, the exit
+# status, the registry's measurements of a privileged dispatch) is left out.
+
+#: The registry's list at the end of a failed privileged dispatch's result
+#: (_privileged_failure_result): what it measured, then what the runner's
+#: starter said on its error stream.
+_DISPATCH_REPORT_RE = re.compile(
+    r" \[exit code: -?\d+; " + re.escape(_PKEXEC_RUNNER_PATH) + r": (?P<rest>.*)\]\Z",
+    re.DOTALL)
+#: How that result opens when the program it started printed nothing.
+_DISPATCH_UNEXPLAINED = "the privileged dispatch of {tool} did not complete (exit "
+#: What pkexec prints when it ends without starting the program (pkexec(1)),
+#: beside what the person is told; the last is the machine's lack of a way to
+#: ask, where the person's own terminal has one.
+_NO_PASSWORD_ASKED = "your password could not be asked for here"
+_PKEXEC_STARTED_NOTHING = (
+    ("Error executing command as another user: Request dismissed",
+     "the request for your password was dismissed"),
+    ("Error executing command as another user: Not authorized",
+     "administrator rights were not given"),
+    ("Error creating textual authentication agent: ", _NO_PASSWORD_ASKED),
+)
+_ERROR_STREAM_RE = re.compile(r"^\[stderr\][ \t]*\n?", re.MULTILINE)
+_EXIT_STATUS_RE = re.compile(r"^\[exit code: -?\d+\][ \t]*(?:\n|\Z)", re.MULTILINE)
+#: pkm's completion line for one package of a transaction (pkm/output.py,
+#: Reporter.installed): its place and the transaction's count.
+_INSTALLED_OF_RE = re.compile(r"^[ \t]*Installed[ \t]+\S+ \S+[ \t]+\[(\d+)/(\d+)\][ \t]*$",
+                              re.MULTILINE)
+#: The most lines of a failed run's words a person is told; the whole of what
+#: it printed stays beside the answer.
+_FAILURE_LINES = 12
+
+
+def _why_it_failed(tool_name: str, content: str) -> tuple[str, str]:
+    """(why nothing was started, the run's own words) of a failed result: the
+    first only where pkexec ended without starting the program, and then
+    without the second."""
+    report = _DISPATCH_REPORT_RE.search(content)
+    if report:
+        content = content[:report.start()]
+        said = report["rest"].partition("; it said: ")[2].strip()
+        if content.startswith(_DISPATCH_UNEXPLAINED.format(tool=tool_name)):
+            for words, told in _PKEXEC_STARTED_NOTHING:
+                if said.startswith(words):
+                    return told, ""
+            content = said
+    words = _EXIT_STATUS_RE.sub("", _ERROR_STREAM_RE.split(content)[-1]).strip()
+    return "", "" if words == "(no output)" else words
+
+
+def failure_line(tool_call: "ToolCall", tool_result: "ToolResult",
+                 tool_obj: "BaseTool | None" = None) -> str:
+    """The code-owned line for a call success_line would tell that RAN AND DID
+    NOT SUCCEED: that the act did not succeed, and the tool's own words for
+    why, by their end where they are long; how many packages a transaction had
+    installed before it stopped; and the line to type, where the tool asks for
+    a terminal or no password could be asked for here, on the terms every
+    refusal hands one over (handoff_withheld). "" for a success, for a call
+    that did not run or that a boundary refused in its own words
+    (gate_refusal_message tells those), and for every call success_line does
+    not tell."""
+    if (getattr(tool_result, "success", False)
+            or not getattr(tool_result, "executed", True)
+            or getattr(tool_result, "blocked", False)
+            or getattr(tool_result, "refusal", "")):
+        return ""
+    act = _the_held_act(tool_call, tool_obj)
+    if not act:
+        return ""
+    content = str(getattr(tool_result, "content", "") or "")
+    not_started, words = _why_it_failed(tool_call.name, content)
+    if not_started:
+        told = f"{act} did not succeed: {not_started}, so nothing was done."
+    elif not words:
+        told = f"{act} did not succeed, and it gave no reason."
+    else:
+        lines = words.split("\n")
+        reported = ("It reported:" if len(lines) <= _FAILURE_LINES
+                    else "The end of what it reported:")
+        came = _INSTALLED_OF_RE.findall(content)
+        so_far = (f" {came[-1][0]} of {came[-1][1]} packages were installed before it stopped."
+                  if came else "")
+        told = (f"{act} did not succeed.{so_far} {reported}\n"
+                + "\n".join(lines[-_FAILURE_LINES:]).strip())
+    tool_obj = tool_obj if isinstance(tool_obj, BaseTool) else _builtin_tool(tool_call.name)
+    if (not_started == _NO_PASSWORD_ASKED
+            or "interactive terminal" in " ".join(words.split())):
+        command = ("" if handoff_withheld(tool_call, tool_result, tool_obj)
+                   else handoff_command(tool_call))
+        if command:
+            told += ("\n\nYou can do it yourself in a terminal:\n\n"
+                     f"`{sanitize_for_display(command)}`")
+    return told
 
 
 def handoff_withheld(tool_call: "ToolCall", tool_result: "ToolResult | None" = None,

@@ -4964,26 +4964,25 @@ class WebServer:
                         "type": "stream_token", "turn_id": turn_id, "token": reading,
                     })
                     break
-                # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the
+                # A CALL THAT CHANGED SOMETHING, OR FAILED TO, is told in the
                 # code's words from the tool's own result, the router's one
-                # renderer (tool_registry.success_line), never the model's
-                # paraphrase: asked to say what a write did, the model said
-                # "the command was added to the file" over a result that said
-                # the file was created.
-                if tr.success:
-                    from intergen.tool_registry import success_line
-                    get_tool = getattr(self._tools, "get_tool", None)
-                    told = success_line(
-                        item, tr.content,
-                        get_tool(item.name) if callable(get_tool) else None)
-                    if told:
-                        collected_tokens.append(told)
-                        await ctx.ws.send_json({
-                            "type": "stream_token",
-                            "turn_id": turn_id,
-                            "token": told,
-                        })
-                        break
+                # renderer (tool_registry.success_line and failure_line), never
+                # the model's paraphrase: asked to say what a write did, the
+                # model said "the command was added to the file" over a result
+                # that said the file was created.
+                from intergen.tool_registry import failure_line, success_line
+                get_tool = getattr(self._tools, "get_tool", None)
+                tool_obj = get_tool(item.name) if callable(get_tool) else None
+                told = (success_line(item, tr.content, tool_obj) if tr.success
+                        else failure_line(item, tr, tool_obj))
+                if told:
+                    collected_tokens.append(told)
+                    await ctx.ws.send_json({
+                        "type": "stream_token",
+                        "turn_id": turn_id,
+                        "token": told,
+                    })
+                    break
 
                 # Ask LLM to synthesize the tool result. Feed the model the
                 # structured summary when the tool provides one (G3-22 real
