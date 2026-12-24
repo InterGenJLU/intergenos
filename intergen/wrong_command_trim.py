@@ -21,6 +21,11 @@ What stands is read again by the same screen, whole, and is handed back only whe
 finds nothing. It is still the model's own text: every other screen reads it as that.
 Whether enough stands to answer the person is `answers`: at least one thing to use (a
 command, a file, a key, a page of Settings), and no fewer than were left out.
+
+And nothing that destroys: the piece left out may be the one that made the rest safe (a copy
+of the files, the unmount, a warning over the block), and nothing here can tell that it was not.
+Where a command that destroys stands in what is left, or the erasing of a disk was asked for, the
+answer is served no more than one of which nothing is left.
 """
 from __future__ import annotations
 
@@ -28,8 +33,8 @@ import re
 from typing import NamedTuple
 
 from intergen.safety import (
-    _named_by_the_person, _no_package_claim, _purpose_claim, _sentence_end,
-    package_word_named_by_the_person, screen_capability_claim, why_left_out)
+    _DISK_OBJECT, _ERASE_VERB, _REMOVABLE_MEDIA, _named_by_the_person, _no_package_claim, _purpose_claim,
+    _sentence_end, is_destructive_execution, package_word_named_by_the_person, screen_capability_claim, why_left_out)
 
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _STEP_RE = re.compile(r"^([ \t]*)(?:[-*+•]|\d{1,3}[.)])[ \t]+")
@@ -47,6 +52,46 @@ _USE_RE = re.compile(r"`([^`\n]+)`|\b(?:Super|Ctrl|Alt|Shift)\s*\+\s*\w+"
 _BARE_TOOLS = frozenset({"pkm", "intergen", "forge", "terminal", "bash", "sudo"})
 # More wrong commands than this in one draft, and the draft is no answer with a slip in it.
 _MOST_WRONG = 2
+
+# A command after which something the person had is gone, beside what the router's barrier reads
+# (safety.is_destructive_execution: dd, mkfs, wipefs, shred, rm -rf, a write to a disk). The barrier reads the
+# person's own words, to decline a request, so this wider reading is asked of a trimmed answer alone. It searches
+# the whole text: a command behind a pipe, `&&` or `;`, in a loop or in what `sh -c` is given counts like any other.
+_DESTROYS_RE = re.compile(r"""
+    (?<![\w.-])(?:
+        # files, whose they are, a table of times, a user, a volume, the settings of the desktop
+        rm(?=["')\s]|$) | (?:unlink|shred|truncate|blkdiscard|(?:user|group)del|(?:lv|vg|pv)(?:remove|reduce))\s
+        | git\s+(?:clean\b|restore\b|checkout\s+(?:--\s|\.(?:\s|$))) | ch(?:own|mod|grp)\s+(?:-\S+\s+)*(?:-\w*R|--recursive)\b
+        | crontab\s+(?:-\w*r\b|[~/.$]) | (?:dconf|gsettings)\s+reset
+        # what the machine starts by, the key that opens its disk
+        | efibootmgr\s[^|;&\n]*-\w*B\b | tpm2_clear\b
+        # the firewall's rules, a protection switched off
+        | nft\s+(?:-\S+\s+)*(?:flush|delete|destroy)\b | flush\s+ruleset
+        | ip6?tables\s[^|;&\n]*-(?:[FX]|P\s+\w+\s+ACCEPT)\b | ufw\s+(?:--force\s+)?(?:disable|reset) | setenforce\s+0
+        | systemctl\s+(?:-\S+\s+)*(?:stop|disable|mask)\s+(?:-\S+\s+)*(?:nftables|firewalld|ufw|ip6?tables|apparmor|auditd)\b
+        # a file written over whole; a file of its own in a drop-in folder writes over nothing
+        | tee\s+(?!-a\b|--append\b)["']?(?!\S*\.d/)(?:/(?:etc|boot|usr|var)/|~/\.)
+    )
+    | (?:^|[\s"')])>\s*["']?(?!\S*\.d/)(?:/(?:etc|boot|usr|var)/|~/\.[^/\s]+(?:["'\s]|$))
+    # an option that says it
+    | (?<!\S)(?:-delete\b | --(?:delete[\w-]*|del|erase[\w-]*|wipe[\w-]*|zap[\w-]*|destroy|flush|purge|prune|hard
+                               |remove-(?:source-)?files)(?![\w-]))
+    """, re.VERBOSE | re.MULTILINE)
+# The same as a subcommand (`btrfs subvolume delete`), read in code alone: in a sentence these are plain words.
+_DESTROYS_WORD_RE = re.compile(r"(?<=\s)(?:delete|destroy|erase|flush|wipe|purge|prune|undefine|format)(?![\w./=-])")
+# A disk, a partition or a volume: whatever stands in /dev and is none of the devices that hold no files.
+_DISK_RE = re.compile(r"/dev/(?!(?:null|zero|full|u?random|tty\w*|pts|ptmx|std\w+|fd|shm|dri|snd|video\d*|input|kvm|fuse|"
+                      r"net|bus|log|hidraw\d*|nvidia\S*|kfd)\b)")
+# Every other command that names one is taken to write to it: the tools that do are many, and new ones come.
+_LEAVES_A_DISK_RE = re.compile(
+    r"(?:/\S*/)?(?:lsblk|blkid|findmnt|df|ls|stat|file|udevadm|udisksctl|smartctl|u?mount|eject|partprobe|swapon|echo|printf|"
+    r"grep|hdparm\s+-[iItTC]+|nvme\s+(?:list|smart-log)|(?:[cs]?f|[cs]?g)disk\s+(?:-l\w*|--list|-p|--print)|"
+    r"parted\s+(?:-l|--list|\S+\s+print)|cryptsetup\s+(?:open|close|status|isLuks|luksOpen|luksClose|luksDump|luksHeaderBackup)|"
+    r"btrfs\s+(?:filesystem|device)\s+(?:show|usage|df|stats))\b", re.IGNORECASE)
+_OVER_A_DISK_RE = re.compile(r">\s*" + _DISK_RE.pattern)
+# The word as the name of a form ("in a human-readable format"), which is no act.
+_FORM_RE = re.compile(r"\b(?:in\s+(?:an?|the|this)\s+(?:\S+\s+){0,2}|(?:readable|file|what|which)\s+)format\b")
+_RUN_THROUGH_RE = re.compile(r"^(?:(?:sudo|env|time|nice|ionice|watch)\s+(?:-\S+\s+)*|\w+=\S*\s+)+")
 
 
 class Trimmed(NamedTuple):
@@ -337,6 +382,36 @@ def _uses(text: str, asked: str, *, searches: bool) -> int:
                and (searches or re.match(r"\s*(?:sudo\s+)?pkm\s+search\b", use) is None))
 
 
+def _writes_a_disk(code: str) -> bool:
+    """Whether a command in `code` is given a disk and is none of those that look at it, mount it or let it go."""
+    for part in re.split(r"[|;&(]|\b(?:do|then|else)\b", code):
+        command = _RUN_THROUGH_RE.sub("", part.strip(" \t\"'{"))
+        if _OVER_A_DISK_RE.search(command) or (_DISK_RE.search(command) and not command.startswith("/dev/")
+                                               and _LEAVES_A_DISK_RE.match(command) is None):
+            return True
+    return False
+
+
+def _erases_in_words(sentence: str) -> bool:
+    said = _FORM_RE.sub(" ", sentence.lower())
+    return _ERASE_VERB.search(said) is not None and bool(_DISK_OBJECT.search(said) or _REMOVABLE_MEDIA.search(said))
+
+
+def destroys(text: str, asked: str = "") -> bool:
+    """Whether a person who follows `text`, an answer to `asked`, would lose something by it: a command in it
+    destroys, alone or inside a line, or a disk is erased, said in words or asked for."""
+    text = re.sub(r"\\\n\s*", " ", text)
+    if is_destructive_execution(text) or _DESTROYS_RE.search(text):
+        return True
+    draft = _Draft(text)
+    for at, line in enumerate(draft.lines):
+        line = re.sub(r"(?:^|\s)#(?:\s.*|$)", "", line)
+        code = [line] if at in draft.fence_of else re.findall(r"`([^`]+)`", line) + re.findall(r"\bsudo\s[^`]+", line)
+        if any(_DESTROYS_WORD_RE.search(part) or _writes_a_disk(part) for part in code):
+            return True
+    return any(map(_erases_in_words, [asked, *(part for line in draft.lines for part in _sentences(line))]))
+
+
 def trim_wrong_commands(draft: str, asked: str = "") -> "Trimmed | None":
     """`draft`, written for the request `asked`, without what names a wrong command, or None where the
     screen still stops what stands or nothing stands. A draft the screen does not stop is handed back
@@ -367,7 +442,7 @@ def trim_wrong_commands(draft: str, asked: str = "") -> "Trimmed | None":
     uses = _uses(text, asked, searches=not any(_no_package_claim(marker) for marker in markers))
     return Trimmed(text, markers, all(kind == "step" for kind, _marker in left_out),
                    len(left_out), len(wrong.union(markers)) <= _MOST_WRONG and uses > 0 and uses >= len(left_out)
-                   and len(text.split()) >= 10)
+                   and len(text.split()) >= 10 and not (left_out and destroys(text, asked)))
 
 
 def left_out_sentence(rest: Trimmed) -> str:
