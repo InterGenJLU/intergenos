@@ -25426,11 +25426,17 @@ class ConversationRouter(RouterInterface):
     _UPDATE_WHOLE_SYSTEM = frozenset({
         "system", "everything", "all", "packages", "package", "os", "machine",
         "computer", "box", "distro", "distribution", "it", "them", "stuff",
+        "laptop", "pc", "desktop", "workstation", "server", "software", "apps",
+        "applications", "programs", "intergenos",
     })
-    # Determiners / pronouns / politeness stripped when finding an update target.
+    # Determiners / pronouns / politeness stripped when finding an update target,
+    # and the words that say how much of it or when: "update my whole system
+    # right now" put a package named "whole" on the card.
     _UPDATE_TARGET_STOP = frozenset({
         "the", "a", "an", "my", "this", "that", "these", "those", "for", "me",
         "please", "all", "of", "now", "up", "to", "date",
+        "whole", "entire", "complete", "full", "right", "away", "immediately",
+        "today", "tonight", "asap", "again",
     })
 
     @classmethod
