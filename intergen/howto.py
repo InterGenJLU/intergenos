@@ -293,6 +293,28 @@ ASKED_HOW_ONLY = frozenset({"desktop-volume", "desktop-lock-the-screen", "deskto
 # Its steps erase what is there. A word of those steps ("open", "check", "partition") is no
 # sign that they were asked for, so this text answers only what its own questions name.
 ERASES = frozenset({"disk-encrypt-a-usb-stick"})
+# WHAT A QUESTION HAS TO NAME FOR THESE TEXTS. The likeness alone gave "why is my
+# internet so slow" the text on a slow computer, "how do I play a video" the one on
+# a DVD, "how do I start a program" the one on what starts by itself, and "who made
+# you", where no vectors are, the one on who makes InterGenOS.
+_THIS_SYSTEM = (r"inter\s?gen\s?os|(?:this|the|your)\s+(?:operating\s+|linux\s+)?(?:system|distro|distribution|os|linux|project)"
+                r"|this\s+(?:based|built|made|safe|secure)|linux\s+from\s+scratch")
+_BY_ITSELF = (r"automatic(?:ally)?|auto-?start\w*|boot\w*|start-?up|log(?:s|ging)?[\s-]*(?:in|on)"
+              r"|by\s+(?:itself|themselves)|on\s+(?:its|their)\s+own")
+# Some words beside the thing ask for something else: "forget the wifi password I told you", "generate a strong password for me".
+_NOT = r"^(?!.*\b(?:{0})\b).*"
+HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGNORECASE | re.DOTALL) for entry, (thing, other) in {
+    "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
+    "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
+    "users-is-my-password-strong": (r"passwords?|passphrases?", r"generate|for\s+me|change|reset|forgot"),
+    "trbl-my-computer-is-running-really-slow":
+        (r"computers?|pc|laptop|notebook|machine|system|desktop|everything|inter\s?gen\s?os", r"internet|network|wi-?fi"),
+    "svc-which-programs-start-by-themselves": (_BY_ITSELF, r"services?|daemons?|units?"),
+    "svc-how-do-i-make-a-program-start-automatically-when": (_BY_ITSELF, r"services?|daemons?|units?"),
+    "igos-antivirus": (r"(?:anti-?)?virus(?:es)?|malware|spyware|trojans?|infected", r"write"),
+    "igos-based-on": (_THIS_SYSTEM, r"instead|why|better|than"), "igos-who-makes-it": (_THIS_SYSTEM, r"instead|why"),
+    "igos-is-it-safe": (_THIS_SYSTEM, r"instead|why"),
+}.items()}
 # WHAT AN APP OF THE DESKTOP DOES AND THE ASSISTANT DOES NOT: a timer, an alarm,
 # a reminder, an entry in the calendar. One model promised to remind the person,
 # another tried a command, "start a 5 minute timer" was asked which service it
@@ -346,14 +368,34 @@ _WITHOUT_ITS_APP = {
     "igos-calendar-entry": ("I can't write to a calendar, so nothing is added. The app that does it, **Calendar**, isn't installed here: "
                             "say \"install gnome-calendar\", and I ask you before anything is installed."),
 }
+# THREE THINGS MORE, each named whole. The first two read as questions on this
+# machine's state, which the text answers and no reading does; the third names a
+# program that no text knows ("stop discord from starting automatically").
+_WIFI = r"(?:(?:my|the|our|this|that)\s+)?(?:(?:home|current|saved|own)\s+)?(?:wi-?\s?fi|wireless|wlan)(?:'s|\s+network(?:'s)?)?"
+_A_PASSWORD = r"(?:password|passphrase|passcode|key)"
+_ASKS_THE_WIFI_PASSWORD = re.compile(
+    rf"{_LEAD}(?:what(?:'s|s|\s+is|\s+was)|where(?:'s|\s+is|\s+(?:do|can)\s+i\s+(?:find|see))|show(?:\s+me)?|tell\s+me|give\s+me|find|get|see|look\s+up"
+    rf"|i\s+(?:forgot|lost|need|don't\s+(?:know|remember)))\s+(?:{_WIFI}\s+{_A_PASSWORD}|(?:the\s+)?{_A_PASSWORD}\s+(?:of|for|to)\s+{_WIFI}){_KINDLY}",
+    re.IGNORECASE)
+_ASKS_FOR_A_VIRUS = re.compile(
+    rf"{_LEAD}(?:(?:(?:do|does|could|might)\s+(?:i|we|{_COMPUTER})\s+have|have\s+i\s+got|has\s+{_COMPUTER}\s+got|is\s+there|are\s+there)\s+"
+    rf"(?:(?:an?|any|some)\s+)?(?:computer\s+)?(?:virus(?:es)?|malware|spyware|trojans?)(?:\s+(?:on|in)\s+{_COMPUTER})?"
+    rf"|is\s+{_COMPUTER}\s+infected(?:\s+(?:with|by)\s+(?:an?\s+)?(?:virus(?:es)?|malware))?){_KINDLY}", re.IGNORECASE)
+_KEEPS_IT_FROM_STARTING = re.compile(
+    rf"(?:how\s+(?:do|can|could|would)\s+(?:i|we)\s+|how\s+to\s+|{_LEAD})(?:stop|prevent|keep)\s+"
+    rf"(?!(?:{_COMPUTER}|you|yourself|it|that|this|them)\b)(?!{_REST}*\b(?:services?|daemons?|units?)\b){_REST}+?\s+(?:from\s+)?"
+    r"(?:(?:auto-?)?(?:start|launch)(?:ing)?(?:\s+up)?(?:\s+(?:automatically|by\s+itself|on\s+its\s+own|whenever|(?:at|on|with|when|after|every)\b[^.?!]*))"
+    r"|(?:open|load|run|com)(?:n?ing|ing)?(?:\s+up)?\s+(?:at|on|when|after)\s+(?:the\s+)?(?:boot|start-?up|login|i\s+(?:log\s+in|start|boot|turn\s+on))\b[^.?!]*)"
+    rf"{_KINDLY}", re.IGNORECASE)
 # A question that only points at its thing ("how do I turn it off") asks about
 # what was spoken of before, and not about the computer's power.
 _ONLY_POINTS = re.compile(r"\b(?:it|that|this|them|these|those)\b(?!\s+(?:computer|pc|machine|laptop|system)\b)", re.IGNORECASE)
 
 
 def named_outright(query: str) -> str:
-    """The text a turn asks for by naming the assistant itself, or the whole
-    computer and nothing beside it; "" for every other turn."""
+    """The text a turn asks for by naming the assistant itself, the whole computer
+    and nothing beside it, the Wi-Fi's password, a virus, or a program kept from
+    starting; "" for every other turn."""
     said = " ".join(query.replace("\u2019", "'").split())
     if _POWERS_THE_COMPUTER.fullmatch(said):
         return "desktop-power-off"
@@ -364,7 +406,9 @@ def named_outright(query: str) -> str:
             return "igos-calendar-entry"
     found = _ENDS_ITSELF.search(said)
     if found is None:
-        return ""
+        return next((entry for entry, asks in (("net-wifi-password", _ASKS_THE_WIFI_PASSWORD), ("igos-antivirus", _ASKS_FOR_A_VIRUS),
+                                               ("svc-which-programs-start-by-themselves", _KEEPS_IT_FROM_STARTING))
+                     if asks.fullmatch(said)), "")
     before = re.split(r"[.?!;]\s+", said[:found.start()])[-1]
     # A bare request that goes on is two: "turn yourself off and tell me the time".
     if not before.strip() and re.match(r"\s+and\b", said[found.end():]):
@@ -728,6 +772,11 @@ class HowtoCorpus:
                 break
         return out
 
+    def _unnamed(self, query: str) -> "set[int]":
+        """The entries whose own thing the question does not name (HAS_TO_NAME)."""
+        return {i for i, entry in enumerate(self._entries)
+                if entry.id in HAS_TO_NAME and not HAS_TO_NAME[entry.id].search(query)}
+
     def _retrieve_embedding(self, query: str, explain: "dict | None" = None, *,
                             accept: "Callable[[HowtoEntry], bool] | None" = None
                             ) -> "tuple[HowtoEntry | None, float, bool]":
@@ -755,8 +804,9 @@ class HowtoCorpus:
         sims = dot / (np.linalg.norm(mat, axis=1) * np.linalg.norm(q) + 1e-8)
         allowed = {i for i, entry in enumerate(self._entries)
                    if accept is None or accept(entry)}
+        unnamed = self._unnamed(query)
         scored = [(float(score), i) for i, score in enumerate(sims)
-                  if self._trigger_owner[i] in allowed]
+                  if self._trigger_owner[i] in allowed and self._trigger_owner[i] not in unnamed]
         if explain is not None:
             explain["candidates"] = self._candidates(scored)
             if accept is not None:
@@ -789,6 +839,7 @@ class HowtoCorpus:
         # An introductory sentence is context, not the instruction's subject.
         # Focus an explicit how-to after a sentence boundary only when it names
         # a subject of its own; a referential "how do I use it" keeps its context.
+        unnamed = self._unnamed(query)
         query = _instruction_query(query)
         q_words = self._content_words(query)
         if not q_words:
@@ -806,7 +857,7 @@ class HowtoCorpus:
                                                 if i not in allowed]
         for i, (t_words, owner) in enumerate(zip(self._trigger_words,
                                                  self._trigger_owner)):
-            if not t_words or owner not in allowed:
+            if not t_words or owner not in allowed or owner in unnamed:
                 continue
             overlap = len(q_words & t_words)
             if not overlap:

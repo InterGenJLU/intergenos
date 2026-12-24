@@ -1310,7 +1310,7 @@ LEFT_BY_THE_LIST = [
     ("is the printer working with linux", ("part:device", "part:identity", "unit"), "S", "",
      {"part:device": ("printer",), "part:identity": ("linux",)}, MODELS_OWN_WORDS, TOOL_STAGE),
     ("what is the wifi password", ("part:device", "part:security"), "", "is",
-     {"part:device": ("wifi",), "part:security": ("password",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+     {"part:device": ("wifi",), "part:security": ("password",)}, "explain", "explain"),
     ("is there a scanner here", (), "", "", {}, MODELS_OWN_WORDS, TOOL_STAGE),
     # A form an entry above the subject's reading answers stays that entry's.
     ("which printers are installed here", ("part:device",), "S", "", {"part:device": ("printer",)},

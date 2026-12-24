@@ -90,5 +90,19 @@
     "answer": "Open GNOME Settings → Keyboard → \"Input Sources\", click \"+\" to add a layout, and it appears in the top-right menu so you can switch (Super+Space cycles between them). Removing the extras leaves just your chosen layout.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
+  },
+  {
+    "id": "media-play-a-dvd",
+    "domain": "media",
+    "triggers": [
+      "how do I play a dvd",
+      "how do I watch a dvd",
+      "can I play dvds",
+      "play a dvd",
+      "how do I watch a dvd movie"
+    ],
+    "answer": "Put the disc into the drive, open a terminal and start the player **mpv**:\n\n```\nmpv dvd://\n```\n\nIt plays the longest title on the disc, which is usually the film. It doesn't show the menus.\n\nThat is for discs that aren't encrypted, such as home videos. Most films from a shop are encrypted and don't play here: the library that opens them, libdvdcss, is neither installed nor in the package index, because some countries' laws restrict it.\n\nA disc with video files on it, such as `.mp4`, needs none of this: open it in **Files** and double-click the video.",
+    "doc_source": "mpv(1); docs/legal/PATENTS.md, DVD-CSS",
+    "requires": []
   }
 ]

@@ -14,10 +14,15 @@
     "domain": "display",
     "triggers": [
       "how do I set up dual monitors",
-      "how do I use two monitors"
+      "how do I use two monitors",
+      "how do I add a second monitor",
+      "how do I connect a second monitor",
+      "how do I use an external monitor",
+      "how do I connect my laptop to a tv",
+      "how do I mirror my screen"
     ],
-    "answer": "Connect the monitor and open **GNOME Settings → Displays** to arrange the detected outputs and configure their layout. Mixed-DPI and mixed-refresh layouts are supported, but the available modes and behavior depend on the hardware and applications; immediate detection is not guaranteed.\n\nUse `Super+Shift+Left` or `Super+Shift+Right` to move the focused window to the adjacent monitor. If an output is missing, inspect the connection and detected hardware before assuming a layout setting can enable it.",
-    "doc_source": "docs/users/desktop-experience.md",
+    "answer": "Connect the monitor and switch it on, then open **Settings → Displays**, where each monitor the system found is shown:\n\n- **Join** spreads the desktop over both monitors, and **Mirror** shows the same picture on both.\n- Drag the monitors in the picture to where they stand on your desk.\n- **Primary Display** is the one that holds the top bar.\n\nClick **Apply** and then **Keep Changes**, or the old layout comes back by itself. `Super+P` switches between the layouts without Settings, and `Super+Shift+Left` or `Super+Shift+Right` moves a window to the next monitor.\n\nWhat a monitor can show depends on the hardware. If the monitor isn't shown at all, unplug its cable, plug it in again, and check that the monitor is set to that input.",
+    "doc_source": "GNOME Settings 49, Displays; GNOME Shell 49; docs/users/desktop-experience.md",
     "requires": []
   },
   {
@@ -26,8 +31,8 @@
     "triggers": [
       "my second monitor isn't detected"
     ],
-    "answer": "Open GNOME Settings → Displays and click \"Detect Displays\". If it still doesn't show, check the cable/port (some USB-C ports don't carry video) and try re-plugging. Note: on a laptop with an NVIDIA GPU, an external port is sometimes wired only to the NVIDIA card, so the display may need the NVIDIA driver installed (`sudo pkm install nvidia`) before it appears. I can list the connected outputs the kernel sees.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Check that the monitor is on and set to the input the cable is plugged into, then unplug the cable and plug it in again. The system looks for monitors by itself, and **Settings → Displays** shows each one it finds. Some USB-C ports carry no picture, so try another port and another cable too.\n\nIn a terminal, this shows which ports have a monitor on them:\n\n```\ngrep -H . /sys/class/drm/card*-*/status\n```\n\nOn a laptop with an NVIDIA card, a port on the outside is sometimes wired to that card alone. Such a monitor stays dark until the NVIDIA driver is installed: `sudo pkm install nvidia`.",
+    "doc_source": "GNOME Settings 49, Displays; the kernel's /sys/class/drm",
     "requires": []
   },
   {

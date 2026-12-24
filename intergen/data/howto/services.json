@@ -146,10 +146,30 @@
     "id": "svc-how-do-i-make-a-program-start-automatically-when",
     "domain": "services",
     "triggers": [
-      "how do I make a program start automatically when I log in"
+      "how do I make a program start automatically when I log in",
+      "how do I make a program start automatically",
+      "how do I add a program to startup",
+      "how do I start a program at login"
     ],
-    "answer": "This is a per-user desktop autostart (GNOME on Wayland). Drop a `.desktop` launcher in your\nautostart folder:\n```\nmkdir -p ~/.config/autostart\ncp /usr/share/applications/<app>.desktop ~/.config/autostart/\n```\nIt will launch on your next login. (For a background *system* service, use\n`sudo systemctl enable <service>` instead.) GNOME's **Settings** has no autostart pane by\ndefault; the `~/.config/autostart` file is the reliable way.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Open the **Tweaks** app, go to **Startup Applications**, click **+**, choose the program and click **Add**. It starts the next time you log in.\n\nIn a terminal, copying its launcher does the same:\n\n```\nmkdir -p ~/.config/autostart\ncp /usr/share/applications/<app>.desktop ~/.config/autostart/\n```\n\nA service of the system starts with the computer instead: `sudo systemctl enable <name>`.",
+    "doc_source": "GNOME Tweaks 49, Startup Applications; systemctl(1)",
+    "requires": []
+  },
+  {
+    "id": "svc-which-programs-start-by-themselves",
+    "domain": "services",
+    "triggers": [
+      "which programs start automatically",
+      "how do I stop a program from starting at boot",
+      "what starts at boot",
+      "what programs run at startup",
+      "how do I see startup programs",
+      "how do I disable startup programs",
+      "how do I stop a program from starting automatically",
+      "how do I manage startup applications"
+    ],
+    "answer": "Programs that start when you log in are listed in the **Tweaks** app under **Startup Applications**. The trash can beside a program takes it off the list; the program itself stays installed.\n\nServices start with the computer, before anybody logs in. These two lines show the ones that are turned on, the system's and then your own:\n\n```\nsystemctl list-unit-files --type=service --state=enabled\nsystemctl --user list-unit-files --type=service --state=enabled\n```\n\n`sudo systemctl disable <name>` keeps a service from starting at the next boot, and `sudo systemctl enable <name>` takes that back. Turn off only what you know: the login screen, the network and the firewall are on that list too.",
+    "doc_source": "GNOME Tweaks 49, Startup Applications; systemctl(1)",
     "requires": []
   }
 ]

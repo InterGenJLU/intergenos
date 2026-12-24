@@ -3,10 +3,17 @@
     "id": "trbl-my-computer-is-running-really-slow",
     "domain": "troubleshoot",
     "triggers": [
-      "my computer is running really slow"
+      "my computer is running really slow",
+      "my computer is slow",
+      "why is my computer so slow",
+      "how do I speed up my computer",
+      "how do I make my computer faster",
+      "how do I make my pc faster",
+      "why is my laptop so slow",
+      "speed up my computer"
     ],
-    "answer": "Open System Monitor (installed) → Processes and sort by % CPU or Memory to see what's using the resources; you can select a heavy process and click \"End Process\". Also check Settings → Power that you're not stuck on \"Power Saver\" if you want full performance. If it's a fresh slowdown, a reboot clears runaway state.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "First see what takes the time: open **System Monitor**, go to **Processes** and click **CPU** or **Memory** to sort by it. Select a program you don't need and click **End Process…**. If the computer has only just become slow, restart it.\n\nTo make it faster from now on:\n\n- Open **Settings → Power** and choose **Performance** instead of **Power Saver**, where your computer offers it.\n- Let fewer programs start when you log in: **Tweaks → Startup Applications**.\n- Keep some of the disk free. `df -h /` shows how full it is, and you can ask me what takes the space.\n- `free -h` shows the memory. If it is full day after day, only more memory helps.",
+    "doc_source": "GNOME System Monitor 49; GNOME Settings 49, Power; GNOME Tweaks 49",
     "requires": []
   },
   {

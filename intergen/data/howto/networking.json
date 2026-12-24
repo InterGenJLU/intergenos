@@ -254,5 +254,21 @@
     "answer": "A VPN sends this computer's traffic through another network, that of your work or of a VPN provider. You need the file they give you; it holds the address and the keys.\n\n**WireGuard** (the file ends in `.conf`): nothing has to be installed. Open **Settings → Network**, click **+** beside **VPN**, choose **Import from file…** and pick the file. Its name may have at most 15 characters before `.conf` and no space, so rename a longer one first. The same in a terminal:\n\n```\nnmcli connection import type wireguard file <name>.conf\n```\n\n**OpenVPN** (the file ends in `.ovpn`) needs its support installed first:\n\n```\nsudo pkm install NetworkManager-openvpn\n```\n\nThen import the file the same way in **Settings → Network**.\n\nYou turn the VPN on and off there, or in the menu at the top right of the screen. A WireGuard connection is set to switch on by itself.",
     "doc_source": "GNOME Settings 49, Network; nmcli(1); packages/desktop/NetworkManager-openvpn/package.yml",
     "requires": []
+  },
+  {
+    "id": "net-wifi-password",
+    "domain": "networking",
+    "triggers": [
+      "what's my wifi password",
+      "what is my wifi password",
+      "how do I find my wifi password",
+      "how do I see my wifi password",
+      "show me my wifi password",
+      "how do I share my wifi password",
+      "I forgot my wifi password"
+    ],
+    "answer": "Open **Settings → Wi-Fi** and click the small QR code beside the network you are connected to (**Share Network**). The window that opens shows the password, and a phone that scans the code joins the network without typing it.\n\nIn a terminal, this shows the network you are connected to and its password:\n\n```\nnmcli device wifi show-password\n```\n\nYou may be asked for an administrator's password first. If this computer never joined the network, it doesn't have the password: look at the router, where it is often printed on a label.",
+    "doc_source": "GNOME Settings 49, Wi-Fi; nmcli(1)",
+    "requires": []
   }
 ]

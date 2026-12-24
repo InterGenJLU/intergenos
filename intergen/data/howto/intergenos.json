@@ -192,5 +192,71 @@
     "answer": "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code, change it and pass it on. The project's own code is under the **GPL-3.0-or-later** license: the assistant, the **pkm** package manager, the **Forge** installer and the build system. The source code is at https://github.com/InterGenJLU/intergenos.\n\nEvery other package keeps the license its authors gave it. `pkm info <name>` names it, and the license texts are in `/usr/share/licenses` on this machine. The models I offer are under Apache-2.0.\n\nNot everything is open source: the firmware that Wi-Fi cards, graphics cards and other devices need comes from their makers without its source. So do programs such as Google Chrome, Discord, Spotify and Steam, which are fetched only when you ask for them, under their makers' own terms.",
     "doc_source": "README.md, Legal; docs/governance/license-policy.md",
     "requires": []
+  },
+  {
+    "id": "igos-antivirus",
+    "domain": "intergenos",
+    "triggers": [
+      "do I need an antivirus",
+      "scan for viruses",
+      "how do I scan for viruses",
+      "how do I check for viruses",
+      "do I have a virus",
+      "is there an antivirus for InterGenOS",
+      "scan my computer for malware",
+      "do I need antivirus software",
+      "does linux need an antivirus"
+    ],
+    "answer": "There is no virus scanner on this system and none in its package index, so I can't search your files for viruses. What protects this computer works before a program gets in:\n\n- Programs come from the signed package index: **pkm** checks its signature and the checksum of each package before it installs one.\n- The firewall refuses new connections from other computers.\n- A program runs with the rights of your account, and needs an administrator's password to change the system.\n\nNone of this stops a program or a script that you start yourself: it can read and change your files. So install programs with `sudo pkm install <name>`, and run nothing from a web page or a mail that you don't trust.\n\nTo check whether an installed program was changed, compare the files with pkm's records:\n\n```\nsudo pkm verify --all\n```",
+    "doc_source": "docs/users/security-defaults.md; docs/users/package-management.md",
+    "requires": []
+  },
+  {
+    "id": "igos-based-on",
+    "domain": "intergenos",
+    "triggers": [
+      "what is InterGenOS based on",
+      "what distro is InterGenOS based on",
+      "is InterGenOS based on debian",
+      "is InterGenOS based on ubuntu",
+      "is InterGenOS based on arch",
+      "what is this system based on",
+      "is InterGenOS built on linux from scratch"
+    ],
+    "answer": "InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**, the books that teach how to build a Linux system from its source code. It is no version of Debian, Ubuntu, Fedora or Arch, so their packages don't install here: InterGenOS has its own package manager, **pkm**, with its own package index.\n\nThe packages are built from source, apart from named exceptions such as the firmware that devices need and the programs that you choose to download from their makers. The system runs the Linux kernel, systemd and the GNOME desktop.",
+    "doc_source": "README.md; docs/users/security-defaults.md, The Build Chain",
+    "requires": []
+  },
+  {
+    "id": "igos-who-makes-it",
+    "domain": "intergenos",
+    "triggers": [
+      "who makes InterGenOS",
+      "who made InterGenOS",
+      "who develops InterGenOS",
+      "who created InterGenOS",
+      "who is behind InterGenOS",
+      "who owns InterGenOS",
+      "who maintains InterGenOS",
+      "who built InterGenOS"
+    ],
+    "answer": "**InterGenJLU** makes InterGenOS, and has led the project since its first builds in 2015 under the name InterGen Studios. AI models help to write it, and the project says so: each change they helped with names the model in the project's history.\n\nThe source code, that history and the file `AUTHORS`, which lists who took part, are at https://github.com/InterGenJLU/intergenos. InterGenOS stands on the work of Linux From Scratch and of the authors of every program in it.",
+    "doc_source": "AUTHORS; README.md",
+    "requires": []
+  },
+  {
+    "id": "igos-is-it-safe",
+    "domain": "intergenos",
+    "triggers": [
+      "is InterGenOS safe",
+      "is InterGenOS secure",
+      "can I trust InterGenOS",
+      "how safe is InterGenOS",
+      "how secure is InterGenOS",
+      "is InterGenOS safe to use"
+    ],
+    "answer": "Judge it by what is on after the installation, and check each point yourself:\n\n- The firewall refuses new connections from other computers: `systemctl is-active nftables.service` says `active`.\n- The SSH server, which lets somebody log in over the network, is off unless it was turned on: `systemctl is-enabled sshd.service`. If it is on and no SSH key was added, whoever knows your password can log in over the network.\n- pkm installs only packages whose checksum is in the signed index, and `sudo pkm verify --all` compares what is installed with its records.\n- There is no telemetry: no usage or crash reports are sent.\n\nThree things are up to you. Updates install only when you start them: `sudo pkm sync`, then `sudo pkm upgrade --all`. Encryption of the disk is chosen during the installation. Secure Boot is turned on in the computer's firmware, and `mokutil --sb-state` shows whether it is.\n\nAsk me \"is my system secure\" and I check this computer. No system protects you from a program that you start yourself.",
+    "doc_source": "docs/users/security-defaults.md",
+    "requires": []
   }
 ]

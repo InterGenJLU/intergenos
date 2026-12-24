@@ -417,6 +417,134 @@ def test_the_text_on_port_22_says_which_login_the_server_takes():
     assert ("not a password" in port) is not takes_a_password
 
 
+# Twelve texts for what people ask on an ordinary day: each asked in three ways and more, on both floors.
+MORE = {
+    "disp-how-do-i-set-up-dual-monitors": ("Connect the monitor and switch it on", (
+        "how do I add a second monitor", "how do I connect a second monitor", "how do I use an external monitor",
+        "how do I connect my laptop to a tv", "how do I mirror my screen", "add a second monitor")),
+    "net-wifi-password": ("Open **Settings → Wi-Fi** and click the small QR code", (
+        "what's my wifi password", "what is my wifi password", "how do I find my wifi password", "show me my wifi password",
+        "how do I see the password of my wifi", "I forgot my wifi password", "how do I share my wifi password")),
+    "svc-which-programs-start-by-themselves": ("Programs that start when you log in are listed in the **Tweaks** app", (
+        "which programs start automatically", "how do I stop a program from starting at boot", "what starts at boot",
+        "what programs run at startup", "how do I see startup programs", "how do I disable startup programs",
+        "how do I stop discord from starting automatically")),
+    "svc-how-do-i-make-a-program-start-automatically-when": ("Open the **Tweaks** app, go to **Startup Applications**", (
+        "how do I make a program start automatically", "how do I add a program to startup", "how do I start a program at login")),
+    "trbl-my-computer-is-running-really-slow": ("First see what takes the time", (
+        "how do I speed up my computer", "how do I make my computer faster", "why is my computer so slow", "my computer is slow",
+        "speed up my computer")),
+    "user-what-does-chmod-777-mean": ("The three digits are for the file's owner, its group and everyone else", (
+        "what does chmod 755 mean", "what does chmod 644 mean", "what do the numbers in chmod mean", "what does chmod 777 mean",
+        "what is chmod 755", "what does chmod 700 do")),
+    "igos-antivirus": ("There is no virus scanner on this system and none in its package index", (
+        "scan for viruses", "do I need an antivirus", "how do I scan for viruses", "how do I check for viruses", "do I have a virus",
+        "is there an antivirus for InterGenOS", "scan my computer for malware")),
+    "media-play-a-dvd": ("Put the disc into the drive", (
+        "how do I play a dvd", "how do I watch a dvd", "can I play dvds", "play a dvd")),
+    "users-is-my-password-strong": ("I can't tell, and please never type a password to me.", (
+        "is my password strong", "is my password strong enough", "how do I make a strong password", "what makes a password strong",
+        "how do I check if my password is strong", "what is a good password")),
+    "igos-based-on": ("InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**", (
+        "what is InterGenOS based on", "what distro is InterGenOS based on", "is InterGenOS based on debian",
+        "is InterGenOS based on ubuntu", "what is this system based on")),
+    "igos-who-makes-it": ("**InterGenJLU** makes InterGenOS", (
+        "who makes InterGenOS", "who made InterGenOS", "who develops InterGenOS", "who created InterGenOS", "who is behind InterGenOS")),
+    "igos-is-it-safe": ("Judge it by what is on after the installation", (
+        "is InterGenOS safe", "is InterGenOS secure", "can I trust InterGenOS", "how safe is InterGenOS", "is InterGenOS safe to use")),
+}
+
+
+@pytest.mark.parametrize("asked, first", [(asked, first) for first, all_asked in MORE.values() for asked in all_asked])
+def test_what_people_ask_on_an_ordinary_day_is_told_from_its_own_text_on_every_floor(both_floors, asked, first):
+    # The models named a Task Manager and "pkm list start", sent for xrandr, which Wayland doesn't have, and told people to
+    # switch off the assistant's own service; the three questions about InterGenOS itself got one text and none its answer.
+    for router in both_floors:
+        router.reset_conversation_state()
+        result = router.route(asked)
+        assert (result.source, result.text.startswith(first)) == ("explain", True), (asked, result.source, result.text[:200])
+        assert not result.tool_calls
+
+
+@pytest.mark.parametrize("asked, entry", [
+    ("how do I change my wifi password", "net-wifi-password"), ("how do I set a password on my wifi", "net-wifi-password"),
+    ("what's my password", "net-wifi-password"), ("how do I change my password", "net-wifi-password"),
+    ("how do I turn off my second monitor", "disp-how-do-i-set-up-dual-monitors"),
+    ("how do I monitor my cpu", "disp-how-do-i-set-up-dual-monitors"),
+    ("how do I connect a second keyboard", "disp-how-do-i-set-up-dual-monitors"),
+    ("how do I stop a program", "svc-which-programs-start-by-themselves"), ("which programs are running", "svc-which-programs-start-by-themselves"),
+    ("which programs are installed", "svc-which-programs-start-by-themselves"),
+    ("how do I make a program start automatically", "svc-which-programs-start-by-themselves"),
+    ("how do I change the boot order", "svc-which-programs-start-by-themselves"),
+    ("how do I speed up a video", "trbl-my-computer-is-running-really-slow"), ("how do I speed up my mouse", "trbl-my-computer-is-running-really-slow"),
+    ("why is my internet so slow", "trbl-my-computer-is-running-really-slow"), ("my internet is slow", "trbl-my-computer-is-running-really-slow"),
+    ("how do I stop a program from using the internet", "svc-which-programs-start-by-themselves"),
+    ("how do I start a program", "svc-which-programs-start-by-themselves"), ("how do I start a program", "svc-how-do-i-make-a-program-start-automatically-when"),
+    ("how do I see which wifi I am on", "net-wifi-password"), ("how do I change the resolution of my second monitor", "disp-how-do-i-set-up-dual-monitors"),
+    ("what desktop is this", "disp-how-do-i-set-up-dual-monitors"), ("who made you", "igos-who-makes-it"), ("who built you", "igos-who-makes-it"),
+    ("can I trust you", "igos-is-it-safe"),
+    ("is that enough", "users-is-my-password-strong"), ("generate a strong password for me", "users-is-my-password-strong"),
+    ("forget the wifi password i told you before", "net-wifi-password"), ("how do I stop a service from starting at boot?", "svc-which-programs-start-by-themselves"),
+    ("why should I use InterGenOS instead of ubuntu", "igos-based-on"),
+    ("what does error 404 mean", "user-what-does-chmod-777-mean"), ("what does ls mean", "user-what-does-chmod-777-mean"),
+    ("how do I scan a document", "igos-antivirus"), ("how do I use my scanner", "igos-antivirus"), ("how do I scan a qr code", "igos-antivirus"),
+    ("do I need a firewall", "igos-antivirus"), ("do I need a swap file", "igos-antivirus"),
+    ("how do I burn a dvd", "media-play-a-dvd"), ("how do I copy a dvd", "media-play-a-dvd"), ("how do I play a cd", "media-play-a-dvd"),
+    ("how do I play music", "media-play-a-dvd"), ("how do I play a video", "media-play-a-dvd"),
+    ("how do I change my password", "users-is-my-password-strong"), ("how do I store passwords", "users-is-my-password-strong"),
+    ("is my wifi signal strong", "users-is-my-password-strong"), ("what is my password", "users-is-my-password-strong"),
+    ("what is ubuntu based on", "igos-based-on"), ("what is gnome based on", "igos-based-on"), ("what are you based on", "igos-based-on"),
+    ("who makes firefox", "igos-who-makes-it"), ("who made linux", "igos-who-makes-it"), ("who is logged in", "igos-who-makes-it"),
+    ("who owns this file", "igos-who-makes-it"),
+    ("is firefox safe", "igos-is-it-safe"), ("is it safe to update", "igos-is-it-safe"), ("is this website safe", "igos-is-it-safe"),
+    ("is it safe to delete this file", "igos-is-it-safe"), ("is my system secure", "igos-is-it-safe"),
+])
+def test_what_only_sounds_like_one_of_these_does_not_get_its_text(both_floors, asked, entry):
+    for router in both_floors:
+        _prior, _records, _notes, answer = router._explain_reading(asked)
+        assert answer is None or answer[0] != "entry" or answer[1].id != entry, answer
+
+
+def test_what_these_texts_say_of_the_system_is_so():
+    tree = DATA.parents[2]
+    named = {p.name.lower() for p in (tree / "packages").glob("*/*")}
+    assert len(named) > 1000   # the packages were read
+    # no scanner is packaged: on the day one is, this text has to say so
+    assert not named & {"clamav", "clamtk", "rkhunter", "chkrootkit", "maldet", "yara", "sophos"}
+    assert "none in its package index" in _said("igos-antivirus")
+    # the player opens a DVD by itself, and the library for an encrypted one is not packaged
+    dvd = _said("media-play-a-dvd")
+    assert "-Ddvdnav=enabled" in (tree / "packages/extra/mpv/build.sh").read_text(encoding="utf-8") and "mpv dvd://" in dvd
+    assert "libdvdcss" not in named and "libdvdcss, is neither installed nor in the package index" in dvd
+    for package in ("desktop/gnome-tweaks", "core/libpwquality", "desktop/power-profiles-daemon", "core/mokutil"):
+        assert (tree / "packages" / package / "package.yml").is_file(), package
+
+
+def test_a_service_kept_from_starting_is_told_how_a_service_is(both_floors):
+    for router in both_floors:
+        router.reset_conversation_state()
+        assert "sudo systemctl disable <name>" in router.route("how do I stop the ssh service from starting at boot").text
+
+
+def test_the_digits_of_chmod_are_explained_before_the_numbers_people_ask_for():
+    text = _said("user-what-does-chmod-777-mean")
+    for part in ("4 to read, 2 to write and 1 to run", "`755`", "`644`", "`700`", "`600`"):
+        assert text.index(part) < text.index("`777`"), part
+    assert text.index("1 to run") < text.index("`755`")
+
+
+def test_no_text_sends_anybody_to_a_button_or_a_service_that_is_not_meant():
+    everything = {e.id: e.answer for e in HowtoCorpus(data_dir=DATA)._entries}
+    assert not [i for i, a in everything.items() if "Detect Displays" in a]   # Settings 49 has no such button
+    starts = everything["svc-which-programs-start-by-themselves"]
+    assert "intergen" not in starts.lower()
+    assert starts.index("**Startup Applications**") < starts.index("systemctl") and "sudo systemctl enable <name>" in starts
+    password = everything["users-is-my-password-strong"]
+    assert "read -rsp" in password and "pwscore" in password   # typed there, hidden, and never here
+    safe = everything["igos-is-it-safe"]
+    assert "whoever knows your password can log in over the network" in safe   # with no key, SSH takes the password
+
+
 OFF = "igos-assistant-off"
 POWER = "desktop-power-off"
 

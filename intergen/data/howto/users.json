@@ -156,10 +156,15 @@
     "id": "user-what-does-chmod-777-mean",
     "domain": "users",
     "triggers": [
-      "what does chmod 777 mean"
+      "what does chmod 777 mean",
+      "what does chmod 755 mean",
+      "what does chmod 644 mean",
+      "what do the numbers in chmod mean",
+      "what does chmod 700 do",
+      "what is chmod 755"
     ],
-    "answer": "`777` gives **everyone** (owner, group, and all other users) full read + write + execute on the\nfile. The three digits are owner/group/other, and each is read(4)+write(2)+execute(1) added up,\nso `7 = 4+2+1 = rwx`. `777` is almost always too open — it lets any user modify the file. Prefer\n`755` (owner full, others read+execute) for programs or `644` for data files. On a\nsecurity-first system like InterGenOS, avoid `777`.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "The three digits are for the file's owner, its group and everyone else, in that order. Each digit adds up what they may do: 4 to read, 2 to write and 1 to run it, or to enter it if it is a folder.\n\n- `755`: the owner may do everything, everyone else may read it and run it. Usual for programs and folders.\n- `644`: the owner may read and write it, everyone else may only read it. Usual for documents.\n- `700` and `600`: only the owner gets in, with and without running it. For private things such as keys.\n- `777`: everyone may change it. Avoid it.\n\n`chmod 755 <file>` sets it, and `ls -l <file>` shows it as letters, here `rwxr-xr-x`.",
+    "doc_source": "chmod(1)",
     "requires": []
   },
   {
@@ -196,6 +201,22 @@
     ],
     "answer": "To run an individual command as root from your terminal, use `sudo <command>` if your account is authorized. A shell script does not give its commands root privileges: they run with the account that started the script. The same `sudo <command>` form can appear inside a script, but authentication may require an interactive terminal. For an unattended job, arrange authorized execution before starting it; do not put a password in the script. This explanation has not run a command.",
     "doc_source": "packages/core/sudo/package.yml; packages/core/bash/package.yml",
+    "requires": []
+  },
+  {
+    "id": "users-is-my-password-strong",
+    "domain": "users",
+    "triggers": [
+      "is my password strong",
+      "is my password strong enough",
+      "how do I make a strong password",
+      "what makes a password strong",
+      "how do I check if my password is strong",
+      "what is a good password",
+      "how do I choose a good password"
+    ],
+    "answer": "I can't tell, and please never type a password to me. This computer can judge one: copy this line into a terminal, press Enter, type the password, which stays hidden, and press Enter again:\n\n```\nread -rsp 'Password: ' p; echo; printf '%s\\n' \"$p\" | pwscore; unset p\n```\n\nIt answers with a number up to 100, and over 50 is fairly strong. For a weak password it gives the reason instead, for example that it is based on a dictionary word.\n\nA strong password is long: four words or more that have nothing to do with each other are easy to remember and hard to guess. It has no name or date from your life in it, and you use it nowhere else. `passwd` changes the password of your account.",
+    "doc_source": "pwscore(1); passwd(1)",
     "requires": []
   }
 ]

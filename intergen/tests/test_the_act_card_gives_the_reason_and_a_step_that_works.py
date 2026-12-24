@@ -281,7 +281,6 @@ def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_to
     ("turn off the wifi immediately", "Wi-Fi"),
     ("connect me to the wi-fi", "Wi-Fi"),
     ("please switch my network off now", "Network"),
-    ("mute the sound", "Sound"),
     ("turn the sound down", "Sound"),
     ("set the volume to 30 percent", "Sound"),
     ("switch sound output to different speakers", "Sound"),
@@ -290,6 +289,12 @@ def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_to
 ))
 def test_an_act_a_page_of_settings_does_is_told_with_that_page(made, typed, page):  # noqa: ANN001
     assert _said(made, typed) == f"You can make this change yourself in Settings: open Settings → {page}."
+
+
+@pytest.mark.parametrize("typed, begins", (("mute the sound", "Use the volume keys on the keyboard"),
+                                           ("please lock the screen immediately.", "Press **Super+L**")))
+def test_an_act_with_a_text_of_its_own_is_taught_from_it(made, typed, begins):  # noqa: ANN001
+    assert f"This is how it is done:\n\n{begins}" in _said(made, typed)
 
 
 CAMERA_OFF = "To be sure nothing sees you, cover the camera, or unplug it if it has a cable."
@@ -311,7 +316,7 @@ def test_a_camera_and_a_microphone_are_told_what_really_stops_them(made, typed, 
 
 
 @pytest.mark.parametrize("typed", (
-    "turn off the power", "please lock the screen immediately.",
+    "turn off the power", 
     "turn on the keyboard backlight", "change the name of config",
     # a page that pairs, picks or arranges a device turns none off
     "turn off the keyboard", "disable the mouse", "turn off the monitor", "turn on the headphones",
