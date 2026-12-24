@@ -74,6 +74,10 @@ KEPT = (
     # a name that only begins like a held one
     "/etc/rc.local.old", "/etc/ld.so.preload.txt", "/etc/ssh/sshd_config.d.old/probe.conf",
 )
+# How many places of each kind the floor holds: one taken out, or put in, is a
+# change made on purpose, here too.
+COUNTS = {"starts_on_its_own": 92, "identity_auth_privilege": 61, "boot_integrity": 25,
+          "network_trust": 8, "opens_the_machine": 10, "loaded_everywhere": 34}
 FORMS = ("rm {}", "tee -a {}", "echo probe >> {}", "echo probe > {}", "truncate -s 0 {}", "cp /dev/null {}",
          "mv {} /tmp/probe", "chmod 0777 {}", "ln -sf /tmp/probe {}")
 
@@ -130,7 +134,7 @@ class APlaceOfAHeldKindIsHeld(unittest.TestCase):
 
     def test_every_place_of_the_floor_is_refused_with_a_reason_of_its_own(self):
         kinds = getattr(wf, "KIND_PLACES", {})
-        self.assertGreater(sum(map(len, kinds.values())), 150)
+        self.assertEqual({kind: len(set(places)) for kind, places in kinds.items()}, COUNTS)
         for kind, places in kinds.items():
             for place in places:
                 with self.subTest(place=place):
