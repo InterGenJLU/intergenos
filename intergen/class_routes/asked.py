@@ -42,16 +42,46 @@ def holds(words: str, phrases: tuple[str, ...]) -> bool:
                for phrase in phrases)
 
 
+def open_words(typed: str) -> str | None:
+    """The words of a request that a reading of this machine may answer, or
+    None: one for advice, a cause or a way, or about another machine or place."""
+    words, place = said(typed), another_place_named(typed)
+    # "without running any commands" closes a request as a place does.
+    if holds(words, _NO_READING) or (
+            place is not None and not place.startswith("without ")
+            and not holds(said(place), _OF_THIS_MACHINE)):
+        return None
+    return words
+
+
 def subject(typed: str, rows: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]
             ) -> str | None:
-    """The name of the row that the request asks about, or None: no row, a
-    request that no reading answers, or one about another machine or place."""
-    words, place = said(typed), another_place_named(typed)
-    if holds(words, _NO_READING) or (
-            place is not None and not holds(said(place), _OF_THIS_MACHINE)):
+    """The name of the row that the request asks about, or None: no row, or a
+    request that no reading answers."""
+    words = open_words(typed)
+    return None if words is None else next(
+        (name for name, phrases, others in rows
+         if holds(words, phrases) and not holds(words, others)), None)
+
+
+def yes_or_no(words: str) -> bool:
+    """Whether the words ask a question that yes or no opens the answer to."""
+    return bool(re.search(r"^ (?:(?:hey|so|and|ok|okay|well|please|plaese) )*"
+                          r"(?:is|are|am|do|does|did|has|have|any) ", words))
+
+
+def gib(size: int) -> str:
+    """A size as the memory and the file systems count it."""
+    return f"{size / 2**30:.1f} GiB" if size >= 2**30 else f"{size / 2**20:.0f} MiB"
+
+
+def ran_nothing(router: walk.ConversationRouter, what: str) -> str | None:
+    """Where the request forbids running a command: that ``what`` was not read
+    and how to have it. None where it forbids nothing."""
+    if not getattr(router, "_turn_forbids_tools", False):
         return None
-    return next((name for name, phrases, others in rows
-                 if holds(words, phrases) and not holds(words, others)), None)
+    return (f"As you asked, I ran nothing, so I have not read {what}. Ask again without "
+            "that and I will read it.")
 
 
 def listed(names: list[str]) -> str:

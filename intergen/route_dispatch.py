@@ -372,7 +372,8 @@ NAMER: str | None = None
 KINDS = (
     # a state of this machine, or a file on it
     _kind("read", "direct_answer ip",
-          routes=("attached_devices", "connection", "printers"),
+          routes=("attached_devices", "connection", "printers", "services",
+                  "machine_state", "memory_use"),
           then="state_cache keyword semantic system_map state_question_guard "
                "file_lifecycle llm_tools subject_reading",
           general=False, least_margin=0.4),

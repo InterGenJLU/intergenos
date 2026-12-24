@@ -16,6 +16,9 @@ _SUBJECTS = (
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     if asked.subject(typed, _SUBJECTS) is None:
         return None
+    untold = asked.ran_nothing(router, "which printers are set up")
+    if untold:
+        return asked.answered(router, turn, untold, "printers")
     result = printer.read("/")
     if result["errors"]:
         return None

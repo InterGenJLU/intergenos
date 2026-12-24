@@ -101,6 +101,23 @@ def asks_for_an_act(text: str) -> bool:
     return False
 
 
+# A look at how the machine is, though an act word opens it ("give me a status
+# overview of my system"). The words are the whole request: with anything
+# beside them it is none, so no act passes for a look.
+_LOOK = re.compile(
+    r"(?:(?:hey|hi|so|ok|okay|please|just|can you|could you|would you|will you) )*"
+    r"(?:give|get|show|tell|send) (?:me|us) (?:(?:a|an|the|my|quick|short|brief|full|complete|current|general|"
+    r"overall|system|machine|computer|health) )*"
+    r"(?:status|state|health|overview|summary|report)(?: (?:overview|summary|report))?"
+    r"(?: (?:of|on|for|about) (?:my|this|the) (?:system|machine|computer|laptop|pc))"
+    r"(?: (?:please|now|right now|today))*")
+
+
+def asks_for_a_look(text: str) -> bool:
+    """True where the whole of ``text`` asks to be told how this machine is."""
+    return bool(_LOOK.fullmatch(" ".join(_TOKEN.findall(text.lower().replace("’", "'")))))
+
+
 _MEANS = frozenset("mean meaning means meant".split())
 _MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
 _DOING = frozenset(

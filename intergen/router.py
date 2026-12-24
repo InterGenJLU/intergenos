@@ -11474,7 +11474,9 @@ class ConversationRouter(RouterInterface):
                                  kind: "route_dispatch.Kind | None") -> str:
         """Why the kind a turn is named by is not followed; empty where it
         is. Whatever the namer says, no kind but act takes a request for an
-        act, whose card stands in the ladder; and no kind takes a split request, or one
+        act, whose card stands in the ladder: a request to be told how this
+        machine is, though it opens with an act word (asks_for_a_look), is
+        none and may be read. And no kind takes a split request, or one
         beside a request to remember, of which it would answer a half; a turn
         that carries an earlier subject, which its own text does not name; or
         a turn that is the model's own (_the_models_own_turn), a general
@@ -11489,8 +11491,9 @@ class ConversationRouter(RouterInterface):
         if named.margin < kind.least_margin:
             return "not sure"
         if kind.name != "act":
-            from intergen.request_asked import asks_for_an_act
-            if asks_for_an_act(turn.dispatch.text):
+            from intergen.request_asked import asks_for_a_look, asks_for_an_act
+            if asks_for_an_act(turn.dispatch.text) and not (
+                    kind.name == "read" and asks_for_a_look(turn.dispatch.text)):
                 return "the request asks for an act"
         if turn.decomposition.needs_decomposition:
             return "the request is split (needs_decomposition)"
