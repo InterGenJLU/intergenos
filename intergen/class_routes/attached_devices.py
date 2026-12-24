@@ -1,0 +1,193 @@
+"""The route of what is connected to this machine: monitors, USB devices,
+drives and cards, cameras, sound and graphics cards, a scanner, a dock, and
+what speaks over Bluetooth (intergen.readings.attached and bluetooth).
+
+Where a thing is outside the reading, a wired headphone plug or a paired
+device that is not connected, the answer says so and where to look.
+"""
+
+from __future__ import annotations
+
+import re
+
+from intergen.class_routes import asked
+from intergen.readings import attached, bluetooth
+from intergen.state_cache import read_display_adapters
+
+_STATE = ("brightness", "resolution", "refresh rate", "volume", "temperature", "hot", "full",
+          "space", "system monitor", "speed", "quality")
+_SUBJECTS = (
+    ("dock", ("docked", "dock", "docking station", "undocked"), _STATE),
+    ("fingerprint", ("fingerprint reader", "fingerprint sensor", "fingerprint scanner"), ()),
+    ("bluetooth device", ("bluetooth device", "bluetooth keyboard", "bluetooth mouse",
+                          "bluetooth headphone", "bluetooth headset", "bluetooth speaker",
+                          "over bluetooth", "by bluetooth", "via bluetooth", "paired"), ()),
+    ("bluetooth", ("bluetooth",), ()),
+    ("headphone", ("headphone", "headset", "earphone", "earbud"), _STATE),
+    ("monitor", ("monitor", "display", "screen"), _STATE + ("lock", "screenshot", "app")),
+    ("camera", ("webcam", "camera"), _STATE),
+    ("scanner", ("scanner",), ("virus", "security", "port", "malware")),
+    ("card", ("sd card", "memory card", "microsd", "micro sd"), _STATE),
+    ("drive", ("external hard drive", "external drive", "external disk", "external ssd",
+               "usb drive", "usb stick", "thumb drive", "flash drive", "usb disk"), _STATE),
+    ("sound card", ("sound card", "audio card", "sound device", "audio device"), _STATE),
+    ("graphics card", ("graphics card", "video card", "graphics adapter", "gpu"),
+     _STATE + ("used", "usage", "using", "memory", "vram", "running", "load", "utilization")),
+    ("usb", ("usb device", "usb port", "usb", "plugged in"), _STATE + ("battery", "charger")),
+)
+_NO_BLUETOOTH = "This machine has no Bluetooth adapter"
+_MAKERS = (("advanced micro devices", "AMD"), ("nvidia", "NVIDIA"), ("intel", "Intel"))
+
+
+def _size(number: int) -> str:
+    return f"{number / 1e12:.1f} TB" if number >= 1e12 else f"{number / 1e9:.0f} GB"
+
+
+def _drive(row: dict) -> str:
+    model = " ".join(row["model"].split())
+    return f"{model or 'a drive'} ({_size(row['size_bytes'])}, {row['name']})"
+
+
+def _count(names: list[str], one: str, more: str) -> str:
+    """One thing or several, each by its name."""
+    return (f"One {one} is" if len(names) == 1 else f"{len(names)} {more} are")
+
+
+def _adapter(line: str) -> str:
+    """A graphics card's name out of its line: the maker as people call it, and
+    the model in the last brackets."""
+    whole = re.sub(r"\s*\(rev \w+\)$", "", line.split(": ", 1)[-1])
+    maker = next((short for long, short in _MAKERS if whole.lower().startswith(long)), "")
+    named = [part for part in re.findall(r"\[([^\]]+)\]", whole) if part != "AMD/ATI"]
+    return f"{maker} {named[-1]}" if maker and named else whole
+
+
+def _graphics(_rows: list[dict]) -> str | None:
+    lines = [line for line in (read_display_adapters() or "").splitlines() if ": " in line]
+    names = [_adapter(line) for line in lines]
+    if not names:
+        return None
+    return (f"This machine has one graphics card: {names[0]}." if len(names) == 1 else
+            f"This machine has {len(names)} graphics cards: {asked.listed(names)}.")
+
+
+def _radio(_rows: list[dict]) -> str | None:
+    result = bluetooth.read("/")
+    if result["errors"]:
+        return None
+    held = [row for row in result["readings"] if row["kind"] == "controller"]
+    radios = [row for row in result["readings"] if row["kind"] == "radio"]
+    if not held and not radios:
+        return f"{_NO_BLUETOOTH}."
+    if any(row["hard_blocked"] for row in radios):
+        return "This machine has Bluetooth, and a hardware switch keeps it off."
+    if any(row["soft_blocked"] for row in radios) or not held:
+        return "This machine has Bluetooth, and it is switched off."
+    return ("This machine has Bluetooth, and nothing blocks its radio. Whether the desktop has it "
+            "switched on stands under Settings, Bluetooth.")
+
+
+def _over_bluetooth(rows: list[dict]) -> str | None:
+    radio = _radio(rows)
+    if radio is None or radio.startswith(_NO_BLUETOOTH):
+        return radio and (_NO_BLUETOOTH + ", so nothing is paired or connected over Bluetooth.")
+    names = _names(rows, "bluetooth device")
+    told = (f"{_count(names, 'device', 'devices')} connected over Bluetooth: {asked.listed(names)}."
+            if names else "No keyboard, mouse or other input device is connected over Bluetooth.")
+    return told + (" Paired devices that are not connected are not read here: Settings, Bluetooth "
+                   "lists them, and so does `bluetoothctl devices Paired`.")
+
+
+def _names(rows: list[dict], kind: str) -> list[str]:
+    return [row["name"] for row in rows if row["kind"] == kind]
+
+
+def _monitors(rows: list[dict]) -> str:
+    outside = [row["name"] for row in rows if row["kind"] == "monitor" and not row["built_in"]]
+    inside = any(row["kind"] == "monitor" and row["built_in"] for row in rows)
+    if inside:
+        return ("Only the built-in screen is connected; no external monitor is." if not outside else
+                f"{_count(outside, 'external monitor', 'external monitors')} connected "
+                f"({asked.listed(outside)}), beside the built-in screen.")
+    if not outside:
+        return "No monitor is connected to this machine."
+    second = " There is no second one." if len(outside) == 1 else ""
+    return f"{_count(outside, 'monitor', 'monitors')} connected: {asked.listed(outside)}.{second}"
+
+
+def _cards(rows: list[dict]) -> str:
+    drives = [row for row in rows if row["kind"] == "drive" and row["size_bytes"]]
+    cards = [_drive(row) for row in drives if row["card"]]
+    if cards:
+        return f"Yes, a memory card is inserted: {asked.listed(cards)}."
+    maybe = [_drive(row) for row in drives if row["removable"] and row["by_usb"]]
+    return "No SD card is inserted." + (
+        f" A card in a USB reader shows as a drive, and there is {asked.listed(maybe)}." if maybe else "")
+
+
+def _drives(rows: list[dict]) -> str:
+    found = [_drive(row) for row in rows if row["kind"] == "drive" and row["size_bytes"]
+             and (row["by_usb"] or row["removable"]) and not row["card"]]
+    return (f"Yes. {_count(found, 'external drive', 'external drives')} connected: {asked.listed(found)}."
+            if found else "No external drive is connected.")
+
+
+def _dock(rows: list[dict]) -> str:
+    if any(row["kind"] == "dock" and row["docked"] for row in rows):
+        return "Yes, this machine is docked."
+    named = [name for name in _names(rows, "usb") if "dock" in name.lower()]
+    return (f"A dock is connected by USB: {asked.listed(named)}." if named else
+            "No dock is connected: the machine reports none, and no USB device calls itself one.")
+
+
+def _usb_by_name(thing: str, wanted: str, interface: str | None = None):  # noqa: ANN202
+    def said(rows: list[dict]) -> str:
+        usb = [row for row in rows if row["kind"] == "usb"]
+        found = [row["name"] for row in usb
+                 if wanted in row["name"].lower() or interface in row["interfaces"]]
+        if found:
+            return f"Yes, there is a {thing}: {asked.listed(found)}."
+        return (f"No {thing} shows among this machine's USB devices"
+                + (f": {asked.listed([row['name'] for row in usb])}." if usb else ": none is connected.")
+                + (" A scanner on the network is not read here." if thing == "scanner" else ""))
+    return said
+
+
+def _headphones(rows: list[dict]) -> str:
+    found = [name for kind in ("usb", "bluetooth device") for name in _names(rows, kind)
+             if re.search(r"head(?:phone|set)|ear(?:phone|bud)|airpod", name.lower())]
+    if found:
+        return f"Yes, by their name these are connected: {asked.listed(found)}."
+    return ("No USB or Bluetooth device here calls itself headphones. A plain headphone plug is not "
+            "read here: Settings, Sound shows the output in use.")
+
+
+def _listing(kind: str, one: str, more: str):  # noqa: ANN202
+    def said(rows: list[dict]) -> str:
+        names = _names(rows, kind)
+        return (f"{_count(names, one, more)} connected: {asked.listed(names)}." if names
+                else f"This machine has no {one}." if kind != "usb" else "No USB device is connected.")
+    return said
+
+
+_ANSWERS = {
+    "dock": _dock, "bluetooth": _radio, "bluetooth device": _over_bluetooth,
+    "headphone": _headphones, "monitor": _monitors, "card": _cards, "drive": _drives,
+    "graphics card": _graphics,
+    "fingerprint": _usb_by_name("fingerprint reader", "fingerprint"),
+    "scanner": _usb_by_name("scanner", "scan", "06"),
+    "camera": _listing("camera", "camera", "cameras"),
+    "sound card": _listing("sound card", "sound card", "sound cards"),
+    "usb": _listing("usb", "USB device", "USB devices"),
+}
+
+
+def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    about = asked.subject(typed, _SUBJECTS)
+    if about is None:
+        return None
+    result = attached.read("/")
+    if result["errors"]:
+        return None
+    told = _ANSWERS[about](result["readings"])
+    return told and asked.answered(router, turn, told, "attached_devices")

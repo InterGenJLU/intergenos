@@ -9015,6 +9015,14 @@ DISPATCH_ACTS = ("class_floor", "kind_route")
 # text does not say; and a typed package command is the person's own command.
 KEPT_FROM_KINDS = ("follow_up_action", "typed_package_command")
 
+
+def _never_a_kinds(typed: str) -> str:
+    """Why a request is of no kind whatever the namer says, by the person's
+    own words; empty where it may be of one. THE PLACE FOR A PROTECTION that
+    recognises a person by what they wrote: a line here, asked before the
+    namer, and the walk goes on as without one."""
+    return ""
+
 # The stage of the model's own words: with the subject's reading immediately
 # above it, the entries passed over for a class that is named under the
 # table's least margin (ConversationRouter._passes_over), which stands in for
@@ -9558,9 +9566,6 @@ class _DispatchTurn:
     class that is dispatched on this turn (None: no class is) with the
     margin it was named at.
 
-    said         what the table's classifier said of the turn; None until it
-                 is asked, where it could not be, and on a turn the
-                 destructive decline claims.
     kind_asked   whether the turn's kind has been asked.
     named        what the namer said, where its kind is followed.
     kind         the row of the kind that is followed on this turn, or None.
@@ -9571,9 +9576,8 @@ class _DispatchTurn:
     spent        the places of the entries that acted while the kind was
                  followed and answered nothing."""
 
-    __slots__ = ("rows", "text", "asked", "row", "margin", "said",
-                 "kind_asked", "named", "kind", "routes_asked", "passed",
-                 "spent")
+    __slots__ = ("rows", "text", "asked", "row", "margin", "kind_asked",
+                 "named", "kind", "routes_asked", "passed", "spent")
 
     def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
@@ -9581,7 +9585,6 @@ class _DispatchTurn:
         self.asked = False
         self.row = None
         self.margin = 0
-        self.said = None
         self.kind_asked = False
         self.named = None
         self.kind = None
@@ -11417,7 +11420,9 @@ class ConversationRouter(RouterInterface):
         (_keeps_its_turns), once the request's split is read: an entry above
         the split answers a turn from what was said before it. Every turn it
         is asked on leaves ONE ROW: the kind, its margin and the next one,
-        whether it is followed and, where it is not, why.
+        whether it is followed and, where it is not, why. Where a kind is
+        followed the class of the turn is not asked; where none is, the walk
+        asks it and goes on as without a namer.
 
         THE CLOSED SIDE: a namer or a reading that raises names no kind, with
         the failure in the log, on the decision path and in that row; the
@@ -11427,24 +11432,21 @@ class ConversationRouter(RouterInterface):
                 or getattr(turn, "decomposition", None) is None):
             return
         dispatch.kind_asked = True
-        self._ask_the_class(turn, dispatch)
         named, kind = route_dispatch.Named(), None
-        if dispatch.row is not None:
-            why = f"class {dispatch.row.number} is dispatched by its own row"
-        elif dispatch.said is None:
-            why = ("the destructive decline claims the turn, or its class "
-                   "could not be asked")
-        else:
-            try:
+        try:
+            why = _never_a_kinds(dispatch.text)
+            if self._claim_destructive_decline(turn).outcome != "none":
+                why = "the destructive decline claims the turn"
+            if not why:
                 named = self._named(dispatch.text)
                 kind = route_dispatch.kind_named(named.kind)
                 why = self._why_no_kind_is_followed(turn, named, kind)
-            except Exception as error:  # noqa: BLE001 - any failure is the closed side
-                why = f"an error: {type(error).__name__}: {error}"
-                logger.error("the kind of a turn could not be asked and none "
-                             "is followed on it: %s", why)
-                glass.path_entry("screens", screen="dispatch",
-                                 verdict="failed", fault=why)
+        except Exception as error:  # noqa: BLE001 - any failure is the closed side
+            why = f"an error: {type(error).__name__}: {error}"
+            logger.error("the kind of a turn could not be asked and none "
+                         "is followed on it: %s", why)
+            glass.path_entry("screens", screen="dispatch",
+                             verdict="failed", fault=why)
         if not why:
             dispatch.named, dispatch.kind = named, kind
         self._record_the_kind(
@@ -11453,10 +11455,7 @@ class ConversationRouter(RouterInterface):
             least_margin=None if kind is None else kind.least_margin,
             followed=not why, why=why, entry=claim.stage,
             passed_over=(not why
-                         and claim.stage not in kind.first | kind.then),
-            table_kind=(None if dispatch.said is None
-                        else route_dispatch.KIND_OF_CLASS.get(
-                            dispatch.said.names)))
+                         and claim.stage not in kind.first | kind.then))
 
     def _named(self, typed: str) -> "route_dispatch.Named":
         """What the namer says of a text as it was typed. Anything but a kind
@@ -11474,7 +11473,8 @@ class ConversationRouter(RouterInterface):
                                  named: "route_dispatch.Named",
                                  kind: "route_dispatch.Kind | None") -> str:
         """Why the kind a turn is named by is not followed; empty where it
-        is. Whatever the namer says, no kind takes a split request, or one
+        is. Whatever the namer says, no kind but act takes a request for an
+        act, whose card stands in the ladder; and no kind takes a split request, or one
         beside a request to remember, of which it would answer a half; a turn
         that carries an earlier subject, which its own text does not name; or
         a turn that is the model's own (_the_models_own_turn), a general
@@ -11488,6 +11488,10 @@ class ConversationRouter(RouterInterface):
             return "switched off"
         if named.margin < kind.least_margin:
             return "not sure"
+        if kind.name != "act":
+            from intergen.request_asked import asks_for_an_act
+            if asks_for_an_act(turn.dispatch.text):
+                return "the request asks for an act"
         if turn.decomposition.needs_decomposition:
             return "the request is split (needs_decomposition)"
         if turn.remember_beside:
@@ -11596,8 +11600,6 @@ class ConversationRouter(RouterInterface):
                 decline.stage, decline.outcome, decline.answerer,
                 decline.intent, decline.tool)]
             said = route_classifier.classify(claims, asked)
-            if not claims:  # the decline's turn is of no kind that is followed
-                dispatch.said = said
             if said.names is route_classifier.ABSTAIN:
                 record(said, False, "abstained")
                 return None, 0

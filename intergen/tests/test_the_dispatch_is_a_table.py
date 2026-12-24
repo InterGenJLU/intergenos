@@ -111,7 +111,7 @@ def test_the_disk_space_class_alone_is_switched_on_with_its_route():
     assert {row.mark for row in rd.TABLE if row.number != 3} == {
         rd.NOT_DISPATCHING}
     assert rd.dispatching() == frozenset({3})
-    assert router.LADDER_ROUTES == ("disk_usage_probe",)
+    assert "disk_usage_probe" in router.LADDER_ROUTES
     assert "direct_answer" in BY_CLASS[3].stages.allowed
     assert "llm_freeform" in BY_CLASS[3].stages.forbidden
 

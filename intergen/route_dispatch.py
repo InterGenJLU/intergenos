@@ -371,14 +371,15 @@ NAMER: str | None = None
 
 KINDS = (
     # a state of this machine, or a file on it
-    _kind("read", "direct_answer ip state_cache",
-          then="keyword semantic system_map state_question_guard "
+    _kind("read", "direct_answer ip",
+          routes=("attached_devices", "connection", "printers"),
+          then="state_cache keyword semantic system_map state_question_guard "
                "file_lifecycle llm_tools subject_reading",
-          general=False, least_margin=0.3),
+          general=False, least_margin=0.4),
     # how something is done here, or what it is
-    _kind("manual", "explain", least_margin=0.3),
+    _kind("manual", "explain", least_margin=0.5),
     # something live, or of the world outside
-    _kind("web", "current_data_offer explicit_web_search", least_margin=0.3),
+    _kind("web", "current_data_offer explicit_web_search", least_margin=0.4),
     # a change to this machine
     _kind("act", "keyword semantic file_lifecycle llm_tools act_card"),
     # something to remember or to forget

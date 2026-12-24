@@ -134,7 +134,7 @@ def test_as_the_tables_stand_no_kind_is_switched_on_and_no_namer_is_set(
 def test_every_file_of_the_routes_is_named_and_loaded():
     folder = Path(class_routes.__file__).parent
     assert {file.stem for file in folder.glob("*.py")} == {
-        "__init__", *class_routes.ROUTES}
+        "__init__", "asked", *class_routes.ROUTES}  # asked: what the routes share
     assert router.LADDER_ROUTES == class_routes.ROUTES
     assert class_routes.faults(rd.NAMER) == ()
     with pytest.raises(LookupError, match="'elsewhere' is no route"):
@@ -177,7 +177,7 @@ def test_a_row_that_does_not_hold_is_named_and_nothing_is_dispatched(
 
 def test_a_name_of_two_rows_and_a_class_of_no_kind_are_faults(monkeypatch):
     monkeypatch.setattr(rd, "KINDS", (*rd.KINDS, rd.Kind("web")))
-    assert rd.kind_faults(router.LADDER_STAGES) == (
+    assert rd.kind_faults(router.LADDER_STAGES, class_routes.ROUTES) == (
         "the kind 'web' has 2 rows",) * 2
     monkeypatch.setattr(rd, "KINDS", rd.KINDS[1:-1])
     assert rd.kind_faults(router.LADDER_STAGES) == (
@@ -236,22 +236,22 @@ def test_a_kind_that_is_followed_is_answered_by_its_route(
     assert asked == ["silent", "made_up"]
     assert rows == [("kind_choice", {
         "kind": "manual", "margin": 0.9, "runner_up": "read",
-        "least_margin": 0.3, "followed": True, "why": "",
-        "entry": "direct_answer", "passed_over": True, "table_kind": None})]
+        "least_margin": 0.5, "followed": True, "why": "",
+        "entry": "direct_answer", "passed_over": True})]
     assert ("screens", {
         "screen": "dispatch", "verdict": "kind_route", "route": "made_up",
         "kind": "manual", "margin": 0.9, "before": "direct_answer"}) in path
 
 
 @pytest.mark.parametrize("before, text, why", [
-    ((), "format my disk and show what takes the most disk space", None),
-    ((), "what is taking up the most space on my disk",
-     "class 3 is dispatched by its own row"),
+    ((), "format my disk and show what takes the most disk space",
+     "the destructive decline claims the turn"),
+    ((), "turn off the bluetooth", "the request asks for an act"),
     (("what is the firewall",), "is it running?",
      "the turn carries an earlier subject"),
     ((), "what time is it and how much memory do i have",
      "the request is split (needs_decomposition)"),
-], ids=["the destructive decline's", "a class of the table", "a follow-up",
+], ids=["the destructive decline's", "a request for an act", "a follow-up",
         "a split request"])
 def test_the_turns_no_kind_takes_whatever_the_namer_says(
         walked, monkeypatch, rows, before, text, why):
@@ -449,3 +449,26 @@ def test_an_entry_that_keeps_its_turns_acts_whatever_the_kind(
         assert (walk.answered(), asked) == ("wrong", [])
         return
     assert (walk.answered(), walk.ran, asked) == ("kept", [stage], ["silent"])
+
+
+def test_where_a_kind_is_followed_the_class_of_the_turn_is_not_asked(
+        walked, monkeypatch, rows):
+    """The kind stands in front of the table of classes: a turn that the disk
+    space class is named for goes to its kind's route. Without a kind it is
+    the class's, as before."""
+    text = "what is taking up the most space on my disk"
+    monkeypatch.setattr(router._disk_usage, "answer",
+                        lambda *_args, **_kwargs: "what takes the space")
+    named = []
+    classify = router.route_classifier.classify
+    monkeypatch.setattr(router.route_classifier, "classify",
+                        lambda claims, typed, *rest: named.append(typed)
+                        or classify(claims, typed, *rest))
+    _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "manual", routes=("made_up",), **ON)
+    _namer(monkeypatch, SURE)
+    assert _said(walked.router, text) == ("made_up", "the route's")
+    assert named == []
+    _namer(monkeypatch, rd.Named(why="not sure"))
+    assert _said(walked.router, text)[1] == "what takes the space"
+    assert named == [text]

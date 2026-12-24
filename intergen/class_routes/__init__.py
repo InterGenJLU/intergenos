@@ -37,7 +37,8 @@ from collections.abc import Callable
 from typing import Any
 
 # The routes, a name a file.
-ROUTES: tuple[str, ...] = ("disk_usage_probe",)
+ROUTES: tuple[str, ...] = ("disk_usage_probe", "attached_devices", "connection",
+                           "printers")
 
 
 def _function(module: str, name: str) -> Callable[..., Any]:

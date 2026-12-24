@@ -167,7 +167,7 @@ def _answered(walker, text: str) -> tuple:  # noqa: ANN001
 
 def test_as_the_table_stands_the_disk_space_class_alone_is_dispatched(walked):
     assert sys.modules[type(walked.router).__module__] is router
-    assert router.LADDER_ROUTES == ("disk_usage_probe",)
+    assert "disk_usage_probe" in router.LADDER_ROUTES
     rows, fault = router._dispatch_loaded()
     assert fault is None and sorted(rows) == list(range(1, 11))
     assert [number for number, row in sorted(rows.items())
