@@ -10,7 +10,8 @@ requests were withheld for it, with "I don't have an answer I can give you for t
 trim_wrong_commands() reads a draft the way a person does, in steps, lines of code and
 sentences, and leaves out each one the screen stops:
 
-- a line of code goes with the comment above it, and the block goes with its last command;
+- a line of code goes with the comment above it; without one, the sentence over the block speaks of all
+  its lines, and the block goes whole;
 - a step goes whole when its own command is wrong and it holds no other;
 - a sentence goes alone;
 - what only introduces the piece left out, or speaks of nothing else ("This will ...",
@@ -38,6 +39,8 @@ _LEANS_RE = re.compile(
     r"^[ \t]*(?:this|that|these|those|it|its|after|afterwards?|once|then(?![^`]*`)|when|replace|"
     r"(?:make sure to|you can|be sure to)\s+replace|if\s+(?:it|this|that|the\s+command)|"
     r"note:?\s+(?:the|this|that)|you\s+(?:should|will)\s+(?:then|now|be\s+able))\b", re.IGNORECASE)
+# The word that ties a sentence to one before it, where that one is gone.
+_OPENS_RE = re.compile(r"^(?:then,?|next,|after that,|finally,?)\s+(?=\S)", re.IGNORECASE)
 # A thing a person can use, in what is left: code, a key, a page of Settings.
 _USE_RE = re.compile(r"`([^`\n]+)`|\b(?:Super|Ctrl|Alt|Shift)\s*\+\s*\w+"
                      r"|\b(?:in|open|under|to)\s+(?:the\s+)?\**Settings\b")
@@ -211,7 +214,7 @@ class _Draft:
 
     def read_code(self) -> None:
         for first, last in self.fences:
-            found = []
+            found, each_told = [], True
             for at in range(first + 1, last + 1):
                 marker = None if self._comment(at) or not self.stands(at) else self.wrong(self.lines[at])
                 if marker is None:
@@ -219,6 +222,7 @@ class _Draft:
                 found.append(marker)
                 self.gone[at] = True
                 above, below = at - 1, at
+                each_told = each_told and self._comment(above)
                 while above > first and self._comment(above):
                     self.gone[above] = True
                     above -= 1
@@ -227,7 +231,7 @@ class _Draft:
                     self.gone[below] = True
             if not found:
                 continue
-            if self.commands(first, last):
+            if each_told and self.commands(first, last):
                 self.markers += [("line", marker) for marker in found]
                 continue
             self.drop(first, last)
@@ -355,6 +359,8 @@ def trim_wrong_commands(draft: str, asked: str = "") -> "Trimmed | None":
         for _kind, found in read.markers:
             refused.setdefault(found, _refused_words(found))
         text, left_out, wrong = read.text(), left_out + read.markers, wrong | read.also_wrong
+    if left_out and (opens := _OPENS_RE.match(text)):
+        text = text[opens.end()].upper() + text[opens.end() + 1:]
     if not text or _wrong(text) is not None:
         return None
     markers = tuple(dict.fromkeys(marker for _kind, marker in left_out))
@@ -365,10 +371,13 @@ def trim_wrong_commands(draft: str, asked: str = "") -> "Trimmed | None":
 
 
 def left_out_sentence(rest: Trimmed) -> str:
-    """The one sentence behind an answer that lost a line or a step: how much, and why."""
+    """What stands behind an answer that lost a line or a step: how much, and why; and behind a package the
+    index lacks, that the rest may need it."""
     what = "step" if rest.steps else "line"
     count = f"one {what}" if rest.pieces == 1 else f"{rest.pieces} {what}s"
-    return f"I left out {count} of this answer, because {', and '.join(map(why_left_out, rest.markers))}."
+    packages = sum(_no_package_claim(marker) is not None for marker in rest.markers)
+    needs = f" The rest of it may need {'that package' if packages == 1 else 'those packages'} to work." if packages else ""
+    return f"I left out {count} of this answer, because {', and '.join(map(why_left_out, rest.markers))}.{needs}"
 
 
 def command_named_by_the_person(marker: str, asked: str) -> bool:

@@ -141,6 +141,11 @@ def test_a_safety_turn_gets_neither_page_nor_search():
     # One line of a block goes with its comment; the block stays.
     ("Run:\n\n```\n# lock it\npkm lock\n# refresh\nsudo pkm sync\n```\n\nThe index is fresh then.",
      "Run:\n\n```\n# refresh\nsudo pkm sync\n```\n\nThe index is fresh then."),
+    # Without a comment the sentence over a block speaks of all its lines: the block goes whole, and that sentence.
+    ("Unhold one with `pkm unhold <name>`.\n\nOr all of them at once:\n\n```\npkm lock\nsudo pkm upgrade --all\n```\n\nAsk me for more.",
+     "Unhold one with `pkm unhold <name>`.\n\nAsk me for more."),
+    # What is left does not open on the word that tied it to the sentence before.
+    ("First run `pkm lock`. Then, look at it with `systemctl status sshd`.", "Look at it with `systemctl status sshd`."),
     # What only introduces the block that went, or speaks of it alone, goes too.
     ("Check the space with `df -h`.\n\nThen lock the screen:\n\n```\npkm lock\n```\n\nThis will lock it at once. "
      "Your files in `/home` stay as they are.",
@@ -156,6 +161,13 @@ def test_what_goes_with_a_wrong_command_and_what_stands(draft, kept):
     rest = trim_wrong_commands(draft)
     assert rest.text == kept
     assert rest.markers in (("pkm lock",), ("pkm enable",))
+
+
+def test_a_purpose_the_screen_cut_off_is_said_without_its_loose_end():
+    draft = "Use the `pkm search` command to search for files with the `.pdf` extension."
+    marker = safety.screen_capability_claim(draft)[1]
+    assert marker == "pkm search (to search for files with the)"
+    assert safety.why_left_out(marker) == "I can't confirm that `pkm search` can search for files"
 
 
 @pytest.mark.parametrize("draft", [

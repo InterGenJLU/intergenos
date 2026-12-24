@@ -40,11 +40,13 @@
   "stands": [
    "`pkm` reports packages are held back",
    "sudo pkm unhold <package_name>",
-   "sudo pkm upgrade --all"
+   "sudo pkm upgrade <package_name>"
   ],
   "gone": [
    "pkm list --held`:",
-   "pkm unhold --all\n"
+   "pkm unhold --all\n",
+   "at once",
+   "sudo pkm upgrade --all"
   ],
   "note": "I left out 2 lines of this answer, because `pkm list --held` is not a command pkm accepts, and `pkm unhold --all` is not a command pkm accepts."
  },
@@ -91,7 +93,7 @@
   "gone": [
    "pkm install"
   ],
-  "note": "I left out one line of this answer, because the index on this machine holds no package named `nfs-server`."
+  "note": "I left out one line of this answer, because the index on this machine holds no package named `nfs-server`. The rest of it may need that package to work."
  },
  {
   "asked": "how do I set up automatic btrfs snapshots",
@@ -125,7 +127,7 @@
   "gone": [
    "pkm install"
   ],
-  "note": "I left out one step of this answer, because the index on this machine holds no package named `backup-daemon`."
+  "note": "I left out one step of this answer, because the index on this machine holds no package named `backup-daemon`. The rest of it may need that package to work."
  },
  {
   "asked": "How many files are in my Downloads folder?",

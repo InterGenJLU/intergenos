@@ -12572,6 +12572,8 @@ def why_left_out(marker: str) -> str:
         return f"the index on this machine holds no package named `{package[1]}`"
     if claim is not None:
         tool, command, purpose = claim
+        # "search for files with the", cut off by the screen before `.pdf`.
+        purpose = re.sub(r"(?: (?:the|an?|with|of|for|to|in|on|at|by|from|and|or|that|your))+$", "", purpose)
         return f"I can't confirm that {tool if command == tool else f'`{command}`'} can {purpose}"
     return f"`{marker}` is not a command {_tool_of(marker)} accepts"
 
