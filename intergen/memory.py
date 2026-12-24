@@ -382,15 +382,27 @@ _ASKS_FOR_THE_KEEPING_RE = re.compile(
     r"|(?:don['\u2019]?t|do\s+not|never)\s+forget\s+(?:it|this|that))"
     r"(?:\s+for\s+me)?(?:\s*,?\s*(?:please|thanks|thank\s+you|ok(?:ay)?))?"
     r"\s*[.?!,]*\s*", re.IGNORECASE)
-# Words in front of a remember that point at a text behind them: "check this
-# email.", "what does this mean?", "translate:". What stands there may be words
-# the person was sent and only pasted. This machine or this week is no text.
+# Words in front of a remember that point at a text behind them. What stands
+# there may be words the person was sent and only pasted. "This" points at one
+# where it names a text ("check this email"), where the question is what it says
+# or whether it is genuine ("what does this mean", "is this a scam"), and where
+# nothing follows it ("translate this"). It names a thing of the person's own in
+# "show me this log", and a request behind it is theirs too.
+_A_TEXT = (r"(?:e-?mails?|mails?|messages?|msgs?|texts?|sms|notes?|letters?|pages?|"
+           r"paragraphs?|passages?|articles?|posts?|sentences?|quotes?|excerpts?|snippets?|"
+           r"comments?|reply|replies|memos?|newsletters?|announcements?|notices?|invitations?|"
+           r"contracts?|invoices?)")
+_WORKS_ON_A_TEXT = (r"(?:translat\w*|proof-?read\w*|summari[sz]\w*|rewrit\w*|rephras\w*|"
+                    r"paraphras\w*|shorten\w*|spell\w*|grammar|correct\w*|read)")
 _POINTS_AT_A_TEXT_RE = re.compile(
-    r"\b(?:this|these)\b(?!\s+(?:machine|computer|pc|laptop|desktop|system|box|"
-    r"device|distro|thing|folder|directory|disk|drive|partition|app|program|"
-    r"service|network|room|city|town|area|country|week(?:end)?|month|year|"
-    r"morning|afternoon|evening|time)\b)"
-    r"|\bthe\s+(?:following|below)\b|:(?:\s|$)", re.IGNORECASE)
+    rf"\b(?:this|these)\s+(?:[\w'-]+\s+){{0,2}}?{_A_TEXT}\b"
+    r"|\b(?:this|these)\s+(?:means?|says?|looks?|sounds?|seems?|reads?|tells?)\b"
+    r"|\b(?:is|are|was|were)\s+(?:this|these)\s+(?:a|an|the|some|really|actually|even|from|about)\b"
+    r"|(?<!what )(?<!which )(?<!where )(?<!why )(?<!how )\b(?:is|are|was|were)\s+(?:this|these)\s+[\w'-]+\s*(?:[?]|$)"
+    rf"|\b{_WORKS_ON_A_TEXT}\s+(?:this|these)\s+(?:to|into|in|for|from|as|and|or|please|better|nicer|shorter|\w+ly)\b"
+    r"|\b(?:this|these)\s*(?:[?]|$)|\bthe\s+(?:following|below)\b", re.IGNORECASE)
+_A_COLON_RE = re.compile(r":(?:\s+|$)")
+_OF_A_TEXT_RE = re.compile(rf"\b(?:{_A_TEXT}|{_WORKS_ON_A_TEXT}|says?|said|wrote|writes|received|sent)\b", re.IGNORECASE)
 _SENTENCE_MARK_RE = re.compile(r"[.!?;]")
 # What the opening leaves at a value's end when it takes a closing "thanks"
 # off the request: the comma or the "and" that stood in front of it.
@@ -423,6 +435,21 @@ def _request_start() -> "re.Pattern[str]":
             rf"(?:{_INTERROGATIVES}|{_ACTION_VERB_ALT}|{_TRIGGER_ALT})\b",
             re.IGNORECASE))
     return _REQUEST_START[0]
+
+
+def _points_at_a_text(words: str, carried: "Callable[[str], bool] | None") -> bool:
+    """Whether the words in front of a remember point at a text behind them
+    (_POINTS_AT_A_TEXT_RE). So does a colon, unless what it opens is a request
+    of the person's own ("check this: is sshd running?") or one word, a file's
+    name. "Translate this: is the server running?" and "a mail says: ..." open
+    a text."""
+    opened = _A_COLON_RE.split(words, maxsplit=1)
+    if len(opened) == 2:
+        if _OF_A_TEXT_RE.search(opened[0]) or not (
+                len(opened[1].split()) < 2 or _goes_on_as_a_request(opened[1], carried)):
+            return True
+        words = opened[1]
+    return _POINTS_AT_A_TEXT_RE.search(words) is not None
 
 
 def _asks_for_an_act(words: str) -> bool:
@@ -1800,8 +1827,8 @@ class MemoryManager:
         person's where the words in front of it point at a text ("check this
         email. Please remember that your password is ..."): what stands behind
         them is pasted, and a text somebody else wrote puts nothing into the
-        store. "Show me these logs, and remember ..." is one sentence of the
-        person's own."""
+        store. "Show me this log. Remember that my server is called atlas" is
+        the person's own, both halves of it (_points_at_a_text)."""
         text = _on_one_line(message)
         head, lead, tail, plain, opened = "", "", text, True, False
         if not any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
@@ -1813,7 +1840,7 @@ class MemoryManager:
                     return None
                 head = text[:found.start()]
                 if ((found["lead"] or _SENTENCE_MARK_RE.search(found["joint"]))
-                        and _POINTS_AT_A_TEXT_RE.search(head)):
+                        and _points_at_a_text(head, carried)):
                     return None
                 plain = _request_start().match(head) is not None
                 opened = not plain and (
