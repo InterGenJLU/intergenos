@@ -1018,6 +1018,15 @@ class _OneTool:
     def get_tool_schemas(self):
         return []
 
+    def get_all_names(self):
+        return ["system_info"]
+
+    def get_tool(self, _name):
+        # Its tool declares that the call stays on this machine: one the registry does not
+        # know is held, and these cases then measured a refusal written again.
+        from intergen.tests.declared_tools import STAYS
+        return STAYS
+
     def execute(self, call, **_kwargs):
         from intergen.interfaces.types import ToolResult
         return ToolResult(call_id=call.call_id, name=call.name,
@@ -1054,7 +1063,8 @@ class TheToolSynthesisRunsOffTheLoopAndStopsWithItsTurn(unittest.TestCase):
                            interval=self.INTERVAL)
         llm = _tool_calling_client(chat, self)
         router = _model_router(llm)
-        server = WebServer(router=router, llm=llm, tools=_OneTool(),
+        router._tools = tools = _OneTool()
+        server = WebServer(router=router, llm=llm, tools=tools,
                            governance=None)
         server._sessions = mock.MagicMock()
         server._sessions.list_sessions.return_value = []
@@ -1098,6 +1108,8 @@ class TheToolSynthesisRunsOffTheLoopAndStopsWithItsTurn(unittest.TestCase):
         self.assertEqual(len(chat.requests), 1)
         self.assertEqual(chat.replies[0].produced, len(SYNTHESIS.split()))
         self.assertTrue(chat.replies[0].closed.is_set())
+        ran = [f.get("success") for f in ctx.ws.sent if f.get("type") == "tool_executed"]
+        self.assertEqual(ran, [True], _frames(ctx.ws))
         ends = [f for f in ctx.ws.sent if f.get("type") == "stream_end"]
         self.assertEqual(len(ends), 1, _frames(ctx.ws))
         self.assertEqual(ends[0].get("full_response", "").strip(), SYNTHESIS)
