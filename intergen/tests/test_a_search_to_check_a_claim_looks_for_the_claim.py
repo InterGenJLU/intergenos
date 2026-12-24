@@ -45,16 +45,18 @@ class ASearchToCheckAClaimLooksForTheClaim(unittest.TestCase):
         result, calls, _router = talk("is the Eiffel Tower taller in summer?", "search the web to check that")
         self.assertEqual(calls, [])
         self.assertIn('"is the Eiffel Tower taller in summer"', result.text)
-        # of a message that says more, the question alone
-        result, calls, _router = talk("My knee hurts. What is the weather in Reno?", "search the web to check that")
-        self.assertEqual(calls, [])
-        self.assertIn('"weather in Reno"', result.text)
 
     def test_right_behind_an_offer_it_is_that_offers_yes(self):
-        for asked in ("search the web to check that", "yes, search the web to see if that is true"):
-            with self.subTest(asked):
-                _result, calls, _router = talk("what is the weather in Reno?", asked)
-                self.assertEqual(calls, [("web_search", {"query": "weather in Reno"})])
+        # a live question gets the offer in its own turn, beside other words too, and
+        # those words are not in it
+        for before in ("what is the weather in Reno?", "My knee hurts. What is the weather in Reno?"):
+            offered, calls, _router = talk(before)
+            self.assertEqual(calls, [])
+            self.assertIn('"weather in Reno"', offered.text)
+            for asked in ("search the web to check that", "yes, search the web to see if that is true"):
+                with self.subTest(asked, before=before):
+                    _result, calls, _router = talk(before, asked)
+                    self.assertEqual(calls, [("web_search", {"query": "weather in Reno"})])
 
     def test_with_nothing_said_before_it_the_person_is_asked_what_to_look_up(self):
         for before in ((), ("hi",)):
