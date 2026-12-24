@@ -213,10 +213,10 @@ def test_a_service_started_for_another_caller_is_still_collected():
 LEAD_IN = "Let me check your network interfaces."
 
 #: Calls the sandbox refuses before anything runs, with words each is told in:
-#: the iproute2 family needs a netlink socket the sandbox denies, and a path
-#: under /tmp names the assistant's own private /tmp.
+#: a path under /tmp names the assistant's own private /tmp. (The iproute2
+#: family, whose netlink socket the sandbox denies, is told to the model, which
+#: then reads another way: test_one_more_try_after_a_refused_command.py.)
 REFUSED_BEFORE_THE_RUN = [
-    ("ip link show", "/sys/class/net"),
     ("touch /tmp/example-command", "its sandbox gives it a private /tmp"),
 ]
 

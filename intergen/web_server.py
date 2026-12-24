@@ -59,7 +59,7 @@ from intergen.turn_wait import TIME_LIMIT_WORDS, WaitEnded, queue_stop_words, re
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
-    LLMRouter, ModelBusy, TurnStop, TurnStopped, bind_turn_stop,
+    ContextMessage, LLMRouter, ModelBusy, TurnStop, TurnStopped, bind_turn_stop,
     bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
@@ -3563,6 +3563,8 @@ class WebServer:
         tool_results: list[ToolResult] = []
         # The refusal each call of the turn met at a boundary, as it was told.
         refusals_told: list[str] = []
+        # The finish reason of the turn's one more try (one_more_try), once made.
+        _tried: list = []
         stream_started = time.monotonic()
         # Cap the grounded system-state answer (1-2 sentences) so generation
         # can't stretch the turn; conversational/tool turns keep the default.
@@ -3635,10 +3637,13 @@ class WebServer:
                 collected_tokens, tool_calls_made, tool_results,
                 messages, tool_schemas, syntheses=syntheses,
                 search_ask=search_ask, turn_text=_gen_input, code_owned=_code_owned,
-                refusals_told=refusals_told,
+                refusals_told=refusals_told, tried=_tried,
             )
             if turn_ended():
                 raise TurnStopped(tool_results)
+            if _tried and full_response != "".join(collected_tokens):
+                kept_answer_reasons.append(
+                    "the assistant's first try ran nothing, so it was asked once more")
         except WaitEnded as ended:
             ended.tool_results = tuple(tool_results)
             raise
@@ -3699,14 +3704,14 @@ class WebServer:
         # a tool keeps toolless regenerations: one tool call per turn.
         try:
             with regenerations_offered(
-                    tool_schemas if not tool_calls_made else (), messages[0]), \
+                    tool_schemas if not (tool_calls_made or _tried) else (), messages[0]), \
                     self._the_keeping_held(ctx, route_result):
                 full_response, _draft, _refused, _stream_link, elapsed_ms = (
                     await self._deliver_the_streamed_answer(
                         ctx, turn_id, route_result, user_msg, messages,
                         full_response, tool_results, syntheses,
                         collected_tokens, kept_answer_reasons, _code_owned,
-                        loop=loop, stream_started=stream_started, _stream_finish=_stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
+                        loop=loop, stream_started=stream_started, _stream_finish=_tried or _stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
         except RegenerationCalledATool as handed:
             # The regeneration's worker thread has ended: it handed its call
             # back here, to the event loop, where alone the consent card can be
@@ -3731,7 +3736,7 @@ class WebServer:
                 collected_tokens, tool_calls_made, tool_results,
                 messages, tool_schemas, syntheses=syntheses,
                 search_ask=search_ask, turn_text=_gen_input, code_owned=_code_owned,
-                refusals_told=refusals_told,
+                refusals_told=refusals_told, tried=_tried,
             )
             full_response = "".join(collected_tokens[_first:])
             kept_answer_reasons.append(
@@ -4637,6 +4642,7 @@ class WebServer:
         turn_text: str = "",
         refusals_told: list | None = None,
         code_owned: list[str] | None = None,
+        tried: list | None = None,
     ) -> str:
         """Process items from the LLM generator queue.
 
@@ -4651,7 +4657,10 @@ class WebServer:
         model was answering, staged as the question if a search is offered.
         Each refusal a call met and was told in is appended to
         ``refusals_told``, so the screens after the stream can keep it.
+        ``tried`` holds the finish reason of the turn's one more try, made here
+        after a call that was refused for how the model wrote it.
         """
+        tried = [] if tried is None else tried
         while True:
             item = await queue.get()
 
@@ -4718,7 +4727,7 @@ class WebServer:
                 # two refusals immediately below, where the turn did ask for an
                 # action. What it no longer does is appear on a turn that
                 # resolves without executing anything.
-                if len(tool_calls_made) == 1 and self._filler.available:
+                if len(tool_calls_made) == 1 and not tried and self._filler.available:
                     await ctx.ws.send_json({
                         "type": "tool_ack",
                         "turn_id": turn_id,
@@ -4918,6 +4927,43 @@ class WebServer:
                     })
                     break
 
+                # REFUSED FOR NOTHING BUT HOW THE MODEL WROTE IT: one more try,
+                # then an answer without a tool, as the route gives them
+                # (ConversationRouter._try_llm_tools). The refusal's words are
+                # the model's to read; the page shows each result of a turn as a
+                # card, so this one, which ran nothing, is left out of them.
+                from intergen.tool_registry import refused_as_written
+                why = refused_as_written(item, tr, turn_text)
+                if why:
+                    tool_calls_made.pop()
+                    tool_results.pop()
+                    first = len(collected_tokens)
+                    again: asyncio.Queue = asyncio.Queue()
+                    if not tried and await self._tried_once_more(
+                            item, why, messages, tool_schemas, tried, again):
+                        again.put_nowait(sentinel)
+                        await self._process_llm_stream(
+                            ctx, turn_id, again, sentinel, collected_tokens,
+                            tool_calls_made, tool_results, messages, tool_schemas,
+                            syntheses, search_ask=search_ask, turn_text=turn_text,
+                            refusals_told=refusals_told, code_owned=code_owned, tried=tried)
+                        return "".join(collected_tokens[first:])
+                    _ctx = glass.bind_context()
+                    answer = await asyncio.get_running_loop().run_in_executor(
+                        None, lambda: _ctx.run(
+                            self._bound, ctx, self._router.answer_without_a_tool, messages, item, tr))
+                    if syntheses is not None:
+                        syntheses.append(answer)
+                    if answer is None and code_owned is not None:
+                        code_owned.append("empty_response")
+                    collected_tokens.append(
+                        answer.text if answer else self._llm._EMPTY_RESPONSE_FALLBACK)
+                    await ctx.ws.send_json({
+                        "type": "stream_token", "turn_id": turn_id,
+                        "token": collected_tokens[-1],
+                    })
+                    return "".join(collected_tokens[first:])
+
                 # GATE REFUSAL / HONEST HANDOFF: the registry did NOT run
                 # the action (not executed) and it did not succeed — the user
                 # denied the consent card, or there was no surface to collect
@@ -5062,6 +5108,30 @@ class WebServer:
                 break  # one tool call per turn (current limitation)
 
         return "".join(collected_tokens)
+
+    async def _tried_once_more(self, call: ToolCall, why: str, messages: list[Message],
+                               tool_schemas: list, tried: list, items: asyncio.Queue) -> bool:
+        """The turn's one more try: the model asked again with the same tools,
+        told of ``call`` and ``why`` it was refused (tool_registry.one_more_try;
+        the turn's ``messages`` keep it, so the screens read it as the code's).
+        What it hands over is put into ``items`` as the stream's own items are,
+        its finish reason into ``tried``. False when it handed over nothing."""
+        from intergen.tool_registry import one_more_try
+        glass.emit("decision", "one_more_try", detail={
+            "tool": call.name, "arguments": call.arguments, "why": why})
+        messages.append(ContextMessage(role=MessageRole.USER, content=one_more_try(call, why)))
+
+        def asked() -> list:
+            handed = list(glass.called("web_stream:one_more_try", self._llm.stream_with_tools(
+                messages, tools=tool_schemas)))
+            tried.append(getattr(self._llm, "_last_finish_reason", None))
+            return handed
+
+        _ctx = glass.bind_context()
+        handed = await asyncio.get_running_loop().run_in_executor(None, lambda: _ctx.run(asked))
+        for item in handed:
+            items.put_nowait(item)
+        return bool(handed)
 
     @staticmethod
     def _card_action_description(tool_call: ToolCall) -> tuple[str, str]:

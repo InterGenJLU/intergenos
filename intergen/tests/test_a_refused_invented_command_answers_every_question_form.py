@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""A command the model invented for a question, refused by the shell-free
-executor, is feedback for one tool-less answer whatever word opens the
-question; an explicit run or execute, or a command the person wrote, keeps
-the code-owned refusal."""
+"""A command the model invented, refused by the shell-free executor, is tried
+once more and then answered without a tool, whatever the request's form; a
+command the person wrote keeps the code-owned refusal."""
 from unittest import mock
 
 import pytest
@@ -22,7 +21,9 @@ QUESTIONS = ("can I run sudo without a password?", "could I become root?",
              "hey, do I have root without a password?", "please, what is the square root of pi?",
              "i wonder if I have root",
              "I'd like to know the square root of pi", "root without a password?",
-             "do I have root without a password?")
+             "do I have root without a password?",
+             "Run the calculation", "execute the calculation",
+             "I keep wishing I had a nicer process viewer than top")
 
 
 def _route(question):
@@ -40,16 +41,13 @@ def _route(question):
 
 
 @pytest.mark.parametrize('question', QUESTIONS)
-def test_every_question_form_is_answered_after_the_refusal(question):
+def test_every_form_of_a_request_is_answered_after_the_refusal(question):
     result = _route(question)
     assert result.text == ANSWER, result.text
 
 
-@pytest.mark.parametrize('request_', ("Run the calculation", "execute the calculation",
-                                      "I keep wishing I had a nicer process viewer than top",
-                                      "What happens when you run printf 1.77245 | cat?"))
-def test_an_explicit_run_keeps_the_refusal(request_):
-    result = _route(request_)
+def test_a_command_the_person_wrote_keeps_the_refusal():
+    result = _route("What happens when you run printf 1.77245 | cat?")
     assert result.text != ANSWER, result.text
 
 

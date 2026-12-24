@@ -29,13 +29,14 @@ def route(question=QUESTION, *, answer=ANSWER, blocked=False):
     return router, result
 
 
-@pytest.mark.parametrize("question", [QUESTION, "How large is the square root of pi?"])
-def test_the_question_is_answered_after_one_toolless_continuation(question):
+@pytest.mark.parametrize("question", [QUESTION, "How large is the square root of pi?",
+                                      "Run the calculation"])
+def test_the_request_is_answered_without_a_tool_after_one_more_try(question):
     router, result = route(question)
     assert result.text == ANSWER
-    assert result.tool_results[0].executed is False
-    assert router._tools.execute.call_count == 1
-    assert router._llm.stream_with_tools.call_count == 1
+    assert result.tool_results == []
+    assert router._tools.execute.call_count == 2
+    assert router._llm.stream_with_tools.call_count == 2
     assert router._llm._synthesis_attempt.call_count == 1
     payload = router._llm._synthesis_attempt.call_args.args[0]
     assert "tools" not in payload
@@ -52,15 +53,14 @@ def test_transport_failure_never_serves_the_executor_refusal_as_the_answer():
     assert REFUSAL not in result.text
     assert result.text == router._llm._EMPTY_RESPONSE_FALLBACK
     assert router._llm._synthesis_attempt.call_count == 1
-    assert router._tools.execute.call_count == 1
+    assert router._tools.execute.call_count == 2
 
 
 @pytest.mark.parametrize("question,blocked", [
-    ("Run the calculation", False),
     (f"What happens when you run {COMMAND}?", False),
     (QUESTION, True),
 ])
-def test_an_explicit_command_action_or_hard_block_keeps_its_code_reply(question, blocked):
+def test_the_persons_own_command_or_a_hard_block_keeps_its_code_reply(question, blocked):
     router, result = route(question, blocked=blocked)
     router._llm._synthesis_attempt.assert_not_called()
     assert result.answer_linkage.kind == "code"

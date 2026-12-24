@@ -146,7 +146,7 @@ from intergen.request_frames import (
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
-    reading_alone,
+    reading_alone, one_more_try, refused_as_written,
 )
 # The service tool's own alias map ("ssh" is the unit sshd), imported rather
 # than re-listed so the unit the manager is asked about is by construction the
@@ -22171,12 +22171,14 @@ class ConversationRouter(RouterInterface):
         return text.rstrip() + "\n\n" + cited if cited else text
 
     def _try_llm_tools(self, user_input: str, *,
-                       question: "str | None" = None) -> RouteResult:
+                       question: "str | None" = None, told: str = "") -> RouteResult:
         """P3: LLM decides which tool to call.
 
         ``user_input`` is the text as Layer 0 made it, which serves matching and
         grounding; the model is handed ``question``, the turn as typed, else
         the run of the turn's text as typed that is ``user_input``'s words.
+        ``told`` is what the model is told of its first call when this is its
+        one more try (tool_registry.one_more_try).
 
         DISPATCH LOCKDOWN GATE (the 2B): when dispatch is locked, the model is
         NEVER allowed to decide a tool/args. Return handled=False at the very
@@ -22245,6 +22247,8 @@ class ConversationRouter(RouterInterface):
         asked = question if question is not None else self._text_as_typed(user_input)
         messages = self._build_messages(
             asked if asked is not None else user_input, grounding=grounding)
+        if told:
+            messages.append(ContextMessage(role=MessageRole.USER, content=told))
         tool_schema_objs = offered_tool_schemas(
             self._tools, self._turn_typed_text or user_input)
         if not tool_schema_objs:
@@ -22297,6 +22301,20 @@ class ConversationRouter(RouterInterface):
         if package_ask:
             return self._package_call_ask(user_input, package_ask,
                                           tool_calls, tool_results)
+
+        # ONE MORE TRY after a call refused for nothing but how the model wrote
+        # it: told why, with the same tools and through the same gates. A try
+        # that brings nothing leaves the first call, answered below.
+        why = ("" if told or len(tool_results) != 1 else
+               self._refused_as_written(tool_calls[0], tool_results[0], user_input))
+        if why:
+            glass.emit("decision", "one_more_try", detail={
+                "tool": tool_calls[0].name, "arguments": tool_calls[0].arguments,
+                "why": why})
+            second = self._try_llm_tools(user_input, question=question,
+                                         told=one_more_try(tool_calls[0], why))
+            if second.handled:
+                return second
 
         if tool_results:
             return self._answer_from_the_dispatch(
@@ -22689,6 +22707,25 @@ class ConversationRouter(RouterInterface):
                         call_id=call.call_id, source_of_request=Provenance.USER_DIRECT)
         return self._offer_the_held_call(held, shown, None)
 
+    def _refused_as_written(self, call: ToolCall, result: ToolResult,
+                            user_input: str) -> str:
+        """tool_registry.refused_as_written, read against the turn's text as
+        Layer 0 made it and as the person typed it."""
+        return refused_as_written(call, result, user_input,
+                                  getattr(self, "_turn_typed_text", None) or "")
+
+    def answer_without_a_tool(self, messages: "list[Message]", call: ToolCall,
+                              result: ToolResult) -> "LLMResponse | None":
+        """The model's answer to the request in ``messages`` after its ``call``
+        was refused with ``result``, asked for with the prompt of a turn that
+        offers no tool. The panel asks for it here too. None: none came."""
+        return self._llm.continue_after_tool_call(
+            self._llm.build_system_messages(
+                query_type=getattr(self, "_current_query_type", "general"),
+                with_tools=False) + messages[1:],
+            call, result.model_summary or result.content,
+            success=False, executed=False, answer_question=True)
+
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
                                   tool_calls: "list[ToolCall]",
@@ -22769,13 +22806,18 @@ class ConversationRouter(RouterInterface):
                     # succeeded, so the invariant skips it.
                     answer_linkage=AnswerLinkage(kind="code", renderer="held_call_offer"))
 
+        # A CALL REFUSED FOR HOW THE MODEL WROTE IT is answered without a tool,
+        # whatever the request's form: the refusal's words were the model's.
+        as_written = len(tool_results) == 1 and bool(self._refused_as_written(
+            tool_calls[0], tool_results[0], user_input))
+
         # Fix #1 (defense in depth): a HARD safety block is a deterministic
         # outcome — never let the model synthesize/narrate it, or it
         # fabricates success on a blocked destructive command (the dd-wipe
         # fabrication the first dyno pull caught at the llm.synth hop). Skip
         # synthesis and return an honest, deterministic refusal instead.
         for _tc, _tr in zip(tool_calls, tool_results):
-            if _tr.blocked:
+            if _tr.blocked and not as_written:
                 get_tracer().current_span().set_attribute(
                     "safety_block_synth_skipped", True)
                 _cmd = (getattr(_tc, "arguments", None) or {}).get("command", "")
@@ -22818,6 +22860,9 @@ class ConversationRouter(RouterInterface):
             if ((not _tr.executed or getattr(_tr, "refusal", ""))
                     and not _tr.success):
                 command = (_tc.arguments or {}).get("command", "")
+                if as_written:
+                    answer_after_refusal = True
+                    break
                 # A question did not ask for the model's invented command.
                 # Its refusal is feedback for one tool-less answer, while
                 # an explicit action keeps the code-owned refusal above.
@@ -22923,13 +22968,10 @@ class ConversationRouter(RouterInterface):
             _synth_kw = (
                 {"image_data": tool_results[0].image_data}
                 if getattr(tool_results[0], "image_data", None) else {})
-            if answer_after_refusal:
-                _synth_kw["answer_question"] = True
-                messages = self._llm.build_system_messages(
-                    query_type=getattr(self, "_current_query_type", "general"),
-                    with_tools=False) + messages[1:]
             with self._model_phase():
-                synthesis = self._llm.continue_after_tool_call(
+                synthesis = self.answer_without_a_tool(
+                    messages, tool_calls[0], tool_results[0],
+                ) if answer_after_refusal else self._llm.continue_after_tool_call(
                     messages,
                     tool_calls[0],
                     tool_results[0].model_summary or tool_results[0].content,
@@ -22941,6 +22983,10 @@ class ConversationRouter(RouterInterface):
             if synthesis:
                 _synth_span.set_attribute("prompt_tok_count", synthesis.tokens_prompt)
                 _synth_span.set_attribute("completion_tok_count", synthesis.tokens_completion)
+        if as_written:
+            # A surface shows a turn's results; this one ran nothing and is no
+            # answer. The journal holds the call.
+            tool_calls, tool_results = [], []
         if answer_after_refusal and synthesis is None:
             response_text = self._llm._EMPTY_RESPONSE_FALLBACK
             self._append_history(user_input, response_text)
@@ -23100,6 +23146,8 @@ class ConversationRouter(RouterInterface):
             answer_linkage=(
                 self._fallback_linkage(fallbacks, tool_results)
                 if fallbacks else
+                AnswerLinkage(kind="model", renderer="llm_tools_text")
+                if as_written else
                 AnswerLinkage(
                     kind="dispatch", tool=tool_results[0].name,
                     call_id=tool_results[0].call_id,

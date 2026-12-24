@@ -173,10 +173,11 @@ class TheToolRouteTellsTheBoundarysWords(_Checks):
                                          str(gone))
         self.assertEqual(result.answer_linkage.renderer, "gate_refusal")
 
-    def test_a_shell_construct_is_told_the_executors_reason(self):
-        result, _ = _route([ToolCall(name="run_command",
-                                     arguments={"command": "df -h | tee found.txt"},
-                                     source_of_request=D)], "allow_once")
+    def test_a_shell_construct_the_person_typed_is_told_the_executors_reason(self):
+        line = "df -h | tee found.txt"
+        result, _ = _route([ToolCall(name="run_command", arguments={"command": line},
+                                     source_of_request=D)], "allow_once",
+                           ask=f"what would {line} tell me about this box, use the tool")
         self.assertToldInItsOwnWords(result.text, "no shell",
                                      "one plain command at a time")
         self.assertRefusedWithoutRunning(result.tool_results[0], "shell_refused")
@@ -237,7 +238,8 @@ class TheToolRouteTellsTheBoundarysWords(_Checks):
     def test_a_file_that_is_not_there_is_not_read(self):
         result, _ = _route([ToolCall(name="read_file",
                                      arguments={"path": "/nonexistent/boundary"},
-                                     source_of_request=D)], "allow_once")
+                                     source_of_request=D)], "allow_once",
+                           ask="what does /nonexistent/boundary say about this box, use the tool")
         self.assertToldInItsOwnWords(result.text, "there is no file at",
                                      "/nonexistent/boundary")
         self.assertRefusedWithoutRunning(result.tool_results[0], "not_found")
@@ -245,7 +247,8 @@ class TheToolRouteTellsTheBoundarysWords(_Checks):
     def test_a_file_that_is_not_there_is_not_analyzed(self):
         result, _ = _route([ToolCall(name="analyze_file",
                                      arguments={"path": "/nonexistent/boundary"},
-                                     source_of_request=D)], "allow_once")
+                                     source_of_request=D)], "allow_once",
+                           ask="what does /nonexistent/boundary say about this box, use the tool")
         self.assertToldInItsOwnWords(result.text, "there is no file at",
                                      "/nonexistent/boundary")
         self.assertRefusedWithoutRunning(result.tool_results[0], "not_found")

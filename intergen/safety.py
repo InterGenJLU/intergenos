@@ -12756,6 +12756,35 @@ def get_blocked_response(command: str, provenance: str = "") -> str:
     return f"{line} {_behind_the_line(command, own_ask)}"
 
 
+#: A program blocked for what its other forms change: its options that only
+#: read, and the plain reading that prints the same.
+_READING_FORMS = {"swapon": (frozenset({"--show", "-s", "--summary"}), "cat /proc/swaps")}
+
+
+def reading_not_run_here(command: str) -> str:
+    """Why a blocked line is blocked, in words for the model that wrote it, when
+    nothing in it is refused for what it does: each blocked part is a program
+    the sandbox has no socket for (_NETLINK_COMMANDS) or a form of a blocked
+    program that only reads (_READING_FORMS). "" for every other line: a part
+    of it is refused for what it does, and that refusal stands."""
+    why, rest = [], command
+    for part, _piped in _split_shell(command):
+        words = part.split()
+        program = os.path.basename(words[0]) if words else ""
+        reads, instead = _READING_FORMS.get(program, (frozenset(), ""))
+        if program in _NETLINK_COMMANDS:
+            why.append(get_blocked_response(part))
+        elif len(words) > 1 and reads.issuperset(words[1:]):
+            why.append(f"`{program}` is not run here; `{instead}` prints the same.")
+        else:
+            continue
+        # What stands behind the program (a redirect, a substitution) is still read.
+        rest = rest.replace(part, "true" + part.removeprefix(words[0]), 1)
+    if not why or classify_command(rest) is SafetyTier.BLOCKED:
+        return ""
+    return " ".join(why)
+
+
 def sanitize_output(output: str, max_lines: int = 200,
                     max_chars: int = 8000) -> str:
     """Sanitize command output for LLM consumption.

@@ -157,6 +157,7 @@ SITES = {
     ("intergen/router.py", "ConversationRouter._try_llm_tools"): "request",
     ("intergen/router.py",
      "ConversationRouter._answer_from_the_dispatch"): "request",
+    ("intergen/router.py", "ConversationRouter.answer_without_a_tool"): "request",
     ("intergen/router.py",
      "ConversationRouter._regeneration_reply"): "request",
     ("intergen/router.py",

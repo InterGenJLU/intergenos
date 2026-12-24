@@ -207,7 +207,7 @@ def _keyword(tool, arguments, provenance, answer="allow_once", **kw):
 
 
 def _route(calls, answer, *, page_read=False, prior_deny=False,
-           mint_fails=False, escalation_off=False):
+           mint_fails=False, escalation_off=False, ask=None):
     """(the route's result, the call ids it dispatched) on the native tool
     route, the model's calls stood in."""
     router = _fresh()
@@ -226,7 +226,7 @@ def _route(calls, answer, *, page_read=False, prior_deny=False,
     router._tools.execute = counted
     with _nothing_runs(router, mint_fails=mint_fails,
                        escalation_off=escalation_off):
-        result = router.route(ASK, review_callback=_answer(answer))
+        result = router.route(ask or ASK, review_callback=_answer(answer))
     return result, dispatched
 
 

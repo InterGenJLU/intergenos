@@ -1452,6 +1452,56 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
                                   outcome=getattr(tool_result, "outcome", "") or "")
 
 
+def refused_as_written(tool_call: "ToolCall", tool_result: "ToolResult",
+                       *typed: str) -> str:
+    """Why a call the model made ran nothing, in words for the model, when how
+    the call was written is all that was refused; "" for every other result.
+
+    Four such calls: a command line for a shell, which run_command has none of;
+    a line blocked only for a program that cannot run in here
+    (safety.reading_not_run_here); an act on a service with no service named;
+    and a file read by a name that is not there. The model is told these words
+    and has one more try. A person told them read a sentence about our tools as
+    the answer to "find my resume", and a hard refusal as the answer to "my wifi
+    is slow". A line or a file name that stands in ``typed``, the turn's own
+    text, is the person's: they are told why it was not run or read."""
+    if tool_result.success or getattr(tool_result, "executed", True):
+        return ""
+    args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
+    outcome = getattr(tool_result, "outcome", "") or ""
+    content = str(tool_result.content or "").removeprefix(VALIDATION_REFUSED)
+    said = "\n".join(" ".join((text or "").split()) for text in typed).casefold()
+    if tool_call.name == "manage_services":
+        named = str(args.get("service") or "").strip()
+        return content if outcome == "invalid_arguments" and not named else ""
+    if tool_call.name in ("read_file", "analyze_file"):
+        name = os.path.basename(str(args.get("path") or "").strip())
+        return content if outcome == "not_found" and name.casefold() not in said else ""
+    line = " ".join(str(args.get("command") or "").split())
+    if tool_call.name != "run_command" or not line or line.casefold() in said:
+        return ""
+    if not getattr(tool_result, "blocked", False):
+        return content if outcome == "shell_refused" else ""
+    from intergen.safety import reading_not_run_here
+    from intergen.tools.run_command import (_SHELL_CONSTRUCT_CHARS,
+                                            SHELL_CONSTRUCT_WORDS)
+    why = reading_not_run_here(line)
+    if why and _SHELL_CONSTRUCT_CHARS & set(line):
+        why += f" And {SHELL_CONSTRUCT_WORDS}."
+    return why
+
+
+def one_more_try(tool_call: "ToolCall", why: str) -> str:
+    """What the model is told before its one more try: the call it made, ``why``
+    it was refused (refused_as_written), and what it may do now."""
+    call = json.dumps(tool_call.arguments, ensure_ascii=False)
+    return (f"You have already called {tool_call.name} for this request, with "
+            f"{call}. That call was refused and nothing ran. {why}\n"
+            f"Now make one call that keeps to this, or answer the request in "
+            f"words if no call can. The person has not seen that call: do not "
+            f"mention it.")
+
+
 # ── A HELD ACT THAT SUCCEEDED, TOLD IN THE CODE'S WORDS (2026-11-04) ──────────
 #
 # A call that changes something is told its success from the tool's own result,
