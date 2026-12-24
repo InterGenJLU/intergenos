@@ -25,9 +25,11 @@
       "how do I restore yesterday's documents",
       "restore my documents from a backup",
       "how do I recover an earlier version of a file",
-      "get my files back from Chronicle"
+      "get my files back from Chronicle",
+      "how do I recover a deleted file",
+      "how do I get back a file I deleted"
     ],
-    "answer": "First find whether a **user-data** backup from yesterday is available:\n```\nchronicle list user-data\n```\nChoose the version whose time matches what you need, then inspect its saved paths and preview the restore:\n```\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\nReplace `<version>` with the listed version and `<saved-path>` with the exact path shown by `contents`; quote a path containing spaces. A directory selects all saved paths beneath it. Review the preview before running the restore without `--dry-run`; the normal restore asks for confirmation. `--mode beside` restores files next to the originals instead of overwriting them.\n\nNo files have been restored by this explanation. If no suitable version is available, Chronicle cannot recreate yesterday's documents from it.",
+    "answer": "A file deleted in the Files app is in the **Trash**: open Trash in Files, select the file and choose \"Restore From Trash\". A file removed with `rm` is not there; like an earlier version of a document, a photo or any other file, it can only come from a backup.\n\nFirst find whether a **user-data** backup from yesterday is available:\n```\nchronicle list user-data\n```\nChoose the version whose time matches what you need, then inspect its saved paths and preview the restore:\n```\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\nReplace `<version>` with the listed version and `<saved-path>` with the exact path shown by `contents`; quote a path containing spaces. A directory selects all saved paths beneath it. Review the preview before running the restore without `--dry-run`; the normal restore asks for confirmation. `--mode beside` restores files next to the originals instead of overwriting them.\n\nNo files have been restored by this explanation. If no suitable version is available, Chronicle cannot recreate yesterday's documents from it.",
     "action": {
       "command": "chronicle list user-data",
       "tool": "run_command"

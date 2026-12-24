@@ -40,3 +40,15 @@ def test_the_backup_text_says_how_to_set_one_up(question):
         assert step in examples, step
     # A FAT disk is refused as a target, and making it usable erases it.
     assert "FAT" in found.answer and "erases" in found.answer
+
+
+@pytest.mark.parametrize("question", [
+    "how do I recover a file I accidentally deleted", "how do I recover a deleted photo",
+    "how do I get back a file I deleted by mistake",
+])
+def test_a_deleted_file_is_looked_for_in_the_trash_and_then_in_a_backup(question):
+    found, _score = HowtoCorpus(data_dir=DATA, embedder=None).retrieve(question)
+    assert found is not None and found.id == "system-restore-documents"
+    text = found.answer
+    assert "Restore From Trash" in text
+    assert text.index("Trash") < text.index("chronicle list user-data")
