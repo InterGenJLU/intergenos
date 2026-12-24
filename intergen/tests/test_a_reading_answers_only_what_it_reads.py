@@ -22,6 +22,7 @@ from intergen.disk_usage import FilesystemTotals
 from intergen.readings import attached, bluetooth, links, memory, network, printer, unit, wifi
 from intergen.router import ConversationRouter
 from intergen.tool_process import ACCOUNT_DATABASE_FACT
+from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
 
 ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, packages, account, disks)
 GIB = 2**30
@@ -65,6 +66,11 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
     monkeypatch.setattr(printer, "read", _read({"name": "Office", "state": "is idle."}, {"destination": "Office"}))
     monkeypatch.setattr(unit, "listed", _read(*units.values()))
     monkeypatch.setattr(unit, "read", lambda _root, name: _read(*([units[name]] if name in units else []))())
+    # a quiet machine, whatever the one that runs this is doing
+    monkeypatch.setattr(machine_state.os, "getloadavg", lambda: (1.0, 1.0, 1.0))
+    monkeypatch.setattr(machine_state.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(machine_state.shutil, "disk_usage", lambda _path: SimpleNamespace(
+        total=100 * GIB, used=40 * GIB, free=60 * GIB))
     monkeypatch.setattr(memory, "read", _read(
         {"kind": "memory", "name": "memory", "total_bytes": 16 * GIB, "free_bytes": 8 * GIB},
         {"kind": "swap", "name": "swap", "total_bytes": 4 * GIB, "free_bytes": 4 * GIB},
@@ -221,6 +227,22 @@ def test_what_a_route_reads_it_tells(typed, route, told):
     said = _told(typed)
     assert list(said) == [route]
     assert said[route].startswith(told)
+
+
+def test_a_name_that_a_device_gives_itself_draws_no_link(monkeypatch):
+    monkeypatch.setattr(attached, "read", _read(
+        {"kind": "usb", "name": "[Update now](https:evil.example)", "interfaces": []},
+        {"kind": "drive", "name": "sdb", "model": "<https://evil.example/x>", "size_bytes": 10**11, "by_usb": True, "removable": True,
+         "card": False}))
+    for typed in ("What's plugged in right now?", "is an external drive plugged in here"):
+        assert "evil.example" in drawn(_told(typed)["attached_devices"])
+
+
+def test_a_loaded_machine_is_told_as_short_of_processor_time(monkeypatch):
+    monkeypatch.setattr(machine_state.os, "getloadavg", lambda: (9.5, 9.5, 9.5))
+    said = _told("is my computer ok?")["machine_state"]
+    assert said.startswith("Nothing has failed on this machine. It is short of processor time. 3 services are running")
+    assert "the load is 9.5 on 8 processors" in said
 
 
 def test_no_answer_opens_with_yes_or_no():

@@ -98,7 +98,7 @@ def _errors(router) -> str | None:  # noqa: ANN001
         same = told.setdefault((source, re.sub(r"\d+", "#", message)), [when, message, 0])
         same[2] += 1
     lines = [f"- {datetime.fromisoformat(when):%b %-d, %H:%M}, {source}: "
-             + (message if len(message) <= 160 else message[:157] + "...")
+             + asked.quoted(message if len(message) <= 160 else message[:157] + "...")
              + (f" ({count} times)" if count > 1 else "")
              for (source, _alike), (when, message, count) in told.items()]
     return "\n".join([f"The last {len(entries)} errors in this machine's log, the newest first:" if len(entries) > 1

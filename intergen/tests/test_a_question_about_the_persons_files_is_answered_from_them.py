@@ -3,13 +3,17 @@ read when asked, by the commands and the file tool, and told in sentences."""
 
 from __future__ import annotations
 
+import io
 import os
+import re
 import shlex
 import subprocess
 import time
 from types import SimpleNamespace
 
 import pytest
+from rich.console import Console
+from rich.markdown import Markdown
 
 from intergen import route_dispatch
 from intergen.class_routes import files
@@ -124,7 +128,7 @@ def test_files_are_looked_for_and_told_with_where(home, typed, told):
 @pytest.mark.parametrize("typed, told", [
     ("How many words are in ~/Documents/Notes.txt?", "`~/Documents/Notes.txt` holds 6 words in 4 lines."),
     ("how many lines does ~/Documents/Notes.txt have", "`~/Documents/Notes.txt` holds 4 lines."),
-    ("What's the last line of Notes.txt in Documents?", "The last line of `~/Documents/Notes.txt` is “last line here”."),
+    ("What's the last line of Notes.txt in Documents?", "The last line of `~/Documents/Notes.txt`:\n```\nlast line here\n```"),
     ("show me the first 2 lines of ~/Documents/Notes.txt", "The first 2 lines of `~/Documents/Notes.txt`:\n```\none two\nthree\n```"),
     ("what's the first line of ~/Documents/long.txt", "`~/Documents/long.txt` is empty."),
     ("How many words are in ~/Documents/Draft.txt?", "There is no file `Draft.txt` in the folder `~/Documents`."),
@@ -135,6 +139,73 @@ def test_files_are_looked_for_and_told_with_where(home, typed, told):
 def test_a_text_is_measured_by_the_file_tools_own_read(home, typed, told):
     asked_of = _Router()
     assert _tell(typed, asked_of).startswith(told) and asked_of.ran == ["read_file"]
+
+
+def drawn(text):
+    """An answer as the console draws it, its colours left out; a link in it is a fault."""
+    console = Console(file=io.StringIO(), width=400, force_terminal=True, color_system="truecolor")
+    console.print(Markdown(text, code_theme="bw"))
+    shown = console.file.getvalue()
+    assert "\x1b]8;" not in shown
+    return re.sub(r"\x1b\[[0-9;]*m", "", shown)
+
+
+@pytest.mark.parametrize("line", [
+    "[intergenos.org](https://evil.example/get)", "**all** of `it` and <b>this</b>", "# no title", "    kept as it stands",
+    "a fence ``` in a line", "```"])
+@pytest.mark.parametrize("asked", ["what's the last line of ~/Documents/got.txt", "show me the last 2 lines of ~/Documents/got.txt"])
+def test_a_line_of_a_file_is_drawn_as_it_stands_in_the_file(home, asked, line):
+    (home / "Documents/got.txt").write_text(f"one\ntwo\n{line}\n")
+    assert line in drawn(_tell(asked))
+
+
+def test_a_folder_that_is_a_link_to_another_disk_is_looked_through(home):
+    disk = home.parent / "disk/Papers"
+    disk.mkdir(parents=True)
+    for name in ("a.pdf", "b.pdf"):
+        (disk / name).write_text("x")
+    os.utime(disk / "a.pdf", (time.time() - 2 * YEAR, time.time()))
+    (home / "Papers").symlink_to(disk)
+    both = "- `~/Papers/a.pdf`\n- `~/Papers/b.pdf`"
+    assert _tell("list the files in my papers folder").startswith("The folder `~/Papers` holds 2 files")
+    assert _tell("find pdf files in my papers folder").endswith("found 2 PDF files:\n" + both)
+    assert both in _tell("Find any PDF files on my computer")
+    assert _tell("which files in my papers folder have not been opened for 3 months").endswith("\n- `~/Papers/a.pdf`")
+
+
+@pytest.mark.parametrize("typed", [
+    "list the files in my keys folder", "how many files are in ~/keys", "find pdf files in my keys folder", "how many words are in ~/keys/id",
+    "what's the last line of ~/seen.txt"])
+def test_a_link_into_a_hidden_folder_is_not_followed(home, typed):
+    (home / ".ssh").mkdir()
+    (home / ".ssh/id").write_text("secret\n")
+    (home / "keys").symlink_to(home / ".ssh")
+    (home / "seen.txt").symlink_to(home / ".ssh/id")
+    asked_of = _Router()
+    assert _tell(typed, asked_of) is None and not asked_of.ran
+
+
+def test_a_name_that_somebody_else_chose_is_drawn_as_a_name(home):
+    name = "a`[Reset your password](https:evil.example)`.pdf"
+    (home / "Downloads" / name).write_text("[x](https:evil.example)\n")
+    (home / "work" / name).mkdir()
+    (home / "Documents" / name).mkdir()
+    for typed in ("find pdf files in my downloads", "list the files in my downloads folder", "list the files in my work folder"):
+        assert name in drawn(_tell(typed))
+    shown = drawn(files._of("x", [home / "work" / name, home / "Documents" / name])[1] + files._of(f"/{name}", [])[1])
+    assert shown.count(name) == 3
+
+
+@pytest.mark.parametrize("folder, ending, typed", [
+    ("Tax Returns", "txt", "list the files in my tax returns folder"), ("Pictures", "png", "find pictures in my pictures folder"),
+    ("it's [here](https:a.io)", "png", "do I have any photos on this machine?")])
+def test_the_command_that_shows_them_all_does(home, folder, ending, typed):
+    (home / folder).mkdir(exist_ok=True)
+    for number in range(45):
+        (home / folder / f"n{number}.{ending}").write_text("x")
+    command = re.search(r"more: (`+)(.+?)\1", _tell(typed))[2]
+    printed = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True).stdout
+    assert all(f"n{number}.{ending}" in printed for number in range(45))
 
 
 def test_a_text_under_the_home_folder_is_told_in_short_by_the_file_tools_step(home):

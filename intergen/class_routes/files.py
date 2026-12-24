@@ -102,6 +102,20 @@ def _shown(path: Path) -> str:
     return "~" if path == home else f"~/{path.relative_to(home)}" if home in path.parents else str(path)
 
 
+def _typed(path: Path) -> str:
+    """A path as a terminal takes it: in quotes ~ is no home folder, so what
+    follows it is quoted alone."""
+    shown = _shown(path)
+    return "~/" + shlex.quote(shown[2:]) if shown.startswith("~/") else shown if shown == "~" else shlex.quote(shown)
+
+
+def _leads_to_hidden(path: Path) -> bool:
+    """Whether what a path leads to, its links followed, stands behind a name
+    with a dot in front."""
+    real, home = path.resolve(), Path.home().resolve()
+    return any(part.startswith(".") for part in (real.relative_to(home) if real.is_relative_to(home) else real).parts)
+
+
 def _in(folder: Path) -> list[Path]:
     """The folders of a folder, hidden ones left out; none where it cannot be read."""
     try:
@@ -120,6 +134,8 @@ def _folder(found: re.Match) -> "tuple[str, list[Path]] | None":
         if _hidden(held["path"].rstrip(".,!")):
             return None
         path = Path(held["path"].rstrip(".,!")).expanduser()
+        if _leads_to_hidden(path):
+            return None
         return _shown(path), [path] if path.is_dir() else []
     if held.get("known"):
         known = held["known"].lower()
@@ -135,15 +151,16 @@ def _folder(found: re.Match) -> "tuple[str, list[Path]] | None":
             named = None
         path = Path(named[1].replace("$HOME", str(home))) if named else path
         if path.is_dir():
-            return path.name, [path]
+            return None if _leads_to_hidden(path) else (path.name, [path])
         name = path.name
     else:
         name = held.get("name") or held.get("named")
         if name is None or set(name.lower().split()) & _NAMES_NONE:
             return None
     level = _in(home)
-    return name, [path for path in (*level, *(below for top in level for below in _in(top)))
-                  if path.name.lower() == name.lower()]
+    called = [path for path in (*level, *(below for top in level for below in _in(top))) if path.name.lower() == name.lower()]
+    seen = [path for path in called if not _leads_to_hidden(path)]
+    return (name, seen) if seen or not called else None
 
 
 def _of(name: str, paths: list[Path]) -> "tuple[Path | None, str]":
@@ -151,16 +168,16 @@ def _of(name: str, paths: list[Path]) -> "tuple[Path | None, str]":
     if len(paths) == 1:
         return paths[0], ""
     if paths:
-        return None, (f"{len(paths)} folders here are called {name}: {asked.listed([f'`{_shown(path)}`' for path in paths])}. "
+        return None, (f"{len(paths)} folders here are called {name}: {asked.listed([asked.quoted(_shown(path)) for path in paths])}. "
                       "Which one do you mean?")
     if "/" in name:
-        return None, f"There is no folder `{name}` here."
+        return None, f"There is no folder {asked.quoted(name)} here."
     return None, (f"I found no folder called {name}: I looked in your home folder and in the folders of it, hidden ones left out. "
                   "If it stands elsewhere, give me its whole path.")
 
 
 def _said_name(path: Path) -> str:
-    return "Your home folder" if path == Path.home() else f"The folder `{_shown(path)}`"
+    return "Your home folder" if path == Path.home() else f"The folder {asked.quoted(_shown(path))}"
 
 
 def _lines(router, command: str) -> "tuple[list[str], bool, int] | str | None":  # noqa: ANN001
@@ -175,7 +192,7 @@ def _lines(router, command: str) -> "tuple[list[str], bool, int] | str | None": 
     limit = re.search(r"\b(?:timed out after|its limit of) (\S+ seconds)", "" if out is not None else failures[0])
     if limit:
         return (f"There is so much to look through that I was stopped after {limit[1]}, and I have no answer for you. In a "
-                f"terminal this runs to its end:\n```\n{command}\n```")
+                f"terminal this runs to its end:\n{asked.block([command])}")
     if out is None and "Permission denied" not in errors:
         return None
     lines = ["".join(letter if letter.isprintable() else "?" for letter in line) for line in printed.splitlines()
@@ -187,7 +204,7 @@ def _lines(router, command: str) -> "tuple[list[str], bool, int] | str | None": 
 
 def _some(names: list[str], most: int, way: str) -> str:
     more = f"\nand {len(names) - most} more: {way} shows them all." if len(names) > most else ""
-    return "\n".join(f"- `{name}`" for name in names[:most]) + more
+    return "\n".join(f"- {asked.quoted(name)}" for name in names[:most]) + more
 
 
 def _number(count: int, one: str) -> str:
@@ -215,13 +232,25 @@ def _holds(router, found: re.Match, listing: bool) -> "str | None":  # noqa: ANN
             + (f", beside {hidden} hidden {'one' if hidden == 1 else 'ones'}, whose names begin with a dot" if hidden else ""))
     if not listing:
         return told + (". What stands inside its folders is not counted." if folders else ".")
-    return told + (f":\n{_some(seen, 40, f'`ls {shlex.quote(_shown(folder)) if chr(32) in str(folder) else _shown(folder)}`')}"
-                   if seen else ".")
+    return told + (f":\n{_some(seen, 40, asked.quoted(f'ls {_typed(folder)}'))}" if seen else ".")
 
 
-def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool] | str | None":  # noqa: ANN001
+def _starts(folder: Path) -> list[Path]:
+    """Where a search of a folder begins: there, and for the home folder also at
+    each folder of it that is a link to another place, a second disk above all,
+    since find follows a link only where it begins."""
+    real, more = folder.resolve(), {}
+    for entry in _in(folder) if folder == Path.home() else ():
+        to = entry.resolve()
+        if entry.is_symlink() and not (to.is_relative_to(real) or real.is_relative_to(to) or _leads_to_hidden(entry)):
+            more.setdefault(to, entry)
+    return [folder, *more.values()]
+
+
+def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool, str] | str | None":  # noqa: ANN001
     """The files below a folder that pass one of find's tests, where was
-    looked, and whether there are more; or the sentence that says why not."""
+    looked, whether there are more, and the command as a person types it; or the
+    sentence that says why not."""
     named = _folder(found) if found["machine"] or any(found[key] for key in ("known", "name", "named", "path")) else ("home", [Path.home()])
     if named is None:
         return None
@@ -229,13 +258,14 @@ def _looked(router, found: re.Match, test: str) -> "tuple[str, list[str], bool] 
     if folder is None:
         return none
     tests = " -o ".join(f"-type f {each} -print" for each in test.split("|"))
-    read = _lines(router, f"find {shlex.quote(str(folder))} -mindepth 1 -name '.*' -prune -o {tests}")
+    starts, looks = _starts(folder), f"-mindepth 1 -name '.*' -prune -o {tests}"
+    read = _lines(router, f"find -H {' '.join(shlex.quote(str(start)) for start in starts)} {looks}")
     if read is None or isinstance(read, str):
         return read
     names, cut, unread = read
-    where = (("your home folder" if folder == Path.home() else f"`{_shown(folder)}`") + ", hidden folders left out"
+    where = (("your home folder" if folder == Path.home() else asked.quoted(_shown(folder))) + ", hidden folders left out"
              + (f" and {unread} that your account may not read" if unread else ""))
-    return where, sorted(_shown(Path(name)) for name in names), cut
+    return where, sorted(_shown(Path(name)) for name in names), cut, f"find -H {' '.join(map(_typed, starts))} {looks}"
 
 
 def _of_a_kind(router, found: re.Match) -> "str | None":  # noqa: ANN001
@@ -243,12 +273,12 @@ def _of_a_kind(router, found: re.Match) -> "str | None":  # noqa: ANN001
     looked = _looked(router, found, "|".join(f"-iname '*.{end}'" for end in ends.split()))
     if looked is None or isinstance(looked, str):
         return looked
-    where, names, cut = looked
+    where, names, cut, command = looked
     if not names:
         return (f"I looked through {where}, and found no {called}. "
                 + ("Other disks and the system's own folders I did not look through." if found["machine"] else "")).strip()
     return (f"I looked through {where}, and found {'more than ' if cut else ''}{_number(len(names), called)}:\n"
-            + _some(names, 20, f"`find ~ -iname '*.{ends.split()[0]}'` in a terminal"))
+            + _some(names, 20, f"{asked.quoted(command)} in a terminal"))
 
 
 def _unopened(router, found: re.Match) -> "str | None":  # noqa: ANN001
@@ -258,13 +288,13 @@ def _unopened(router, found: re.Match) -> "str | None":  # noqa: ANN001
     looked = _looked(router, found, f"-atime +{days}")
     if looked is None or isinstance(looked, str):
         return looked
-    where, names, cut = looked
+    where, names, cut, command = looked
     how = "by the time of its last opening that the file system keeps"
     if not names:
         return f"I looked through {where}: no file there has gone unopened for {span}, {how}."
     return (f"I looked through {where}: {'more than ' if cut else ''}{_number(len(names), 'file')} "
             f"{'has' if len(names) == 1 else 'have'} not been opened for {span}, {how}:\n"
-            + _some(names, 20, f"`find ~ -type f -atime +{days}` in a terminal"))
+            + _some(names, 20, f"{asked.quoted(command)} in a terminal"))
 
 
 def _text(router, found: re.Match) -> "tuple[str, list[str] | None, str] | None":  # noqa: ANN001
@@ -284,6 +314,8 @@ def _text(router, found: re.Match) -> "tuple[str, list[str] | None, str] | None"
     elif not (path.is_absolute() or str(path).startswith("~/")):
         return None
     path = path.expanduser()
+    if _leads_to_hidden(path):
+        return None
     read = router._run_fixed_call("read_file", {"path": str(path)})
     if read is None:
         return None
@@ -291,8 +323,8 @@ def _text(router, found: re.Match) -> "tuple[str, list[str] | None, str] | None"
         if "the file has 0 lines" in (read.refusal or ""):
             return _shown(path), [], ""
         return _shown(path), None, (
-            f"There is no file `{path.name}` in {_said_name(path.parent).replace('Your', 'your').replace('The', 'the')}."
-            if read.outcome == "not_found" else f"I could not read `{_shown(path)}`: {read.refusal or 'the read failed'}.")
+            f"There is no file {asked.quoted(path.name)} in {_said_name(path.parent).replace('Your', 'your').replace('The', 'the')}."
+            if read.outcome == "not_found" else f"I could not read {asked.quoted(_shown(path))}: {asked.plain(read.refusal or 'the read failed')}.")
     lines: list[str] = []
     for line in read.content.split("\n"):
         numbered = re.match(r" *(\d+)\t(.*)", line)
@@ -305,13 +337,13 @@ def _measured(router, found: re.Match) -> "str | None":  # noqa: ANN001
     text = _text(router, found)
     if text is None or text[1] is None:
         return text and text[2]
-    name, lines, _ = text
+    name, lines = asked.quoted(text[0]), text[1]
     if not lines:
-        return f"`{name}` is empty."
+        return f"{name} is empty."
     what = found["what"].lower().replace("letters", "characters")
     count = {"words": sum(len(line.split()) for line in lines), "lines": len(lines),
              "characters": sum(map(len, lines))}[what]
-    return f"`{name}` holds {_number(count, what.removesuffix('s'))}" + (
+    return f"{name} holds {_number(count, what.removesuffix('s'))}" + (
         f" in {_number(len(lines), 'line')}." if what != "lines" else ".")
 
 
@@ -319,17 +351,17 @@ def _an_end(router, found: re.Match) -> "str | None":  # noqa: ANN001
     text = _text(router, found)
     if text is None or text[1] is None:
         return text and text[2]
-    name, lines, _ = text
+    name, lines = asked.quoted(text[0]), text[1]
     if not lines:
-        return f"`{name}` is empty."
+        return f"{name} is empty."
     many = found["many"]
     many = min(len(lines), max(1, _NUMBERS.get((many or "one").lower(), int(many) if many and many.isdigit() else 1)))
     first = found["end"].lower() in ("first", "top")
     said = lines[:many] if first else lines[-many:]
     end = "first" if first else "last"
-    if many == 1:
-        return f"The {end} line of `{name}` is " + (f"“{said[0]}”." if said[0].strip() else "an empty one.")
-    return f"The {end} {many} lines of `{name}`:\n```\n" + "\n".join(said).replace("```", "'''") + "\n```"
+    if many == 1 and not said[0].strip():
+        return f"The {end} line of {name} is an empty one."
+    return f"The {end} {'line' if many == 1 else f'{many} lines'} of {name}:\n{asked.block(said)}"
 
 
 _FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),

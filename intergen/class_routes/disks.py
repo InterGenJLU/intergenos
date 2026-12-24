@@ -99,10 +99,10 @@ def _clock() -> float:
 
 
 def _shown(path: str) -> str:
-    """A path as a person types it, a letter that cannot be shown as "?"."""
+    """A path as a person types it, as code: a stick names its place itself."""
     home = str(Path.home())
     path = "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
-    return "".join(letter if letter.isprintable() else "?" for letter in path)
+    return asked.quoted(path)
 
 
 def _called(place: str) -> str:
@@ -271,7 +271,7 @@ def _partitions(router: walk.ConversationRouter) -> str | None:
     count, whole = sum(map(len, parts)), len(disks)
     told = [f"This machine has {whole} disk{'s' * (whole != 1)} with {count or 'no'} partition{'s' * (count != 1)}."]
     for disk, held in zip(disks, parts):
-        named = ", ".join(filter(None, (disk["name"], " ".join((disk.get("model") or "").split()), human_size(int(disk["size"])))))
+        named = ", ".join(filter(None, (disk["name"], asked.plain(" ".join((disk.get("model") or "").split())), human_size(int(disk["size"])))))
         told += [f"{named}:", *map(said, held)] if held else [f"{named}: no partitions."]
     return "\n".join(told)
 
@@ -311,7 +311,7 @@ def _files(words: str) -> str | None:
         return None
     where = asked.listed([_called(report.root) if report.root == "/" else "your home folder" for report in reports])
     return "\n".join(filter(None, (
-        f"The largest files on {where}:", *(f"- {human_size(one.size)} `{_shown(one.path)}`" for one in found),
+        f"The largest files on {where}:", *(f"- {human_size(one.size)} {_shown(one.path)}" for one in found),
         _left_out(reports, "sudo find {} -xdev -type f -size +1G -exec ls -sh {{}} +", ", so a larger file may be missing here"))))
 
 
@@ -335,7 +335,7 @@ def _under(report: DiskUsageReport, folder: str, most: int, followed: bool = Fal
     for size, path in sorted(under, reverse=True)[:most]:
         while followed and heaviest.get(path, (0, ""))[0] >= 0.9 * size:
             path = heaviest[path][1]
-        told.append(f"`{_shown(path)}` {_held(report, path)}")
+        told.append(f"{_shown(path)} {_held(report, path)}")
     return told
 
 

@@ -50,7 +50,7 @@ def _size(number: int) -> str:
 
 def _drive(row: dict) -> str:
     model = " ".join(row["model"].split())
-    return f"{model or 'a drive'} ({_size(row['size_bytes'])}, {row['name']})"
+    return f"{asked.plain(model) or 'a drive'} ({_size(row['size_bytes'])}, {row['name']})"
 
 
 def _count(names: list[str], one: str, more: str) -> str:
@@ -194,5 +194,5 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     result = attached.read("/")
     if result["errors"]:
         return None
-    told = _ANSWERS[about](result["readings"])
+    told = _ANSWERS[about]([{**row, "name": asked.plain(row["name"])} if "name" in row else row for row in result["readings"]])
     return told and asked.answered(router, turn, told, "attached_devices")

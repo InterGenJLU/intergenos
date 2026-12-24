@@ -20,6 +20,7 @@ from intergen.readings import attached
 from intergen.router import HeldByTheDispatchGate, RouteResult
 from intergen.safety import SafetyTier, classify_command
 from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _router
+from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import drawn
 
 GIB = 2**30
 
@@ -107,7 +108,7 @@ def test_the_space_kept_for_the_system_is_counted_as_df_counts_it(held):
 
 def test_a_home_folder_on_a_file_system_of_its_own_is_told_beside_the_root(held):
     held["/home"] = _filled(1000, 95)
-    of_the_home = "he filesystem at /home is not full, but nearly, at 95 percent: 950.0 GiB of 1000.0 GiB is in use and 50.0 GiB is free."
+    of_the_home = "he filesystem at `/home` is not full, but nearly, at 95 percent: 950.0 GiB of 1000.0 GiB is in use and 50.0 GiB is free."
     assert _tell("is my disk almost full?") == (
         "The root filesystem (/) is 40 percent full: 200.0 GiB of 500.0 GiB is in use and 300.0 GiB is free. "
         f"T{of_the_home} Ask me what takes up the space and I will look.")
@@ -119,20 +120,26 @@ def test_a_home_folder_on_a_file_system_of_its_own_is_told_beside_the_root(held)
 def test_a_home_folder_without_one_and_a_boot_partition_are_told_as_that(held):
     assert _tell("how full is /home?").startswith("Your home folder is on the root filesystem. The root filesystem (/) is 40 percent")
     held["/boot/efi"] = _filled(1, 50)
-    assert _tell("is my boot partition full").startswith("The filesystem at /boot/efi is 50 percent full")
+    assert _tell("is my boot partition full").startswith("The filesystem at `/boot/efi` is 50 percent full")
 
 
 @pytest.mark.parametrize("typed", ["am I running out of space anywhere?", "is any of my disks full", "which partition is full?",
                                    "are my drives full"])
 def test_anywhere_is_every_file_system_and_the_full_ones_first(held, typed):
     held.update({"/data": _filled(100, 20), "/home": _filled(1000, 60)})
-    assert _tell(typed) == ("Nothing here is running out of space: the fullest of the 3 filesystems on this machine is /home, at 60 percent.\n"
-                            "- /home: 60 percent full, 400.0 GiB of 1000.0 GiB free\n- /: 40 percent full, 300.0 GiB of 500.0 GiB free\n"
-                            "- /data: 20 percent full, 80.0 GiB of 100.0 GiB free")
+    assert _tell(typed) == ("Nothing here is running out of space: the fullest of the 3 filesystems on this machine is `/home`, at 60 percent.\n"
+                            "- `/home`: 60 percent full, 400.0 GiB of 1000.0 GiB free\n- `/`: 40 percent full, 300.0 GiB of 500.0 GiB free\n"
+                            "- `/data`: 20 percent full, 80.0 GiB of 100.0 GiB free")
     held.update({"/data": _filled(100, 97)})
     said = _tell(typed)
-    assert said.startswith("/data is running out of space, of the 3 filesystems on this machine:\n- /data: 97 percent full, 3.0 GiB of")
+    assert said.startswith("`/data` is running out of space, of the 3 filesystems on this machine:\n- `/data`: 97 percent full, 3.0 GiB of")
     assert said.endswith("\nAsk me what takes up the space and I will look.")
+
+
+def test_the_name_of_a_stick_is_drawn_as_a_name(held):
+    stick = "/run/media/me/[Reset](https:evil.example)`"
+    held[stick] = _filled(100, 97)
+    assert stick in drawn(_tell("am I running out of space anywhere?"))
 
 
 def test_a_full_one_that_the_memory_holds_is_named_and_a_roomy_one_is_not(held, monkeypatch):
@@ -140,7 +147,7 @@ def test_a_full_one_that_the_memory_holds_is_named_and_a_roomy_one_is_not(held, 
     monkeypatch.setattr(disk_usage, "filesystem_totals", totals.get)
     assert "It is the only filesystem on this machine's disks." in _tell("am I running out of space anywhere?")
     totals["/tmp"] = _filled(8, 99)
-    assert _tell("am I running out of space anywhere?").startswith("/tmp is running out of space, of the 2 filesystems")
+    assert _tell("am I running out of space anywhere?").startswith("`/tmp` is running out of space, of the 2 filesystems")
 
 
 # ----------------------------------------------------------------- how large
@@ -178,7 +185,7 @@ def test_whether_something_fits_is_told_and_not_the_free_space_alone(held, typed
 def test_what_fits_is_told_for_the_home_folders_file_system_too_but_for_a_program(held):
     held["/home"] = _filled(1000, 99)
     said = _tell("is there room for 20 GB")
-    assert said.startswith("20 GB fits on the root filesystem (/): ") and "20 GB does not fit on the filesystem at /home: only 10.7 GB of" in said
+    assert said.startswith("20 GB fits on the root filesystem (/): ") and "20 GB does not fit on the filesystem at `/home`: only 10.7 GB of" in said
     assert "/home" not in _tell("do I have room to install a 20 GB program?")
 
 
@@ -186,8 +193,8 @@ def test_what_fits_is_told_for_the_home_folders_file_system_too_but_for_a_progra
 
 PARTITIONS = """This machine has 2 disks with 4 partitions.
 nvme0n1, Force MP600, 932.0 GiB:
-- nvme0n1p1, 1.0 GiB, vfat, mounted at /boot/efi
-- nvme0n1p2, 900.0 GiB, encrypted, holding /
+- nvme0n1p1, 1.0 GiB, vfat, mounted at `/boot/efi`
+- nvme0n1p2, 900.0 GiB, encrypted, holding `/`
 - nvme0n1p3, 8.0 GiB, swap, in use as swap
 - nvme0n1p4, 23.0 GiB, ntfs, not mounted
 sda, 100.0 GiB: no partitions."""
@@ -247,7 +254,7 @@ def test_a_name_that_cannot_be_shown_is_told_with_a_mark_in_its_place(held, monk
     monkeypatch.setattr(disks, "_walked", lambda: [_report("/", WHOLE, files)])
     assert _tell("list the biggest files on my disk").encode() == "The largest files on the root filesystem (/):\n- 5.0 GiB `~/caf??.iso`".encode()
     held["/media/x\udce9"] = _filled(10, 99)
-    assert _tell("am I running out of space anywhere?").encode().startswith(b"/media/x? is running out of space")
+    assert _tell("am I running out of space anywhere?").encode().startswith(b"`/media/x?` is running out of space")
 
 
 def test_a_home_folder_of_its_own_file_system_is_walked_and_told_as_that(held, monkeypatch):
