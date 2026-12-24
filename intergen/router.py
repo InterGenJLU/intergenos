@@ -4753,13 +4753,72 @@ def _web_evidence(output: str) -> dict:
     return evidence if isinstance(evidence, dict) else {}
 
 
+# WHAT A SITE WROTE STANDS IN A REPLY AS PLAIN SIGNS (2026-12-23). A reply is drawn
+# as markdown, by the console's renderer and by the page's own, and the words of a
+# site that the code writes into one were read as markup there: a title
+# "[our site](https://elsewhere)" was a link, "```sudo ...```" a command with a Copy
+# button, "<div>" hid the title and the address after it.
+#: Signs nobody sees: controls, marks that turn a line around or have no width, and
+#: private ones (the page's renderer keeps its place with one); then those that
+#: Unicode's list of ignorable signs holds under another category.
+_UNSEEN = frozenset({"Cc", "Cf", "Co"})
+_IGNORABLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164"
+                           "\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]")
+#: Signs that either renderer reads as markup, where it does.
+_MARKUP_SIGN_RE = re.compile(
+    r"[`\[\]]"                          # a command, a link
+    r"|~{2,}"                            # a block, struck words
+    r"|<(?=[A-Za-z/!?])"                # a tag, an address in angle brackets
+    r"|\*(?=\S)|(?<=\S)\*"             # strong and slanted words
+    r"|(?<![^\W_])_+|_+(?![^\W_])"
+    r"|\\(?=[!-/:-@\[-`{-~])"           # a sign taken as it stands
+    r"|&(?=#?\w+;)"                     # a sign by its name or number
+    r"|^ {0,3}(?:#{1,6}(?=\s|$)|>)",      # a heading, a quote
+    re.MULTILINE)
+#: Blanks enough to indent a command.
+_INDENT_RE = re.compile(r"[ \t]{4,}|\t")
+_PLAIN_SIGN = {"`": "'", "[": "(", "]": ")", "~": "∼", "<": "‹", ">": "›", "*": "∗",
+               "_": "ˍ", "\\": "∖", "&": "& ", "#": "♯"}
+
+
+def _as_plain_signs(words: str, *, address: bool = False) -> str:
+    """Words a site wrote, as a reply may hold them: what either renderer would
+    read as markup by a sign that looks like it, no sign nobody sees, and no indent
+    that makes a command. An ``address`` has each of these, and a blank,
+    percent-encoded, so that the address a person reads is the one that opens."""
+    def plain(signs: str) -> str:
+        if address:
+            return "".join(f"%{byte:02X}" for byte in signs.encode())
+        return "".join(_PLAIN_SIGN.get(sign, "") for sign in signs)
+
+    def seen(line: str) -> str:
+        return "".join(
+            plain(sign) if (address and sign.isspace()
+                            or sign != "\t" and unicodedata.category(sign) in _UNSEEN
+                            or _IGNORABLE_RE.match(sign)) else sign
+            for sign in line)
+
+    words = seen(words) if address else "\n".join(
+        _INDENT_RE.sub(" ", seen(line)) for line in words.splitlines())
+    return _MARKUP_SIGN_RE.sub(lambda found: plain(found[0]), words)
+
+
+def _search_output_as_plain_signs(output: str) -> str:
+    """The whole output of a web search, as a reply may hold it: the marks the code
+    puts around outside text stay, and what stands between them is plain."""
+    from intergen.spotlighting import extract_first_wrapped_region
+    wrapped = extract_first_wrapped_region(output)
+    said = wrapped[2] if wrapped else output
+    return output.replace(said, _as_plain_signs(said))
+
+
 def _web_page_details(output: str) -> tuple[str, str] | None:
     """Read source and page fields from the producer's JSON frame."""
     evidence = _web_evidence(output)
     if (not isinstance(evidence.get("source"), str)
             or not isinstance(evidence.get("page"), str)):
         return None
-    return evidence["source"], evidence["page"]
+    return _as_plain_signs(evidence["source"], address=True), _as_plain_signs(evidence["page"])
 
 
 #: What web_search's result says, and all it says, where the search found nothing.
@@ -4790,7 +4849,7 @@ def _web_search_snippets(output: str) -> str:
     if any(not isinstance(result, dict) or not isinstance(result.get("snippet"), str)
            for result in results):
         return ""
-    return "\n".join(result["snippet"] for result in results if result["snippet"])
+    return "\n".join(_as_plain_signs(result["snippet"]) for result in results if result["snippet"])
 
 _LIVE_ACTION_RE = re.compile(
     r"^\s*(?:restart|stop|start|enable|disable|open|launch|run|install|remove|"
@@ -19905,8 +19964,8 @@ class ConversationRouter(RouterInterface):
             return result
         held = {word.strip(".,;:!?()[]<>\"'") for word in result.text.split()}
         others = _web_evidence(result.full_output).get("results") or []
-        links = [f"- {other['title']}: {other['url']}" for other in others[1:]
-                 if other["url"] not in held]
+        links = [f"- {_as_plain_signs(other['title'])}: {address}" for other in others[1:]
+                 if (address := _as_plain_signs(other["url"], address=True)) not in held]
         if not links:
             return result
         return dataclasses.replace(
@@ -27826,7 +27885,7 @@ class ConversationRouter(RouterInterface):
         if ConversationRouter._asks_about(
                 lower, "raw", "verbatim", "full output", "full table",
                 "exact output"):
-            return out
+            return _search_output_as_plain_signs(out) if tool_name == "web_search" else out
 
         if tool_name == "web_search":
             page = _web_page_details(output)
@@ -29077,6 +29136,8 @@ class ConversationRouter(RouterInterface):
                     return self._FAILED_RUN_SILENT.format(tool=tool_name)
                 return self._FAILED_RUN_FRAMING.format(
                     tool=tool_name, message=message)
+            if tool_name == "web_search":
+                raw_output = _search_output_as_plain_signs(raw_output)
             return self._TOOL_OUTPUT_FRAMING.format(
                 tool=tool_name, output=raw_output.strip())
         return self._llm._EMPTY_RESPONSE_FALLBACK
