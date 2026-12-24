@@ -12307,7 +12307,7 @@ class ConversationRouter(RouterInterface):
         if (self._carries_an_earlier_subject(turn)
                 and not (kind.name == "read" and names_this_talk(turn.dispatch.text))):
             return "the turn carries an earlier subject"
-        if kind.name == "read" and self._conv.history and names_nothing_of_its_own(turn.dispatch.text):
+        if kind.name == "read" and names_nothing_of_its_own(turn.dispatch.text) and self._talk_before_the_question(turn):
             return "the turn names nothing of its own behind a talk"
         own = self._the_models_own_turn(turn, general=not kind.general)
         if own == _WITHIN_THE_CAPABILITY_FACTS and kind.name == "read":
@@ -12319,6 +12319,17 @@ class ConversationRouter(RouterInterface):
                 asks_how_this_machine_went_off, asks_whether_somebody_got_in)):
             return ""
         return own
+
+    def _talk_before_the_question(self, turn: "_LadderTurn") -> "list[Message]":
+        """What was said before the turn's question. While a question is taken
+        once more ("check that again", _act_look_taken_again), its own first
+        asking and all that followed it are no talk it stands behind."""
+        talk = list(self._conv.history)
+        if self._turn_looks_again:
+            asked = [at for at, one in enumerate(talk)
+                     if one.role == MessageRole.USER and one.content == turn.dispatch.text]
+            return talk[:asked[-1]] if asked else talk
+        return talk
 
     def _why_the_act_card_stands(self, turn: "_LadderTurn") -> str:
         """Why a request that the namer takes to be for words is not followed

@@ -337,6 +337,35 @@ def test_a_question_that_names_its_thing_is_read_behind_a_talk_too(walked, monke
     assert (walked.router.route(text, decide_only=True).text, asked) == ("the route's", ["made_up"])
 
 
+@pytest.mark.parametrize("floor", ["locked", "native"])
+@pytest.mark.parametrize("says", [rd.Named("read", 0.9, "words"), rd.Named("read", 0.2, "words")], ids=["sure of read", "not sure of read"])
+@pytest.mark.parametrize("again", ["check that again", "really? go check again"])
+@pytest.mark.parametrize("text", ["is anything failing right now?", "any errors?"])
+def test_a_second_look_takes_the_reading_again_and_stays_with_the_talk_it_was_of(floors, monkeypatch, floor, text, again, says):
+    """"Is anything failing right now?" was read from this machine, and "check that again" behind it was answered by the
+    model: the question's own first asking counted as a talk it stood behind."""
+    walker = floors[floor]
+
+    def looked(*talk) -> "tuple[str, list[str]]":  # noqa: ANN002
+        """Who answers the second look, and which routes it asked."""
+        walker.reset_conversation_state()
+        if talk:
+            walker._append_history(*talk)
+        first = walker.route(text, decide_only=True)
+        walker._append_history(text, first.text or "It is about the script.")
+        del asked[:]
+        second = walker.route(again, decide_only=True)
+        walker._append_history(again, second.text or "It is about the script.")
+        return second.text or "", list(asked)
+
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "read", routes=("made_up",), ahead=("made_up",), **ON)
+    _namer(monkeypatch, says)
+    assert looked() == ("the route's", ["made_up"])
+    assert walker.route(again, decide_only=True).text == "the route's"  # and once more behind it
+    assert looked(*A_TALK)[1] == []
+
+
 # ------------------------------- the assistant itself, in words no route knows
 
 @pytest.fixture(scope="module")
