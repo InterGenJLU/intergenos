@@ -1,6 +1,6 @@
 # InterGenOS — Privacy Notice
 
-**Effective date:** 2026-05-18 (initial publication); revised 2026-12-22
+**Effective date:** 2026-05-18 (initial publication); revised 2026-12-24
 
 InterGenOS is designed to be a **local-first operating system**. The
 default posture is that nothing leaves your machine without you knowing
@@ -87,9 +87,10 @@ feature, which sends conversation content to a cloud AI provider
 that you configure, and only after you consent. There is **no
 telemetry**, no analytics ping, no usage reporting, and no crash
 reporting transmitted off your machine. The few connections the
-system makes on its own are mechanical (keeping the clock right and
-looking up names), and none of them carries anything of yours beyond
-your machine's network address and the name looked up (§5.6). We do not
+system makes on its own are mechanical (joining a network, keeping the
+clock right and looking up names), and none of them carries anything of
+yours beyond your machine's network address, the machine's name, which
+the network it joins is told, and the name looked up (§5.6). We do not
 sell, share, or transfer any data we do not have.
 
 The rest of this document is the detail behind that paragraph.
@@ -365,9 +366,14 @@ provider. We do not see, log, or proxy the request.
 
 ### 5.6 Mechanical exchanges the system makes on its own
 
-These carry nothing of yours beyond your machine's network address
-and, in a name lookup, the name: no content and no identifier.
+These carry nothing of yours beyond your machine's network address,
+the machine's name when it joins a network and, in a name lookup, the
+name: no content.
 
+- **The network address.** Your machine asks the network it joins for
+  an address and tells it the machine's name (`nmcli connection modify
+  <connection> ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no`
+  takes the name out).
 - **Time synchronization.** `systemd-timesyncd` keeps the clock right
   by asking the NTP Pool's public time servers (`0.pool.ntp.org` to
   `3.pool.ntp.org`) at boot and from time to time after that. It is
@@ -725,7 +731,8 @@ This notice was authored 2026-05-18 as the initial privacy notice
 for the first public release line, R001, and revised 2026-11-03 to
 name the mechanical exchanges and correct the local data paths, and
 2026-12-22 to name the addresses Firefox and Thunderbird ask when
-they start.
+they start, and 2026-12-24 to name the machine's name, which the
+network it joins is told.
 
 **License of this document.** This `PRIVACY.md` is licensed
 **CC0-1.0** (public domain dedication) so other projects may adapt
