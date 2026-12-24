@@ -227,6 +227,48 @@ def test_a_stage_that_declines_a_failed_act_tells_it_in_the_same_line():
     assert answered.answer_linkage.renderer == "template"
 
 
+# ── a capture and a launch that failed ───────────────────────────────────────
+
+NO_PORTAL = ("Capture failed: the screenshot portal is unavailable (GDBus.Error:org.freedesktop."
+             "DBus.Error.UnknownMethod: No such interface “org.freedesktop.portal.Screenshot” on "
+             "object at path /org/freedesktop/portal/desktop); closing the request failed, so the "
+             "dialog may still be on screen")
+ENDED = ("Firefox did not stay running: its program exited at once with status 0, and no running "
+         "Firefox took the request.")
+# The 9B's words over the capture, and over a launch it had just been told of.
+OF_A_CAPTURE = ("That screenshot didn't capture — the screenshot portal isn't running on this "
+                "machine. I can install the portal if you'd rather it work behind the scenes.")
+OTHERS = [
+    ("take a screenshot", "take_screenshot", {"source": "screenshot"}, NO_PORTAL, OF_A_CAPTURE,
+     "I couldn't take the screenshot: " + NO_PORTAL.removeprefix("Capture failed: ") + "."),
+    ("open firefox", "open_application", {"name": "firefox"}, ENDED, "Firefox is already running.",
+     ENDED),
+]
+
+
+@pytest.mark.parametrize("asked,tool,arguments,content,said,told", OTHERS, ids=["a capture", "a launch"])
+def test_a_capture_and_a_launch_that_failed_are_told_from_their_results(
+        home, asked, tool, arguments, content, said, told):
+    router = _router(locked=True)
+    calls = _failed(router, lambda c: ToolResult(c.call_id, c.name, content, success=False), said)
+    result = router.route(asked, review_callback=lambda *_a: "allow_once")
+    assert [c.name for c in calls] == [tool], calls
+    assert (result.text, router._llm.chat.call_count) == (told, 0), result.text
+    streamed, llm = _browser(_call(tool, **arguments), content, success=False)
+    assert (streamed, llm.syntheses) == (told, 0), streamed
+
+
+@pytest.mark.parametrize("arguments,content,told", [
+    ({}, "Capture failed: no picture came back.", "I couldn't take the screenshot: no picture came back."),
+    ({"source": "webcam"}, "Capture failed: the camera is busy",
+     "I couldn't take a picture with the webcam: the camera is busy."),
+    ({}, "Capture failed: ", "I couldn't take the screenshot, and no reason was given."),
+], ids=["a sentence", "the webcam", "no reason"])
+def test_a_captures_failure_names_what_was_to_be_taken(arguments, content, told):
+    call = _call("take_screenshot", **arguments)
+    assert _line()(call, ToolResult(call.call_id, call.name, content, success=False)) == told
+
+
 # ── the line itself ──────────────────────────────────────────────────────────
 
 INSTALL = dict(action="install", package="htop")
@@ -333,7 +375,9 @@ def test_the_words_that_ask_for_a_terminal_are_pkms_own():
     (dict(command="mkdir /srv/one"), dict(content="denied", success=False, executed=False)),
     (dict(command="mkdir /srv/one"), dict(content="stopped", success=False, refusal="the sandbox stopped it")),
     (dict(command="mkdir /srv/one"), dict(content="blocked", success=False, blocked=True)),
-], ids=["a reading that failed", "a success", "a call that did not run", "a boundary's own words", "a block"])
+    (dict(list_apps=True), dict(content="No desktop applications found", success=False)),
+], ids=["a reading that failed", "a success", "a call that did not run", "a boundary's own words", "a block",
+        "a list of applications"])
 def test_what_is_no_failed_act_has_no_line(arguments, result):
-    call = _call("run_command", **arguments)
+    call = _call("open_application" if "list_apps" in arguments else "run_command", **arguments)
     assert _line()(call, ToolResult(call.call_id, call.name, **result)) == ""

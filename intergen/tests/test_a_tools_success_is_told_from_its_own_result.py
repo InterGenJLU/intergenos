@@ -20,8 +20,13 @@ code's line from the tool's own result (tool_registry.success_line), never the
 model's: the keyword stage, an accepted file offer, the router's model tool
 route and the browser's stream path, for a created, a replaced and an unchanged
 file; the line itself over the tools in the class; and the controls (a read, a
-screenshot, a launch, a failed call, a refused call) keep what they had. The
-registry's execute is stood in on every route, so nothing a case does is run.
+screenshot, a refused call) keep what they had. The registry's execute is stood
+in on every route, so nothing a case does is run.
+
+An application opened was one of those controls until 2026-12-23, when the 9B
+told a program it had just started as one already running: its tool's own
+sentence is delivered since. A failed call has a line of its own
+(test_a_failed_act_is_told_from_its_own_result.py).
 """
 from __future__ import annotations
 
@@ -239,6 +244,33 @@ def test_a_place_or_a_time_in_the_request_hands_no_success_to_the_model(home, as
     assert router._llm.chat.call_count == 0
 
 
+# What the 9B said of a Firefox the tool had just launched (2026-12-23).
+OF_A_LAUNCH = "Firefox is already running."
+
+
+@pytest.mark.parametrize("asked", ["open firefox", "can you search the web and open firefox?"],
+                         ids=["alone", "beside another request"])
+@pytest.mark.parametrize("sentence,told", [
+    ("Launched Firefox", "Launched Firefox."),
+    ("Firefox was already running; the new start handed over to it.",
+     "Firefox was already running; the new start handed over to it."),
+], ids=["a launch", "a hand-over"])
+def test_an_application_opened_is_told_in_its_tools_sentence(home, asked, sentence, told):
+    router = _router(locked=True)
+    calls = _stood_in(router, sentence)
+    router._llm.chat.return_value = LLMResponse(text=OF_A_LAUNCH, model="local", local=True,
+                                                quality_passed=True)
+    result = router.route(asked, review_callback=lambda *_a: "allow_once")
+    assert "open_application" in [c.name for c in calls], calls
+    # The other request's part is the search's, answered by the stand-in here.
+    assert result.text.rpartition("**2.** ")[2] == told, result.text
+
+
+def test_the_browser_stream_tells_a_launch_in_its_tools_sentence(home):
+    told, llm = _browser(_call("open_application", name="firefox"), "Launched Firefox")
+    assert (told, llm.syntheses) == ("Launched Firefox.", 0)
+
+
 # ── the line itself, over the tools in the class ─────────────────────────────
 
 def _line():
@@ -265,6 +297,11 @@ def _call(tool: str, /, **arguments) -> ToolCall:
 def test_a_writes_line_reads_its_own_result(content, arguments, told):
     call = _call("write_file", path="/home/user/a.txt", **arguments)
     assert _line()(call, content) == told
+
+
+def test_an_applications_name_is_shown_through_the_display_sanitizer():
+    told = _line()(_call("open_application", name="firefox"), "Launched Fire\u202efox")
+    assert told == "Launched Fire〈U+202E〉fox.", told
 
 
 def test_the_untrusted_never_list_banner_stays_first():
@@ -298,11 +335,11 @@ def test_a_command_tools_line_is_its_card_line(name, arguments, content, printed
     ("run_command", {"command": "hostname"}, "testhost"),
     ("manage_services", {"action": "status", "service": "bluetooth"}, "active"),
     ("take_screenshot", {}, "[Image captured via grim: 245KB PNG]"),
-    ("open_application", {"name": "firefox"}, "Launched Firefox"),
+    ("open_application", {"list_apps": True}, "Installed applications:\n\n  Firefox"),
     ("read_file", {"path": "/home/user/a.txt"}, "hello"),
     ("mcp_notes", {"text": "hello"}, "saved"),
     ("run_command", {"command": "python3 -c 'print(1); print(2)'"}, "1\n2"),
-], ids=["a read command", "a status read", "a screenshot", "a launch",
+], ids=["a read command", "a status read", "a screenshot", "a list of applications",
         "a file read", "a handler outside the built-in tools",
         "a call its own tool refuses before any card"])
 def test_a_call_that_changes_nothing_has_no_line(name, arguments, content):

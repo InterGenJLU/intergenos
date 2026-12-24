@@ -1463,9 +1463,11 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
 # its size from the call's own content (the figure the card showed; the result
 # carries a line count, never a size), and a command's own line with what it
 # printed. The four built-in tools whose held acts change something have the
-# line; every other tool is told as before (a screenshot's picture is what the
-# person asked to have described, and a handler outside this machine's own
-# tools says what it did in its own result).
+# line, and so has an application opened: the launch tool's own sentence says
+# what became of it, and told by the model a program just started was "already
+# running" (the 9B, 2026-12-23). Every other tool is told as before (a
+# screenshot's picture is what the person asked to have described, and a
+# handler outside this machine's own tools says what it did in its own result).
 _SUCCESS_LINE_TOOLS = frozenset({"write_file", "manage_services",
                                  "manage_packages", "run_command"})
 
@@ -1532,19 +1534,33 @@ def _the_write_told(args: dict[str, Any], content: str) -> str:
     return banner + line
 
 
+def _the_launch_told(tool_call: "ToolCall", content: str) -> str:
+    """open_application's own sentence for the application it was asked to
+    open, whatever became of it ("Launched Firefox", "Firefox did not stay
+    running: ..."): the tool writes it for a person. "" for its list of
+    applications, a reading the model may phrase."""
+    if isinstance(tool_call.arguments, dict) and tool_call.arguments.get("list_apps"):
+        return ""
+    told = sanitize_for_display(str(content or "").strip())
+    return told if not told or told.endswith((".", "!", "?")) else f"{told}."
+
+
 def success_line(tool_call: "ToolCall", content: str,
                  tool_obj: "BaseTool | None" = None) -> str:
     """The code-owned line for a call of the four tools above that SUCCEEDED
     and whose act changes something (its risk tier is user-scope or privileged
     state-changing), from the tool's own result `content`; "" for a call that
-    changes nothing (a read, which the model may phrase), for any other tool,
-    and for a call its own tool refuses before any card (it never ran as a
-    held act, so there is no act to tell).
+    changes nothing (a read, which the model may phrase), for any other tool
+    but open_application (_the_launch_told), and for a call its own tool
+    refuses before any card (it never ran as a held act, so there is no act to
+    tell).
 
     THE SINGLE SOURCE for every surface, as gate_refusal_message is for a call
     that ran nothing: the router's template step, its model tool route and the
     browser's stream path all tell a success from here, so the model is never
     asked to say what a state-changing act did."""
+    if tool_call.name == "open_application":
+        return _the_launch_told(tool_call, content)
     act = _the_held_act(tool_call, tool_obj)
     if not act:
         return ""
@@ -1616,6 +1632,17 @@ def _why_it_failed(tool_name: str, content: str) -> tuple[str, str]:
     return "", "" if words == "(no output)" else words
 
 
+def _the_capture_not_made(tool_call: "ToolCall", content: str) -> str:
+    """take_screenshot's failure from its own result ("Capture failed: ...")."""
+    source = (tool_call.arguments.get("source")
+              if isinstance(tool_call.arguments, dict) else None)
+    what = "a picture with the webcam" if source == "webcam" else "the screenshot"
+    why = sanitize_for_display(
+        " ".join(content.strip().removeprefix("Capture failed:").split())).rstrip(".")
+    return (f"I couldn't take {what}: {why}." if why else
+            f"I couldn't take {what}, and no reason was given.")
+
+
 def failure_line(tool_call: "ToolCall", tool_result: "ToolResult",
                  tool_obj: "BaseTool | None" = None) -> str:
     """The code-owned line for a call success_line would tell that RAN AND DID
@@ -1623,19 +1650,25 @@ def failure_line(tool_call: "ToolCall", tool_result: "ToolResult",
     why, by their end where they are long; how many packages a transaction had
     installed before it stopped; and the line to type, where the tool asks for
     a terminal or no password could be asked for here, on the terms every
-    refusal hands one over (handoff_withheld). "" for a success, for a call
+    refusal hands one over (handoff_withheld). A capture that failed is told
+    too, with its reason: there is no picture for the model to describe, and it
+    offered to install a part that was in place. "" for a success, for a call
     that did not run or that a boundary refused in its own words
-    (gate_refusal_message tells those), and for every call success_line does
-    not tell."""
+    (gate_refusal_message tells those), and for every other call success_line
+    does not tell."""
     if (getattr(tool_result, "success", False)
             or not getattr(tool_result, "executed", True)
             or getattr(tool_result, "blocked", False)
             or getattr(tool_result, "refusal", "")):
         return ""
+    content = str(getattr(tool_result, "content", "") or "")
+    if tool_call.name == "open_application":
+        return _the_launch_told(tool_call, content)
+    if tool_call.name == "take_screenshot":
+        return _the_capture_not_made(tool_call, content)
     act = _the_held_act(tool_call, tool_obj)
     if not act:
         return ""
-    content = str(getattr(tool_result, "content", "") or "")
     not_started, words = _why_it_failed(tool_call.name, content)
     if not_started:
         told = f"{act} did not succeed: {not_started}, so nothing was done."
