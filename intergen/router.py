@@ -23262,6 +23262,11 @@ class ConversationRouter(RouterInterface):
             "name": fallbacks[-1], "source": source,
             "action": "delivered as written, not screened"})
 
+    # The name the browser's stream records for the code's line about an act of
+    # the turn (tool_registry.success_line and failure_line): composed from the
+    # act's own result, it is delivered as written, as the route delivers it.
+    ACT_TOLD = "act_told"
+
     # The names the delivery screens give their own code-owned texts. Any other
     # name on a turn's `fallbacks` is the model client's, read from the
     # code_owned field of a reply it served.
@@ -28360,6 +28365,10 @@ class ConversationRouter(RouterInterface):
         the command's own output as something served in its place: after one
         `free -h`, a dispatch_unconsumed row was written over free's output on
         the bus and the panel."""
+        if fallbacks[-1] == cls.ACT_TOLD and tool_results:
+            # The code's line for the act the turn ended on, as the route links it.
+            return AnswerLinkage(kind="dispatch", tool=tool_results[-1].name,
+                                 call_id=tool_results[-1].call_id, renderer="template")
         ran = cls._dispatch_output_served(fallbacks[-1], tool_results)
         if ran is not None:
             return AnswerLinkage(kind="dispatch", tool=ran.name,

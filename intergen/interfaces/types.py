@@ -75,6 +75,11 @@ class ToolCall:
             )
 
 
+#: ToolResult.outcome of a call that ran, written by whoever saw the run end.
+RUN_NOT_FINISHED = "not_finished"
+RUN_OUTCOME_NOT_KNOWN = "not_known"
+
+
 @dataclass
 class ToolResult:
     call_id: str
@@ -134,7 +139,11 @@ class ToolResult:
     # The refusal a person reads takes its reason from the first and hands over
     # a command line only when the second is the person's own (user_direct).
     # Both are empty for a call that ran, except a picture the image gate
-    # refused after its capture ran (image_refused).
+    # refused after its capture ran (image_refused), a run that was ended before
+    # its own end (RUN_NOT_FINISHED: its limit, a signal) and a run whose end
+    # was not seen by whoever returned the result (RUN_OUTCOME_NOT_KNOWN: a wait
+    # that ran out, a dispatch that ended without its account, a tool that
+    # raised). Neither is a failure, and none of the three is told as another.
     outcome: str = ""
     effective_provenance: str = ""
     # THE REFUSAL'S OWN WORDS, for the person: the sentence the boundary that

@@ -4976,7 +4976,15 @@ class WebServer:
                 told = (success_line(item, tr.content, tool_obj) if tr.success
                         else failure_line(item, tr, tool_obj))
                 if told:
+                    # The line alone, as the route serves it: what the model said
+                    # before its call was written without the result, and the
+                    # screens below, which would read it, read "It reported:" and
+                    # "It printed:" as a model's account of an output and served
+                    # the tool's raw output in the line's place.
+                    collected_tokens.clear()
                     collected_tokens.append(told)
+                    if code_owned is not None:
+                        code_owned.append(ConversationRouter.ACT_TOLD)
                     await ctx.ws.send_json({
                         "type": "stream_token",
                         "turn_id": turn_id,

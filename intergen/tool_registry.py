@@ -101,7 +101,8 @@ _MANAGER_PROBE_TIMEOUT_SECONDS = 5
 _MANAGER_ABSENT_ANSWERS = ("offline",)
 
 from intergen.interfaces.tool import BaseTool
-from intergen.interfaces.types import SafetyTier, ToolCall, ToolResult, ToolSchema
+from intergen.interfaces.types import (
+    RUN_NOT_FINISHED, RUN_OUTCOME_NOT_KNOWN, SafetyTier, ToolCall, ToolResult, ToolSchema)
 from intergen.interfaces.provenance import (
     INGRESS_TOOLS_V1,
     ConversationTrustState,
@@ -1591,6 +1592,9 @@ def success_line(tool_call: "ToolCall", content: str,
 _DISPATCH_REPORT_RE = re.compile(
     r" \[exit code: -?\d+; " + re.escape(_PKEXEC_RUNNER_PATH) + r": (?P<rest>.*)\]\Z",
     re.DOTALL)
+#: How the result of a dispatch whose wait ran out opens (_execute_privileged's
+#: own sentences follow, written for the person as well).
+_NOT_KNOWN_OPENS = "the outcome of {tool} is not known. "
 #: How that result opens when the program it started printed nothing.
 _DISPATCH_UNEXPLAINED = "the privileged dispatch of {tool} did not complete (exit "
 #: What pkexec prints when it ends without starting the program (pkexec(1)),
@@ -1613,6 +1617,10 @@ _INSTALLED_OF_RE = re.compile(r"^[ \t]*Installed[ \t]+\S+ \S+[ \t]+\[(\d+)/(\d+)
 #: The most lines of a failed run's words a person is told; the whole of what
 #: it printed stays beside the answer.
 _FAILURE_LINES = 12
+#: The tools that write the exit status of every run that failed into its result:
+#: words of theirs without one, and with no other end recorded (the result's
+#: outcome), have no run behind them.
+_WRITES_ITS_EXIT_STATUS = frozenset({"run_command", "manage_packages"})
 
 
 def _why_it_failed(tool_name: str, content: str) -> tuple[str, str]:
@@ -1632,6 +1640,17 @@ def _why_it_failed(tool_name: str, content: str) -> tuple[str, str]:
     return "", "" if words == "(no output)" else words
 
 
+def _who_reported(tool_call: "ToolCall", act: str, content: str) -> str:
+    """Whose words a failed run's are: "it", or the command of a sequence they
+    stand under (an update refreshes the index, then upgrades)."""
+    from intergen.tools.manage_packages import SEQUENCE_COMMAND_LINE
+    if tool_call.name != "manage_packages":
+        return "it"
+    named = [line.removeprefix(SEQUENCE_COMMAND_LINE) for line in content.split("\n")
+             if line.startswith(SEQUENCE_COMMAND_LINE)]
+    return next((command for command in reversed(named) if command and command in act), "it")
+
+
 def _the_capture_not_made(tool_call: "ToolCall", content: str) -> str:
     """take_screenshot's failure from its own result ("Capture failed: ...")."""
     source = (tool_call.arguments.get("source")
@@ -1646,8 +1665,10 @@ def _the_capture_not_made(tool_call: "ToolCall", content: str) -> str:
 def failure_line(tool_call: "ToolCall", tool_result: "ToolResult",
                  tool_obj: "BaseTool | None" = None) -> str:
     """The code-owned line for a call success_line would tell that RAN AND DID
-    NOT SUCCEED: that the act did not succeed, and the tool's own words for
-    why, by their end where they are long; how many packages a transaction had
+    NOT SUCCEED: that the act did not succeed, or did not finish, or that it is
+    not known whether it succeeded (the result's outcome), and the tool's own
+    words for why, by their end where they are long; words with no run behind
+    them, as the tool wrote them; how many packages a transaction had
     installed before it stopped; and the line to type, where the tool asks for
     a terminal or no password could be asked for here, on the terms every
     refusal hands one over (handoff_withheld). A capture that failed is told
@@ -1669,19 +1690,33 @@ def failure_line(tool_call: "ToolCall", tool_result: "ToolResult",
     act = _the_held_act(tool_call, tool_obj)
     if not act:
         return ""
+    ended = getattr(tool_result, "outcome", "")
     not_started, words = _why_it_failed(tool_call.name, content)
+    if (words and not ended and tool_call.name in _WRITES_ITS_EXIT_STATUS
+            and "[exit code: " not in content):
+        return words
+    what = f"{act} did not succeed"
+    if ended == RUN_NOT_FINISHED:
+        what = f"{act} did not finish"
+    elif ended == RUN_OUTCOME_NOT_KNOWN:
+        named = act.replace("The write", "the write", 1) if tool_call.name == "write_file" else act
+        what = f"It is not known whether {named} succeeded"
     if not_started:
         told = f"{act} did not succeed: {not_started}, so nothing was done."
+    elif content.startswith(_NOT_KNOWN_OPENS.format(tool=tool_call.name)):
+        told = f"{what}. {words.removeprefix(_NOT_KNOWN_OPENS.format(tool=tool_call.name))}"
     elif not words:
-        told = f"{act} did not succeed, and it gave no reason."
+        told = (f"{what}: what ran it ended without saying what it had done."
+                if ended == RUN_OUTCOME_NOT_KNOWN else f"{what}, and it gave no reason.")
     else:
         lines = words.split("\n")
-        reported = ("It reported:" if len(lines) <= _FAILURE_LINES
-                    else "The end of what it reported:")
+        who = _who_reported(tool_call, act, content)
+        reported = (f"{'It' if who == 'it' else who} reported:" if len(lines) <= _FAILURE_LINES
+                    else f"The end of what {who} reported:")
         came = _INSTALLED_OF_RE.findall(content)
         so_far = (f" {came[-1][0]} of {came[-1][1]} packages were installed before it stopped."
                   if came else "")
-        told = (f"{act} did not succeed.{so_far} {reported}\n"
+        told = (f"{what}.{so_far} {reported}\n"
                 + "\n".join(lines[-_FAILURE_LINES:]).strip())
     tool_obj = tool_obj if isinstance(tool_obj, BaseTool) else _builtin_tool(tool_call.name)
     if (not_started == _NO_PASSWORD_ASKED
@@ -3372,6 +3407,9 @@ class ToolRegistry:
                         name=tool_name,
                         content=f"Error executing {tool_name}: {e}",
                         success=False,
+                        # Raised in the middle of the call: what it had done by
+                        # then is not established.
+                        outcome=RUN_OUTCOME_NOT_KNOWN,
                     )
                     exit_code = 1
             else:
@@ -4099,7 +4137,7 @@ class ToolRegistry:
                     call_id=call.call_id,
                     name=tool_name,
                     content=(
-                        f"the outcome of {tool_name} is not known. The "
+                        _NOT_KNOWN_OPENS.format(tool=tool_name) + "The "
                         f"privileged dispatch did not report within "
                         f"{_DISPATCH_WAIT_MAX_SECONDS} seconds, so it was "
                         f"abandoned here — but the unit that carries it runs "
@@ -4111,7 +4149,7 @@ class ToolRegistry:
                         f"{unit_name}; its own record is the account of what "
                         f"happened."
                     ),
-                    success=False,
+                    success=False, outcome=RUN_OUTCOME_NOT_KNOWN,
                 )
             except FileNotFoundError as exc:
                 logger.error(
@@ -4493,7 +4531,15 @@ class ToolRegistry:
             return replace(result, executed=False, outcome="not_started",
                            refusal=content)
         if shape is None:
-            return result
+            # The dispatcher ends every failure with its own line. Where the
+            # runner was started, and neither that line came nor pkexec said
+            # that it started nothing, what was done is not known.
+            reached = (stdout_message or headline.startswith(
+                _DISPATCH_UNEXPLAINED.format(tool=tool_name)))
+            started_nothing = any(stderr_message.startswith(words)
+                                  for words, _told in _PKEXEC_STARTED_NOTHING)
+            return (replace(result, outcome=RUN_OUTCOME_NOT_KNOWN)
+                    if reached and not started_nothing else result)
         return replace(
             result,
             executed=shape["executed"],

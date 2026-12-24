@@ -206,7 +206,9 @@ def test_withholding_is_not_inferred_from_result_words():
 def test_a_failed_command_without_withholding_keeps_its_existing_path():
     result = ToolResult(call_id='', name='run_command', success=False, content='status read failed\n[exit code: 1]', executed=True)
     call = ToolCall(name='run_command', arguments={'command': 'printf status'}, source_of_request=Provenance.USER_DIRECT)
-    assert consumer('staged', call, result)['synthesis_calls']
+    # The staged command is the person's own request: a reading that failed,
+    # which the model still explains (a failed act is told by the code).
+    assert consumer('staged', call, result, request='printf status')['synthesis_calls']
 
 def test_a_marker_does_not_need_the_old_notice_in_the_content():
     result = ToolResult(call_id='', name='web_search', content='')

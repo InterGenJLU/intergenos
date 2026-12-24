@@ -31,7 +31,7 @@ from typing import Any
 
 from intergen import http_deadline
 from intergen.interfaces.tool import BaseTool, MachineReach
-from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
+from intergen.interfaces.types import RUN_NOT_FINISHED, SafetyTier, ToolResult, ToolSchema
 
 #: The package manager as the system ships it. A MUTATION names this path
 #: rather than resolving "pkm" through PATH: this branch runs as root, and a
@@ -499,6 +499,7 @@ class ManagePackagesTool(BaseTool):
                 return ToolResult(
                     call_id="", name=self.name,
                     content="\n".join(output_parts), success=False,
+                    outcome=RUN_NOT_FINISHED,
                 )
             except OSError as e:
                 output_parts.append(f"Failed to execute pkm: {e}")

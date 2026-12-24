@@ -23,19 +23,29 @@ reader is held to the writer. Nothing a case does is run.
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from intergen import tool_registry
+from intergen import tool_process, tool_registry
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import LLMResponse, ToolCall, ToolResult
+from intergen.router import ConversationRouter
+from intergen.tests import test_a_failed_act_founds_nothing as screened
+from intergen.tests import test_privileged_transient_unit_dispatch as dispatching
 from intergen.tests.routing_suite import harness
+from intergen.tests.test_a_command_the_sandbox_stops_is_told_as_its_refusal import (
+    _Manager, _launch_path, _record)
 from intergen.tests.test_a_tools_success_is_told_from_its_own_result import (
-    FREE, _browser, _call, _no_wiki_index, home)  # noqa: F401
+    FREE, _browser, _call, _no_wiki_index, _OneCall, home)  # noqa: F401
 from intergen.tests.test_truth_screens import _router
-from intergen.tool_registry import ToolRegistry
+from intergen.tool_registry import ToolRegistry, success_line
+from intergen.tools import manage_packages
+from intergen.tools.manage_packages import ManagePackagesTool
+from intergen.tools.manage_services import ManageServicesTool
+from intergen.tools.run_command import RunCommandTool
 
 # The 2B's words, each over the failed act named beside it (2026-12-23).
 OF_STEAM = ("The installation of the 'steam' package was successful, with 40 "
@@ -86,10 +96,51 @@ def _a_whole_machine(monkeypatch):
         lambda: {"state": ToolRegistry._MANAGER_RUNNING, "answer": "running"}))
 
 
-def _privileged(call: ToolCall, stdout: str = "", stderr: str = "", code: int = 1) -> ToolResult:
-    """The failed result the registry builds from what the runner printed."""
+REQUEST = "0f" * 16
+
+
+def _privileged(call: ToolCall, stdout: str = "", stderr: str = "", code: int = 1, *,
+                line: bool = True, **shape) -> ToolResult:
+    """The failed result the registry builds from what the runner printed: a
+    tool's own result with the dispatcher's line after it, or, with nothing on
+    the ordinary stream, what was said where the dispatcher never wrote one."""
+    if stdout and line:
+        stdout += "\n" + tool_registry.privileged_result_line(REQUEST, **{
+            "executed": True, "blocked": False, "outcome": "", "refusal": "", **shape})
     return ToolRegistry._privileged_failure_result(
-        call, call.name, subprocess.CompletedProcess([], code, stdout, stderr))
+        call, call.name, subprocess.CompletedProcess([], code, stdout, stderr), request_id=REQUEST)
+
+
+def _the_wait_ran_out(call: ToolCall) -> ToolResult:
+    """The registry's own result for a privileged dispatch of `call` that had
+    not answered when its wait ran out: the dispatch itself, its systemd-run a
+    recorder that starts nothing."""
+    dispatch = ToolRegistry._dispatch_via_pkexec
+    case = dispatching._DispatchTestCase()
+    case.setUp()
+    try:
+        with mock.patch.object(ToolRegistry, "_dispatch_via_pkexec", staticmethod(
+                lambda _call, _tool, _arguments, token: dispatch(
+                    call, call.name, dict(call.arguments), token))):
+            return case._dispatch(raises=subprocess.TimeoutExpired("systemd-run", 1))
+    finally:
+        case.doCleanups()
+
+
+def _at_its_limit(call: ToolCall) -> ToolResult:
+    """The tool's own result for a run still going at its limit; nothing starts."""
+    def run(argv, **how):
+        raise subprocess.TimeoutExpired(argv, how.get("timeout") or 1)
+
+    tool = {"run_command": RunCommandTool, "manage_services": ManageServicesTool,
+            "manage_packages": ManagePackagesTool}[call.name]()
+    with mock.patch.object(tool_process, "launch_argv", return_value=["owned-command-peer"]), \
+            mock.patch.object(tool_process, "stop_unit"), \
+            mock.patch.object(tool_process, "service_end"), \
+            mock.patch.object(manage_packages, "PKM_VENDOR_PATH", sys.executable), \
+            mock.patch("os.geteuid", return_value=0), \
+            mock.patch.object(subprocess, "run", side_effect=run):
+        return tool.execute(dict(call.arguments))
 
 
 def _failed(router, build, said: str) -> list:
@@ -286,8 +337,24 @@ def test_an_update_whose_refresh_failed_names_what_was_not_run():
         call, "$ /usr/bin/pkm sync\n[stderr] error: the index could not be fetched\n\n"
               "[exit code: 1]\nNot run, because the command above failed: /usr/bin/pkm upgrade --all --yes"))
     assert told.endswith(
-        "did not succeed. It reported:\nerror: the index could not be fetched\n\n"
+        "did not succeed. /usr/bin/pkm sync reported:\nerror: the index could not be fetched\n\n"
         "Not run, because the command above failed: /usr/bin/pkm upgrade --all --yes"), told
+
+
+def test_an_update_whose_upgrade_failed_names_the_upgrade():
+    call = _call("manage_packages", action="update")
+    told = _line()(call, _privileged(
+        call, "$ /usr/bin/pkm sync\nPackage index updated.\n$ /usr/bin/pkm upgrade --all --yes\n"
+              "$ a line the program printed\n[stderr] error: download failed\n[exit code: 1]"))
+    assert told == ("/usr/bin/pkm sync && /usr/bin/pkm upgrade --all --yes did not succeed. "
+                    "/usr/bin/pkm upgrade --all --yes reported:\nerror: download failed"), told
+
+
+def test_the_long_words_of_an_updates_command_are_told_by_their_end_under_its_name():
+    call = _call("manage_packages", action="update")
+    told = _line()(call, _privileged(call, "$ /usr/bin/pkm sync\n" + "\n".join(
+        f"line {n}" for n in range(1, 31)) + "\n[exit code: 1]"))
+    assert ("did not succeed. The end of what /usr/bin/pkm sync reported:\nline 19\n") in told, told
 
 
 def test_words_on_the_ordinary_stream_alone_are_told_by_their_end():
@@ -306,17 +373,139 @@ def test_a_failure_without_a_word_is_said_to_have_given_none(content):
     assert told == "/usr/bin/mkdir /srv/one/two did not succeed, and it gave no reason.", told
 
 
-def test_a_dispatch_nothing_is_known_about_does_not_repeat_the_registrys_report():
-    call = _call("manage_packages", **INSTALL)
-    told = _line()(call, _privileged(call, "", "", 126))
-    assert told == "/usr/bin/pkm install --yes htop did not succeed, and it gave no reason.", told
+# ── an outcome that is not known, a run ended before its end, a run not made ──
+
+NOT_KNOWN = "It is not known whether /usr/bin/pkm install --yes htop succeeded"
 
 
-def test_what_the_password_program_said_otherwise_is_told_in_its_words():
+@pytest.mark.parametrize("tool,arguments,opens", [
+    ("manage_packages", INSTALL, NOT_KNOWN + ". The privileged dispatch did not report within "),
+    ("write_file", dict(path="~/notes", content="hello"),
+     "It is not known whether the write to ~/notes succeeded. The privileged dispatch did not "),
+], ids=["an install", "a write"])
+def test_a_wait_that_ran_out_is_told_as_not_known(tool, arguments, opens):
+    call = _call(tool, **arguments)
+    result = _the_wait_ran_out(call)
+    assert (result.success, result.executed) == (False, True), result
+    told = _line()(call, result)
+    assert told.startswith(opens) and "may have been performed" in told, told
+    assert "did not succeed" not in told and "the outcome of" not in told, told
+
+
+@pytest.mark.parametrize("stdout,stderr,told", [
+    ("", "", NOT_KNOWN + ": what ran it ended without saying what it had done."),
+    ("", "Traceback (most recent call last):\nMemoryError",
+     NOT_KNOWN + ". It reported:\nTraceback (most recent call last):\nMemoryError"),
+    ("  Resolving 'htop'…", "", NOT_KNOWN + ". It reported:\nResolving 'htop'…"),
+    ("", "Error getting authority: the bus is gone",
+     NOT_KNOWN + ". It reported:\nError getting authority: the bus is gone"),
+], ids=["not a word", "a program that broke", "words without the dispatcher's line", "another of pkexec's words"])
+def test_a_dispatch_that_ended_without_its_account_is_told_as_not_known(stdout, stderr, told):
+    """The dispatcher ends every failure with its own line; where none came, what
+    was done under it is not established. The registry's report is not repeated."""
     call = _call("manage_packages", **INSTALL)
-    told = _line()(call, _privileged(call, "", "Error getting authority: the bus is gone", 127))
-    assert told == ("/usr/bin/pkm install --yes htop did not succeed. It reported:\n"
-                    "Error getting authority: the bus is gone"), told
+    assert _line()(call, _privileged(call, stdout, stderr, 137, line=False)) == told
+
+
+def test_a_tool_that_raised_is_told_as_not_known():
+    """Raised in the middle of an act, in this process and under the dispatcher:
+    both write the outcome, and the line reads it."""
+    call = _call("run_command", command="mkdir /srv/one/two")
+    registry = ToolRegistry()
+    registry.register(RunCommandTool())
+    with mock.patch.object(RunCommandTool, "execute", side_effect=OSError(24, "Too many open files")), \
+            mock.patch.object(ToolRegistry, "_audit_log_decision"):
+        result = registry.execute(call, review_callback=lambda *_a: "allow_once")
+    assert result.content.startswith("Error executing run_command:"), result
+    assert _line()(call, result).startswith(
+        "It is not known whether /usr/bin/mkdir /srv/one/two succeeded. It reported:\nError executing")
+    dispatcher = (Path(tool_registry.__file__).parent / "privileged_dispatch.py").read_text(encoding="utf-8")
+    raised = dispatcher[dispatcher.index("raised \""):][:200]
+    assert "outcome=RUN_OUTCOME_NOT_KNOWN" in raised, raised
+
+
+@pytest.mark.parametrize("tool,arguments,told", [
+    ("run_command", dict(command="mkdir /srv/one"),
+     "/usr/bin/mkdir /srv/one did not finish. It reported:\nCommand timed out after "),
+    ("manage_packages", INSTALL,
+     "/usr/bin/pkm install --yes htop did not finish. It reported:\npkm install timed out after "),
+    # systemctl's wait ended, not the service manager's job: that goes on.
+    ("manage_services", dict(action="restart", service="cups"),
+     "It is not known whether systemctl restart cups succeeded. It reported:\n"
+     "systemctl restart timed out after "),
+], ids=["a command", "a package install", "a service"])
+@pytest.mark.parametrize("carried", [False, True], ids=["here", "through the dispatcher"])
+def test_a_run_ended_at_its_limit_is_not_told_as_one_that_failed(tool, arguments, told, carried):
+    call = _call(tool, **arguments)
+    result = _at_its_limit(call)
+    if carried:
+        result = _privileged(call, result.content, outcome=result.outcome)
+    line = _line()(call, result)
+    assert line.startswith(told) and "seconds" in line, line
+
+
+def test_a_command_a_signal_ended_did_not_finish(tmp_path):
+    call = _call("run_command", command="mkdir /srv/one")
+    with _launch_path(tmp_path, _Manager(1, _record("signal", 2, 9))):
+        result = RunCommandTool().execute(dict(call.arguments))
+    assert _line()(call, result) == (
+        "/usr/bin/mkdir /srv/one did not finish. It reported:\n[ended by signal KILL]"), result
+
+
+NOT_ATTEMPTED = "this changes the system and must run as root; it was not attempted"
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("run_command", dict(command="pkm install docker")), ("manage_packages", INSTALL)])
+def test_a_run_that_was_not_made_is_told_in_the_tools_own_sentence(tool, arguments):
+    """Not attempted, not known and failed are three things: words with no run
+    behind them (no exit status, no other end) are the tool's own sentence."""
+    from intergen.router import _decline_answer
+    call = _call(tool, **arguments)
+    result = ToolResult(call.call_id, call.name, NOT_ATTEMPTED, success=False)
+    assert _line()(call, result) == NOT_ATTEMPTED
+    assert _decline_answer("dispatch_failed", result, tool_call=call).text == NOT_ATTEMPTED
+
+
+# ── the browser's screens over the code's line ───────────────────────────────
+
+MADE = _call("run_command", command="mkdir -v /srv/one")
+SCREENED = [
+    (screened.NOTES, screened.WRITE_FAILED), (screened.CUPS, screened.ACTS[2][3]),
+    (screened.FIREFOX, screened.ACTS[1][2][0]),
+    (MADE, ToolResult("", "run_command", "mkdir: created directory '/srv/one'\n", success=True)),
+    (screened.CUPS, ToolResult("", "manage_services", "[stderr] Created symlink /etc/cups", success=True)),
+]
+
+
+@pytest.mark.parametrize("call,result", SCREENED, ids=[
+    "a write that failed", "a restart that failed", "a launch that failed",
+    "a command that printed", "a service that printed"])
+def test_no_screen_of_the_browser_takes_the_codes_line_back(call, result):
+    """The claim screen read "It reported:" and "It printed:" as a model's
+    account of an output and served the tool's raw output in the line's place."""
+    line = success_line(call, result.content) if result.success else _line()(call, result)
+    end, rows, seen = screened._browser(screened.SAVED, call, result, "Save a note for me in ~/notes.txt.")
+    assert line and end["full_response"] == line, end["full_response"]
+    assert seen == [] and not [r for r in rows if str(r[1]).startswith("violation")], rows
+
+
+def test_what_the_model_said_before_the_act_is_not_kept_beside_the_line():
+    class _SaysFirst(_OneCall):
+        def stream_with_tools(self, *_a, **_k):
+            yield "I've saved your note. "
+            yield self._call
+    call = _call("write_file", path="~/notes", content="hello")
+    told, _llm = _browser(call, "Write failed: No space left on device", llm=_SaysFirst(call), success=False)
+    assert told == ("The write to ~/notes did not succeed. It reported:\n"
+                    "Write failed: No space left on device"), told
+
+
+def test_the_line_is_linked_to_the_act_it_tells():
+    read = ToolResult("a", "run_command", "read first", success=True)
+    act = ToolResult("b", "write_file", "Created /home/u/notes.txt (1 lines)", success=True)
+    link = ConversationRouter._fallback_linkage([ConversationRouter.ACT_TOLD], [read, act])
+    assert (link.kind, link.tool, link.call_id, link.renderer) == ("dispatch", "write_file", "b", "template")
 
 
 def test_rights_that_were_not_given_are_said_so():

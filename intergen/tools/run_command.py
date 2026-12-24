@@ -31,7 +31,7 @@ from typing import Any
 from intergen import http_deadline, tool_process, turn_work
 from intergen.dispatch_token import expanduser_for_install_owner
 from intergen.interfaces.tool import BaseTool, MachineReach
-from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
+from intergen.interfaces.types import RUN_NOT_FINISHED, SafetyTier, ToolResult, ToolSchema
 from intergen.safety import (classify_command, command_leaves_the_machine, default_in_private_tmp,
                              names_private_tmp, protected_path_refusal,
                              what_a_stop_keeps)
@@ -633,6 +633,8 @@ class RunCommandTool(BaseTool):
                 name=self.name,
                 content=content,
                 success=result.returncode == 0,
+                outcome=(RUN_NOT_FINISHED if at_its_limit or (ended is not None and ended.signal)
+                         else ""),
             )
 
         except subprocess.TimeoutExpired as expired:
@@ -641,7 +643,7 @@ class RunCommandTool(BaseTool):
                 call_id="",
                 name=self.name,
                 content=f"Command timed out after {expired.timeout:g} seconds: {command}",
-                success=False,
+                success=False, outcome=RUN_NOT_FINISHED,
             )
         except OSError as e:
             log.error("Command execution error: %s — %s", command, e)

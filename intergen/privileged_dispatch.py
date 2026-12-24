@@ -84,7 +84,7 @@ from intergen.tool_registry import (ToolRegistry, _PRIVILEGED_TOOLS,
                                     _on_the_users_own_manager,
                                     privileged_result_line)
 from intergen.interfaces.provenance import ToolRiskTier
-from intergen.interfaces.types import SafetyTier, ToolResult
+from intergen.interfaces.types import RUN_OUTCOME_NOT_KNOWN, SafetyTier, ToolResult
 
 
 #: Persistent, root-owned consumed-nonce store for single-use enforcement of
@@ -757,7 +757,8 @@ def main(argv: list[str] | None = None) -> int:
         _fail(
             f"privileged_dispatch: tool {tool_name!r} raised "
             f"{type(exc).__name__}: {exc}",
-            request_id=request_id, executed=True, outcome="", refusal="",
+            request_id=request_id, executed=True, outcome=RUN_OUTCOME_NOT_KNOWN,
+            refusal="",
         )
 
     if any(end != "finished" for end in started.processes):

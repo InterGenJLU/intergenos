@@ -75,6 +75,8 @@ INSTALLED = "I've installed htop for you."
 WRITE_FAILED = _result(
     "write_file", "Write failed: [Errno 13] Permission denied: '/home/u/notes.txt'",
     False)
+FAILED_WRITE_TOLD = ("The write to /home/u/notes.txt did not succeed. It reported:\n"
+                     + WRITE_FAILED.content)
 UNKNOWN_OUTCOME = (
     "the outcome of manage_packages is not known. The privileged dispatch did "
     "not report within 300 seconds, so it was abandoned here — but the unit "
@@ -230,11 +232,11 @@ def _console(draft, call, result):
 class BothSurfacesServeTheToolsOwnOutputTests(unittest.TestCase):
 
     def test_the_console_does_not_serve_an_act_that_failed(self):
+        # A write that failed is told in the code's words from its own result
+        # (tool_registry.failure_line), with no synthesis for a screen to read.
         routed, decisions = _console(SAVED, NOTES, WRITE_FAILED)
-        self.assertIn(("claim_screen", "violation_tool_output"),
-                      [d[:2] for d in decisions])
-        self.assertNotEqual(routed.text, SAVED)
-        self.assertIn("Write failed", routed.text)
+        self.assertEqual(routed.text, FAILED_WRITE_TOLD)
+        self.assertEqual(decisions, [])
         # A write that succeeded is told in the tool's own words, in code, with
         # no synthesis asked and no screen to read (the later design: a
         # state-changing tool's success is the tool's own line, never the
@@ -246,15 +248,15 @@ class BothSurfacesServeTheToolsOwnOutputTests(unittest.TestCase):
 
     def test_the_browser_does_not_serve_an_act_that_failed(self):
         user = "Save a note for me in ~/notes.txt."
-        end, rows, _seen = _browser(SAVED, NOTES, WRITE_FAILED, user)
-        self.assertIn(("claim_screen", "violation_tool_output"), rows)
-        self.assertNotEqual(end["full_response"], SAVED)
-        self.assertIn("Write failed", end["full_response"])
-        # A write that succeeded: the tool's own line, told in code, read clean.
+        end, rows, seen = _browser(SAVED, NOTES, WRITE_FAILED, user)
+        self.assertEqual((end["full_response"], len(seen)), (FAILED_WRITE_TOLD, 0))
+        self.assertNotIn("claim_screen", [name for name, _verdict in rows])
+        # A write that succeeded: the tool's own line, told in code; no screen
+        # reads a line the code composed from the result.
         wrote = ACTS[0][4]
         end, rows, seen = _browser(SAVED, NOTES, wrote, user)
         self.assertEqual((end["full_response"], len(seen)), (wrote.content, 0))
-        self.assertIn(("claim_screen", "clean"), rows)
+        self.assertNotIn("claim_screen", [name for name, _verdict in rows])
 
 
 if __name__ == "__main__":

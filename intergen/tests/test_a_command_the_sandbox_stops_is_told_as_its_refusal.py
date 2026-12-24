@@ -32,7 +32,7 @@ import pytest
 
 from intergen import tool_process
 from intergen.interfaces.provenance import Provenance
-from intergen.interfaces.types import ToolCall
+from intergen.interfaces.types import RUN_NOT_FINISHED, ToolCall
 from intergen.tests.tool_process_fixture import systemd_run_answer
 from intergen.tool_registry import gate_refusal_message
 from intergen.tools import run_command as run_command_module
@@ -139,8 +139,9 @@ def test_any_other_end_is_reported_as_the_manager_recorded_it(record, shown_line
     with _launch_path(tmp_path, manager):
         result = RunCommandTool().execute({"command": "chgrp users /home/user/d/x"})
     assert shown_line in result.content, result.content
+    # A signal ended the run before its own end; an exit status is the program's own.
     assert (result.success, result.executed, result.refusal, result.outcome) == (
-        False, True, "", "")
+        False, True, "", RUN_NOT_FINISHED if "signal" in shown_line else "")
     # A unit the manager no longer holds is not cleared, and nothing is assumed of it.
     assert len(manager.shown) == 1
     assert len(manager.cleared) == (0 if "not-found" in record else 1)

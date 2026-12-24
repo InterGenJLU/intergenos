@@ -24,7 +24,7 @@ import subprocess
 from typing import Any
 
 from intergen.interfaces.tool import BaseTool, MachineReach
-from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
+from intergen.interfaces.types import RUN_OUTCOME_NOT_KNOWN, SafetyTier, ToolResult, ToolSchema
 
 log = logging.getLogger(__name__)
 
@@ -554,6 +554,8 @@ class ManageServicesTool(BaseTool):
                 call_id="", name=self.name,
                 content=f"systemctl {action} timed out after 30 seconds",
                 success=False,
+                # The wait ended; the service manager's own job goes on.
+                outcome=RUN_OUTCOME_NOT_KNOWN,
             )
         except OSError as e:
             return ToolResult(

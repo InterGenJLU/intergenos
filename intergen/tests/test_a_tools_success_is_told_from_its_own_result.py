@@ -147,11 +147,11 @@ class _RecordingWS:
         self.sent.append(payload)
 
 
-def _browser(call: ToolCall, content: str, **result) -> tuple[str, _OneCall]:
+def _browser(call: ToolCall, content: str, *, llm=None, **result) -> tuple[str, _OneCall]:
     """(what the browser's stream path tells the person, the model stand-in)."""
     router = _router()
     _stood_in(router, content, **result)
-    llm = _OneCall(call)
+    llm = llm or _OneCall(call)
     server = WebServer(router=router, llm=llm, tools=router._tools)
     ctx = ConnectionContext(client_id="c1", source_interface="web",
                             ws=_RecordingWS(),
