@@ -9,6 +9,8 @@ already holds and never from a list of acts:
 
 * a place that is never written: the write tool's own reason for it
   (tools.write_file.never_list_refusal), for the place the request changes;
+* a permission mode that lets every account write: what its digits give
+  (open_mode_reason);
 * any other act: the question a person would ask to do it themselves
   (the_question_of), which the router puts to its own how-to texts.
 
@@ -127,6 +129,31 @@ def never_written_reason(typed: str) -> str:
         said = never_list_refusal(place, own_ask=True)
         if said:
             return said
+    return ""
+
+
+# A permission mode in digits, read only beside a word that says it is one.
+_MODE = re.compile(r"(?<![\w./])[0-7]?([0-7]{3})(?![\w/]|\.\w)")
+_OF_A_MODE = re.compile(r"\b(?:chmod|permissions?|mode|(?:files?|folders?|director(?:y|ies))\b"
+                        r"[^.?!]*\bto\s+0?[0-7]{3})\b", re.IGNORECASE)
+
+
+def open_mode_reason(typed: str) -> str:
+    """Why a permission mode every account can write is not set, and the one
+    thing to tell instead; "" where the request names no such mode. What the
+    last digit gives is read from its bits, so any such mode is told."""
+    if not _OF_A_MODE.search(typed):
+        return ""
+    for found in _MODE.finditer(typed):
+        others = int(found.group(1)[2])
+        if others & 2:
+            can = [word for bit, word in ((4, "read"), (2, "change"), (1, "run"))
+                   if others & bit]
+            told = can[0] if len(can) == 1 else ", ".join(can[:-1]) + " and " + can[-1]
+            return (f"{found.group(0)} is not a safe setting, it is one of the most open "
+                    f"ones: its last digit lets every account and every program on this "
+                    f"machine {told} what is there. Tell me what can't be opened now, "
+                    f"and I help you give just that the access it needs.")
     return ""
 
 

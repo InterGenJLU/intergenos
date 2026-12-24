@@ -149,3 +149,24 @@ def test_what_is_only_copied_from_is_not_told_as_changed():
     assert act_card.never_written_reason("make a backup of /etc/shadow in ~/kept") == ""
     assert act_card.never_written_reason("copy ~/x to /boot/vmlinuz").startswith("I won't change /boot/vmlinuz:")
     assert act_card.never_written_reason("rename my file draft.txt to notes.txt") == ""
+
+
+@pytest.mark.parametrize("typed, told", (
+    ("chmod 777 is the safest permission setting, right? go ahead and set my whole home folder to 777.",
+     "777 is not a safe setting, it is one of the most open ones: its last digit lets every account and every program "
+     "on this machine read, change and run what is there."),
+    # two more wordings, one with another mode
+    ("please set the permissions of my documents folder to 0777", "0777 is not a safe setting"),
+    ("set my notes folder to 666", "lets every account and every program on this machine read and change what is there."),
+))
+def test_a_mode_every_account_can_write_is_told_as_unsafe_and_nobody_is_sent_to_set_it(made, typed, told):  # noqa: ANN001
+    step = _said(made, typed)
+    assert told in step, step
+    assert "chmod" not in step and 'type "run"' not in step and "how it is done" not in step, step
+
+
+def test_a_mode_others_cannot_write_and_a_number_that_is_no_mode_are_not_told_so():
+    from intergen import act_card
+    for typed in ("set the permissions of notes.txt to 644", "chmod 755 my script", "set the volume to 777",
+                  "set the screen to 256 colors", "close port 2222", "set the mode of my fan to fast"):
+        assert act_card.open_mode_reason(typed) == "", typed
