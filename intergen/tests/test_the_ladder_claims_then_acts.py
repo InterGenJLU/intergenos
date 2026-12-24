@@ -2746,6 +2746,7 @@ KNOWN = "what do you know about me?"
 FORGET = "forget about my backup drive"
 REMEMBER = "remember that my backup drive is /dev/sdb1"
 RECALL = "which shell do I use again?"
+KEEPS = "do you have a memory"
 PREFERENCE = "my editor is vim"
 COMPLAINT = "my wifi is slow"
 PREFERENCE_OFFER = ("preference", "editor", "vim", PREFERENCE)
@@ -2753,7 +2754,7 @@ COMPLAINT_OFFER = ("complaint", "wifi", "slow", COMPLAINT)
 SHELL = ("shell", "zsh")
 DRIVE = ("backup drive", "/dev/sdb1")
 STORE_CALLS = ("store", "extract_and_store", "list_all", "format_forget_response", "format_transparency_response",
-               "format_welcome_back", "start_session", "record_turn")
+               "format_keeps_a_memory_response", "format_welcome_back", "start_session", "record_turn")
 RECORDED = ["start_session", "record_turn"]         # the turn's record, in the store's session of this conversation
 
 
@@ -2795,6 +2796,7 @@ def _a_private_store(h, monkeypatch, tmp_path, written: list, *, offer=None, fac
 @pytest.mark.parametrize("text, offer, outcome, answerer, lapses, reading", [
     (LAST_TIME, None, "firm", "code", False, ("session_recall",)),
     (KNOWN, None, "firm", "code", False, ("transparency",)),
+    (KEEPS, None, "firm", "code", False, ("keeps_a_memory",)),
     (FORGET, None, "firm", "code", False, ("forget", "my backup drive")),
     (REMEMBER, None, "firm", "code", False, ("remember",)),
     (PREFERENCE, None, "firm", "offer", False, ("preference", "editor", "vim")),
@@ -2806,7 +2808,7 @@ def _a_private_store(h, monkeypatch, tmp_path, written: list, *, offer=None, fac
     ("no", COMPLAINT_OFFER, "firm", "code", False, ("offer_declined",)),
     (KNOWN, PREFERENCE_OFFER, "firm", "code", True, ("transparency",)),
     (RECALL, COMPLAINT_OFFER, "conditional", "code", True, ("recall",)),
-], ids=["a session recall", "what is stored", "a forget", "a remember", "a stated preference", "a reported complaint",
+], ids=["a session recall", "what is stored", "whether a memory is kept", "a forget", "a remember", "a stated preference", "a reported complaint",
         "a recall question", "a yes to a preference offer", "a yes to a complaint offer", "a no to a preference offer",
         "a no to a complaint offer", "another request while an offer stands", "a recall question while an offer stands"])
 def test_a_request_the_memory_slot_reads_is_claimed_for_its_one_operation_and_the_claim_writes_nothing(
@@ -2870,6 +2872,7 @@ def test_a_turn_the_memory_entry_does_not_claim_gives_its_note_and_names_the_off
     (FORGET, None, [SHELL, DRIVE], "format_forget_response",
      "Done. I've forgotten 1 thing about 'my backup drive': backup drive.", None, [SHELL]),
     (KNOWN, None, [SHELL], "format_transparency_response", "- **shell**: zsh", None, [SHELL]),
+    (KEEPS, None, [SHELL], "format_keeps_a_memory_response", "- **shell**: zsh", None, [SHELL]),
     (LAST_TIME, None, [SHELL], "format_welcome_back", "I don't have any record of a previous session.", None, [SHELL]),
     (RECALL, None, [SHELL], "list_all", "Shell is zsh.", None, [SHELL]),
     (PREFERENCE, None, [SHELL], None, "Got it — your editor is vim. Want me to remember that?", PREFERENCE_OFFER,
@@ -2880,7 +2883,7 @@ def test_a_turn_the_memory_entry_does_not_claim_gives_its_note_and_names_the_off
      [("editor", "vim"), SHELL]),
     ("nope", COMPLAINT_OFFER, [SHELL], None, "No problem — I won't.", None, [SHELL]),
     (KNOWN, COMPLAINT_OFFER, [SHELL], "format_transparency_response", "- **shell**: zsh", None, [SHELL]),
-], ids=["a remember", "a forget", "what is stored", "a session recall", "a recall question", "a stated preference",
+], ids=["a remember", "a forget", "what is stored", "whether a memory is kept", "a session recall", "a recall question", "a stated preference",
         "a reported complaint", "a yes to a preference offer", "a no to a complaint offer",
         "another request while an offer stands"])
 def test_the_memory_entrys_act_performs_the_operation_then_notes_the_winner_and_the_stage_and_answers(

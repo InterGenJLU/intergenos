@@ -11755,10 +11755,13 @@ class ConversationRouter(RouterInterface):
         "remember that my ip is 10.0.0.5", and nothing was kept. Asked here,
         no entry below meets such a request, so none has to ask. The rest is
         routed again as a request of its own and gets the route it gets
-        alone. Any other request, and every request without a store, is left
-        to the entries below with no note."""
+        alone. Whether a memory is kept at all is asked here too: "do you
+        keep what I tell you" was answered with how to update packages. Any
+        other request, and every request without a store, is left to the
+        entries below with no note."""
         if not self._memory or not (
-                MemoryManager.remembers_a_fact(turn.user_input)
+                MemoryManager.asks_whether_it_keeps_a_memory(turn.original_input)
+                or MemoryManager.remembers_a_fact(turn.user_input)
                 or MemoryManager.remember_beside(
                     turn.user_input, self._carried_out) is not None):
             return Claim(None)
@@ -16962,6 +16965,10 @@ class ConversationRouter(RouterInterface):
         # Transparency: "what do you know about me?"
         if MemoryManager.is_transparency_request(user_input):
             return lapses, ("transparency",)
+        # "Do you have a memory?", read as typed: the opening takes "can you"
+        # off "can you remember things".
+        if MemoryManager.asks_whether_it_keeps_a_memory(typed or user_input):
+            return lapses, ("keeps_a_memory",)
         if subject is not None:
             return lapses, ("forget", subject)
 
@@ -17131,9 +17138,11 @@ class ConversationRouter(RouterInterface):
                     kind="code", renderer="memory_template"),
             )
 
-        # Transparency: "what do you know about me?"
-        if operation == "transparency":
-            response = self._memory.format_transparency_response()
+        # Transparency: "what do you know about me?", "do you have a memory?"
+        if operation in ("transparency", "keeps_a_memory"):
+            response = (self._memory.format_transparency_response()
+                        if operation == "transparency"
+                        else self._memory.format_keeps_a_memory_response())
             return RouteResult(text=response, source="memory", handled=True,
                                answer_linkage=AnswerLinkage(
                                    kind="code", renderer="memory_template"))

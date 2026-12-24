@@ -429,6 +429,25 @@ _TRANSPARENCY_PATTERNS = [
     ]
 ]
 
+# "Do you have a memory?" asks whether what the assistant is told is kept, and
+# the store is the one place that knows. Left to the model it was told that
+# nothing is kept from one conversation to the next, on a machine whose store
+# keeps facts. The whole request is read, by its shape: a memory leak, a memory
+# stick, this computer's memory and one named fact are other questions.
+_KEEPS_A_MEMORY_RE = re.compile(
+    r"\s*(?:(?:so|and|but|hey|hi|hello|ok|okay|well)\b[\s,.!]*)*"
+    r"(?:(?:do|can|could|will|would)\s+you\s+"
+    r"(?:(?:actually|really|even|ever|still|always)\s+)?"
+    r"(?:have\s+(?:a|your\s+own)\s+"
+    r"(?:(?:long[- ]?term|persistent|permanent|lasting|real)\s+)?memory"
+    r"|have\s+(?:(?:a|any)\s+)?memor(?:y|ies)\s+of\s+"
+    r"(?:me|(?:what|the\s+things|anything|everything)\s+i\s+(?:say|said|tell\s+you|told\s+you))"
+    r"|(?:remember|keep|save|store)\s+(?:things|facts|"
+    r"(?:what|(?:the\s+)?things|anything|everything)\s+i\s+(?:say|tell\s+you|told\s+you)))"
+    r"|is\s+your\s+memory\s+(?:long[- ]?term|persistent|permanent|lasting))"
+    r"(?:\s+(?:between|across|after|from)\s+[\w' -]+|\s+later|\s+at\s+all)?\s*[?.!]*\s*",
+    re.IGNORECASE)
+
 # Forget patterns
 #
 # Each verb starts at a word boundary, and the reset pattern's noun ends at one.
@@ -1831,6 +1850,12 @@ class MemoryManager:
         return any(p.search(message) for p in _TRANSPARENCY_PATTERNS)
 
     @staticmethod
+    def asks_whether_it_keeps_a_memory(message: str) -> bool:
+        """Whether the whole message asks if the assistant remembers what it
+        is told ("do you have a memory?")."""
+        return _KEEPS_A_MEMORY_RE.fullmatch(message) is not None
+
+    @staticmethod
     def asks_whether_it_is_lost(message: str) -> bool:
         """Whether "will you forget ..." in the request as typed may be a
         question about what will be lost, not a request (_WILL_YOU_FORGET_RE)."""
@@ -1992,6 +2017,12 @@ class MemoryManager:
         for fact in facts:
             lines.append(f"- **{fact.key}**: {fact.value}")
         return "\n".join(lines)
+
+    def format_keeps_a_memory_response(self) -> str:
+        """The answer to "do you have a memory?": what is kept and until when,
+        then what is held now."""
+        return ("Yes. What you ask me to remember, I keep on this machine until "
+                "you ask me to forget it.\n\n" + self.format_transparency_response())
 
     def format_forget_response(self, subject: str) -> str:
         """Execute a forget request and return the response."""
