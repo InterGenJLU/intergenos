@@ -51,6 +51,8 @@ _FAILED_SAMPLE = 8      # failed-unit names named explicitly
 # tool-call argument. Only verified InterGenOS unit names belong here.
 _SERVICE_ALIASES = {
     "ssh": "sshd",
+    "apache": "httpd",
+    "apache2": "httpd",
 }
 
 

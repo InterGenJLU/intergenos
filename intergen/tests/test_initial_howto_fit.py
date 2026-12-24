@@ -248,14 +248,39 @@ class InitialProcedureFitTests(unittest.TestCase):
                     f"How do I check and {change} it?", "Run `sudo pkm upgrade`."))
         self.assertFalse(_does_the_opposite(
             "How do I check whether sshd is running?", "Look at the page of the service."))
-        for reading in ("check", "list", "see", "show", "display", "inspect", "find out"):
+        for reading in ("check", "list", "see", "show", "display", "inspect", "find out",
+                        "verify", "confirm", "know whether", "know which", "tell if",
+                        "know if", "know that", "know when"):
             with self.subTest(reading=reading):
                 self.assertTrue(_does_the_opposite(
                     f"How do I {reading} what nginx does?", "Run `sudo pkm upgrade`."))
+        self.assertTrue(_does_the_opposite(
+            "What is the status of nginx?", "Run `sudo pkm upgrade`."))
         # Recorded: the answer to it is that a version is supported until the next one.
         self.assertFalse(_does_the_opposite(
             "how long is my current version supported, and when does it reach end of life?",
             "Every fix arrives by advancing the release line via `pkm upgrade`."))
+
+    def test_updates_asked_about_are_read_with_pkm_update(self):
+        """`pkm update` fetches the list of packages and changes none."""
+        from intergen.router import _does_the_opposite
+        for question in ("How do I check if firefox has updates?",
+                         "How do I see if nginx has updates waiting?",
+                         "How do I check which packages have updates waiting?",
+                         "How do I list the available updates?",
+                         "How do I check whether my system is up to date?"):
+            for told in ("Run `sudo pkm update`.", "Run `sudo pkm --yes update`.",
+                         "Run `sudo pkm sync`.",
+                         "Run `sudo pkm update` and then `sudo pkm upgrade`."):
+                with self.subTest(question=question, told=told):
+                    self.assertFalse(_does_the_opposite(question, told))
+        self.assertTrue(_does_the_opposite(
+            "How do I check if firefox has updates?", "Run `sudo pkm upgrade`."))
+
+    def test_what_a_program_is_told_is_no_request_to_know(self):
+        from intergen.router import _does_the_opposite
+        self.assertFalse(_does_the_opposite(
+            "How do I tell nginx to use its new config?", "Run `sudo systemctl reload nginx`."))
 
     def test_a_service_is_known_by_the_name_people_use(self):
         from intergen.router import _does_the_opposite
@@ -292,6 +317,53 @@ class InitialProcedureFitTests(unittest.TestCase):
                             "I'm here to help you with questions about the machine.")):
             with self.subTest(said=said):
                 self.assertTrue(answers(text, _turn(user=said)))
+
+    def test_an_answer_behind_a_sure_is_no_courtesy(self):
+        from intergen.safety import is_only_a_courtesy, still_answers
+        for opener in ("Sure", "Okay", "Great", "Got it", "No problem", "Sure thing",
+                       "Great question"):
+            for mark in (",", ":", ";", " —", " –", " -"):
+                with self.subTest(opener=opener, mark=mark):
+                    answer = f"{opener}{mark} open Settings and choose Wi-Fi."
+                    self.assertFalse(is_only_a_courtesy(answer))
+                    self.assertTrue(still_answers(answer))
+        for answer in ("Sure, I'd use the Files app.", "Okay, I would use the Files app.",
+                       "Great, I suggest the Files app."):
+            with self.subTest(answer=answer):
+                self.assertFalse(is_only_a_courtesy(answer))
+        for courtesy in ("I can help you with that.", "let me know if you need anything.",
+                         "I could look into it.", "I will look into it.", "I'll do that.",
+                         "I am here to help.", "I'm on it.", "I have you covered.",
+                         "I've got you covered.", "I'd be happy to help.", "I'd love to help.",
+                         "I would be happy to help.", "I would love to help.",
+                         "happy to help.", "glad to help.", "what would you like to do?",
+                         "that is fine.", "that's fine.",
+                         "how can I help?", "would you like that?", "do you want that?",
+                         "just say the word.", "just ask.", "just let me know.",
+                         "feel free to ask.", "ask me anything.", "thank you!", "thanks!"):
+            for text in (f"Sure, {courtesy}", f"No problem: {courtesy}"):
+                with self.subTest(text=text):
+                    self.assertTrue(is_only_a_courtesy(text))
+                    self.assertFalse(still_answers(text))
+        for text in ("Sure.", "Okay!", "Great", "Got it.", "No problem at all.", "Sure thing!"):
+            with self.subTest(text=text):
+                self.assertTrue(is_only_a_courtesy(text))
+
+    def test_an_answer_behind_a_sure_reaches_the_person(self):
+        """One sentence, through route(), on both floors; the 9B's writes a how-to on
+        its second call."""
+        from intergen.tests.test_truth_screens import _route_recorded
+        for ask, draft in (
+                *(("how do I stop the screen from dimming?",
+                   f"{opener} open Settings, choose Power and turn off Dim Screen.")
+                  for opener in ("Sure,", "Okay,", "Great,", "Got it,", "No problem,")),
+                ("how do I turn off the sound of notifications?",
+                 "Sure: in Settings, choose Notifications and switch on Do Not Disturb."),
+                ("how do I check if firefox has updates?", "Run `sudo pkm update`.")):
+            for locked in (False, True):
+                with self.subTest(draft=draft, locked=locked):
+                    self.assertEqual(_route_recorded(draft, draft, ask, locked=locked)[0].text,
+                                     draft)
 
     def test_instruction_frames_do_not_turn_a_subject_into_an_operation(self):
         r = self.router

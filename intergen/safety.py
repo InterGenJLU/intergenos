@@ -11991,11 +11991,17 @@ _PART_BEFORE_RE = re.compile(
 _PART_BEHIND_RE = re.compile(r",?\s+but\s+", re.IGNORECASE)
 _WAITS_FOR_A_WORD_RE = re.compile(
     r"\b(?:say|let\s+me\s+know|ask\s+me\s+again|sorry)\b", re.IGNORECASE)
+# An answer may open with one ("Sure, open Settings and choose Wi-Fi."): what follows its
+# comma decides.
 _COURTESY_RE = re.compile(
     r"(?:(?<=[.!?])\s+|^\s*)(?:would\s+you\s+like|do\s+you\s+want|let\s+me\s+know|"
     r"how\s+can\s+i|just\s+(?:say|ask|let)|ask\s+me|feel\s+free|i['’]m\s+sorry|sorry|"
     r"i\s+can\s+(?:also\s+)?help|i\s+can\b[^.!?\n]*\bfor\s+you|i['’]m\s+here|from\s+the\s+wiki|"
-    r"sure|got\s+it|okay|great|no\s+problem)\b[^.!?\n]*[.!?]?",
+    r"(?:sure|got\s+it|okay|great|no\s+problem)\b(?![^.!?\n,:;—–]*?(?:[,:;—–]|\s-)\s*"
+    r"(?!i(?:['’](?:m|ll|ve)|\s+(?:can|could|will|am|have)|(?:['’]d|\s+would)\s+(?:be|love))\b|"
+    r"let\s+me\b|(?:happy|glad)\s+to\b|what\b|how\s+can\b|would\s+you\b|do\s+you\b|"
+    r"just\s+(?:say|ask|let)\b|feel\s+free\b|ask\s+me\b|thank|that(?:['’]s|\s+is)\s+fine\b)\w))\b"
+    r"[^.!?\n]*[.!?]?",
     re.IGNORECASE | re.MULTILINE)
 _LEADS_ON_RE = re.compile(
     r"(\s*)(?:however|that\s+said|instead|still|otherwise|also|additionally|"

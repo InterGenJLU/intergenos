@@ -219,6 +219,23 @@ class WhereTheModelIsAskedAgainTests(unittest.TestCase):
         self.assertEqual((owned, asked, calls), ([], [], 1))
 
 
+class ApacheIsReadUnderItsOwnUnitTests(unittest.TestCase):
+    def test_on_both_floors(self):
+        """Through route(): the unit asked of the service manager is httpd."""
+        from intergen.tests.test_truth_screens import _route_recorded
+        units = {"httpd": (0, _status("httpd", "The Apache HTTP Server", SINCE), "")}
+        for question in ("is apache running?", "is apache2 running?",
+                         "is the apache service running?", "what is the status of apache?"):
+            for locked in (False, True):
+                with self.subTest(question=question, locked=locked):
+                    manager = _Manager(units)
+                    with mock.patch("intergen.tools.manage_services.subprocess.run", manager):
+                        result = _route_recorded("Yes.", "I have not read that here.", question,
+                                                 locked=locked)[0]
+                    self.assertEqual(set(manager.asked), {"httpd"})
+                    self.assertIn("active (running)", result.text)
+
+
 class ThePanelReadsTheServiceNowTests(unittest.TestCase):
     def test_the_recorded_answers(self):
         for question, drafts, told in RECORDED:

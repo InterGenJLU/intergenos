@@ -3298,11 +3298,13 @@ _COUNTER_ACTS = {
 # What changes this machine, and answers no request that only asks how something is
 # checked, listed or seen ("Run `sudo systemctl enable --now sshd`." to how one checks
 # whether sshd runs), whatever it changes; beside a command that reads, it may stand.
+# `pkm update` reads: it fetches the list of packages, by which updates are seen.
 _CHANGING_ACTS = frozenset((
     "install", "remove", "update", "start", "stop", "restart", "reload", "enable",
     "disable", "mask", "unmask", "kill"))
 _READING_ASKED_RE = re.compile(
-    r"\b(?:check|list|see|show|display|inspect|status|find\s+out)\b", re.IGNORECASE)
+    r"\b(?:check|list|see|show|display|inspect|status|find\s+out|verify|confirm|"
+    r"(?:know|tell)\s+(?:if|whether|which|that|when))\b", re.IGNORECASE)
 _CHANGE_ASKED_RE = re.compile(
     r"\b(?:install|reinstall|uninstall|remove|delete|update|upgrade|start|stop|restart|"
     r"reload|enable|disable|mask|unmask|kill|turn|switch|fix|set\s+up)\b", re.IGNORECASE)
@@ -3321,14 +3323,15 @@ def _does_the_opposite(question: str, text: str) -> bool:
     objects |= {_RUN_STATE_UNITS[name].casefold() for name in objects & set(_RUN_STATE_UNITS)}
     asked = {word for group in parts[1] for word in group}
     asked |= {"start"} if "restart" in asked else set()
-    commands = [(tool, *_request_fit_command_parts(tool, args))
-                for tool, args in _request_fit_commands(text)]
+    served = _request_fit_commands(text)
+    commands = [(tool, *_request_fit_command_parts(tool, args)) for tool, args in served]
     if commands and "help" not in asked and all(act == "help" for _, act, _ in commands):
         return True
-    if (commands and "status" in asked and _READING_ASKED_RE.search(question)
-            and not _CHANGE_ASKED_RE.search(question)):
+    if (commands and asked & {"status", "know", "tell", "verify", "confirm"}
+            and _READING_ASKED_RE.search(question) and not _CHANGE_ASKED_RE.search(question)):
         return all(tool in ("pkm", "systemctl") and act in _CHANGING_ACTS
-                   for tool, act, _ in commands)
+                   and "update" not in args
+                   for (tool, act, _), (_, args) in zip(commands, served))
     served = [(act, targets) for tool, act, targets in commands
               if tool in ("pkm", "systemctl")]
     counter = {act for word in asked for act in _COUNTER_ACTS.get(word, ())} - asked
