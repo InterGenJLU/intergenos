@@ -74,6 +74,19 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "the words that call a machine slow (slow beside slowing): a set of "
         "words, no mapping of a form to its verb"),
+    ("class_routes/the_assistant.py", "_OF_A_TALK", "-"): (
+        "M", "stays",
+        "the words by which a question speaks of what was said (say beside "
+        "saying): a set of words, no mapping of a form to its verb"),
+    ("class_routes/the_assistant.py", "_OF_THE_NEED", "-"): (
+        "D M", "stays",
+        "the words by which a question asks whether the internet is needed "
+        "(work beside working): a set of words, no mapping of a form to its verb"),
+    ("class_routes/the_assistant.py", "_SUBJECTS", "-"): (
+        "D M", "stays",
+        "the words that name each subject of a question about the assistant "
+        "(record beside recording): sets of words, no mapping of a form to its "
+        "verb"),
     ("class_routes/services.py", "_CALLED", "-"): (
         "D M", "stays",
         "what a person calls the print service: print beside printing are "

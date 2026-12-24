@@ -39,6 +39,10 @@ def told(typed: str) -> "str | None":
 
 
 KEPT = "I keep a record of our conversations on this machine, and I send it nowhere."
+# THE SETTLED WORDS, written out here: a change to them is a decision, never an edit.
+SCREEN = ("I can take a screenshot and look at it for you. Ask me for one, or press the camera button in my "
+          "panel. Your desktop opens its own screenshot window, and nothing is taken until you press the button"
+          " in it. I look at the picture here, on this machine, and I never watch your screen on my own.")
 WORDINGS = {
     KEPT: (
         "do you record what I say", "Do you record what I say?", "are you recording me", "are you recording",
@@ -70,7 +74,7 @@ WORDINGS = {
     "I work best with system administration tasks.": (
         "what can't you do", "what are your limits", "is there anything you can't do", "what can you not do",
         "what cant you do", "do you have any limits", "what is something you can't do", "tell me what you can't do"),
-    "I can't see your screen.": (
+    SCREEN: (
         "can you see my screen", "are you watching my screen", "can you see what I'm doing",
         "do you record my screen", "can you look at my screen?", "do you monitor my screen", "is my screen visible to you",
         "can you tell what I'm looking at"),

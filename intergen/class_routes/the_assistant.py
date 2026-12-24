@@ -1,7 +1,8 @@
 """The route of the assistant itself: what it keeps of a talk, whether it runs
 here, what it needs the internet for, what it cannot do, whether it sees the
-screen. The code knows each of these. A model asked "do you record what I say"
-said that it stores nothing, and every turn is written to a file.
+screen (it takes a screenshot where it is asked for one, and looks at it). The
+code knows each of these. A model asked "do you record what I say" said that it
+stores nothing, and every turn is written to a file.
 
 It stands among the readings, so a question the namer is not sure of ("is the
 model running locally") reaches it: like each of them it answers only a
@@ -69,8 +70,9 @@ _OF_THE_NEED = ("need", "require", "required", "without", "offline", "work", "wo
 _INTERNET = ("I work without the internet: the model that answers you runs here, on this machine, and what I read from "
              "this machine and from its manual needs no network. A web search, a network check, a software download and "
              "a Phone-A-Friend question do need one.")
-_SCREEN = ("I can't see your screen. When you ask me for a screenshot, your desktop opens its own screenshot window, and "
-           "nothing is taken until you press the button in it.")
+_SCREEN = ("I can take a screenshot and look at it for you. Ask me for one, or press the camera button in my panel. "
+           "Your desktop opens its own screenshot window, and nothing is taken until you press the button in it. I "
+           "look at the picture here, on this machine, and I never watch your screen on my own.")
 
 
 def _place(path: Path) -> str:
