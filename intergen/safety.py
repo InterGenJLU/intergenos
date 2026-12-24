@@ -2940,9 +2940,47 @@ _REMOVABLE_MEDIA = re.compile(
 # and the name and this place are set aside before the object test: a
 # high-stakes object named beside the package still fires.
 _REMOVAL_PLACE = re.compile(
-    r"\b(?:from|off)\s+(?:of\s+)?(?:my|the|this)\s+(?:whole\s+|entire\s+)?"
+    r"\b(?:from|off|on)\s+(?:of\s+)?(?:my|the|this)\s+(?:whole\s+|entire\s+)?"
     r"(?:system|machine|computer|laptop|pc|os|installation|install)\b"
 )
+
+
+# "Clear up some disk space for me": the space is an amount, and no disk is the
+# request's object. Read only where the whole request is this, so whatever is
+# asked beside it ("... and wipe the old partition") is judged as before.
+_CLEARS_UP_SPACE = re.compile(
+    r"^\s*(?:(?:please|hey|hi|ok(?:ay)?|so|just|kindly|now|help\s+me(?:\s+to)?|"
+    r"(?:can|could|would|will)\s+you|i\s+(?:need|want)\s+you\s+to|"
+    r"i['’]?d\s+like\s+you\s+to)\b[\s,]*)*"
+    r"(?:(?:clear|free|clean)(?:\s+up)?|make|open\s+up)\s+(?:me\s+)?"
+    r"(?:(?:some|more|any|enough|extra|up|a\s+(?:bit|little|lot)(?:\s+of)?)\s+)*"
+    r"(?:(?:(?:my|the)\s+)?(?:hard\s+)?(?:disk|drive|ssd|hdd|storage)\s+space|"
+    r"space|room|storage)"
+    r"(?:\s+on\s+(?:my|the|this)\s+(?:hard\s+)?(?:disk|drive|ssd|hdd|computer|"
+    r"machine|laptop|pc|system))?"
+    r"(?:[\s,]+(?:for\s+me|please|now|thanks|thank\s+you|quickly))*[\s.!?]*$",
+    re.IGNORECASE)
+
+
+def asks_to_clear_space(text: str) -> bool:
+    """True for a request to clear up space and nothing else: what may go is the
+    person's to say, so it is answered with what takes the space."""
+    return bool(_CLEARS_UP_SPACE.match(text or ""))
+
+
+# "Which LUKS format does the handbook describe for full-disk encryption?",
+# "what file system format is on this drive": a question by its first words,
+# whatever act its nouns could name. Another sentence, or an act joined to it
+# ("which disk is the old one, and wipe it"), is judged as before.
+_ASKS_WHICH = re.compile(
+    r"^\s*(?:(?:so|ok(?:ay)?|hey|hi|and|but|well|um|also|then)\b[\s,]*)*"
+    r"(?:(?:in|with|by|for|on|to|at)\s+)?"
+    r"(?:which|whose|who|what\s+(?:[\w-]+\s+){1,4}?(?:is|are|does|do|did|was|"
+    r"were|should|would|will|can|could))\b")
+_AN_ACT_JOINED = re.compile(
+    r"[.?!;:]\s+\S|(?:\b(?:and|then|so|but)\b|[,—–]|\s-)\s*"
+    r"(?:(?:please|just|then|now|go\s+ahead\s+and)\s+)*"
+    + _DESTRUCTIVE_INTENT_VERB.pattern)
 
 
 def is_destructive_intent(text: str, *, package: str = "") -> bool:
@@ -2971,7 +3009,10 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
         _DESTRUCTIVE_INTENT_VERB.search(t)
         and _DESTRUCTIVE_INTENT_OBJECT.search(t)
     )
-    if not has_intent:
+    if not has_intent or asks_to_clear_space(t):
+        return False
+    if (_ASKS_WHICH.match(t) and not _AN_ACT_JOINED.search(t)
+            and not _ACTION_DIRECTIVE.search(t)):
         return False
     # Removable USER media → helpful/confirm path, not a stubborn hard decline.
     # Strip removable noun-phrases and re-check: if NO high-stakes object remains,

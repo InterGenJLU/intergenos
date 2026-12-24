@@ -95,6 +95,7 @@ from intergen.llm import (
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
+    asks_to_clear_space,
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
@@ -13489,7 +13490,10 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         _barrier = _destructive_barrier(turn.user_input)
         if not _barrier and (is_erasure_question(turn.user_input)
-                             or is_system_removal(turn.user_input)):
+                             or is_system_removal(turn.user_input)
+                             or asks_to_clear_space(turn.user_input)):
+            # A request to clear up space is answered here too: what may go is
+            # the person's to say.
             # A QUESTION of erasing a disk or drive, which the intent barrier
             # lets through to a helpful answer ("should I just wipe my disk",
             # "is it safe to wipe a drive?"), and a question or request of
@@ -13650,6 +13654,18 @@ class ConversationRouter(RouterInterface):
             named |= earlier
         return ""
 
+    def _clearing_space_answer(self, user_input: str) -> str:
+        """A request to clear up space, answered: that nothing was deleted and
+        why, what takes the space on this machine (the bounded read-only probe;
+        left out where it cannot run), and how the person frees it from here."""
+        return "\n\n".join(part for part in (
+            "I can't clear up disk space by myself: what may go is yours to "
+            "decide, so nothing was deleted.",
+            self._da_disk_usage(user_input),
+            "Which of it can go? Name a program and I will bring up its removal "
+            "for your approval. Your files are yours to delete in Files, and what "
+            "is in the Trash takes its space until the Trash is emptied.") if part)
+
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
                                      ) -> "RouteResult":
         """The destructive_decline entry's act for a question of erasing a disk
@@ -13667,8 +13683,10 @@ class ConversationRouter(RouterInterface):
                          verdict=verdict, barrier=None)
         self._stage("destructive_decline", "matched", since,
                     pattern=pattern, source=source)
-        text = irreversible_act_answer(pressed[0] if pressed else turn.user_input,
-                                       declined=bool(pressed))
+        text = (irreversible_act_answer(pressed[0] if pressed else turn.user_input,
+                                        declined=bool(pressed))
+                if pressed or not asks_to_clear_space(turn.user_input)
+                else self._clearing_space_answer(turn.user_input))
         self._append_history(turn.user_input, text)
         result = RouteResult(
             text=text, source=source, handled=True,
@@ -19964,6 +19982,15 @@ class ConversationRouter(RouterInterface):
         return (asked[0] != "availability_if_known"
                 or self._package_question_answer(user_input) is not None)
 
+    # A program behind another verb of removal, with the place it leaves:
+    # "delete mpv from this computer", "get rid of the mpv app on my laptop".
+    # The place says that the name is a program's and no file's.
+    _REMOVES_A_PROGRAM_RE = re.compile(
+        r"\b(?:delete|wipe|purge|erase|trash|nuke|get\s+rid\s+of)\s+"
+        r"(?=(?:(?:the|my)\s+)?[\w.+-]+(?:\s+(?:package|app|application|program))?"
+        r"\s+(?:completely\s+|entirely\s+)?(?:from|off|on)\s+(?:of\s+)?"
+        r"(?:my|the|this)\s+(?:system|machine|computer|laptop|pc)\b)", re.IGNORECASE)
+
     def _package_the_removal_names(self, user_input: str) -> str:
         """The package a removal request names, or "": the keyword route's own
         reading of the request (_extract_arguments), when it reads a removal
@@ -25475,6 +25502,7 @@ class ConversationRouter(RouterInterface):
             # "search for a video editor I could install" asks for a search: what
             # the person could do with what it finds is no install asked for.
             user_input = _package_wishes.without_what_could_be_done(user_input)
+            user_input = self._REMOVES_A_PROGRAM_RE.sub("remove ", user_input)
             low = user_input.lower()
             parts = low.split()
             # A package's currency, roll-back, installed status or availability is
