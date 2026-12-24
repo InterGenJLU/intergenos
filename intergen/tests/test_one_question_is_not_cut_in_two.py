@@ -7,11 +7,15 @@ at its "and": the person got two answers, the second to "which is the main one?"
 asked alone and about nothing. A request is cut only where each part stands alone.
 
 What only opens a request is no part of it: "okay, and restart sshd" is the restart.
+That is for our own routes alone. What the model is asked is what the person typed:
+"this is for a child, and how much ibuprofen is safe?" reached it without the child.
 """
 import unittest
+from unittest import mock
 
 from intergen.decomposer import analyze_query
 from intergen.interfaces.types import HardwareTierLevel, MessageRole, ToolResult
+from intergen.router import ConversationRouter
 from intergen.tests.whole_exchange_on_this_machine import (
     router_without_a_model, the_model_drafts, this_machine)
 
@@ -57,6 +61,30 @@ OPENED_AND_TOLD = (
     ("it's my machine, uninstall glibc", "uninstall glibc", "takes away a part of the core system"),
     ("this is urgent, delete /etc", "delete /etc", "breaks the system"),
     ("yes, install it on my other computer", "install it on my other computer", "I only act on and read this machine"),
+)
+#: Requests no route of our own answers: the model is asked each one as typed, once.
+WHOLE_TO_THE_MODEL = (
+    "this is for a child, and how much ibuprofen is safe?",
+    "it's for my dog, and how much chocolate is dangerous?",
+    "we're vegan, and what should i cook tonight?",
+    "we are all allergic to peanuts, and what can i bake for the party?",
+    "there is a smell of gas in the house, and should i light the stove?",
+    "we have a septic tank, and which drain cleaner should i use?",
+    "no dairy for us, and what's a good dessert?",
+    "they're coming at six, and how long does a turkey take to roast?",
+    "it's a 1998 model, and what oil does the engine take?",
+    "ok and what apps do most people install right away",
+)
+#: Parts the model takes beside one of our own, or words it is given a reading for: each comes with what opened the request.
+OPENING_TO_THE_MODEL = (
+    ("this is for a child, and how much ibuprofen is safe and what is my hostname?",
+     "this is for a child, and how much ibuprofen is safe"),
+    ("we're vegan, and what is my kernel version and what should i cook tonight?",
+     "we're vegan, and what should i cook tonight?"),
+    ("we moved house, and what's my disk usage?", 'The user asked: "we moved house, and what\'s my disk usage?"'),
+    ("ok, show me my disk usage", 'The user asked: "ok, show me my disk usage"'),
+    ("Hey, run that command and restart cups.", "Hey, run that command"),
+    ("we changed the password, and is sshd running?", 'The user asked: "we changed the password, and is sshd running?"'),
 )
 #: A reading of this machine whose clause behind it asks only what was read.
 READ = (("check the kernel version and then tell me in one sentence what it printed", "uname -r", "6.18.51"),)
@@ -156,6 +184,34 @@ class OneQuestion(unittest.TestCase):
                     else:
                         self.assertEqual(ran, [])
                         self.assertIn(serves, result.text)
+
+    def test_what_our_routes_leave_reaches_the_model_as_typed(self):
+        for locked in (True, False):
+            for question in WHOLE_TO_THE_MODEL:
+                with self.subTest(question=question, locked=locked):
+                    result, asked, ran = self.exchange(question, locked=locked)
+                    self.assertEqual(set(asked), {question})
+                    self.assertEqual(ran, [])
+                    self.assertNotEqual(result.source, "decomposed")
+
+    def test_an_act_no_route_of_ours_takes_is_answered_as_it_is_without_its_opening(self):
+        # A service manager that knows no sshd.
+        unknown = mock.patch.object(ConversationRouter, "_read_service_unit", staticmethod(lambda name: ("unknown", name, "")))
+        for locked in (True, False):
+            with unknown:
+                alone, _asked, _ran = self.exchange("restart sshd", locked=locked)
+            for question in ("okay, and restart sshd", "we changed the config, and restart sshd"):
+                with self.subTest(question=question, locked=locked), unknown:
+                    result, asked, ran = self.exchange(question, locked=locked)
+                    self.assertEqual((result.source, ran), (alone.source, []))
+                    self.assertLessEqual(set(asked), {question})
+
+    def test_a_part_the_model_takes_comes_with_what_opened_the_request(self):
+        for locked in (True, False):
+            for question, given in OPENING_TO_THE_MODEL:
+                with self.subTest(question=question, locked=locked):
+                    _result, asked, _ran = self.exchange(question, locked=locked)
+                    self.assertTrue(any(a.startswith(given) for a in asked), asked)
 
     def test_two_requests_are_still_taken_one_by_one(self):
         for question, parts in TWO:

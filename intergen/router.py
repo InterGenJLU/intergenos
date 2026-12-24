@@ -9288,6 +9288,9 @@ class ConversationRouter(RouterInterface):
     # clause named, for a later clause's "it".
     _compound_back_reference = _TurnNote()
     _compound_referent = _TurnNote()
+    # What opened the request and no part of it holds, as typed: the model is
+    # asked a part with it in front (_with_its_opening).
+    _compound_opening = _TurnNote(default="")
     # Per-turn semantic-match confidence (cosine score). None until a route()
     # turn reaches P2 semantic matching; reset to None at the top of each
     # _route_impl so the telemetry "Confidence" reflects THIS turn's decision
@@ -12454,6 +12457,15 @@ class ConversationRouter(RouterInterface):
         self._set_notes(notes)
         result = self._handle_compound(
             turn.user_input, turn.decomposition, decide_only=turn.decide_only)
+        if not result.handled and len(turn.decomposition.sub_queries) == 1:
+            # No route of the code's own answers the one part: the request goes on
+            # down the ladder as one, as the person typed it.
+            self._stage("decomposed", "declined", since,
+                        sub_queries=list(turn.decomposition.sub_queries),
+                        reason="no route of the code's own takes the part behind its opening")
+            turn.decomposition = dataclasses.replace(
+                turn.decomposition, needs_decomposition=False, sub_queries=[])
+            return None
         if result.handled:
             self._won("decomposed",
                       sub_queries=len(turn.decomposition.sub_queries))
@@ -16728,10 +16740,33 @@ class ConversationRouter(RouterInterface):
                          decomposition: DecomposedQuery, *,
                          decide_only: bool = False) -> RouteResult:
         """P0: Handle compound queries by executing sub-queries sequentially."""
-        if len(decomposition.sub_queries) == 1:
-            # What opened the request asked for nothing and was dropped: the one part is the request.
-            return self._route_single(decomposition.sub_queries[0], trail_scope="sub_query:1",
-                                      decide_only=decide_only)
+        # WHAT IS TRIMMED IS FOR OUR OWN ROUTES ALONE. A greeting or a statement
+        # that opened the request is in none of its parts, so that the act or the
+        # reading behind it meets its own route ("okay, and restart sshd"). The
+        # model is asked nothing without it: "this is for a child, and how much
+        # ibuprofen is safe?" reached it as "how much ibuprofen is safe?". One
+        # part alone is therefore asked of the code's routes only, and what they
+        # leave goes on whole, as typed (_act_clause_re_entry); of several, the
+        # part the model takes is given it with its opening (_with_its_opening).
+        self._compound_opening = decomposition.opening
+        try:
+            if len(decomposition.sub_queries) == 1:
+                return self._route_single(decomposition.sub_queries[0], trail_scope="sub_query:1",
+                                          decide_only=decide_only, code_owned_only=True)
+            return self._handle_parts(decomposition, decide_only=decide_only)
+        finally:
+            self._compound_opening = ""
+
+    def _with_its_opening(self, text: str) -> str:
+        """What the model is asked for ``text``, a part of a split request or
+        that part in its plain form: with the words that opened the request, as
+        typed, in front of it. Any other text as it stands."""
+        opening = self._compound_opening
+        return text if not opening or text.startswith(opening) else opening + text
+
+    def _handle_parts(self, decomposition: DecomposedQuery, *,
+                      decide_only: bool = False) -> RouteResult:
+        """The parts of a split request, each by its own route, and their answers as one."""
         # The preface counts the parts answered here: the sub-queries a route
         # replaced after the decomposer wrote its preface are the parts, and
         # the decomposer's own count was of action signals.
@@ -26781,7 +26816,7 @@ class ConversationRouter(RouterInterface):
                 "If they do not contain the fact, say so. A URL is a source, "
                 "not an answer. Put the page URL on a separate Source: line.")
         synthesis_prompt = (
-            f"The user asked: \"{user_input}\"\n\n"
+            f"The user asked: \"{self._with_its_opening(user_input)}\"\n\n"
             f"Data from the {tool_name} tool to base your answer on:\n"
             f"{sanitized}\n\n" + instruction
         )
@@ -27492,7 +27527,7 @@ class ConversationRouter(RouterInterface):
             messages.append(Message(role=MessageRole.USER,
                                     content=self._PREVENTIVE_GROUNDING_NOTE))
             _sources.append("preventive_grounding_note")
-        messages.append(Message(role=MessageRole.USER, content=user_input))
+        messages.append(Message(role=MessageRole.USER, content=self._with_its_opening(user_input)))
         _sources.append("question")
         # M1 (bullet 4): the prompt as THIS ASSEMBLY built it, with the source
         # of every message — the assembly's view, named so in the row. It is not

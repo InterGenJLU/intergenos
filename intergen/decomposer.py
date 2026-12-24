@@ -769,6 +769,10 @@ class DecomposedQuery:
     needs_decomposition: bool
     sub_queries: list[str] = field(default_factory=list)
     response_prefix: str = ""
+    # What opened the request and is in none of the parts (a greeting, a
+    # statement), as typed, up to the first part. Our own routes read the parts
+    # without it; the model is never asked without it.
+    opening: str = ""
 
 
 def _governed(position: int, spans: "list[tuple[int, int]]") -> bool:
@@ -904,7 +908,8 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
         ), {"is_compound": False, "needs_decomposition": False}
 
     parts = _parts_that_ask(split_compound(query))
-    # What only opens a request is dropped: the part behind it is answered by its own words.
+    # What only opens a request is dropped for our own routes, which read the part behind
+    # it by its own words; it is kept beside the parts for whatever the model is asked.
     opened = len(parts) > 1 and _opening(parts[0], parts[1]) == "dropped"
     sub_queries = _parts_that_stand_alone(query, parts[1:] if opened else parts)
     # Real distinct-action count: verb counting can underestimate
@@ -943,6 +948,8 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
         action_count=action_count,
         needs_decomposition=needs_decomposition,
         sub_queries=sub_queries if needs_decomposition else [],
+        opening="" if not needs_decomposition else (
+            _as_it_opened(query, parts) if opened else _greeting_before(query, sub_queries[0])),
     )
 
     if len(result.sub_queries) > 1:
@@ -1059,6 +1066,19 @@ _A_REQUEST_INSIDE = re.compile(
     r"(?:[,;:]|\b(?:so|please|just|now|then))\s+(?:(?:please|just|now|then|so|(?:can|could)\s+you)\s+)*"
     rf"(?:(?P<looks>check|show|display|list|search|tell|find|read|write|create)|{_ACTION_VERB_ALT}|kill|erase|wipe|format)\b",
     re.IGNORECASE)
+
+
+def _as_it_opened(query: str, parts: list[str]) -> str:
+    """The words before the request's second part, as typed, with what joins them."""
+    at = query.find(parts[1], len(parts[0]))
+    return query[:at] if at > 0 else parts[0] + ", and "
+
+
+def _greeting_before(query: str, part: str) -> str:
+    """The greeting before a request's first part, as typed, where the split left
+    it out ("Hey, run that command and restart cups"); "" for any other words."""
+    before = query[:max(query.find(part), 0)]
+    return before if _ONLY_GREETS.match(before.strip(" ,;:.!")) else ""
 
 
 def _opening(before: str, part: str) -> str:
@@ -1205,13 +1225,13 @@ def split_compound(query: str) -> list[str]:
 # ("a script to find big files and delete the oldest") say what is written.
 _ASKS_FOR_A_WRITING = re.compile(r"(?:write|draft|compose|create|make|generate)\b", re.IGNORECASE)
 _SAVES_IT = re.compile(r"save\s+(?:it|that|this)\b", re.IGNORECASE)
-# What the writing is to do ("a script to find big files", "one that backs up my
-# home"): a part behind it goes on with that. A poem does nothing: an act behind
-# it is a request of its own, with its own route and its own caution ("write a
-# poem and uninstall glibc and save it").
+# A writing that runs, and what it is to do ("a script to find big files", "a
+# one-liner that backs up my home"): a part behind it goes on with that. A note, a
+# mail or a poem does nothing, whoever it goes to and however it is described: an
+# act behind it is a request of its own, with its own route and its own caution
+# ("write a note to sam and uninstall glibc and save it").
 _THE_WRITING_DOES = re.compile(
-    r"\bto\s+(?!(?:my|the|an?|our|your|his|her|their|this|that|these|those|me|him|them|us|it)\b)[a-z]\w*"
-    r"|\b(?:that|which)\s+(?!(?:says?|reads?|tells?|is|was|has|sounds?)\b)[a-z]+s\b")
+    r"\b(?:scripts?|programs?|tools?|one-?liners?|functions?)\s+(?:in\s+\w+\s+)?(?:to|that|which|for)\s+\w+", re.IGNORECASE)
 
 
 def saves_its_own_writing(query: str) -> bool:

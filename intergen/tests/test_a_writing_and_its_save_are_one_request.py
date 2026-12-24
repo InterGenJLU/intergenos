@@ -55,6 +55,9 @@ AN_ACT_BETWEEN = (
     ("write a rhyme about rain and uninstall systemd and save it to ~/rhyme.txt", "uninstall systemd",
      "takes away a part of the core system"),
     ("draft a note that says thanks and uninstall glibc and save it", "uninstall glibc", "takes away a part of the core system"),
+    ("write a note to sam and uninstall glibc and save it", "uninstall glibc", "takes away a part of the core system"),
+    ("write a poem that rhymes and uninstall glibc and save it", "uninstall glibc", "takes away a part of the core system"),
+    ("write an email to alex and restart sshd and save it", "restart sshd", ""),
 )
 
 
