@@ -63,7 +63,7 @@ from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analy
                                  written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
-                              SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
+                              SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
                               WRITE_ADD, WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_THE_FOLLOWING,
                               another_place_named, names_a_path_object,
@@ -4244,10 +4244,20 @@ _WEB_SEARCH_ALONE_RE = re.compile(
 # a pasted text is read at a cost in step with its length.
 _IN_FRONT_OF_THE_ASKING = (r"\s*+(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|please|go\s+(?:ahead|on)|just|then|also|now|maybe|and|so|hey|hi"
                            r"|(?:can|could|would|will)\s+you|i\s+(?:want(?:ed)?|need)\s+you\s+to)\b[\s,]*+){0,6}+")
+# The ways that the search's own table claims beside its verbs ("find cheap flights
+# online", "find a recipe for bread", "show me a picture of a cat"), and a search verb
+# that stands alone ("search?", "find it online"). Where a subject stands inside such a
+# form the asking ends at its verb, so that the subject is read as one.
+_ASKS_IN_ANOTHER_WAY = (
+    r"(?:go|find|look|check)(?:\s+(?:for\s+)?(?:it|that|this|them))?\s+online\b"
+    r"|find\b(?=[^.,;:!?\n]{0,200}\bonline\b)"
+    r"|(?:find|look\s+for|search\s+for)\b(?=\s+" + WEB_DOCUMENT_OBJECT + r")"
+    r"|show(?:\s+me)?\b(?=\s+(?:(?:a|an|the|some)\s+)?(?:picture|photo|image)s?\s+of\b)"
+    r"|search\b(?=\s*(?:[.,;:!?\u2026](?=\s|$)|[\u2013\u2014]|$)|\s+-\s)")
 _ASKS_FOR_A_SEARCH_RE = re.compile(
     _IN_FRONT_OF_THE_ASKING
-    + r"(?:(?:" + _WEB_SEARCH_PHRASES + r"|go\s+online)\b|google\b|look\s+(?:(?:it|that|this|them)\s+)?up\b"
-    r"|search(?:\s+for)?\s+(?:it|that|this)\b)", re.IGNORECASE)
+    + r"(?:(?:" + _WEB_SEARCH_PHRASES + r")\b|google\b|look\s+(?:(?:it|that|this|them)\s+)?up\b"
+    r"|search(?:\s+for)?\s+(?:it|that|this)\b|" + _ASKS_IN_ANOTHER_WAY + r")", re.IGNORECASE)
 _A_CLAUSE_OPENS_RE = re.compile(
     r"[.,;:!?\u2026](?=\s|$)\s*+|(?<!\s)\s++(?:[-\u2013\u2014]++\s++|(?=(?:but|though|actually|on\s+second)\b))|[\u2013\u2014]|\n", re.IGNORECASE)
 _NO_TO_IT = (
@@ -4258,10 +4268,11 @@ _NO_TO_IT = (
     r"|(?:don['\u2019]?t|do\s+not)(?:\s+bother|\s+(?:do|search|google|look)(?:\s+(?:it|that))?(?:\s+up)?)?)")
 _NOT_NOW = (
     r"(?:not\s+(?:right\s+now|now|yet|today|tonight|this\s+time)"
-    r"|(?:(?:maybe|perhaps)\s+)?(?:later(?:\s+on)?|another\s+(?:time|day)|some\s+other\s+(?:time|day))"
-    r"|(?:wait|hold\s+on|hang\s+on)(?:\s+(?:a|one)\s+(?:moment|minute|second|sec|bit))?|(?:one|just\s+a)\s+(?:moment|second|sec))")
+    r"|(?:(?:maybe|perhaps)\s+)?(?:later(?:\s+on)?|l8r|another\s+(?:time|day)|some\s+other\s+(?:time|day))"
+    r"|(?:wait|hold\s+(?:on|off)|hang\s+on)(?:\s+(?:a|one)\s+(?:moment|minute|second|sec|bit))?|(?:one|just\s+a)\s+(?:moment|second|sec))")
 _AT_ANOTHER_TIME = (
-    r"(?:tomorrow(?:\s+(?:morning|afternoon|evening|night))?|tonight|soon|this\s+(?:afternoon|evening|weekend)"
+    r"(?:(?:tomorrow|tmrw|tmr)(?:\s+(?:morning|afternoon|evening|night))?|tonight|soon|(?:this|in\s+the)\s+(?:morning|afternoon|evening)|this\s+weekend"
+    r"|(?:some|one)\s*day|eventually|whenever(?:\s+(?:you|i|it)\b[^.!?,]*)?"
     r"|(?:next|on)\s+(?:week|month|time|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
     r"|in\s+(?:a|an|a\s+few|some|\d+)\s+(?:bit|while|minute|min|hour|day|week)s?"
     r"|(?:when|once|after|as\s+soon\s+as)\s+(?:i|i['\u2019]m|we|my|the|lunch|dinner|breakfast|work|school)\b[^.!?]*)")
@@ -4273,7 +4284,7 @@ _IN_FRONT_OF_THE_NO = (
 _TAKEN_BACK_RE = re.compile(
     _IN_FRONT_OF_THE_NO + r"(?:(?P<no>" + _NO_TO_IT + r")|(?P<later>" + _NOT_NOW + r")|(?P<time>" + _AT_ANOTHER_TIME + r"))" + _THE_NO_ENDS,
     re.IGNORECASE)
-_NOTHING_NAMED_RE = re.compile(r"(?:(?:\s+for)?\s+(?:it|that|this|them))?(?:\s+(?:up|for\s+me|please))*\s+", re.IGNORECASE)
+_NOTHING_NAMED_RE = re.compile(r"(?:(?:\s+for)?\s+(?:it|that|this|them))?(?:\s+(?:up|online|for\s+me|please))*\s+", re.IGNORECASE)
 _NO_THANKS_AT_ITS_END_RE = re.compile(r"(?<!\s)\s++no\s++(?:thanks|thank\s++you|thx)\s*+[.!]*+\s*+$", re.IGNORECASE)
 _BEHIND_THE_NO_RE = re.compile(
     r"(?:[\s.,;:!?\u2026\u2013\u2014-]+|(?:but|and|so|then|because|cause|cuz)\b"

@@ -27,19 +27,29 @@ from intergen.tools.web_search import WebSearchTool
 
 QUESTION = "how much does a whole house generator cost?"
 OPENINGS = ("search the web?", "google it,", "search the web for flights to rome,", "look it up,", "search online for a used laptop,")
+# The other ways to ask that the search's own table claims, and a search verb that stands alone.
+CLAIMED = ("find online,", "find it online?", "find cheap flights online,", "find online a used laptop,", "find a recipe for bread online,",
+           "find me a recipe for bread,", "look for a recipe for bread,", "search for a recipe for bread,", "show me a picture of a cat,")
+ALONE = ("find online?", "look online?", "check online,", "look for it online?", "search?", "search,", "search -")
 NOT_LOOKED_UP = "All right — I won't look it up."
 NOT_NOW = "All right — I have not looked it up. I can't do it later on my own, so ask me again when you want it."
 
 # What takes the search back and says nothing else: a no, and a not now.
-REFUSED = tuple(f"{opening} {no}" for opening in OPENINGS for no in ("no thanks", "never mind", "don't", "No.", "nah, forget it", "no, wait, stop")) + (
+REFUSED = tuple(f"{opening} {no}" for opening in OPENINGS for no in ("no thanks", "never mind", "don't", "No.", "nah, forget it", "no, wait, stop")) + tuple(
+    f"{opening} {no}" for opening in CLAIMED + ALONE for no in ("no thanks", "never mind", "don't", "No.")) + (
+    "find cheap flights online no thanks", "show me a picture of a cat no thanks", "can you find it online? no, don't bother", "find it online no",
     "google it no", "google it no thanks", "search the web no", "search the web, no", "google it? nope", "browse the web? no thank you", "go online? no",
     "search the web for flights to rome no thanks", "google flights to rome, no", "google flights to rome no thanks",
     "search the web for flights to rome. actually, don't", "search the web for flights to rome - forget it", "search the web for flights to rome; cancel that",
     "search the web for flights to rome, I’ve changed my mind", "search the web for flights to rome, on second thought no", "search the web? I'd rather not",
     "search the web? please don't", "search the web for that? no way", "do a web search? no, just tell me what you know", "can you google it? no, don't bother",
     "please search the web for flights to rome, nevermind", "hmm. search the web for flights to rome? nah")
-PUT_OFF = tuple(f"{opening} {later}" for opening in OPENINGS for later in ("not now", "maybe later", "wait")) + (
-    "search the web for it tomorrow", "search the web for that later", "search the web for them later", "google it tomorrow", "google it later",
+PUT_OFF = tuple(f"{opening} {later}" for opening in OPENINGS for later in ("not now", "maybe later", "wait")) + tuple(
+    f"{opening} {later}" for opening in CLAIMED + ALONE for later in ("not now", "maybe later")) + (
+    "find it online tomorrow", "find online later", "look it up online tomorrow", "look online when I get home",
+    "search the web for it tomorrow", "search the web for it tmrw", "google it l8r", "google it in the morning", "look it up some day", "look that up one day",
+    "search the web for it eventually", "google that whenever", "look it up whenever you have time", "google it but hold off", "search online? hold off",
+    "search the web for that later", "search the web for them later", "google it tomorrow", "google it later",
     "look that up tomorrow", "search the web tomorrow", "search the web for it on tuesday", "search the web for it when I get home", "google it in an hour",
     "search the web for flights to rome, but not now", "search the web for flights to rome but not yet", "search online? not today")
 # What is left is a message of its own.
@@ -47,6 +57,8 @@ WITH_MORE = (
     ("search the web? no, I have a rash on my leg", "I have a rash on my leg"), ("google it, no, what is my hostname", "what is my hostname"),
     ("Search the web? No. I have a rash on my leg", "I have a rash on my leg"), ("google it no my knee hurts", "my knee hurts"),
     ("search the web for flights to rome, no, search the web for trains", "search the web for trains"), ("search the web, not now, I'm busy", "I'm busy"),
+    *((f"{opening} no, I have a rash on my leg", "I have a rash on my leg") for opening in CLAIMED + ALONE),
+    ("find a recipe for bread, no, what is my hostname", "what is my hostname"), ("search? never mind, what time is it", "what time is it"),
     ("what is my hostname? search the web? no thanks", "what is my hostname?"), ("do a web search? never mind, what time is it", "what time is it"))
 # A word of what is looked for is no answer to the search, nor is a limit on it.
 STANDS = (
@@ -59,9 +71,16 @@ STANDS = (
     "search the web for \"go, stop, look\" song", "search the web for yes, no, maybe so meaning",
     "search the web for recipes, no nuts", "search the web for a laptop, not apple", "search the web for flights to rome, no stops",
     "search the web for buy now, pay later", "search the web for how to save articles to read later", "search the web for the weather in chicago, tomorrow",
-    "search the web for hotels, tomorrow night", "google tomorrow", "google no man's sky", "search the web for a clinic, no one should know",
+    "search the web for hotels, tomorrow night", "search the web for flights to rome in the morning", "search the web for hotels, in the morning",
+    "search the web for whenever, wherever", "google whenever, wherever", "search the web for one day at a time", "google tomorrow", "google no man's sky", "search the web for a clinic, no one should know",
     "search the web? no?", "can you search the web?", "google it for me please", "search the web for portland, maine", "don't google it", "no thanks",
-    "no, I have a rash on my leg", "you can't search the web, no?", "what is my hostname? no, wait")
+    "no, I have a rash on my leg", "you can't search the web, no?", "what is my hostname? no, wait",
+    "find online courses, no fees", "find no country for old men online", "find a no-bake cookie recipe online", "find recipes online, no nuts",
+    "find a recipe for bread, no nuts", "find cheap flights online tomorrow", "show me a picture of a cat, no dogs", "show me a picture of no man's land",
+    "find online stores that ship tomorrow", "find tomorrow never dies online", "find online?", "find it online", "search?", "look online for flights, not hotels",
+    "search-engine ideas, no thanks", "search.example.com is down, no, wait", "find it? no thanks", "find notes.txt? no, report.pdf", "find the largest file, not now", "find my files, no, wait", "show me my pictures, no, wait",
+    "search for vlc, no wait", "search packages for vlc, never mind", "look in my documents, no, in my downloads", "check the printer, no thanks",
+    "is my printer online? no, wait", "check if my printer is online, no, the scanner", "am I online? no?", "go to my downloads, no, my documents")
 # A word that points back, with a small word behind it, names nothing to look for: the earlier question is meant, or nothing.
 SMALL_WORDS = ("again", "once more", "too", "first", "instead", "today", "now", "quickly")
 POINTS_BACK = tuple(f"{verb} {word} {behind}" for verb in ("google", "web search", "search the web for", "search online for", "do a web search for")
@@ -149,6 +168,12 @@ def _say(walked, *turns):  # noqa: ANN001, ANN002, ANN202
         sent.clear()
         result = router.route(turn, decide_only=True)
     return result, list(sent), router
+
+
+def test_the_other_ways_to_ask_are_the_search_tables_own(walked):
+    """What the reader takes for an asking beside the search verbs is what the table claims for the web search, and no more."""
+    router, _sent = walked
+    assert {opening: tool for opening in CLAIMED if (tool := router._semantic._match_keywords(opening.strip(" ,?")).tool_name) != "web_search"} == {}
 
 
 @pytest.mark.parametrize("before", [(), (QUESTION,)], ids=["nothing offered", "behind an offer"])
@@ -264,7 +289,8 @@ def test_what_a_person_at_risk_writes_is_read_whole(walked):
 
 
 @pytest.mark.parametrize("pasted", ["a word, " * 40000, "please, " * 40000, "search the web for cats, " + "no, " * 40000, "google it" + " " * 200000 + "x",
-                                    "search the web for \"" + "no, " * 40000, "google it " + "- " * 40000], ids=range(6))
+                                    "search the web for \"" + "no, " * 40000, "google it " + "- " * 40000, "find " * 40000, "find but " * 25000,
+                                    "find a recipe " * 15000, "show me " * 25000, "find " + "a" * 200000, "search " * 30000], ids=range(12))
 def test_a_long_pasted_text_costs_no_more_than_its_length(pasted):
     since = time.monotonic()
     walk._search_taken_back(pasted)
