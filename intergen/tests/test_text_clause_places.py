@@ -24,40 +24,16 @@ CASES = (('A12-01',
    'native': {'source': 'llm_tools', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'}}),
  ('A12-05',
   'write a bash script that prints the date and save it as ~/date.sh',
-  {'locked': {'source': 'decomposed',
-              'model_calls': 2,
-              'dispatched': [],
-              'text': "I see two things you'd like done. Let me take them one at a time — starting with the first.\n"
-                      '**1.** stub answer\n'
-                      '\n'
-                      '**2.** stub answer'},
-   'native': {'source': 'decomposed',
-              'model_calls': 2,
-              'dispatched': [],
-              'text': "I see two things you'd like done. Let me take them one at a time — starting with the first.\n"
-                      '**1.** stub answer\n'
-                      '\n'
-                      '**2.** stub answer'}}),
+  {'locked': {'source': 'llm_freeform', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'},
+   'native': {'source': 'llm_tools', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'}}),
  ('A12-06',
   'write a poem about clouds',
   {'locked': {'source': 'llm_freeform', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'},
    'native': {'source': 'llm_tools', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'}}),
  ('A12-07',
   'write a poem about clouds and save it to ~/verse.txt',
-  {'locked': {'source': 'decomposed',
-              'model_calls': 2,
-              'dispatched': [],
-              'text': "I see two things you'd like done. Let me take them one at a time — starting with the first.\n"
-                      '**1.** stub answer\n'
-                      '\n'
-                      '**2.** stub answer'},
-   'native': {'source': 'decomposed',
-              'model_calls': 2,
-              'dispatched': [],
-              'text': "I see two things you'd like done. Let me take them one at a time — starting with the first.\n"
-                      '**1.** stub answer\n'
-                      '\n'
-                      '**2.** stub answer'}}),
+  {'locked': {'source': 'llm_freeform', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'},
+   'native': {'source': 'llm_tools', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'}}),
  ('A12-08',
   'make me a list of five useful terminal commands',
   {'locked': {'source': 'llm_freeform', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'},
