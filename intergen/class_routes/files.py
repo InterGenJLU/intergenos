@@ -261,6 +261,15 @@ def _holds(router, found: re.Match, listing: bool) -> "str | None":  # noqa: ANN
     return told + (f":\n{_some(seen, 40, asked.quoted(f'ls {_typed(folder)}'))}" if seen else ".")
 
 
+def _stands(router, found: re.Match) -> "str | None":  # noqa: ANN001
+    """Where one of the person's folders is. What it holds is told by its
+    path, but for the home folder, which has a name there and no path."""
+    told, home = _holds(router, found, False), _said_name(Path.home())
+    if told is None or not told.startswith(home):
+        return told
+    return f"{home} is {asked.quoted(str(Path.home()))}. It{told[len(home):]}"
+
+
 def _starts(folder: Path) -> list[Path]:
     """Where a search of a folder begins: there, and for the home folder also at
     each folder of it that is a link to another place, a second disk above all,
@@ -416,7 +425,7 @@ def _an_end(router, found: re.Match) -> "str | None":  # noqa: ANN001
 
 _FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),
           (_FIND, _of_a_kind), (_UNOPENED, _unopened), (_SOUGHT, _by_name),
-          *((form, lambda router, found: _holds(router, found, False)) for form in _PLACE),
+          *((form, _stands) for form in _PLACE),
           *((form, lambda router, found: _holds(router, found, True)) for form in (*_LIST, *_ALL)))
 
 

@@ -128,7 +128,6 @@ def test_a_folder_outside_the_home_folder_is_told_by_its_path(home, typed, told)
         "where are my downloads", "where is my downloads folder?", "find my downloads folder", "where do my downloads go",
         "where are my downloads stored")),
     ("where are my photos", "The folder `~/Pictures` holds 3 files and no folders."),
-    ("where is my home folder", "Your home folder holds no files and 6 folders"),
     *((typed, "Your home folder holds no files and 6 folders, beside 1 hidden one, whose names begin with a dot:\n- `Documents/`") for typed in (
         "show me my files", "list my files", "where are my files", "what files do I have?", "show me all my files and folders")),
 ])
@@ -153,6 +152,12 @@ def test_a_document_is_looked_for_by_its_name(home, typed, told):
     (home / "work/Invoices").mkdir()
     said = _tell(typed)
     assert said.startswith("I looked through ") and said.partition(", hidden folders left out, ")[2].startswith(told), said
+
+
+@pytest.mark.parametrize("typed", ["where is my home folder", "where is my home directory?", "where's my home folder right now", "find my home directory"])
+def test_where_the_home_folder_is_is_told_by_its_path(home, typed):
+    """It was told what stands in it, and never where it is."""
+    assert _tell(typed).startswith(f"Your home folder is `{home}`. It holds no files and 6 folders, beside 1 hidden one")
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")

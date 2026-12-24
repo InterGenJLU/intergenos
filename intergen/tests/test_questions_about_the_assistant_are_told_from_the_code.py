@@ -98,7 +98,8 @@ def test_the_question_is_answered(text, typed):
     "who can read my files", "is this wifi private", "what runs on this machine", "do you keep my files private",
     "do you have internet access", "are you connected to the internet", "how do I record what I say", "how do I save everything I type",
     "can you delete everything", "can you read my messages", "can other users see my files", "tell me what services run on this machine",
-    "can anyone else log in on this computer"))
+    "can anyone else log in on this computer", "and what do people keep in them?", "what do most people save",
+    "what does a museum keep", "what do doctors record"))
 def test_another_question_or_a_deed_is_left_to_the_ladder(typed):
     assert told(typed) is None
 

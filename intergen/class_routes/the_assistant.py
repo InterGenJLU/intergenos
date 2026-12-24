@@ -20,8 +20,9 @@ from intergen.class_routes import asked
 _SPELLINGS = (
     (re.compile(r" u (?=\w)"), " you "),
     (re.compile(r" cant "), " can't "),
-    # "What do you record" asks whether, and of what is said.
-    (re.compile(r" what (do|does) (.+ (?:record|save|store|keep|log)(?: .+)?) $"), r" \1 \2 what i say "),
+    # "What do you record" asks whether, and of what is said; "what do people keep in them" asks after others.
+    (re.compile(r" what (do|does) ((?:you|it|intergen|(?:the|this|my) (?:ai|assistant|model|program|chat)|this)(?: .+)?"
+                r" (?:record|save|store|keep|log)(?: .+)?) $"), r" \1 \2 what i say "),
     (re.compile(r" what (?=(?:do|does) )"), " "),
     (re.compile(r" (run|runs|running|work|works|working|you|intergen|model|ai|assistant)(?: \w+ly)? (?:on|in) (?:my|this|the)(?: own)?"
                 r" (?:machine|computer|pc|laptop|hardware|system|box|device) "), r" \1 locally "),
