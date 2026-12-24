@@ -48,3 +48,14 @@ def test_the_firewall_answer_gives_the_turn_on_step():
     blocks = [commands(f"```\n{body}```") for body in re.findall(r"```[^\n]*\n(.*?)```", text, re.S)]
     assert any(block[i:i + 2] == [unmask, enable] for block in blocks for i in range(len(block))), blocks
     assert "`systemctl is-enabled nftables.service` says `masked`" in text
+
+
+def test_the_firewall_answer_shows_a_rule_and_puts_it_into_force():
+    text = answer("net-firewall")
+    assert "/etc/nftables.d/my-rules.conf" in text
+    assert "tcp dport 8080 accept" in text
+    check, reload = "sudo nft -c -f /etc/nftables.conf", "sudo systemctl reload nftables.service"
+    assert text.index("tcp dport 8080") < text.index(check) < text.index(reload)
+    # The shipped rules read that folder, or the example would do nothing.
+    shipped = (DATA.parents[2] / "packages/core/intergenos-firewall-defaults/nftables.conf")
+    assert 'include "/etc/nftables.d/*.conf"' in shipped.read_text(encoding="utf-8")
