@@ -3278,7 +3278,7 @@ class ToolRegistry:
             for kind, name in _what_it_read_from_outside(
                     tool_name, arguments, result, risk_tier=risk_tier,
                     external=external_handler is not None):
-                ingress_tracker.record_read_from_outside(kind, name)
+                ingress_tracker.record_read_from_outside(kind, name, by=tool_name)
 
         # AI-2 (audit 2026-05-29): spotlight ingress output at this CENTRAL
         # dispatch chokepoint — wrap any successful result from an INGRESS_TOOLS_V1

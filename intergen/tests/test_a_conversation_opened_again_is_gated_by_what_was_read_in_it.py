@@ -19,6 +19,7 @@ was read: the mark is set for it, and the card says that it is not known.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import tempfile
 import unittest
@@ -47,7 +48,7 @@ class OpenedAgain(unittest.TestCase):
         self.ctx.current_session_id = FIRST
         self.ctx.session_history.append(Message(role=MessageRole.USER, content="read how-to.txt"))
 
-    def _call(self, name, arguments, label=Provenance.USER_DIRECT, answer="deny"):
+    def _call(self, name, arguments, label=Provenance.USER_DIRECT, answer="deny", tracker=None):
         """Whether the person was asked before the call."""
         from intergen.tools.read_file import ReadFileTool
         from intergen.tools.run_command import RunCommandTool
@@ -61,13 +62,16 @@ class OpenedAgain(unittest.TestCase):
         asked = []
         registry.execute(
             ToolCall(name=name, arguments=arguments, call_id="c", source_of_request=label),
-            ingress_tracker=self.ctx.conversation.ingress_tracker,
+            ingress_tracker=tracker or self.ctx.conversation.ingress_tracker,
             trust_state=self.ctx.conversation.trust_state if answer != "deny" else ConversationTrustState(),
             review_callback=lambda *card: asked.append(card) or answer)
         return bool(asked)
 
     def _asked(self):
-        return {name: self._call(name, arguments, label) for name, arguments, label in LEAVING}
+        # Each on a copy: a call that runs brings an answer from outside in itself.
+        return {name: self._call(name, arguments, label,
+                                 tracker=copy.deepcopy(self.ctx.conversation.ingress_tracker))
+                for name, arguments, label in LEAVING}
 
     def _leave_and_open(self):
         asyncio.run(self.server._handle_new_session(self.ctx, {}))

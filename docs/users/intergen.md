@@ -87,9 +87,11 @@ Something leaves the machine only in these cases:
   decides on by itself is held and offered to you instead of being run.
 - **A network check.** A network command such as `ping`, `dig` or
   `traceroute` reaches the host it names. It runs without asking only when
-  you asked for it directly and nothing from outside (a web page, a search
-  result, a file) was read in that conversation; otherwise InterGen shows
-  you the command and asks first. A conversation you open again is judged by
+  you asked for it directly and nothing from outside was read in that
+  conversation: a web page, a search result, a file, a picture, an outside
+  tool's answer, or what an earlier check brought back. Otherwise InterGen
+  shows you the command and asks first, so a second check in the same
+  conversation asks. A conversation you open again is judged by
   what was read in it before; one that an earlier version saved kept no
   record of that, so InterGen asks first there. Your IP address is looked up only when
   you ask for it, by one DNS query to Cloudflare's public resolver for your

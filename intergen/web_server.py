@@ -2078,7 +2078,7 @@ class WebServer:
                     image_ingress.refusal_text(_admission),
                     source="image_ingress_refused")
                 return
-            # For the card of a write that comes after it to name.
+            # For the gate to hold what leaves after it, and a write's card to name.
             ctx.conversation.ingress_tracker.record_read_from_outside(
                 "picture", _image_name)
 
@@ -2782,7 +2782,7 @@ class WebServer:
                 Message(role=MessageRole.USER,
                         content=f"[file: {filename}]\n{text}")
             )
-            # For the card of a write that comes after it to name.
+            # For the gate to hold what leaves after it, and a write's card to name.
             ctx.conversation.ingress_tracker.record_read_from_outside(
                 "file", filename)
             await ctx.ws.send_json({

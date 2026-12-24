@@ -218,7 +218,8 @@ class AuditRecord:
 class IngressTracker:
     """Ingress-tool-fire tracker per RFC §5.1, with a TEMPORAL (cross-turn) tier.
 
-    Tracks two windows over the same INGRESS_TOOLS_V1 set:
+    Tracks two windows over the INGRESS_TOOLS_V1 set and over whatever else put
+    text from outside before the model (`record_read_from_outside`):
 
       - PER-TURN (`_fired_this_turn`): ingress tools fired *before* the action
         under review in the CURRENT turn. Reset at each turn boundary via
@@ -264,18 +265,24 @@ class IngressTracker:
                 and isinstance(read, list)
                 and all(isinstance(one, list) and len(one) == 2
                         and all(isinstance(word, str) for word in one) for one in read)):
-            self._fired_this_conversation.extend(tools)
+            # A record that names what was read and no tool sets the mark as well.
+            self._fired_this_conversation.extend(tools or [kind for kind, _name in read])
             self._read_from_outside.extend((kind, name) for kind, name in read)
         else:
             self._fired_this_conversation.append("not known: saved without its record")
             self._read_from_outside.append(("not known", ""))
 
-    def record_read_from_outside(self, kind: str, name: str) -> None:
-        """Keep what text from outside came before the model in this
-        conversation, by kind and name (a file and its path, a search and its
-        words), for the card of a write to name. No gate reads it: what is held
-        is decided by the two windows above alone."""
+    def record_read_from_outside(self, kind: str, name: str, by: str = "") -> None:
+        """Record that text from outside came before the model in this
+        conversation: its kind and name (a file and its path, a search and its
+        words), for the card of a write to name, and the mark the gate reads, in
+        both windows, whoever brought the text in. `by` is the tool that did;
+        without one (a picture or a file the person handed over) the mark holds
+        the kind. A name a window holds already is not written again."""
         self._read_from_outside.append((kind, name))
+        for window in (self._fired_this_turn, self._fired_this_conversation):
+            if (by or kind) not in window:
+                window.append(by or kind)
 
     def read_from_outside(self) -> list[tuple[str, str]]:
         """A copy of that list, in the order it was read."""
