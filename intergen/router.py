@@ -16728,6 +16728,10 @@ class ConversationRouter(RouterInterface):
                          decomposition: DecomposedQuery, *,
                          decide_only: bool = False) -> RouteResult:
         """P0: Handle compound queries by executing sub-queries sequentially."""
+        if len(decomposition.sub_queries) == 1:
+            # What opened the request asked for nothing and was dropped: the one part is the request.
+            return self._route_single(decomposition.sub_queries[0], trail_scope="sub_query:1",
+                                      decide_only=decide_only)
         # The preface counts the parts answered here: the sub-queries a route
         # replaced after the decomposer wrote its preface are the parts, and
         # the decomposer's own count was of action signals.

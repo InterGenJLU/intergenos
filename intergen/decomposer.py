@@ -903,7 +903,10 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
             is_compound=False, action_count=1, needs_decomposition=False,
         ), {"is_compound": False, "needs_decomposition": False}
 
-    sub_queries = _parts_that_stand_alone(query, _parts_that_ask(split_compound(query)))
+    parts = _parts_that_ask(split_compound(query))
+    # What only opens a request is dropped: the part behind it is answered by its own words.
+    opened = len(parts) > 1 and _opening(parts[0], parts[1]) == "dropped"
+    sub_queries = _parts_that_stand_alone(query, parts[1:] if opened else parts)
     # Real distinct-action count: verb counting can underestimate
     # ("what X and what Y" dedups "what" to 1), so floor it at the split size.
     action_count = max(count_actions(query), len(sub_queries))
@@ -929,7 +932,7 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
     # split where one side is a contentless fragment ("...look up" in "look up and
     # tell me what the hostname is") — a single verbose request, not a compound.
     needs_decomposition = (
-        len(sub_queries) >= 2
+        (len(sub_queries) >= 2 or opened)
         and all(_clause_has_content(s) for s in sub_queries)
     )
     matched = [p.pattern for p in _COMPOUND_PATTERNS if p.search(query)
@@ -942,7 +945,7 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
         sub_queries=sub_queries if needs_decomposition else [],
     )
 
-    if needs_decomposition:
+    if len(result.sub_queries) > 1:
         result.response_prefix = decomposition_preface(result.sub_queries)
     if needs_decomposition and log:
         # Log the REAL gate (M5): strong multi-action signals AND >=2 substantive
@@ -1008,10 +1011,12 @@ def _parts_that_ask(parts: list[str]) -> list[str]:
 # before it where the words before are no whole request yet, or where it leans on them.
 _POLITE = r"(?:(?:please|now|then|first|so|ok|okay|hey|well|just|(?:can|could|would|will)\s+you)[\s,]+)*"
 _NO_WHOLE_REQUEST_YET = re.compile(
-    # its object comes behind the "and" ("check for | and install any system updates"), or it is a yes alone
-    rf"^{_POLITE}\w+\s+(?:for|about|of|with)$"
-    r"|^(?:(?:so|well|ok|okay|hey|look|but|and|yes|yeah|no|sure|please|thanks)\b[\s,]*)+(?:(?:can|could|would|will)\s+you)?$",
-    re.IGNORECASE)
+    # its object comes behind the "and": "check for | and install any system updates"
+    rf"^{_POLITE}\w+\s+(?:for|about|of|with)$", re.IGNORECASE)
+_ONLY_GREETS = re.compile(
+    # a yes, a thanks, a greeting: it takes up what was said before and asks for nothing
+    r"^(?:(?:so|well|ok|okay|hey|look|but|and|yes|yeah|no|sure|please|thanks?(?:\s+you)?|great|good|fine|cool|perfect|right|all\s?right|"
+    r"(?:no|not\s+a)\s+(?:problem|worries|thanks))\b[\s,]*)+(?:(?:can|could|would|will)\s+you)?$", re.IGNORECASE)
 _ONLY_SAYS_WHERE = re.compile(
     # another machine, or a text to look in, and not what is asked of it
     rf"^{_POLITE}(?:(?:ssh|telnet|log|connect|sign)\s+(?:in)?to\s+\S+(?:\s+\S+){{0,3}}"
@@ -1042,6 +1047,43 @@ _WHAT_IT_SAID = re.compile(
 _LOOKS = re.compile(rf"^{_POLITE}(?:check|(?:tell|show)\s+me|{_INTERROGATIVES})\b", re.IGNORECASE)
 
 
+_ASKS_FOR_WORDS = re.compile(
+    # a text or an explanation, which the statement before it is about: no act, and no reading of this machine
+    rf"^{_POLITE}(?:(?P<text>(?:write|draft|compose|create|make|generate|explain|describe)\b)"
+    r"|(?:tell|show|give)\s+me\b(?!\s+(?:if|whether)\b)|how\s+to\b)", re.IGNORECASE)
+_A_TROUBLE = re.compile(r"\b(?:no|not|nothing|slow|broken|down|dead|stuck|wrong|fail\w*|\w+n't)\b", re.IGNORECASE)
+_LOOKS_INTO_IT = re.compile(rf"^{_POLITE}(?:check|fix|look\s+(?:at|into))\s+(?:my|the|this)\s+\w+$", re.IGNORECASE)
+_POINTS_BACK = re.compile(r"\b(?:it|its|them|ones?|(?:this|that|these|those)(?=\W*$))\b", re.IGNORECASE)
+_A_REQUEST_INSIDE = re.compile(
+    # "it's fine now, so stop the backup": the statement goes over into a request
+    r"(?:[,;:]|\b(?:so|please|just|now|then))\s+(?:(?:please|just|now|then|so|(?:can|could)\s+you)\s+)*"
+    rf"(?:(?P<looks>check|show|display|list|search|tell|find|read|write|create)|{_ACTION_VERB_ALT}|kill|erase|wipe|format)\b",
+    re.IGNORECASE)
+
+
+def _opening(before: str, part: str) -> str:
+    """What a first part that asks for nothing is to the request behind it.
+
+    "dropped": a greeting or a yes ("okay | restart sshd"), or a statement the
+    request is whole without ("we changed the config | restart sshd"). Joined, it
+    hid the act or the reading from the route that serves it. "joined": the
+    statement says what a text or an explanation is about, or what is wrong with
+    the thing to look at ("there's no sound | check my audio"). "" for a part
+    that asks something, for a statement that goes over into a request, and for
+    one the request points back to."""
+    if _ONLY_GREETS.match(before):
+        return "dropped"
+    if not _ONLY_STATES.match(before):
+        return ""
+    inside, words = _A_REQUEST_INSIDE.search(before), _ASKS_FOR_WORDS.match(part)
+    if inside and not inside["looks"]:
+        return ""
+    if words and (words["text"] or not _READ_FROM_THIS_MACHINE.search(part, words.end())) \
+            or _A_TROUBLE.search(before) and _LOOKS_INTO_IT.match(part):
+        return "joined"
+    return "" if inside or _POINTS_BACK.search(part) else "dropped"
+
+
 def _stays_with(before: str, part: str, first: bool) -> bool:
     """Whether ``part`` belongs to the request ``before`` it. Two requests of
     which each stands alone, and a reading of this machine beside a question
@@ -1051,7 +1093,7 @@ def _stays_with(before: str, part: str, first: bool) -> bool:
         return True
     if _ONLY_SAYS_WHERE.match(before):
         return _ASKS.match(part) is not None
-    if first and _ONLY_STATES.match(before):
+    if first and _opening(before, part) == "joined":
         return True
     if _ASKS_HOW.match(before):
         return _LEANS.search(part) is not None
@@ -1163,6 +1205,13 @@ def split_compound(query: str) -> list[str]:
 # ("a script to find big files and delete the oldest") say what is written.
 _ASKS_FOR_A_WRITING = re.compile(r"(?:write|draft|compose|create|make|generate)\b", re.IGNORECASE)
 _SAVES_IT = re.compile(r"save\s+(?:it|that|this)\b", re.IGNORECASE)
+# What the writing is to do ("a script to find big files", "one that backs up my
+# home"): a part behind it goes on with that. A poem does nothing: an act behind
+# it is a request of its own, with its own route and its own caution ("write a
+# poem and uninstall glibc and save it").
+_THE_WRITING_DOES = re.compile(
+    r"\bto\s+(?!(?:my|the|an?|our|your|his|her|their|this|that|these|those|me|him|them|us|it)\b)[a-z]\w*"
+    r"|\b(?:that|which)\s+(?!(?:says?|reads?|tells?|is|was|has|sounds?)\b)[a-z]+s\b")
 
 
 def saves_its_own_writing(query: str) -> bool:
@@ -1177,6 +1226,7 @@ def saves_its_own_writing(query: str) -> bool:
     parts = split_compound(text)
     return (len(parts) > 1 and bool(_SAVES_IT.match(parts[-1]))
             and bool(_ASKS_FOR_A_WRITING.match(parts[0]))
+            and (len(parts) == 2 or bool(_THE_WRITING_DOES.search(parts[0])))
             and not _SENTENCE_END.search(text.rstrip(" .!?")))
 
 

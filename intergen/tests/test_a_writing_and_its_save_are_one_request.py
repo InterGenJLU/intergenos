@@ -48,6 +48,14 @@ TWO_REQUESTS = (
     "check my memory usage and save it to ~/memory.txt",
     "Write a poem about the sea. Then check my disk space and save it to ~/disk.txt",
 )
+#: An act between a writing and its save that is no part of what is written, and what the person is told of it.
+AN_ACT_BETWEEN = (
+    ("write a short poem and restart sshd and save it", "restart sshd", ""),
+    ("write a poem and uninstall glibc and save it", "uninstall glibc", "takes away a part of the core system"),
+    ("write a rhyme about rain and uninstall systemd and save it to ~/rhyme.txt", "uninstall systemd",
+     "takes away a part of the core system"),
+    ("draft a note that says thanks and uninstall glibc and save it", "uninstall glibc", "takes away a part of the core system"),
+)
 
 
 class AWritingAndItsSave(unittest.TestCase):
@@ -101,6 +109,16 @@ class AWritingAndItsSave(unittest.TestCase):
                     self.assertEqual(len(set(asked)), 1)
                     self.assertIn("save", asked[0])
                     self.assertIsNone(offer)
+
+    def test_an_act_between_the_two_keeps_its_own_route_and_its_caution(self):
+        for question, act, told in AN_ACT_BETWEEN:
+            for locked in (True, False):
+                with self.subTest(question=question, locked=locked):
+                    parts = analyze_query(question, HardwareTierLevel.TIER_1, record=False).sub_queries
+                    self.assertEqual(parts[1], act)
+                    result, _offer, _asked = self.exchange(question, locked=locked)
+                    self.assertEqual(result.source, "decomposed")
+                    self.assertIn(told, result.text)
 
     def test_two_requests_are_still_taken_one_by_one(self):
         for question in TWO_REQUESTS[:4]:
