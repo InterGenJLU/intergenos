@@ -74,6 +74,10 @@ OUTSIDE_THE_LEAF = {
         "D M", "stays",
         "the words that say how a machine went off (crash beside crashed): a "
         "set of words, no mapping of a form to its verb"),
+    ("class_routes/logins.py", "_REFUSED", "-"): (
+        "D M", "stays",
+        "the words by which a question speaks of a refused login (try beside "
+        "trying to log in): a set of words, no mapping of a form to its verb"),
     ("class_routes/processor_use.py", "_SLOW", "-"): (
         "M", "stays",
         "the words that call a machine slow (slow beside slowing): a set of "
