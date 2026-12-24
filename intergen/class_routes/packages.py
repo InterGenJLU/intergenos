@@ -1,5 +1,6 @@
 """The route of the packages: how many are installed and which, what one is,
-whether its files are as they were installed, and which fit a wish. It reads
+whether its files are as they were installed, which fit a wish, what was
+installed or updated last, and whether a newer kernel is offered. It reads
 pkm's own record of this machine (package_questions.PackageRecord, the
 router's seam), and has pkm check one package's files.
 
@@ -12,6 +13,8 @@ route answers them.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+import os
 import re
 
 from intergen import package_questions
@@ -46,6 +49,17 @@ _SUBJECTS = (
      "installed what which total short sample few examples example names see"),
     ("installed", ("what's installed",), ""),
 )
+_DAY = " what what's which when was were did i been package packages program programs app apps software time history yesterday today"
+# By what pkm's history calls it: what was done last, and on a day.
+_LAST = (
+    ("upgrade", ("last update", "latest update", "recent update", "last updated", "updated last", "recently updated", "updated recently",
+                 "last upgrade", "upgraded last", "last upgraded", "updated today", "updated yesterday", "update last"), _DAY),
+    ("install", ("installed last", "install last", "last installed", "last install", "recently installed", "installed recently",
+                 "install recently", "installed today", "installed yesterday", "install yesterday", "install today", "last package",
+                 "newest package", "latest package"), _DAY),
+)
+_KERNEL = (("kernel", ("newer kernel", "new kernel", "kernel update", "newest kernel", "latest kernel"),
+            "out available offered version linux running installed released newer"),)
 _WISH = tuple(re.compile(form) for form in (
     r"^(?:(?:search|look|hunt)(?: pkm| the (?:package )?(?:index|repo|repos|repository|catalog))? for|search(?! the )|"
     r"find(?: me| us)?) (?P<wish>.+)$",
@@ -97,6 +111,48 @@ def _installed(_router, record, _what) -> str:  # noqa: ANN001
     return (f"{len(rows)} packages are installed on this machine"
             + (f", among them {', '.join(some[:-1])} and {some[-1]}" if len(some) > 1 else "")
             + ". To see them all, each with its version and what it is, run `pkm list` in a terminal.")
+
+
+def _when(row: dict) -> datetime:
+    """The time of a row of pkm's history, which it writes in UTC."""
+    return datetime.fromisoformat(str(row["timestamp"])).astimezone()
+
+
+def _last(_router, record, asks: tuple[str, str]) -> str:  # noqa: ANN001
+    """What was installed or updated last, or on the day that is named. The
+    install that an update makes is no install of its own."""
+    operation, words = asks
+    rows, updated = [], set()
+    for row in record.history(""):  # the newest first
+        release = row["package_name"], row["new_version"]
+        if row["success"] and row["operation"] == operation and release not in updated:
+            rows.append(row)
+        if row["success"] and row["operation"] == "upgrade":
+            updated.add(release)
+    one = "update" if operation == "upgrade" else "installation"
+    done = "updated" if operation == "upgrade" else "installed"
+    if not rows:
+        return f"pkm's history records no {one} on this machine."
+    told, last = "", _when(rows[0])
+    for name, back in ((" today ", 0), (" yesterday ", 1)):
+        if name in words:
+            day = (datetime.now() - timedelta(days=back)).date()
+            of_the_day = [row for row in rows if _when(row).date() == day]
+            if of_the_day:
+                rows, last = of_the_day, _when(of_the_day[0])
+            else:
+                told = f"pkm's history records nothing {done}{name.rstrip()}. "
+    names = dict.fromkeys(f"{row['package_name']} {row['new_version'] or ''}".strip() for row in rows if _when(row).date() == last.date())
+    return (f"{told}The last {one} {'of that day ' if rows and not told and re.search(' (?:today|yesterday) ', words) else ''}was on "
+            f"{last:%B %-d at %H:%M}. {done.capitalize()} that day: {asked.listed(list(names))}. `pkm history` in a terminal shows the rest.")
+
+
+def _kernel(_router, record, _what) -> str:  # noqa: ANN001
+    """Whether the synced index offers a newer kernel than the installed one,
+    and whether that one is what runs."""
+    told, row, runs = package_questions.currency_answer("linux-kernel", record), record.installed("linux-kernel"), os.uname().release
+    waits = row and runs != f"{row['version']}-igos-{row['release']}"
+    return told + (f" This machine still runs {runs}, until it is started anew." if waits else "")
 
 
 def _is_it_there(_router, record, name: str) -> str:  # noqa: ANN001
@@ -262,6 +318,9 @@ def _asks(typed: str, known):  # noqa: ANN001, ANN202
                 return tell, found["name"]
     if asked.subject(typed, _SUBJECTS):
         return _installed, None
+    last = asked.subject(typed, _LAST)
+    if last or asked.subject(typed, _KERNEL):
+        return (_last, (last, asked.said(typed))) if last else (_kernel, None)
     wish = _wish_of(text)
     return None if wish is None else (_wished, wish)
 

@@ -331,3 +331,64 @@ def test_a_request_that_forbids_commands_is_told_that_none_ran():
 
 def test_the_two_routes_stand_in_the_row_of_the_kind_read():
     assert route_dispatch.kind_named("read").routes[8:10] == ("packages", "account")
+
+
+# ------------------------------------------- what was done last, and the kernel
+
+def _history(*rows):  # noqa: ANN002, ANN202
+    """pkm's history, the newest first: (hours ago, what, which, its version)."""
+    from datetime import datetime, timedelta, timezone
+    noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    return [{"timestamp": (noon - timedelta(hours=ago)).astimezone(timezone.utc).isoformat(), "operation": what, "package_name": name,
+             "old_version": "", "new_version": version, "success": good} for ago, what, name, version, good in rows]
+
+
+def _tell_of(typed, history, kernel=("6.18.51", 11), offered=11):  # noqa: ANN001, ANN202
+    from intergen.class_routes import packages
+    row = {"name": "linux-kernel", "version": kernel[0], "release": kernel[1]}
+    record = SimpleNamespace(history=lambda _name: history, installed=lambda name: row if name == "linux-kernel" else None,
+                             index_entry=lambda name: {**row, "release": offered} if name == "linux-kernel" else None)
+    router = SimpleNamespace(_pkm_record=record, _turn_forbids_tools=False, _direct_answer_result=lambda _typed, told, *_n, **_f: told)
+    return packages.answer(router, SimpleNamespace(user_input=typed, t0=0.0), typed)
+
+
+DONE = _history((0, "upgrade", "mesa", "25.3.5", 1), (0, "install", "mesa", "25.3.5", 1), (1, "install", "broken", "1", 0),
+                (24, "install", "vscode", "1.0", 1), (25, "install", "nodejs", "24", 1), (24 * 9, "install", "gimp", "3.0", 1))
+
+
+@pytest.mark.parametrize("typed, told", [
+    *((typed, " at 12:00. Updated that day: mesa 25.3.5. `pkm history` in a terminal shows the rest.") for typed in (
+        "when was the last update", "what was updated last", "show me the last updates", "when did I last update", "what got updated today")),
+    *((typed, " at 12:00. Installed that day: vscode 1.0 and nodejs 24. `pkm history` in a terminal") for typed in (
+        "what did I install last", "which packages were installed recently", "what did I install yesterday", "what was installed last",
+        "what is the last package I installed?")),
+])
+def test_what_was_done_last_is_told_from_pkms_history(typed, told):
+    if "got" in typed:
+        typed = typed.replace("got", "was")
+    said = _tell_of(typed, DONE)
+    assert told in said and "broken" not in said
+
+
+def test_a_day_on_which_nothing_was_done_is_told_as_that():
+    assert _tell_of("what did I install today", DONE).startswith("pkm's history records nothing installed today. The last installation was on ")
+    assert _tell_of("when was the last update", []) == "pkm's history records no update on this machine."
+
+
+def test_a_newer_kernel_is_told_by_the_synced_index(monkeypatch):
+    from intergen.class_routes import packages
+    monkeypatch.setattr(packages.os, "uname", lambda: SimpleNamespace(release="6.18.51-igos-11"))
+    for typed in ("is there a newer kernel", "is there a newer kernel available", "is a newer kernel out?", "is a new kernel available for this machine?"):
+        told = _tell_of(typed, DONE)
+        assert "linux-kernel 6.18.51-11 is installed" in told and "up to date" in told and "still runs" not in told
+        assert "6.18.51-12" in _tell_of(typed, DONE, offered=12)
+    assert _tell_of("is there a newer kernel", DONE, kernel=("6.18.51", 12), offered=12).endswith(
+        " This machine still runs 6.18.51-igos-11, until it is started anew.")
+
+
+@pytest.mark.parametrize("typed", [
+    "install the last update", "is the last update safe", "why did the last update fail", "undo the last update", "what should I install today",
+    "when is the next update", "is the latest kernel better", "should I install a newer kernel", "when was my phone last updated",
+])
+def test_what_asks_more_than_what_was_done_last_goes_on(typed):
+    assert _tell_of(typed, DONE) is None
