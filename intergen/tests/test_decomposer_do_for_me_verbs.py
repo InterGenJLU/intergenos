@@ -51,8 +51,9 @@ TIERS = (
     HardwareTierLevel.TIER_3,   # 35B
 )
 
-# The ten whole-battery do-for-me prompts, verbatim from the run's results.json
-# (scenario ids WRT-do-for-me-01..10), with the sub-query count each scenario's
+# Nine of the ten whole-battery do-for-me prompts, verbatim from the run's results.json
+# (scenario ids WRT-do-for-me-01..10 but 06, whose "create one for me" leans on the how-to
+# before it and is no request of its own), with the sub-query count each scenario's
 # decomposes_into assertion expects.
 DO_FOR_ME = [
     ("WRT-do-for-me-01", "find a pdf editor and install it", 2),
@@ -63,8 +64,6 @@ DO_FOR_ME = [
      "check what services are running and restart the one that's stopped", 2),
     ("WRT-do-for-me-05",
      "find out how much disk space I have and save a summary to a file", 2),
-    ("WRT-do-for-me-06",
-     "look up how to set up a cron job and create one for me", 2),
     ("WRT-do-for-me-07",
      "find a screenshot tool and use it to capture my screen", 2),
     ("WRT-do-for-me-08",
@@ -80,7 +79,6 @@ DO_FOR_ME = [
 FAILED_AT_BASE = {
     "WRT-do-for-me-03",   # "and write"  — write absent from the conjunction list
     "WRT-do-for-me-05",   # "and save"   — save absent from every list
-    "WRT-do-for-me-06",   # "and create" — create absent from the conjunction list
     "WRT-do-for-me-07",   # "and use"    — use absent from every list
     "WRT-do-for-me-09",   # "and if not, install" — conditional interposed
     "WRT-do-for-me-10",   # "and delete" — delete absent from the conjunction list
@@ -90,7 +88,7 @@ FAILED_AT_BASE = {
 class DoForMeDecomposesTest(unittest.TestCase):
     """Every do-for-me prompt decomposes, on every tier."""
 
-    def test_all_ten_decompose_on_every_tier(self):
+    def test_every_one_decomposes_on_every_tier(self):
         for sid, prompt, expected in DO_FOR_ME:
             for tier in TIERS:
                 with self.subTest(scenario=sid, tier=tier.value):

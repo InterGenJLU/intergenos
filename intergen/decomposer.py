@@ -903,7 +903,7 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
             is_compound=False, action_count=1, needs_decomposition=False,
         ), {"is_compound": False, "needs_decomposition": False}
 
-    sub_queries = _parts_that_ask(split_compound(query))
+    sub_queries = _parts_that_stand_alone(query, _parts_that_ask(split_compound(query)))
     # Real distinct-action count: verb counting can underestimate
     # ("what X and what Y" dedups "what" to 1), so floor it at the split size.
     action_count = max(count_actions(query), len(sub_queries))
@@ -999,6 +999,79 @@ def _parts_that_ask(parts: list[str]) -> list[str]:
             kept[-1:] = before
         else:
             kept.append(part)
+    return kept
+
+
+# A PART THAT DOES NOT STAND ALONE IS NO REQUEST OF ITS OWN. "how do I choose which
+# screen is on the left and which is the main one?" was cut at its "and", and "which
+# is the main one?" was answered alone, about nothing. A part stays with the part
+# before it where the words before are no whole request yet, or where it leans on them.
+_POLITE = r"(?:(?:please|now|then|first|so|ok|okay|hey|well|just|(?:can|could|would|will)\s+you)[\s,]+)*"
+_NO_WHOLE_REQUEST_YET = re.compile(
+    # its object comes behind the "and" ("check for | and install any system updates"), or it is a yes alone
+    rf"^{_POLITE}\w+\s+(?:for|about|of|with)$"
+    r"|^(?:(?:so|well|ok|okay|hey|look|but|and|yes|yeah|no|sure|please|thanks)\b[\s,]*)+(?:(?:can|could|would|will)\s+you)?$",
+    re.IGNORECASE)
+_ONLY_SAYS_WHERE = re.compile(
+    # another machine, or a text to look in, and not what is asked of it
+    rf"^{_POLITE}(?:(?:ssh|telnet|log|connect|sign)\s+(?:in)?to\s+\S+(?:\s+\S+){{0,3}}"
+    r"|(?:check|read|open|search|consult|use|look\s+(?:in|at|through|on)|go\s+(?:to|on))\s+(?:(?:the|this|that|your|our)\s+)?"
+    r"(?:\w+\s+)?(?:manuals?|handbook|docs?|documentation|wiki|guide|man\s+pages?|release\s+notes|web|internet))"
+    r"(?:\s+for\s+me)?$", re.IGNORECASE)
+_ONLY_STATES = re.compile(
+    # a statement before the first request: "no logs here, it's all offline, so go ahead | and write ..."
+    r"^(?:(?:so|well|ok|okay|hey|look|but|and|yes|yeah)\b[\s,]*)*"
+    r"(?:(?:this|that|it|there)(?:'s|\s+is|\s+are)|we|they|no\s+\w+)\b[^?]*$", re.IGNORECASE)
+_ASKS = re.compile(rf"^{_POLITE}(?:(?:tell|show|give|let)\s+me|(?:{_INTERROGATIVES})\b)", re.IGNORECASE)
+_ASKS_HOW = re.compile(
+    rf"^{_POLITE}(?:(?:look\s+up|find\s+out|tell\s+me|show\s+me|teach\s+me|explain)\s+)?how\s+(?:to|do|can|could|should|would)\b",
+    re.IGNORECASE)
+_LEANS = re.compile(r"(?<!time\s)(?<!time is\s)(?<!day is\s)(?<!date is\s)\b(?:it|its|it's|them|ones?)\b", re.IGNORECASE)
+_ONLY_A_QUESTION_WORD = re.compile(
+    r"^(?:tell\s+me\s+)?(?:how(?:\s+(?:often|much|many|long|far|soon))?|which(?:\s+one)?|what|when|where|who|why)$", re.IGNORECASE)
+_ON_THE_SAME_SUBJECT = re.compile(
+    r"^(?:what|when|where|why|who|which|how(?:\s+\w+)?)\s+(?:is|are|was|were|do|does|did|can|could|will|would|has|have)\s+"
+    r"(?:it|they|one)\b", re.IGNORECASE)
+_READ_FROM_THIS_MACHINE = re.compile(
+    r"\b(?:my|mine|i|me|this\s+(?:machine|computer|system|laptop|pc)|running|installed|available|active|enabled|mounted|"
+    r"listening|connected|open|full|free|on)\b", re.IGNORECASE)
+_HOW_LONG = re.compile(rf"^{_POLITE}how\s+long\s+(?:is|are|will|does|do)\b(?!.*\b(?:up|running|on)\b)", re.IGNORECASE)
+_WHAT_IT_SAID = re.compile(
+    rf"^{_POLITE}(?:tell|show|give)\s+me\b.*\bwhat\s+it\s+(?:printed|prints|says|said|shows|showed|means|returned|reports?)\b"
+    rf"|^{_POLITE}(?:tell|show|give)\s+(?:me\s+)?the\s+command\b", re.IGNORECASE)
+_LOOKS = re.compile(rf"^{_POLITE}(?:check|(?:tell|show)\s+me|{_INTERROGATIVES})\b", re.IGNORECASE)
+
+
+def _stays_with(before: str, part: str, first: bool) -> bool:
+    """Whether ``part`` belongs to the request ``before`` it. Two requests of
+    which each stands alone, and a reading of this machine beside a question
+    about it ("what's my kernel version and how do I update it"), stay two.
+    ``first``: ``before`` is the first part, with nothing joined to it yet."""
+    if _NO_WHOLE_REQUEST_YET.match(before) or _ONLY_A_QUESTION_WORD.match(part.rstrip(" ?.!")):
+        return True
+    if _ONLY_SAYS_WHERE.match(before):
+        return _ASKS.match(part) is not None
+    if first and _ONLY_STATES.match(before):
+        return True
+    if _ASKS_HOW.match(before):
+        return _LEANS.search(part) is not None
+    if _ON_THE_SAME_SUBJECT.match(part):
+        return _HOW_LONG.match(before) is not None or not (asks_to_run(before) or _READ_FROM_THIS_MACHINE.search(before))
+    return _WHAT_IT_SAID.match(part) is not None and _LOOKS.match(before) is not None
+
+
+def _parts_that_stand_alone(query: str, parts: list[str]) -> list[str]:
+    """The parts with each that does not stand alone joined to the one before
+    it, in the words of ``query`` (_stays_with)."""
+    kept, cursor = parts[:1], 0
+    for index, part in enumerate(parts[1:]):
+        if not _stays_with(kept[-1], part, index == 0):
+            kept.append(part)
+            continue
+        start = query.find(kept[-1], cursor)
+        end = query.find(part, start + len(kept[-1])) if start >= 0 else -1
+        kept[-1] = query[start:end + len(part)] if end >= 0 else f"{kept[-1]} and {part}"
+        cursor = max(start, 0)
     return kept
 
 
