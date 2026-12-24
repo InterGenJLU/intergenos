@@ -12073,6 +12073,11 @@ _TELLS_TO_DO_RE = re.compile(
     re.IGNORECASE)
 
 
+def tells_a_command(text: str) -> bool:
+    """Whether the text hands the person a command: in code, or in a block of it."""
+    return "```" in text or bool(_TOLD_COMMAND_RE.search(text))
+
+
 def _takes_what_was_told(gone: str, rest: str) -> bool:
     """Whether `gone` tells the person a step, a warning, or a command `rest` lacks."""
     return bool(_TELLS_TO_DO_RE.search(gone)) or any(

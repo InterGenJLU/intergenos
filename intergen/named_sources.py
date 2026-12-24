@@ -242,8 +242,8 @@ def without_unheld_sources(
     `held` are the texts that can give one: the request's messages and what the
     tools returned. `question` is the person's sentence of this turn. `is_page`
     says whether a path is a page of the manual, for an address of our own.
-    With `every_sentence` the item alone goes: of a text that destroys, the
-    sentence that names it may be the warning.
+    With `every_sentence` the item alone goes: of a text that tells a command,
+    the sentence that names it may be the warning.
     With nothing to take out the draft comes back as it is."""
     text = draft or ""
     if not (_ADDRESS_RE.search(text) or _DOI_RE.search(text) or _ISBN_RE.search(text)

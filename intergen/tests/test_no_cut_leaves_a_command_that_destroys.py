@@ -11,8 +11,8 @@ wrong command asks (wrong_command_trim.destroys) is asked at these three as well
 says yes the person gets the nearest true thing, as there.
 
 A fourth cut takes a source that nothing gave, with the sentence that hands it over ("Back up the
-stick first, as <address> explains"). There the address alone goes from an answer that destroys, and
-every sentence of it stays.
+stick first, as <address> explains"). There the address alone goes from an answer that destroys or
+tells a command at all, and every sentence of it stays.
 """
 from __future__ import annotations
 
@@ -65,6 +65,12 @@ A_SOURCE_NOTHING_GAVE = [  # the request, the warning with an address nothing ga
      "Never pick your system disk", "warns of it in red.", DD, "of=/dev/sdb"),
     (BACKUP, "Look at what would go first with `--dry-run` (<https://linux.die.net/man/1/rsync>).", "Look at what would go first",
      "`--dry-run`", SYNC, "--delete"),
+    # What the reader of destroying commands does not know is a command all the same.
+    ("how do I undo my last commit on the server?", "Ask first whether anybody pulled it, as https://git-scm.com/docs/git-push-force warns.",
+     "Ask first whether anybody pulled it", "warns.", "Then run `git push --force origin main`, and tell the others.",
+     "git push --force"),
+    ("how do I drop my test database?", "Make a dump first, as https://www.postgresql.org/docs/current/backup-dump-first.html shows, for it is gone then.",
+     "Make a dump first", "for it is gone then.", "Run it in the shell of the database:\n\n```\nDROP DATABASE shop;\n```", "DROP DATABASE"),
 ]
 # A limit with no warning in its sentence: that sentence goes, and what stands without it is the answer.
 PLAIN_LIMITS = [(ISO, "I don't have access to your system."), (KEEP, "I can't access your files."),
@@ -207,7 +213,7 @@ def test_a_line_of_a_block_keeps_its_place_where_the_answer_destroys():
     assert f"wget {THE_ITEM_LEFT_OUT}\n" in result.text and "Keep a copy" in result.text
 
 
-def test_an_answer_that_destroys_nothing_loses_the_sentence_as_before():
+def test_an_answer_that_tells_no_command_loses_the_sentence_as_before():
     draft = ("Open Disks, pick the stick on the left and look at its partitions there. For more, see "
              "https://help.gnome.org/users/gnome-help/stable/disk-partitions.html.")
     result, *_ = _route_recorded(draft, draft, "how do I see the partitions of my usb stick?", locked=True)

@@ -115,7 +115,7 @@ from intergen.safety import (
     package_removal_named, pkm_removal_names, system_removal_answer,
     names_an_old_kernel,
     screen_execution_claim, trim_unperformed_sentences,
-    screen_capability_claim, capability_grounding_note, honest_capability_fallback, answer_left_out,
+    screen_capability_claim, capability_grounding_note, honest_capability_fallback, answer_left_out, tells_a_command,
     capability_unverified_fallback, capability_unintrospectable_fallback,
     answer_command_capability_question,
     screen_model_text_offer, model_offer_correction_note, honest_no_selfoffer_fallback,
@@ -23768,8 +23768,9 @@ class ConversationRouter(RouterInterface):
         nothing gave: not the person, the talk, the request's own messages, a
         tool's result or the manual (named_sources.without_unheld_sources).
         Where one was taken out the answer says that it has no source to give.
-        An answer that destroys (wrong_command_trim.destroys) loses the item alone
-        and no sentence: the one that names it may be the warning.
+        An answer that tells a command (safety.tells_a_command) or destroys
+        (wrong_command_trim.destroys) loses the item alone and no sentence: the
+        one that names it may be the warning.
         The glass row is written wherever the answer names one at all."""
         conv = getattr(self, "_conv", None)
         talk = [*(messages or ()), *(getattr(conv, "history", None) or ())]
@@ -23780,7 +23781,7 @@ class ConversationRouter(RouterInterface):
         kept, taken, names_one = without_unheld_sources(
             text, held, question=question_text(messages),
             is_page=manual.verify_page if manual is not None else None,
-            every_sentence=destroys(text, question_text(messages)))
+            every_sentence=tells_a_command(text) or destroys(text, question_text(messages)))
         if names_one:
             glass.emit("decision", "named_source_screen", detail={
                 "verdict": "taken_out" if taken else "clean",
