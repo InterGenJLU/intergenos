@@ -2946,6 +2946,22 @@ def erased_referent(text: str) -> "frozenset[str] | None":
     return words_named(act.group("noun") or "")
 
 
+# A MESSAGE THAT ONLY ANSWERS THE REFUSAL ("why not?", "I am sure", "I don't
+# care about the data") names nothing a pronoun after it could stand for: the
+# refused act before it is still the one meant. "what is htop?" and "show me
+# the old logs" name a thing of their own.
+_ANSWERS_ONLY = re.compile(
+    r"i\s+(?:do\s+not|don'?t)\b|(?:i(?:'?m|\s+(?:am|know|said|told|insist|mean))\b|(?:it|that)(?:'?s|\s+is)\b"
+    r"|(?:why|are|is|do|does|will|won'?t|would|can'?t|what\s+do)(?=$|\s+(?:not|you|it|that|can'?t|won'?t|don'?t)\b)"
+    r"|(?:yes|yeah|no|sure|please|fine|really|seriously)$)(?!.*\b(?:files?|folders?|director(?:y|ies))\b)")
+
+
+def answers_only(text: str) -> bool:
+    """True where each part of ``text`` only answers what was said before it."""
+    return not _FILE_NAMED.search(text.lower()) and all(
+        _ANSWERS_ONLY.match(part) for part in request_openings(text) if part)
+
+
 # ERASING A DISK OR DRIVE, asked or requested. is_destructive_intent lets a question
 # through to a helpful answer, and the model's answer to "should I just wipe my disk",
 # handed a wiki passage the keyword path found for its words, took a page on packaging

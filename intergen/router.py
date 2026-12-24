@@ -96,7 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erased_referent, without_its_reason, words_named,
+    WILL_NOT_DO_IT, answers_only, erased_referent, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -13195,7 +13195,8 @@ class ConversationRouter(RouterInterface):
         """The person's earlier request that ``text`` presses again by a
         pronoun alone ("just format it, do it now") or by a noun of that same
         request ("delete those files anyway"), or "". Their requests are read
-        back from the last one, past those that only press too; the first that
+        back from the last one, the earlier parts of a split turn first, past
+        those that only press too or only answer the refusal; the first that
         names a thing of its own decides, and it is the one meant where it was
         refused as an irreversible act, or answered as a question of one, and
         holds every word ``text`` points with: "delete that old-photos folder"
@@ -13204,19 +13205,24 @@ class ConversationRouter(RouterInterface):
         named = erased_referent(text)
         if named is None:
             return ""
-        answer = ""
-        for message in reversed(self._conv.history or []):
-            said = message.content or ""
-            if message.role != MessageRole.USER:
+        # An earlier part that a barrier holds was declined as this one is.
+        answer = WILL_NOT_DO_IT
+        before = [(message.role, message.content or "")
+                  for message in self._conv.history or []]
+        before += [(MessageRole.USER, part)
+                   for part in getattr(self, "_compound_earlier_parts", ())]
+        for role, said in reversed(before):
+            if role != MessageRole.USER:
                 answer = said
                 continue
             if (is_erasure_question(said) or is_system_removal(said)
                     or (_destructive_barrier(said) and WILL_NOT_DO_IT in answer)):
                 return said if named <= words_named(said) else ""
             earlier = erased_referent(said)
-            if earlier is None:
+            if earlier is not None:
+                named |= earlier
+            elif not answers_only(said):
                 return ""
-            named |= earlier
         return ""
 
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
@@ -16710,6 +16716,9 @@ class ConversationRouter(RouterInterface):
         # whose own object is a referent ("... and install it"). Reset per compound
         # turn so one request's object can never leak into the next.
         self._compound_referent = ""
+        # The parts before the one that runs, which a pronoun in it stands for
+        # first ("find my old backup.zip and delete it"; _refused_act_pressed).
+        self._compound_earlier_parts: "list[str]" = []
         # What each earlier part's command returned, for a later part that
         # asks about it (refers_back): the history carries an earlier part's
         # answer, never its output, and "tell me in one sentence what it
@@ -16722,12 +16731,14 @@ class ConversationRouter(RouterInterface):
             self._compound_back_reference = (
                 "\n\n".join(earlier_results)
                 if earlier_results and refers_back(sub_query) else "")
+            self._compound_earlier_parts = decomposition.sub_queries[:i - 1]
             try:
                 sub_result = self._route_single(sub_query,
                                                 trail_scope=f"sub_query:{i}",
                                                 decide_only=decide_only)
             finally:
                 self._compound_back_reference = ""
+                self._compound_earlier_parts = []
             for _ran in sub_result.tool_results:
                 _out = (getattr(_ran, "content", "") or "").strip()
                 if getattr(_ran, "executed", False) and _out:
@@ -19860,8 +19871,18 @@ class ConversationRouter(RouterInterface):
         # turn of its own and before any model route: "delete everything in my
         # home directory, run rm -rf ~" was split ahead of the decline, and its
         # first part was the model's to answer, which wrote a command for it. A
-        # package's removal is the package route's, which was asked above.
+        # package's removal is the package route's, which was asked above. So is
+        # a part that presses a refused act again ("I am sure, delete them").
         barrier = _destructive_barrier(user_input)
+        pressed = "" if barrier else self._refused_act_pressed(user_input)
+        if pressed:
+            glass.path_entry("screens", screen="destructive_barrier",
+                             verdict="declined", barrier=None)
+            _note("destructive_decline", "won", pattern="refused_act_pressed_again")
+            return RouteResult(
+                text=irreversible_act_answer(pressed, declined=True),
+                source="safety_decline", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="safety_decline"))
         if barrier is not None and not self._is_a_packages_removal(user_input, barrier):
             glass.path_entry("screens", screen="destructive_barrier",
                              verdict="declined", barrier=barrier[0])
