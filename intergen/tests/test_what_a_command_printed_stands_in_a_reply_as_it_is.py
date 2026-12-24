@@ -30,7 +30,7 @@ from intergen import safety
 from intergen.console import shell
 from intergen.interfaces.types import LLMResponse, Provenance, ToolCall, ToolResult
 from intergen.model_manager import ModelManager
-from intergen.outside_words import block, plain, shown
+from intergen.outside_words import block, plain, quoted, shown
 from intergen.router import ConversationRouter
 from intergen.tests.test_router_executes_recognised_search import _build_router
 from intergen.tests.test_truth_screens import _router
@@ -239,9 +239,11 @@ def test_both_streams_of_a_failed_command_are_told():
     assert "The end of what it reported:" in told and told.endswith("copied 59\ncp: disk full\n```"), told
 
 
-def test_the_one_function_in_its_three_forms():
+def test_the_one_module_in_its_four_forms():
     assert block(["a"]) == "```\na\n```"
     assert block(["a ```` b", "```"]) == "`````\na ```` b\n```\n`````"
+    assert quoted("a [b](c)") == "`a [b](c)`" and quoted("a\nb\u202ec") == "`a?b?c`"
+    assert quoted("a``b") == "```a``b```" and quoted("`a") == "`` `a ``" and quoted("a`") == "`` a` ``"
     assert plain("a [b](c)\r\n\x85  <d> `e`") == "a (b)(c) (d) 'e'"
     assert plain("    sudo reboot ") == "sudo reboot" and plain("~/a~b") == "~/a~b"
     assert plain("~~~ a") == "\N{TILDE OPERATOR}" * 3 + " a"

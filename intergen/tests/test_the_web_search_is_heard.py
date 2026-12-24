@@ -276,6 +276,8 @@ class TheReplyShowsEveryLink(_Searches):
             self.assertIn("\nSource: https://example.org/2\n", answer.content)
             self.assertIn("2. Title 4\n   https://example.org/4\n", answer.content)
             self.assertNotIn("evil.example", answer.content)
+        with _site(200, json.dumps({"organic": rows})):
+            self.assertNotIn("Title 4", WebSearchTool()._search_serper(QUESTION, 1, "key").content)
         with _site(200, json.dumps({"organic": rows[:1]})):
             self.assertIsNone(WebSearchTool()._search_serper(QUESTION, 2, "key"))
 
