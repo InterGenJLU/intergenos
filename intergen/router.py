@@ -58,7 +58,7 @@ from intergen.conversation_state import (
 )
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
-                                 DecomposedQuery, decomposition_preface,
+                                 DecomposedQuery, decomposition_preface, negated_spans,
                                  refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
                                  written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
@@ -5137,6 +5137,58 @@ def _a_live_question(clause: str) -> bool:
             or bool(_live_weather_of_a_place(clause)))
 
 
+# TWO QUESTIONS ABOUT ONE THING. "What is a chest freezer and how much does one
+# usually cost?" is held together by the splitter, for the second question
+# leans on the first, and as one request neither got its answer: nothing can be
+# looked up for "one". With the thing written out in the place of the word that
+# stands for it, each stands alone. The person reads the query before it is sent.
+_A_THING_NAMED = (r"(?!(?:it|that|this|these|those|one|my|your|our|going|happening|up|on|in|wrong|new|left|next|there)\b)"
+                  r"(?:(?:an?|the)\s+)?[\w'’&.-]+(?:\s+[\w'’&-]+){0,4}?")
+_ASKS_WHAT_A_THING_IS_RE = re.compile(
+    r"(?:(?:can|could|would)\s+you\s+)?(?:(?:tell\s+me|explain)\s+)?wh(?:at|o)(?:\s+exactly)?"
+    rf"(?:(?P<be>['’]?s|\s+is|\s+are)\s+(?:exactly\s+)?(?P<thing>{_A_THING_NAMED})"
+    rf"|\s+(?P<told>{_A_THING_NAMED})\s+(?P<told_be>is|are))", re.IGNORECASE)
+_STANDS_FOR_THE_THING_RE = re.compile(
+    r"\b(?:(?P<verb>does|do|did|is|are|was|were|will|would|can|could|should)|(?P<before>buy|get|find|order|rent|how\s+(?:much|many|big|long|old|far)))\s+"
+    r"(?:it(?!\s+(?:(?:going\s+to|gonna)\s+)?(?:rain|snow|hail|storm|hot|cold|warm|sunny|windy|cloudy|dark|late|true|safe|possible)\w*\b)|they|them|he|she"
+    r"|(?:one|that|this|those|these)(?=\s*$|\s+(?:usually|typically|normally|generally|really|actually|currently|often|now|today|right|costs?|go(?:es)?|runs?"
+    r"|sells?|worth|in|near|at|on|for|from|around|here|open|available|locally|online|nowadays|these|going|doing|trading)\b))\b", re.IGNORECASE)
+_ONE_AND_MANY = {"does": "do", "is": "are", "was": "were"}
+_WHAT_IT_COSTS_RE = re.compile(
+    r"\b(?P<how>how\s+much|what)\s+(?:it|one|that|they|these|those)\s+(?P<often>(?:usually|typically|normally|generally)\s+)?costs?\b",
+    re.IGNORECASE)
+# An act asked for as a question ("could you install htop").
+_POLITE_REQUEST_RE = re.compile(r"\s*(?:please\s+)?(?:can|could|would|will)\s+you\b", re.IGNORECASE)
+
+
+def _two_questions_about_one_thing(text: str) -> "list[str]":
+    """The questions of ``text`` where the first asks what a thing is and one
+    behind it asks about that thing by a word that stands for it, the thing
+    written out there ("what is a chest freezer", "how much does a chest
+    freezer usually cost"); empty for any other text."""
+    first, *later = [clause.rstrip("?!. ") for clause in _question_clauses(
+        _IN_FRONT_OF_A_QUESTION_RE.sub("", text or "", count=1))] or [""]
+    asked = _ASKS_WHAT_A_THING_IS_RE.fullmatch(first)
+    if asked is None or not all(_is_asked(clause) and len(clause.split()) > 2 and not negated_spans(clause) for clause in later):
+        return []
+    thing = asked["thing"] or asked["told"]
+    many = (asked["be"] or asked["told_be"]).strip().lower() == "are"
+
+    def written_out(found: "re.Match[str]") -> str:
+        verb = found["verb"]
+        if verb is None:
+            return f"{found['before']} {thing}"
+        for one, more in _ONE_AND_MANY.items():
+            if verb.lower() in (one, more):
+                verb = more if many else one
+        return f"{verb} {thing}"
+
+    later = [_WHAT_IT_COSTS_RE.sub(lambda said: f"{said['how']} {'do' if many else 'does'} it {said['often'] or ''}cost", clause)
+             for clause in later]
+    whole = [_STANDS_FOR_THE_THING_RE.sub(written_out, clause, count=1) for clause in later]
+    return [first] + whole if whole != later else []
+
+
 # A REFERENCE SEARCHES THE QUESTION, NEVER THE MESSAGE (2026-12-22). "Google
 # it" and "look it up" take what to look up from an earlier message, and that
 # message was sent whole: a name, a health word or a password said beside the
@@ -10091,7 +10143,7 @@ class _LadderTurn:
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
         "refused_offer", "route_compound_whole", "span", "subject_names",
-        "system_noun_teach", "t0", "web_clauses", "asked_act", "offer_stood",
+        "system_noun_teach", "t0", "web_clauses", "asked_act", "offer_stood", "live_beside",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -10109,6 +10161,10 @@ class _LadderTurn:
         # Whether an offer, a question or an act of the turn before stood open
         # as this one came.
         self.offer_stood = False
+        # Whether a question for live data stands beside another question with an
+        # answer of its own (_a_live_part_beside_another): each part gets its
+        # own route, and no entry above the split takes the message whole.
+        self.live_beside = False
 
 
 def _linkage_detail(result: "RouteResult | None") -> "dict | None":
@@ -10355,6 +10411,9 @@ class ConversationRouter(RouterInterface):
     # What opened the request and no part of it holds, as typed: the model is
     # asked a part with it in front (_with_its_opening).
     _compound_opening = _TurnNote(default="")
+    # The offers that stood before a split request's parts were answered: a reply
+    # holds one offer (_another_part_offers).
+    _compound_offers_before = _TurnNote(default=None)
     # Per-turn semantic-match confidence (cosine score). None until a route()
     # turn reaches P2 semantic matching; reset to None at the top of each
     # _route_impl so the telemetry "Confidence" reflects THIS turn's decision
@@ -13082,7 +13141,44 @@ class ConversationRouter(RouterInterface):
             self._trail_note("decompose", "info",
                              held_whole="a status question with an urgency or "
                                         "tone word")
+        else:
+            parts = _two_questions_about_one_thing(request.asked or request.text)
+            turn.live_beside = self._a_live_part_beside_another(parts)
+            if turn.live_beside:
+                turn.decomposition = dataclasses.replace(
+                    turn.decomposition, is_compound=True, action_count=len(parts),
+                    needs_decomposition=True, sub_queries=parts,
+                    response_prefix=decomposition_preface(parts))
+                self._trail_note("decompose", "info", about_one_thing=list(parts))
+            elif turn.decomposition.needs_decomposition:
+                turn.live_beside = self._a_live_part_beside_another(turn.decomposition.sub_queries)
         return None
+
+    def _live_reading_of_a_part(self, part: str) -> "tuple | None":
+        """What the live-data entry offers for ``part`` of a split request, read
+        as that entry reads a turn of its own; None where it is not its to take."""
+        reading = self._current_data_reading(part, False)
+        if reading[0] != "offers" or self._this_machine_read(part)[0]:
+            return None
+        return reading
+
+    def _a_live_part_beside_another(self, parts: "list[str]") -> bool:
+        """Whether one of ``parts`` asks for live data and each other one is a
+        question with an answer of its own: each then gets its own route, the
+        live one its offer (_route_single). Taken whole, the one was answered and
+        the other dropped. A request, and a question about this machine that no
+        route of a part reads, stay beside the offer, which names them: the
+        model would tell a state nothing had read."""
+        def has_its_answer(part: str) -> bool:
+            if _ASKS_WHAT_A_THING_IS_RE.fullmatch(part.rstrip("?!. ")) is None and (
+                    not _is_asked(part) or _POLITE_REQUEST_RE.match(part)):
+                return False
+            return (not (_asks_about_this_machine(part) or self._this_machine_read(part)[0])
+                    or _is_ip_query(part) or _system_reading_query(part) is not None
+                    or self._asked_as_a_reading(self._keyword_stage_carries, part)[0])
+
+        others = [part for part in parts if self._live_reading_of_a_part(part) is None]
+        return 0 < len(others) < len(parts) and all(map(has_its_answer, others))
 
     def _claim_remember(self, turn: "_LadderTurn") -> "Claim":
         """A REQUEST TO REMEMBER IS ASKED FOR ONCE, HERE, above every entry
@@ -13872,6 +13968,9 @@ class ConversationRouter(RouterInterface):
             return Claim("current_data_offer", why=("skipped", _s, (("reason", (
                 "the request carries a forget" if turn.forget_in_compound
                 else "the turn asks for a web search")),)))
+        if turn.live_beside:
+            return Claim("current_data_offer", why=("skipped", _s, ((
+                "reason", "another question stands beside it: each part gets its own route"),)))
         asked = self._the_weather_at_another_time(turn) or turn.original_input
         reading = self._current_data_reading(asked, embedding_says, turn)
         if reading is None:
@@ -14074,14 +14173,16 @@ class ConversationRouter(RouterInterface):
             else "the request carries a forget" if turn.forget_in_compound
             else "an instructional compound goes to the clause router"
             if compound
+            else "a question beside one for live data goes to the clause router"
+            if turn.live_beside
             else "the turn asks for a web search" if turn.web_clauses
             else "the question asks what the assistant itself does, which the "
                  "person's own how-to does not answer" if assistant_actor
             else None)
         prior, records, notes, answer = (
             (False, (), (), None) if (turn.carried_subject or turn.forget_in_compound
-                                      or compound or turn.web_clauses
-                                      or assistant_actor)
+                                      or compound or turn.live_beside
+                                      or turn.web_clauses or assistant_actor)
             else self._explain_reading(turn.user_input))
         readings += (("explain_prior", prior),)
         span = (("span", ("explain_prior", prior), ()),)
@@ -14306,7 +14407,7 @@ class ConversationRouter(RouterInterface):
                 carried, owed, notes = self._asked_as_a_reading(
                     self._compound_has_fastpath_clause,
                     turn.decomposition.sub_queries)
-                whole = (not carried
+                whole = (not (carried or turn.live_beside)
                          or _leading_action_place(turn.user_input, _ANY_ACTION_VERB) is not None)
         owes = owed + (
             ("span", ("needs_decomposition", split), ()),
@@ -16994,10 +17095,11 @@ class ConversationRouter(RouterInterface):
             web_available=has_web and route_notice is None,
             web_registered=has_web))
 
-    def _make_current_data_offer(self, user_input: str, reading: tuple, t0: float
+    def _make_current_data_offer(self, user_input: str, reading: tuple, t0: "float | None"
                                  ) -> "RouteResult":
         """Make the offer a current-data reading holds: the offer slot, the decision
-        record, the exchange and the turn's record, in that order."""
+        record, the exchange and the turn's record, in that order. ``t0`` is None for
+        a part of a split request, whose turn is recorded by the compound's owner."""
         _word, _why, answer, staged, detail = reading
         if staged:
             self._conv.pending_search_offer = staged[0]
@@ -17006,7 +17108,8 @@ class ConversationRouter(RouterInterface):
                              answer_linkage=AnswerLinkage(
                                  kind="code", renderer="current_data_offer"))
         self._append_history(user_input, answer)
-        self._record(result, t0, "current_data_offer")
+        if t0 is not None:
+            self._record(result, t0, "current_data_offer")
         return result
 
     def _offer_a_held_search(self, user_input: str, query: "str | None" = None) -> str:
@@ -17049,6 +17152,10 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "held_search_unavailable", detail={
                 "reason": "no_default_route", "named": named})
             return f'Nothing has been searched for "{named}". {notice}'
+        if self._another_part_offers():
+            shown = _without_its_limits(str(query)) if query and str(query).strip() else named
+            return (f"I can search the web for \"{shown}\" too: nothing has been searched yet. "
+                    "Ask for it on its own and I will run it.")
         if query and str(query).strip():
             shown = _without_its_limits(str(query))
             self._conv.pending_search_offer = _SearchQueryAsShown(shown)
@@ -18835,6 +18942,7 @@ class ConversationRouter(RouterInterface):
             return self._handle_parts(decomposition, decide_only=decide_only)
         finally:
             self._compound_opening = ""
+            self._compound_offers_before = None
 
     def _with_its_opening(self, text: str) -> str:
         """What the model is asked for ``text``, a part of a split request or
@@ -18846,10 +18954,7 @@ class ConversationRouter(RouterInterface):
     def _handle_parts(self, decomposition: DecomposedQuery, *,
                       decide_only: bool = False) -> RouteResult:
         """The parts of a split request, each by its own route, and their answers as one."""
-        # The preface counts the parts answered here: the sub-queries a route
-        # replaced after the decomposer wrote its preface are the parts, and
-        # the decomposer's own count was of action signals.
-        results_text = [decomposition_preface(decomposition.sub_queries)]
+        answers: "dict[int, str]" = {}
         all_tool_calls = []
         all_tool_results = []
         used_llm = False
@@ -18866,8 +18971,12 @@ class ConversationRouter(RouterInterface):
         # printed" was answered as though nothing had run. Read by
         # _build_messages while that part runs; one turn's parts only.
         earlier_results: list[str] = []
+        self._compound_offers_before = held = self._standing_offers()
 
-        for i, sub_query in enumerate(decomposition.sub_queries, 1):
+        # A question for live data is answered last, wherever it stands: its
+        # offer is made only where no other part of the reply has made one.
+        last = [self._live_reading_of_a_part(part) is not None for part in decomposition.sub_queries]
+        for i, sub_query in sorted(enumerate(decomposition.sub_queries, 1), key=lambda part: last[part[0] - 1]):
             _tsub = time.monotonic()
             self._compound_back_reference = (
                 "\n\n".join(earlier_results)
@@ -18890,6 +18999,11 @@ class ConversationRouter(RouterInterface):
                         f"which returned:\n{_out}")
             if decide_only and not sub_result.handled \
                     and sub_result.source == "llm_freeform":
+                # The parts answered so far are not shown, so nothing one of
+                # them offered may wait for a yes.
+                conv = self._conv
+                (conv.pending_action_offer, conv.pending_ipv6_offer,
+                 conv.pending_memory_offer, conv.pending_search_offer) = held
                 return sub_result
             # Record a concrete object this clause dispatched on, so the NEXT
             # clause can resolve "it" against it instead of dispatching the
@@ -18915,16 +19029,20 @@ class ConversationRouter(RouterInterface):
                 "tools": [getattr(c, "name", "") for c in sub_result.tool_calls],
                 "text": sub_result.text},
                 dur_ms=(time.monotonic() - _tsub) * 1000)
-            results_text.append(f"**{i}.** {sub_result.text}")
+            answers[i] = f"**{i}.** {sub_result.text}"
             all_tool_calls.extend(sub_result.tool_calls)
             all_tool_results.extend(sub_result.tool_results)
             if sub_result.used_llm:
                 used_llm = True
 
         return RouteResult(
-            # The first answer follows the preface on the next line; only
-            # successive answers have a blank line between them.
-            text=results_text[0] + "\n" + "\n\n".join(results_text[1:]),
+            # The preface counts the parts answered here: the sub-queries a route
+            # replaced after the decomposer wrote its preface are the parts, and
+            # the decomposer's own count was of action signals. The first answer
+            # follows it on the next line; only successive answers have a blank
+            # line between them.
+            text=(decomposition_preface(decomposition.sub_queries) + "\n"
+                  + "\n\n".join(answers[i] for i in sorted(answers))),
             source="decomposed",
             handled=True,
             tool_calls=all_tool_calls,
@@ -19064,6 +19182,33 @@ class ConversationRouter(RouterInterface):
             if self._package_question_answer(clause) is not None:
                 return True
         return False
+
+    def _standing_offers(self) -> tuple:
+        """The offers a yes may answer now, one a slot; the search's last."""
+        conv = self._conv
+        return (conv.pending_action_offer, conv.pending_ipv6_offer,
+                conv.pending_memory_offer, conv.pending_search_offer)
+
+    def _another_part_offers(self) -> bool:
+        """Whether a part of the request being answered has made an offer that
+        stands: a reply holds one, for its yes can answer one."""
+        before = self._compound_offers_before
+        return before is not None and any(
+            now is not None and now is not was for now, was in zip(self._standing_offers(), before))
+
+    def _offer_for_a_live_part(self, part: str) -> "RouteResult | None":
+        """The live-data offer for a part of a split request, as the ladder makes
+        it for a turn of its own, or None where the part asks for no live data.
+        Where another part offers something, this one is told and not offered."""
+        reading = self._live_reading_of_a_part(part)
+        if reading is None:
+            return None
+        if reading[3] and reading[3][0] and self._another_part_offers():
+            query = _the_query_a_yes_sends(reading[3][0])
+            answer = (f"That's live data I can't know from memory, and I have not searched for \"{query}\": "
+                      "one thing at a time. Ask for the search on its own and I will run it.")
+            reading = (*reading[:2], answer, (), reading[4])
+        return self._make_current_data_offer(part, reading, None)
 
     @staticmethod
     def _norm_command(command: str) -> str:
@@ -22196,6 +22341,13 @@ class ConversationRouter(RouterInterface):
         if memory_answer is not None:
             _note("memory", "won")
             return memory_answer
+        # A part that asks for live data gets the offer it gets alone, and no
+        # model is asked for it.
+        if (trail_scope or "").startswith("sub_query:"):
+            offered = self._offer_for_a_live_part(user_input)
+            if offered is not None:
+                _note("current_data_offer", "won")
+                return offered
         # A clause asking what the assistant itself does is not the person's
         # how-to, here as on a turn of its own, and it is answered, never acted
         # on: the ladder below reads the act it names as a request.

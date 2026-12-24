@@ -1062,7 +1062,7 @@ def test_the_offer_says_why_a_question_about_this_machine_is_not_offered(walked,
     _names_of_the_machine(monkeypatch, made)
     made._fresh("")
     claim = made.router._claim_current_data_offer(SimpleNamespace(
-        forget_in_compound=False, web_clauses=(), original_input=text), embedding_says=True)
+        forget_in_compound=False, web_clauses=(), live_beside=False, original_input=text), embedding_says=True)
     assert claim.act is None and claim.why[0] == "declined", claim
     assert dict(claim.why[2]) == {"reason": "the subject names this machine",
                                   "kinds": sorted(set(kinds) & router_module.THIS_MACHINES_PARTS)}
