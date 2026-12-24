@@ -38,3 +38,13 @@ def test_the_encryption_text_says_that_the_tpm_does_not_unlock_the_disk():
     # and it teaches no way to set one up
     for tool in ("systemd-cryptenroll", "clevis", "tpm2_"):
         assert tool not in text
+
+
+def test_the_first_steps_are_steps_for_an_installed_system():
+    item = entry("igos-first-steps")
+    examples = commands(item.answer)
+    order = [["sudo", "pkm", "sync"], ["sudo", "pkm", "upgrade", "--all"],
+             ["sudo", "pkm", "verify", "--all"]]
+    assert [e for e in examples if e in order] == order
+    assert "Boot the InterGenOS ISO" not in item.answer
+    assert item.action is None

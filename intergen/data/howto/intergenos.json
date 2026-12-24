@@ -44,6 +44,21 @@
     "requires": []
   },
   {
+    "id": "igos-first-steps",
+    "domain": "intergenos",
+    "triggers": [
+      "what should I do first after installing InterGenOS",
+      "what should I do after installing InterGenOS",
+      "I just installed InterGenOS, what now",
+      "what are the first steps after the installation"
+    ],
+    "answer": "After the installation, in this order:\n\n```\nsudo pkm sync                          # refresh the signed package index\nsudo pkm upgrade --all                 # install the updates\nsudo pkm verify --all                  # check the installed files against their records\nsystemctl is-active nftables.service   # \"active\": the firewall is on\n```\n\nThen set up a backup: attach an external disk and choose it in the **Chronicle** app. None of these checks has been run by this explanation.",
+    "doc_source": "wiki start-here/one-page.md; packages/package-manager.md",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
     "id": "igos-fde-luks",
     "domain": "intergenos",
     "triggers": [
