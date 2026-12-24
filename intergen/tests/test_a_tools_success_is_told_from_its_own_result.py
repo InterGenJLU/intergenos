@@ -34,6 +34,7 @@ from intergen import tool_registry
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import (LLMResponse, Message, MessageRole,
                                        RouteResult, ToolCall, ToolResult)
+from intergen.tests.routing_suite import harness
 from intergen.tests.test_truth_screens import _router
 from intergen.web_server import ConnectionContext, WebServer
 
@@ -202,6 +203,40 @@ def test_an_accepted_file_offer_tells_its_create_from_its_result(home):
     result = router.route("yes")
     assert [c.name for c in calls] == ["write_file"], (offer.text, calls)
     assert result.text == f"Created {path}, a new empty file.", result.text
+
+
+# What the 2B said in the model's place of a service that had been enabled, in
+# three runs of one request (recorded 2026-12-23).
+OF_AN_ENABLE = (
+    "The command to enable Bluetooth on this machine is not currently supported.",
+    "The command to enable Bluetooth is blocked.",
+    "I'm sorry, but the command `pkm` does not include a subcommand for enabling Bluetooth.")
+
+
+@pytest.mark.parametrize("asked,tool,line", [
+    ("Enable bluetooth on this machine.", "manage_services", "systemctl enable bluetooth"),
+    ("restart bluetooth on this computer", "manage_services", "systemctl restart bluetooth"),
+    ("install htop on this computer", "manage_packages", "pkm install --yes htop"),
+    ("update the time package", "manage_packages", "pkm upgrade"),
+    ("write the word date to ~/notes.txt", "write_file", None),
+], ids=["an enable, this machine", "a restart, this computer", "an install, this computer",
+        "a package named time", "a word that is a reading's"])
+@pytest.mark.parametrize("said", OF_AN_ENABLE, ids=["not supported", "blocked", "another program"])
+def test_a_place_or_a_time_in_the_request_hands_no_success_to_the_model(home, asked, tool, line, said):
+    router = _router(locked=True)
+    path = str(home / "notes.txt")
+    calls = _stood_in(router, _result_text("created", path) if tool == "write_file" else "(no output)")
+    for speaks in (router._llm.chat, router._llm.continue_after_tool_call):
+        speaks.return_value = LLMResponse(text=said, model="local", local=True, quality_passed=True)
+    router._read_service_unit = harness.inventory_service_reader(frozenset({"bluetooth.service"}))
+    result = router.route(asked, review_callback=lambda *_a: "allow_once")
+    assert [c.name for c in calls] == [tool], calls
+    if line is None:
+        assert result.text == f"Wrote 4 characters to {path}, a new file.", result.text
+    else:
+        assert line in result.text, result.text
+        assert result.text.endswith(" finished successfully, with no output."), result.text
+    assert router._llm.chat.call_count == 0
 
 
 # ── the line itself, over the tools in the class ─────────────────────────────

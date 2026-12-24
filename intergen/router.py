@@ -27221,8 +27221,16 @@ class ConversationRouter(RouterInterface):
         (tool_registry.success_line), never handed on to the model: told by the
         model, a write's success was "the command was added to the file" over a
         result that said the file was created. Every caller that holds the call
-        passes it.
+        passes it. It is asked first: the readings below decline by the words of
+        a question, and an act whose request names this machine or a time
+        ("enable bluetooth on this machine") was handed to the model by them.
         """
+        if call is not None and succeeded is True:
+            from intergen.tool_registry import success_line
+            told = success_line(call, output.strip())
+            if told:
+                return told
+
         if _general_reading_question(user_input):
             return None
         lower = user_input.lower().strip()
@@ -27243,12 +27251,6 @@ class ConversationRouter(RouterInterface):
                 and not re.search(BOOT_PERF_COMPLAINT_PATTERN, lower)):
             return None
         out = output.strip()
-
-        if call is not None and succeeded is True:
-            from intergen.tool_registry import success_line
-            told = success_line(call, output)
-            if told:
-                return told
 
         if not out:
             return None
