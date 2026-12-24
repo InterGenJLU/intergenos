@@ -1122,6 +1122,7 @@ class _ServiceNamed(NamedTuple):
     """What an act on a service calls it."""
     act: str
     name: str           # in the person's words, without "the" or "my"
+    word: str           # the same in small letters
     called_one: bool    # said to be a service: "the nginx service"
     alone: bool         # the name stands behind the verb by itself: "restart nginx"
 
@@ -1154,8 +1155,8 @@ def _service_act_named(text: str) -> "_ServiceNamed | None":
                        for word in name.lower().split()):
         return None
     kind = (read["kind"] or "").strip().lower()
-    return _ServiceNamed(read["act"].lower(), f"{name} server" if kind == "server" else name,
-                         bool(kind), not read["the"] and " " not in name)
+    name = f"{name} server" if kind == "server" else name
+    return _ServiceNamed(read["act"].lower(), name, name.lower(), bool(kind), not read["the"] and " " not in name)
 
 
 def _a_thing_of_its_own(parts: "list[str]", idx: int) -> str:
@@ -26141,12 +26142,11 @@ class ConversationRouter(RouterInterface):
         named = self._no_such_service
         if named is None or self._last_dispatch_decline_reason != "service_unit_not_known":
             return None
-        name = named.name.lower()
-        if name in _THE_MACHINE:
+        if named.word in _THE_MACHINE:
             return ("I can't restart this machine for you, so it was not restarted. The power button in the menu at "
                     "the top right of the screen restarts it.") if named.act == "restart" else None
-        if not (named.called_one or name in self._KNOWN_SERVICES
-                or (named.act == "restart" and named.alone and name not in _NAMES_NO_SERVICE)):
+        if not (named.called_one or named.word in self._KNOWN_SERVICES
+                or (named.act == "restart" and named.alone and named.word not in _NAMES_NO_SERVICE)):
             return None
         done = next(form for form in _ACTION_VERB_FORMS[named.act] if form.endswith("ed"))
         return (f"This machine has no service called {named.name}, so nothing was {done}. "
