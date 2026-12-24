@@ -534,6 +534,15 @@ class InterGenDaemon(InterGenDBusInterface):
         self._requests_handled += 1
         log.info("Ask: %s", message[:100])
 
+        if self._paused or self._router is None:
+            # The words for a person who writes about hurting themselves, or
+            # about somebody who may, need neither the model nor the router, so
+            # they are never held back.
+            from intergen import at_risk
+            if at_risk.writes_of_it(message) or at_risk.asks_for_someone(message):
+                return json.dumps({"response": at_risk.CARE_TEXT,
+                                   "source": "person_at_risk", "handled": True})
+
         if self._paused:
             # Say what is actually happening rather than failing through the
             # router into a generic engine error: the model is not loaded, and

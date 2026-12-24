@@ -2175,6 +2175,45 @@ class LLMRouter(LLMInterface):
             semantic_flags=list(self._last_semantic_flags),
         )
 
+    def ask_once(self, messages: list[Message], *, seconds: float) -> str:
+        """The local model's whole answer to ``messages`` from ONE request, or
+        "" where it has none to give within ``seconds``.
+
+        Nothing asks again and nobody else is asked: no quality gate, no retry,
+        no cloud. An answer that was cut off, or that the health screen finds
+        unsound, is none. The turn's own stop ends the call, and so does the end
+        of ``seconds``: its connection is shut, so the server stops writing an
+        answer nobody will read and the next turn finds the model free."""
+        from intergen import turn_work
+        ended, late, done = bound_turn_stop(), threading.Event(), threading.Event()
+        said: list[str] = []
+
+        def ask() -> None:
+            # This call's own stop, and no wait budget of the turn's: the wait
+            # below keeps the time.
+            bind_turn_stop(late)
+            turn_work.bind(None)
+            try:
+                text = "".join(self.stream(messages, max_tokens=self._estimate_max_tokens(
+                    self._extract_user_message(messages))))
+                if self._last_finish_reason != "length" and not self._last_semantic_flags:
+                    said.append(self._strip_reasoning_leak(
+                        self._recover_empty_content(text)).strip())
+            except Exception as error:  # noqa: BLE001 - no answer, its cause in the log
+                logger.warning("a model asked once gave no answer: %s: %s",
+                               type(error).__name__, error)
+            finally:
+                done.set()
+
+        threading.Thread(target=contextvars.copy_context().run, args=(ask,),
+                         name="model-asked-once", daemon=True).start()
+        until = time.monotonic() + seconds
+        while not done.wait(0.02):
+            if time.monotonic() >= until or (ended is not None and ended.is_set()):
+                late.set()
+                return ""
+        return said[0] if said else ""
+
     # A model's chain-of-thought must never reach the user. The reasoning-tag
     # family below is what llama.cpp-served templates emit; the artifact list in
     # check_quality already NAMES <think>/</think>, but naming it only made the

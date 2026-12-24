@@ -162,6 +162,8 @@ SITES = {
     ("intergen/router.py",
      "ConversationRouter._synthesize_tool_result"): "request",
     ("intergen/router.py", "ConversationRouter._screen_synthesis"): "request",
+    ("intergen/router.py",
+     "ConversationRouter._the_models_answer_about_someone"): "request",
     ("intergen/llm.py", "LLMRouter.build_system_messages"): "request",
     ("intergen/llm.py", "LLMRouter.transcribe_image"): "literal",
     ("intergen/tools/analyze_file.py", "AnalyzeFileTool._call_llm"): "literal",

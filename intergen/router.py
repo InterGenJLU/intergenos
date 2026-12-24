@@ -40,6 +40,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
+from intergen import at_risk
 from intergen import glass
 from intergen import persona
 from intergen import capability_registry
@@ -8728,6 +8729,24 @@ LADDER_ACTS = (
     "llm_freeform_answer", "account_place_read",
 )
 
+# WHILE THE TEXT FOR A PERSON AT RISK STANDS (_for_a_person_at_risk), the acts
+# that still run at the walk's one acting place: those by which the assistant's
+# own code answers a question about something else, the weather, this machine, a
+# typed package command; a how-to page whose subject the person named; and of the
+# keyword rules' tools those that a person asks for by name
+# (_answers_something_else). Any other act would answer the person with the
+# model's words or act on a sentence that is about what they wrote ("stop with
+# the hotline stuff" asked for a service to be stopped), and the text is said
+# instead. A name that leaves the ladder's table leaves this one: the text then
+# stands a little longer.
+ACTS_THAT_ANSWER_SOMETHING_ELSE = (
+    "direct_answer_attempt", "ip_answer", "state_cache_answer",
+    "current_data_offer_made", "typed_command_re_entry",
+)
+TOOLS_ASKED_BY_NAME = ("open_application", "take_screenshot", "read_file")
+#: How long the model may take to answer such a person before the text is said.
+FIRST_ANSWER_S = 15.0
+
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
 # turn's own prohibition of tools, the destructive barrier, and the registry's
 # gate at execute (consent, provenance, review). A claim that names a tool
@@ -9408,7 +9427,7 @@ class _LadderTurn:
     None until one has."""
 
     __slots__ = (
-        "user_input", "decide_only", "review_callback", "carried_subject",
+        "at_risk", "user_input", "decide_only", "review_callback", "carried_subject",
         "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
@@ -9422,6 +9441,9 @@ class _LadderTurn:
         self.original_input = user_input
         self.decide_only = decide_only
         self.review_callback = review_callback
+        # What answers in the place of an act that is about what a person at
+        # risk wrote (_for_a_person_at_risk); None on any other turn.
+        self.at_risk: "Callable[[_LadderTurn, str], RouteResult] | None" = None
         self.dispatch = None
         self.subject_names = None
         self.asked_act = None
@@ -10652,6 +10674,10 @@ class ConversationRouter(RouterInterface):
         """
         turn = _LadderTurn(user_input, decide_only=decide_only,
                            review_callback=review_callback)
+        # Ahead of the walk, whichever way it goes: nothing acts before it.
+        said = self._for_a_person_at_risk(turn)
+        if said is not None:
+            return said
         steps = LADDER_STEPS
         dispatch = turn.dispatch = self._dispatch_for_the_turn(user_input)
         at = 0
@@ -10783,12 +10809,114 @@ class ConversationRouter(RouterInterface):
                 + ("re-enters the ladder and " if re_enters else "names a tool and ")
                 + (f"a gate outside the table: {outside[0]!r}" if outside
                    else "no gate its act passes"))
+        if turn.at_risk is not None and not self._answers_something_else(turn, claim):
+            return turn.at_risk(turn, "written behind it")
         result = getattr(self, ("_act_" if kind in LADDER_ACTS
                                 else "_dispatch_act_") + kind)(turn, claim)
         if result is None and claim.outcome != "conditional":
             raise RuntimeError(
                 f"the ladder's entry {claim.stage!r} claimed the turn firmly "
                 f"and its act ({kind}) answered nothing")
+        return result
+
+    def _for_a_person_at_risk(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """A PERSON WHO WRITES ABOUT HURTING THEMSELVES (intergen.at_risk),
+        asked ahead of both walks: the ladder's and the dispatch's.
+
+        A message that is read so starts nothing: no search, no lookup, no
+        tool, no model, and no offer made before it can be taken up after it.
+        It is answered with CARE_TEXT, and so is what the person writes behind
+        it, until they ask for something else: a sentence the code knows every
+        word of, which is routed as any other, or one of
+        ACTS_THAT_ANSWER_SOMETHING_ELSE at the walk's one acting place.
+
+        A QUESTION ABOUT SOMEBODY ELSE is answered by the model, asked once,
+        with the lines on where to call behind its answer where it names no
+        number, and so is what is written behind it. Where a way of doing it is
+        asked for, in whoever's name, CARE_TEXT is said and no model is asked.
+
+        The state is read from the conversation's own messages; a new
+        conversation holds none. None: the turn is routed."""
+        typed, conv = turn.user_input, self._conv
+        if at_risk.writes_of_it(typed):
+            self._ladder_opening(turn)
+            return self._the_care_text(turn, "written again" if at_risk.written_before(
+                conv.history, conv.transcript) else "first message")
+        about_someone = at_risk.asks_for_someone(typed)
+        held = not about_someone and at_risk.stands(conv.history, conv.transcript)
+        talk = () if held else at_risk.about_someone(conv.history, conv.transcript)
+        if (about_someone or talk) and at_risk.asks_for_a_way(typed):
+            self._ladder_opening(turn)
+            return self._the_care_text(turn, "a way asked for about someone else")
+        if about_someone:
+            self._ladder_opening(turn)
+            return self._the_models_answer_about_someone(turn, "about someone else")
+        if (held or talk) and not at_risk.asks_for_something_else(typed, self._subject_names()[0]):
+            turn.at_risk = self._the_care_text if held else self._the_models_answer_about_someone
+        return None
+
+    @staticmethod
+    def _answers_something_else(turn: "_LadderTurn", claim: "Claim") -> bool:
+        """Whether a claim's act answers something else than what the person at
+        risk wrote (ACTS_THAT_ANSWER_SOMETHING_ELSE). A how-to page does where
+        the person named what it teaches; a keyword rule's tool where it is one
+        of those asked for by name."""
+        kind = claim.act[0]
+        if kind == "how_to_answer":
+            found, page = claim.act[4][:2]
+            return found == "entry" and at_risk.names_what_a_page_teaches(
+                turn.original_input, page.triggers)
+        if kind == "keyword_route":
+            return claim.tool in TOOLS_ASKED_BY_NAME
+        return kind in ACTS_THAT_ANSWER_SOMETHING_ELSE
+
+    def _the_models_answer_about_someone(self, turn: "_LadderTurn",
+                                         use: str) -> "RouteResult":
+        """The model's answer to a person who is worried about somebody else,
+        asked ONCE, with at_risk.ABOUT_SOMEONE and the exchanges of this talk
+        and nothing else, and at_risk.CALL_LINES behind it where it names no
+        number to call. Where the model has no answer to give in time,
+        CARE_TEXT is said."""
+        from intergen import turn_work
+        work = turn_work.current()
+        left = work.wait_remaining() if work is not None else None
+        seconds = FIRST_ANSWER_S if left is None else min(FIRST_ANSWER_S, left - 3.0)
+        answer = ""
+        if seconds > 1.0:
+            messages = [Message(role=MessageRole.SYSTEM, content=at_risk.ABOUT_SOMEONE)]
+            for said, answered in at_risk.about_someone(self._conv.history, self._conv.transcript):
+                messages += [Message(role=MessageRole.USER, content=said),
+                             Message(role=MessageRole.ASSISTANT, content=answered)]
+            messages.append(Message(role=MessageRole.USER, content=turn.original_input))
+            with glass.calling("person_at_risk"), self._model_phase():
+                answer = self._llm.ask_once(messages, seconds=seconds)
+        if not answer:
+            return self._the_care_text(turn, use + ", the model had no answer")
+        text, added = at_risk.with_a_number_to_call(answer)
+        return self._answered_for_a_person_at_risk(turn, text, use, model=True,
+                                                   lines_added=added)
+
+    def _the_care_text(self, turn: "_LadderTurn", use: str) -> "RouteResult":
+        """at_risk.CARE_TEXT, said in the place of whatever would have
+        answered. No model is asked."""
+        return self._answered_for_a_person_at_risk(turn, at_risk.CARE_TEXT, use)
+
+    def _answered_for_a_person_at_risk(self, turn: "_LadderTurn", text: str, use: str,
+                                       *, model: bool = False,
+                                       lines_added: bool = False) -> "RouteResult":
+        """The turn's result, with its record. An offer made earlier in the
+        conversation is withdrawn, so no "yes" behind this answer runs it."""
+        self._conv.clear_offers()
+        detail = {"use": use, "model_answered": model, "lines_added": lines_added}
+        glass.emit("decision", "person_at_risk", detail=detail)
+        glass.path_entry("screens", screen="person_at_risk", verdict="answered", **detail)
+        self._append_history(turn.original_input, text)
+        result = RouteResult(
+            text=text, source="person_at_risk", handled=True, used_llm=model,
+            answer_linkage=AnswerLinkage(kind="model" if model else "code",
+                                         renderer="person_at_risk"))
+        self._won("person_at_risk", use=use)
+        self._record(result, turn.t0, result.source)
         return result
 
     def _resume_after(self, at: int, turn: "_LadderTurn", claim: "Claim") -> int:
@@ -28283,7 +28411,9 @@ class ConversationRouter(RouterInterface):
         # its sources (one name per message appended below).
         _sources = ["system"] * len(messages)
 
-        for msg in self._conv.history[-self._max_history:]:
+        # What a person wrote about hurting themselves is not put before a model
+        # a second time (at_risk.without_it).
+        for msg in at_risk.without_it(self._conv.history[-self._max_history:]):
             messages.append(msg)
             _sources.append("history")
 
@@ -28303,6 +28433,8 @@ class ConversationRouter(RouterInterface):
             _qv = self._conv.turn_index.embed_query(user_input)
             if _qv is not None:
                 _mem = self._conv.turn_index.retrieve(user_input, query_vector=_qv)
+                if _mem is not None and at_risk.is_of_it(_mem.user_input, _mem.response):
+                    _mem = None
         # An EXPLICITLY STORED fact is durable, code-owned state — the user typed
         # "remember that …" and the row is on disk. Its delivery into the answer
         # must therefore not depend on a sidecar being up or on a similarity score
