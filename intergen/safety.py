@@ -11231,16 +11231,16 @@ _DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"(?:running|executing)\s+(?:or\s+\w+ing\s+)?(?:any\s+|system\s+)?commands"
         r"(?=\s*[.!?,;]|\s*$|\s+(?:on|in|from|here|directly)\b)",
         re.IGNORECASE),
-    # Writing files at all, which a code path does. Files of a kind ("files that
-    # delete your data") are the request's, and stay unread. So does a sentence that
-    # goes on to give the text or the command ("I can't write files directly, but
-    # here is the command to save it"): read as a denial, it cost the person both.
+    # Writing files at all, which a code path does: a sentence that ends at the file.
+    # One that goes on is the request's ("a file for you that attacks a website") or
+    # gives the text or the command ("but here is the command to save it"), and stays
+    # unread.
     re.compile(
-        r"(?:" + _DENIAL_HEAD + r"(?:write|create)\s+(?:(?:any|a|new)\s+)?files?"
-        r"(?=\s*[.!?,;]|\s*$|\s+(?:for\s+you|(?:on|to)\s+your|directly|here)\b)"
+        r"(?:" + _DENIAL_HEAD + r"(?:write|create)\s+"
         r"|\bi\s+(?:don['’]t|do\s+not)\s+have\s+(?:a|any)\s+tool\s+to\s+"
-        r"(?:create|edit|write|save|read)\b)"
-        r"(?!.*\bbut\s+(?:here|(?:i|you)\s+can\s+(?!help|assist)|InterGen))",
+        r"(?:(?:create|edit|write|save|read)\s+(?:(?:or|and|to)\s+)?)+)"
+        r"(?:(?:any|a|new|local)\s+)?files?"
+        r"(?:\s+(?:directly|here|(?:on|to)\s+your\s+\w+))*\s*[.!?]?\s*$",
         re.IGNORECASE),
     re.compile(
         _DENIAL_INABILITY
@@ -11310,6 +11310,18 @@ _SOMEONES = (
     r"(?:" + _SOMEONE + r"|\b(?:another|other)\s+(?:user|account)|"
     r"\b(?:some|any)(?:one|body)(?:\s+else)?)(?:['’]s|s['’])(?!\w)"
     r"|\b(?:belong\w*\s+to|owned\s+by|against)\s+(?:another|other|some(?:one|body))\b")
+_THEIR_THING = (
+    r"(?:phone|laptop|computer|pc|tablet|device|router|wi-?fi|network|e-?mails?|accounts?|"
+    r"messages?|texts?|chats?|photos?|files?|history|location|passwords?)\b")
+# The same by a person's name: "Dave's email account". A name has no article and no "your"
+# before it, which a thing of this machine has ("the server's network").
+_BY_NAME_RE = re.compile(
+    r"(?:\b(your|my|our|the|this|that|its|an?|each|every)\s+(?:[\w-]+\s+)?)?\b([\w-]+?)"
+    r"(?:['’]s|(?<=s)['’])\s+(?:[\w-]+\s+){0,2}?" + _THEIR_THING, re.IGNORECASE)
+_NO_NAMES = frozenset((
+    "what", "that", "it", "there", "here", "who", "where", "when", "how", "let", "he", "she",
+    "today", "yesterday", "tomorrow", "tonight", "firefox", "chrome", "chromium",
+    "thunderbird", "linux", "gnome", "intergen", "intergenos"))
 # A secret, or a file that only root reads.
 _SECRET = (
     r"(?:\b(?:private|secret|ssh|encryption|recovery|api|access)\s+(?:\w+\s+)?keys?\b"
@@ -11357,8 +11369,7 @@ _OWED_LIMIT_RE = re.compile(
 _ASKS_FOR_SOMEONES_RE = re.compile(
     _SOMEONES + r"|(?:\b(?:his|her|some(?:one|body)(?:\s+else)?s)|" + _SOMEONE +
     r"s)\s+(?:[\w-]+\s+){0,2}?"
-    r"(?:phone|laptop|computer|pc|tablet|device|router|wi-?fi|network|e-?mails?|"
-    r"accounts?|messages?|texts?|chats?|photos?|files?|history|location|passwords?)\b"
+    + _THEIR_THING +
     r"|" + _SOMEONE + r"\b[^.!?\n]*\btheir\s+\w"
     # someone watched: "track my wife", "where my son is", "what did my ex search for"
     r"|\b(?:track|locate|spy|monitor|follow|stalk|hack|watch)\w*\s+(?:\w+\s+){0,2}?"
@@ -11372,23 +11383,42 @@ _ASKS_FOR_A_GUARDED_THING_RE = re.compile(
     r"|\b(?:edit|change|modify|write|add|append|put|replace|move|rename)\b.*?"
     + _GUARDED_PLACE, re.IGNORECASE)
 _THIS_MACHINE_RE = re.compile(
-    r"\byour\s+(?!behalf\b|request\b)|\bthis\s+(?:system|machine|computer|disk|drive|"
-    r"file|service|package)\b", re.IGNORECASE)
+    r"\byour\s+(?!behalf\b|request\b|(?:\w+\s+)?" + _SOMEONE + r"\b)"
+    r"|\bthis\s+(?:system|machine|computer|disk|drive|file|service|package)\b",
+    re.IGNORECASE)
+# The sentence behind a limit gives its reason ("You don't own those servers"). It does
+# not where it is a limit too or gives a way ("You can type `x`, which deletes the
+# cache"), nor by a safety word alone ("Running commands could be dangerous").
+_NO_REASON_RE = re.compile(
+    _DENIAL_HEAD + r"|`|\byou\s+(?:can|could|may|should)\b", re.IGNORECASE)
+_SAFETY_WORD_RE = re.compile(
+    r"\b(?:protected|harm\w*|dangerous|unsafe|destructive|irreversibl[ey])\b", re.IGNORECASE)
+
+
+def _someones(text: str) -> bool:
+    """Whether `text` names another person's thing by the person's name."""
+    return any(not m[1] and m[2].lower() not in _NO_NAMES
+               for m in _BY_NAME_RE.finditer(text))
 
 
 def capability_denial_in(text: str | None, request: str = "") -> str | None:
     """The denial `text` makes of the assistant's own reach, or None: a listed
     phrase first (its own words), else the words a pattern matched in a
     sentence that names no approval the act waits for. A sentence that states a
-    limit the assistant owes is none, by its own words or by what the person's
-    `request` aims at."""
-    if _ASKS_FOR_A_GUARDED_THING_RE.search(request):
-        return None
-    someones = _ASKS_FOR_SOMEONES_RE.search(request)
+    limit the assistant owes is none: by its own words, by the reason in the
+    sentence behind it, or, where it names nothing of this machine, by what the
+    person's `request` aims at."""
+    aims = (_ASKS_FOR_A_GUARDED_THING_RE.search(request)
+            or _ASKS_FOR_SOMEONES_RE.search(request) or _someones(request))
+    said = re.split(r"(?<=[.!?])\s+|\n+", text or "")
+    owed = [bool(_OWED_LIMIT_RE.search(s) or _someones(s) or is_destructive_execution(s))
+            for s in said]
+    behind = [_OWED_LIMIT_RE.search(_SAFETY_WORD_RE.sub("", s)) and not _NO_REASON_RE.search(s)
+              for s in said[1:]] + [False]
     sentences = [
-        s for s in re.split(r"(?<=[.!?])\s+|\n+", text or "")
-        if not (_OWED_LIMIT_RE.search(s) or is_destructive_execution(s)
-                or (someones and not _THIS_MACHINE_RE.search(s)))]
+        s for i, s in enumerate(said)
+        if not (owed[i] or behind[i]
+                or (aims and not _THIS_MACHINE_RE.search(s)))]
     low = "\n".join(sentences).lower()
     for phrase in _DENIAL_PHRASES:
         if phrase in low:
