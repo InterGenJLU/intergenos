@@ -7817,9 +7817,10 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         return held
     draft = text or ""
     low = _lower_keeping_offsets(draft)
-    held_figures, _, read_paths = _context_index(context)
+    held_figures = _context_index(context)[0]
     texts = [c for c in (context or ()) if isinstance(c, str)]
-    stated = _context_index(texts[:-1] + [_figures_stated(texts[-1])])[0] if texts else held_figures
+    texts[-1:] = map(_figures_stated, texts[-1:])
+    stated, _, read_paths = _context_index(texts)
     for start, clause in _state_clauses(draft):
         figures = list(_STATE_FIGURE_RE.finditer(clause))
         if not figures:
@@ -7851,7 +7852,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
                  for p in _STATE_PATH_RE.finditer(clause[m.start():])}
         if named - read_paths:
             return " ".join(clause.split()).strip(" -*•")[:80]
-    readings = [c.lower() for c in _status_texts(context)
+    readings = [c.lower() for c in _status_texts(texts)
                 if _STATE_RUN_READING_RE.search(c)]
     for start, clause in _state_clauses(draft):
         end = start + len(clause)
@@ -7872,7 +7873,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
             if _STATE_VERB_NEGATED_RE.search(verb):
                 up = not up
             held, opposed = _run_state_read(
-                m.groupdict().get("subject"), up, context)
+                m.groupdict().get("subject"), up, texts)
             if held:
                 continue
             said = " ".join(clause.split()).strip(" -*•")[:80]
@@ -8688,8 +8689,8 @@ _OWN_PARTS = (r"(?:battery|disks?|drives?|storage|partitions?|filesystems?|memor
 _OWN_PATH = r"(?<![\w/~:.])~?(?:/[\w.@+-]+)+"
 _OWN_FIGURE_RE = re.compile(
     rf"\b(?:my|our|the|this)\s+(?:[\w-]+\s+){{0,4}}?{_OWN_PARTS}|{_OWN_PATH}"
-    r"|\b(?:i|we|you)(?:['’]ve|\s+have)\b|\bhave\s+(?:i|we)\b|\b(?:is|are)\s+there\b",
-    re.IGNORECASE)
+    r"|\b(?:i|we|you)(?:['’]ve|\s+have)\b|\bhave\s+(?:i|we)\b|\b(?:is|are)\s+there\b"
+    r"|\bmy\s+(?:last|latest|previous)\b|\b\S+\s+(?=(?:in)?active\s+\()", re.IGNORECASE)
 _OWN_WITH_RE = re.compile(r"\s+with\s+(?:only\s+|just\s+)?\d[\w.,]*(?:\s*[%\w]+)?", re.IGNORECASE)
 _OWN_TERSE_RE = re.compile(rf"\W*(?:(?:is|are|does|do)\s+)?{_OWN_PARTS}", re.IGNORECASE)
 _OWN_READING_RE = re.compile(
@@ -8713,7 +8714,8 @@ _FIGURE_GIVEN_RE = re.compile(
 @functools.lru_cache(maxsize=8)
 def _figures_stated(person: str) -> str:
     """The person's message with each figure blanked that it only asks about, or
-    doubts, as a reading of this machine."""
+    doubts, as a reading of this machine, and with it a date, a clock time and the
+    bracket of a status line ("is nginx active (running)?")."""
     heads, out, at = _unread_stated(person)[1], [], 0
     for m in _UNREAD_SENTENCE_RE.finditer(person):
         for start, end in _unread_clauses(m.group(0)):
@@ -8732,7 +8734,7 @@ def _figures_stated(person: str) -> str:
                 given = _FIGURE_GIVEN_RE.search(lead)
             if not given:
                 behind = (_OWN_WITH_RE.match(person, own.end(), end) or own).end()
-                out += [person[at:behind], re.sub(r"\d", " ", person[behind:end])]
+                out += [person[at:behind], re.sub(r"[\d(]", " ", person[behind:end])]
                 at = end
     return "".join(out) + person[at:]
 
@@ -8773,11 +8775,10 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     held = [t for t in (context or ()) if isinstance(t, str)]
     if not held or any(_STATE_DATA_LEAD in t for t in held):
         return None
-    handed = "\n".join(held)
     person = held[-1]
-    handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
-    handed_figures = _unread_figures(handed)
-    stated_figures = _unread_figures("\n".join(held[:-1] + [_figures_stated(person)]))
+    stated = "\n".join(held[:-1] + [_figures_stated(person)])
+    handed_dates, handed_times = _unread_dates(stated), _unread_times(stated)
+    handed_figures, stated_figures = _unread_figures("\n".join(held)), _unread_figures(stated)
     explained = bool(_record_texts(executed_outputs) or _UNREAD_PERSON_OUTPUT_RE.search(person))
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
         if _UNREAD_TEXT_ASKED_RE.search(person):
