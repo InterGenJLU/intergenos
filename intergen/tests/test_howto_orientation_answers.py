@@ -2,10 +2,12 @@
 # Copyright (C) 2026 InterGenJLU
 """Orientation questions retrieve useful answers from the shipped corpus."""
 
+import re
+
 import pytest
 
 from intergen.howto import HowtoCorpus
-from intergen.tests.howto_content_helpers import DATA, commands, entry
+from intergen.tests.howto_content_helpers import DATA, commands, entries, entry
 from intergen.tests.test_router_explain import _repo_explain_router
 
 
@@ -41,6 +43,40 @@ def test_boot_screen_names_the_enrollment_fallback_and_black_screen_key():
     assert "Esc" in item.answer
     assert "black screen" in item.answer.lower()
     assert item.action is None
+
+
+#: This machine's certificate, where the installer leaves the copy that everybody may read.
+MOK_CERTIFICATE = "/etc/intergenos/mok.der"
+
+
+def test_the_blue_screen_is_told_with_the_moment_it_comes_and_the_ten_seconds_it_waits():
+    # MokManager opens at the first start after a request, with Secure Boot on or off, waits ten seconds and drops the request.
+    text = entry("igos-mokmanager-screen").answer
+    for said in ("first start after the installation", "with Secure Boot on or off", "ten seconds", "the request is dropped"):
+        assert said in text, said
+    assert ["sudo", "mokutil", "--import", MOK_CERTIFICATE] in commands(text)
+    assert text.index("With Secure Boot on, ") < text.index("Verification failed") < text.index("Enroll key from disk")
+
+
+def test_secure_boot_is_turned_on_after_this_machines_key_is_enrolled():
+    # The text sent people to the firmware first and promised MokManager for the next restart: by then no request waits any
+    # more, and the computer stops at "Verification failed".
+    text = entry("igos-secure-boot-mok").answer
+    said = commands(text)
+    test, enroll = ["mokutil", "--test-key", MOK_CERTIFICATE], ["sudo", "mokutil", "--import", MOK_CERTIFICATE]
+    assert said.index(test) < said.index(enroll)
+    assert text.index("mokutil --import") < text.index("ten seconds") < text.index("turn Secure Boot on")
+    installer = (DATA.parents[2] / "installer/backend/mok.py").read_text(encoding="utf-8")
+    assert f'PUBLIC_MOK_CERT = "{MOK_CERTIFICATE}"' in installer
+
+
+def test_every_text_that_turns_secure_boot_on_enrolls_the_key_first():
+    turned = {}
+    for identifier, item in entries().items():
+        on = re.search(r"\bturn(?:ed)? (?:Secure Boot )?on in the [^.]*firmware|\benable it in your firmware", item.answer)
+        if on:
+            turned[identifier] = "enroll" in item.answer[:on.start()]
+    assert turned == {"igos-secure-boot-mok": True, "igos-is-it-safe": True}
 
 
 def test_backup_guidance_names_real_layers_and_checks_capture_health():

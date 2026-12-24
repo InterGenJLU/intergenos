@@ -448,7 +448,7 @@ MORE = {
     "igos-based-on": ("InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**", (
         "what is InterGenOS based on", "what distro is InterGenOS based on", "is InterGenOS based on debian",
         "is InterGenOS based on ubuntu", "what is this system based on")),
-    "igos-who-makes-it": ("**InterGenJLU** makes InterGenOS", (
+    "igos-who-makes-it": ("InterGenOS is made by a small team led by a single developer, **InterGenJLU**", (
         "who makes InterGenOS", "who made InterGenOS", "who develops InterGenOS", "who created InterGenOS", "who is behind InterGenOS")),
     "igos-is-it-safe": ("Judge it by what is on after the installation", (
         "is InterGenOS safe", "is InterGenOS secure", "can I trust InterGenOS", "how safe is InterGenOS", "is InterGenOS safe to use")),
