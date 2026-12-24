@@ -75,7 +75,8 @@
       "how do I search inside files",
       "how to locate a file",
       "what's the command to search file contents",
-      "how do I grep for something"
+      "how do I grep for something",
+      "how do I find a lost file"
     ],
     "answer": "Find files by name and search their contents:\n\n```\nfind . -name '*.conf'        # files matching a pattern under here\nfd conf                      # faster, simpler (ships on InterGenOS)\ngrep -r 'text' <dir>         # search file CONTENTS recursively\nrg 'text'                    # ripgrep — much faster, respects .gitignore\n```\n\n`fd` and `rg` (ripgrep) ship by default and are the quick path; `find` and `grep` are always there as the portable fallback.",
     "doc_source": "wiki sysadmin/filesystems-boot.md; docs/README.md",

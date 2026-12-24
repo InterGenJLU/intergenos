@@ -23,7 +23,8 @@
     "id": "hw-how-do-i-connect-my-bluetooth-headphones",
     "domain": "hardware",
     "triggers": [
-      "how do I connect my bluetooth headphones"
+      "how do I connect my bluetooth headphones",
+      "how do I pair my phone by bluetooth"
     ],
     "answer": "Open GNOME Settings → Bluetooth, make sure Bluetooth is on, then put your headphones in pairing mode and click them in the \"Devices\" list. Once paired they connect automatically and become the audio output. If sound doesn't switch to them, open Settings → Sound and pick them under \"Output Device\". Audio runs on PipeWire, which handles the high-quality A2DP and hands-free profiles.",
     "doc_source": "tools/intergen-coverage/drafts",

@@ -128,6 +128,37 @@ def test_a_circumstance_or_a_number_does_not_lose_the_text(served, question, nea
     assert served(question, nearest, score) == entry
 
 
+@pytest.mark.parametrize(("question", "nearest", "score", "entry"), [
+    ("how do I add my HP printer", "how do I add a printer", .893, "net-how-do-i-add-a-printer"),
+    ("how do I add my Canon printer", "how do I add a printer", .871, "net-how-do-i-add-a-printer"),
+    ("how do I connect to my home network", "how do I connect to wifi", .75, "net-wifi-connect"),
+    ("how do I join my home wifi", "how do I join a wireless network", .829, "net-wifi-connect"),
+    ("how do I close a frozen app", "an app is not responding how do I close it", .804,
+     "svc-an-app-is-not-responding-how-do-i-close-it"),
+    ("how do I use two monitors", "how do I set up dual monitors", .894,
+     "disp-how-do-i-set-up-dual-monitors"),
+    ("how do I set up two monitors", "how do I set up dual monitors", .971,
+     "disp-how-do-i-set-up-dual-monitors"),
+    ("how do I connect my phone by bluetooth", "how do I connect my bluetooth headphones", .866,
+     "hw-how-do-i-connect-my-bluetooth-headphones"),
+    ("how do I see how much space is left", "how do I see how much disk space I have", .80,
+     "system-disk-space"),
+    ("how do I find a lost file", "how do I find a file", .853, "files-find-search"),
+    ("how do I get back an older version of a document",
+     "how do I recover an earlier version of a file", .854, "system-restore-documents"),
+    ("how do I restore my pictures from a backup", "restore my documents from a backup", .818,
+     "system-restore-documents"),
+    ("how do I back up my photos", "how do I back up my files", .882, "system-backups"),
+    ("how do I back up my pictures to a USB stick", "how do I back up my files", .793,
+     "system-backups"),
+    ("how do I turn on dark mode", "how do I enable dark mode", .95,
+     "media-how-do-i-enable-dark-mode"),
+])
+def test_a_word_beside_the_thing_does_not_lose_the_text(served, question, nearest, score, entry):
+    # A maker's name, a home, a photo: the text is on the thing they stand beside.
+    assert served(question, nearest, score) == entry
+
+
 @pytest.mark.parametrize("question", [
     "What do I type to upgrade all my packages at once?",
     "what do I type to update all packages", "what do I enter to upgrade my packages",

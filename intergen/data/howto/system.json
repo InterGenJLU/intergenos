@@ -11,7 +11,9 @@
       "how do I back up my files",
       "how do I set up backups",
       "how do I back up my documents",
-      "how do I make a backup"
+      "how do I make a backup",
+      "how do I back up my photos",
+      "how do I back up my pictures to a USB stick"
     ],
     "answer": "Back up your files with **Chronicle**. It needs an external disk as its target; once one is set, it saves the home folders every hour while that disk is attached.\n\n1. Attach the disk. It needs a Linux filesystem such as ext4; a disk with FAT or exFAT must be reformatted first, which erases what is on it.\n2. Choose it in the **Chronicle** app, or in a terminal:\n\n```\nchronicle target scan                  # the disks that can be used\nchronicle target adopt <mountpoint>    # the folder the disk is mounted at\nchronicle capture user-data            # take a backup now\n```\n\n3. Check what is actually available on this machine:\n\n```\nchronicle status\nchronicle list user-data\n```\n\nThe status shows target health and capture recency; a backup feature being installed does not prove that yesterday's files were captured.\n\nChronicle keeps three layers, and `chronicle list` requires one of them: **config-state** for system configuration and package state, **user-data** for the home folders on the external target, and **restore-point** for what a package transaction is about to change.",
     "doc_source": "assets/intergenos-backup/man/chronicle.1",
@@ -29,7 +31,9 @@
       "how do I recover an earlier version of a file",
       "get my files back from Chronicle",
       "how do I recover a deleted file",
-      "how do I get back a file I deleted"
+      "how do I get back a file I deleted",
+      "how do I get back an older version of a document",
+      "how do I restore my pictures from a backup"
     ],
     "answer": "A file deleted in the Files app is in the **Trash**: open Trash in Files, select the file and choose \"Restore From Trash\". A file removed with `rm` is not there; like an earlier version of a document, a photo or any other file, it can only come from a backup.\n\nFirst find whether a **user-data** backup from yesterday is available:\n```\nchronicle list user-data\n```\nChoose the version whose time matches what you need, then inspect its saved paths and preview the restore:\n```\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\nReplace `<version>` with the listed version and `<saved-path>` with the exact path shown by `contents`; quote a path containing spaces. A directory selects all saved paths beneath it. Review the preview before running the restore without `--dry-run`; the normal restore asks for confirmation. `--mode beside` restores files next to the originals instead of overwriting them.\n\nNo files have been restored by this explanation. If no suitable version is available, Chronicle cannot recreate yesterday's documents from it.",
     "action": {
@@ -65,7 +69,8 @@
       "what command shows disk usage",
       "how do I check free disk space",
       "how can I see how full my disk is",
-      "what's the command to check storage"
+      "what's the command to check storage",
+      "how do I see how much space is left"
     ],
     "answer": "Check disk space with `df`:\n\n```\ndf -h            # free/used space per filesystem, human-readable\ndf -h /          # just the root filesystem\ndu -sh <dir>     # how much a particular folder is using\ndu -sh * | sort -h   # biggest items in the current directory\n```\n\n`df` shows whole filesystems; `du` measures specific paths. For a graphical view, open **Disk Usage Analyzer**.",
     "doc_source": "docs/getting-started.md",

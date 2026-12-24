@@ -13,7 +13,8 @@
     "id": "disp-how-do-i-set-up-dual-monitors",
     "domain": "display",
     "triggers": [
-      "how do I set up dual monitors"
+      "how do I set up dual monitors",
+      "how do I use two monitors"
     ],
     "answer": "Connect the monitor and open **GNOME Settings → Displays** to arrange the detected outputs and configure their layout. Mixed-DPI and mixed-refresh layouts are supported, but the available modes and behavior depend on the hardware and applications; immediate detection is not guaranteed.\n\nUse `Super+Shift+Left` or `Super+Shift+Right` to move the focused window to the adjacent monitor. If an output is missing, inspect the connection and detected hardware before assuming a layout setting can enable it.",
     "doc_source": "docs/users/desktop-experience.md",

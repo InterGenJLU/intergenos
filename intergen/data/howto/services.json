@@ -106,7 +106,7 @@
     "triggers": [
       "an app is not responding how do I close it"
     ],
-    "answer": "Try to close its window first; if that hangs, kill it by name:\n```\npkill <name>          # graceful\npkill -9 <name>       # force, if it won't die\n```\nOr use GNOME **System Monitor** → select the app → **End Process**. On Wayland the old\n`xkill` click-to-kill isn't available; use the name-based commands or System Monitor.",
+    "answer": "Try to close the frozen app's window first; if that hangs, kill it by name:\n```\npkill <name>          # graceful\npkill -9 <name>       # force, if it won't die\n```\nOr use GNOME **System Monitor** → select the app → **End Process**. On Wayland the old\n`xkill` click-to-kill isn't available; use the name-based commands or System Monitor.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

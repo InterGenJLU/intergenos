@@ -33,7 +33,8 @@
     "id": "media-how-do-i-enable-dark-mode",
     "domain": "media",
     "triggers": [
-      "how do I enable dark mode"
+      "how do I enable dark mode",
+      "how do I turn on dark mode"
     ],
     "answer": "InterGenOS already defaults to dark mode. To change it, open GNOME Settings → Appearance and choose Dark, Light, or Default under \"Style\". (This sets `org.gnome.desktop.interface color-scheme`, which apps follow automatically.)",
     "doc_source": "tools/intergen-coverage/drafts",

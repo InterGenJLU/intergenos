@@ -8,7 +8,9 @@
       "how to connect to a wifi network from the terminal",
       "what's the command to connect to wifi",
       "how do I get online over wifi",
-      "how do I see available wifi networks"
+      "how do I see available wifi networks",
+      "how do I connect to my home network",
+      "how do I join my home wifi"
     ],
     "answer": "InterGenOS uses **NetworkManager**, so the CLI is `nmcli` (or the menu UI `nmtui`):\n\n```\nnmcli device wifi list                          # scan for networks\nnmcli device wifi connect '<SSID>' password '<password>'\n```\n\nFor an interactive menu instead, just run `nmtui` and pick \"Activate a connection\". On the desktop, use the network icon in the top-right. Saved networks reconnect automatically.",
     "doc_source": "wiki sysadmin/networking.md",
@@ -180,7 +182,12 @@
     "id": "net-how-do-i-add-a-printer",
     "domain": "networking",
     "triggers": [
-      "how do I add a printer"
+      "how do I add a printer",
+      "how do I add my HP printer",
+      "how do I add my Canon printer",
+      "how do I add my Epson printer",
+      "how do I set up my Brother printer",
+      "how do I connect my wireless printer"
     ],
     "answer": "```\nGUI: Settings -> Printers -> \"Add Printer\" (CUPS + cups-pk-helper handle discovery).\n     Most network/USB printers are auto-detected; pick it and confirm the driver.\nWeb UI (advanced): open http://localhost:631 (CUPS admin) in a browser.\n```",
     "doc_source": "tools/intergen-coverage/drafts",
