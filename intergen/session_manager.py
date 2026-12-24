@@ -147,6 +147,7 @@ class SessionManager:
              title: str = "",
              category: str = "",
              source_interface: str = "web",
+             ingress: dict[str, Any] | None = None,
              ) -> None:
         """Save session state to disk.
 
@@ -157,6 +158,10 @@ class SessionManager:
         the record, and a record created under the default named the wrong
         surface (a console conversation listed only on the web page). A record
         that exists keeps the interface it was created with.
+
+        ``ingress`` is what the conversation read from outside
+        (IngressTracker.kept): the record keeps it beside the messages, for the
+        gate and a write's card to go on from when it is opened again.
         """
         existing = self.load(session_id) or self.create(
             session_id=session_id,
@@ -200,6 +205,8 @@ class SessionManager:
             self._message_to_dict(m) for m in messages
         ][-MAX_MESSAGES_PER_SESSION:]
         existing["message_count"] = len(existing["messages"])
+        if ingress is not None:
+            existing["ingress"] = ingress
 
         self._write(session_id, existing)
 

@@ -89,7 +89,9 @@ Something leaves the machine only in these cases:
   `traceroute` reaches the host it names. It runs without asking only when
   you asked for it directly and nothing from outside (a web page, a search
   result, a file) was read in that conversation; otherwise InterGen shows
-  you the command and asks first. Your IP address is looked up only when
+  you the command and asks first. A conversation you open again is judged by
+  what was read in it before; one that an earlier version saved kept no
+  record of that, so InterGen asks first there. Your IP address is looked up only when
   you ask for it, by one DNS query to Cloudflare's public resolver for your
   public IPv4 address, asked first in the same way once something from
   outside was read; the IPv6 one is looked up only if you accept the offer

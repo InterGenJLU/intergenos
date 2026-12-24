@@ -248,6 +248,28 @@ class IngressTracker:
         self._fired_this_conversation: list[str] = []
         self._read_from_outside: list[tuple[str, str]] = []
 
+    def kept(self) -> dict[str, list]:
+        """What the file of a saved conversation keeps of this, for take_up."""
+        return {"tools": list(self._fired_this_conversation),
+                "read": [list(one) for one in self._read_from_outside]}
+
+    def take_up(self, kept: object) -> None:
+        """Go on from what kept() gave the file of a conversation that is opened
+        again: its messages come back before the model, so the mark and the
+        names come back with them. A file that keeps nothing of this (an earlier
+        version wrote it), or nothing that reads as kept() writes it, does not
+        show that nothing was read: the mark is set, and nothing is named."""
+        tools, read = (kept.get("tools"), kept.get("read")) if isinstance(kept, dict) else (None, None)
+        if (isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
+                and isinstance(read, list)
+                and all(isinstance(one, list) and len(one) == 2
+                        and all(isinstance(word, str) for word in one) for one in read)):
+            self._fired_this_conversation.extend(tools)
+            self._read_from_outside.extend((kind, name) for kind, name in read)
+        else:
+            self._fired_this_conversation.append("not known: saved without its record")
+            self._read_from_outside.append(("not known", ""))
+
     def record_read_from_outside(self, kind: str, name: str) -> None:
         """Keep what text from outside came before the model in this
         conversation, by kind and name (a file and its path, a search and its

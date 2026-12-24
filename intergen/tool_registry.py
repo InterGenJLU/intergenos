@@ -1614,6 +1614,8 @@ _READ_FROM_OUTSIDE = {
     "picture": "the picture {}",
     "command": "what the command {} brought back",
     "tool": "what the outside tool {} answered",
+    # A conversation opened again whose file keeps no list (IngressTracker.take_up).
+    "not known": "not known, for it was saved without a list",
 }
 #: How many of them a card names, the latest; the others are counted.
 _NAMED_ON_A_CARD = 4
@@ -1627,7 +1629,7 @@ def read_before_sentence(tool_name: str, tracker: IngressTracker) -> str:
         return ""
     named: list[str] = []
     for kind, name in tracker.read_from_outside():
-        words = _READ_FROM_OUTSIDE[kind].format(name_in_quotes(name))
+        words = _READ_FROM_OUTSIDE.get(kind, "{}").format(name_in_quotes(name))
         if words in named:
             named.remove(words)
         named.append(words)

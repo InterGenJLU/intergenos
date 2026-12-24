@@ -1405,6 +1405,7 @@ class WebServer:
                         ctx.current_session_id,
                         ctx.session_history,
                         source_interface=ctx.source_interface,
+                        ingress=ctx.conversation.ingress_tracker.kept(),
                     )
                 except Exception:
                     logger.debug("Failed to persist session on disconnect",
@@ -2441,7 +2442,8 @@ class WebServer:
         if ctx.session_history and ctx.current_session_id:
             try:
                 self._sessions.save(ctx.current_session_id, ctx.session_history,
-                                    source_interface=ctx.source_interface)
+                                    source_interface=ctx.source_interface,
+                                    ingress=ctx.conversation.ingress_tracker.kept())
             except Exception:
                 logger.debug("incremental session persist failed", exc_info=True)
         await self._send_session_list(ctx)
@@ -3016,6 +3018,7 @@ class WebServer:
                     ctx.current_session_id,
                     ctx.session_history,
                     source_interface=ctx.source_interface,
+                    ingress=ctx.conversation.ingress_tracker.kept(),
                 )
             except Exception:
                 logger.debug("Failed to persist session on switch",
@@ -3034,6 +3037,10 @@ class WebServer:
         loaded = self._sessions.load(session_id)
         ctx.session_history = (loaded.get("messages")
                                if loaded and loaded.get("messages") else [])
+        if ctx.session_history:
+            # Its messages come back before the model, and with them what was
+            # read from outside in it: the gate and a write's card go on from it.
+            ctx.conversation.ingress_tracker.take_up(loaded.get("ingress"))
 
         logger.info("Session switched to %s (client=%s, history=%d msgs)",
                      session_id, ctx.client_id,
@@ -3214,6 +3221,7 @@ class WebServer:
                     ctx.session_history,
                     category=data.get("category", ""),
                     source_interface=ctx.source_interface,
+                    ingress=ctx.conversation.ingress_tracker.kept(),
                 )
             except Exception:
                 logger.debug("Failed to persist session on new_session",
