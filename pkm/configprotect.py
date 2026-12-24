@@ -25,19 +25,49 @@ Three-step API designed for use from cmd_upgrade:
     #                            whose baseline ratchets after deploy
     # plan["pkmnew_writes"] — list of (staging_src, live_pkmnew_dest)
     #                        tuples for materialize_pkmnew_sidecars
+    # plan["with_the_line"] — list of (staging_src, live_dest, line) tuples
+    #                        for lay_down_with_the_line; their paths stand
+    #                        in plan["protect"] too
 
     # ... deploy tar with --exclude for plan["protect"] entries ...
+    # ... lay_down_with_the_line(plan["with_the_line"]) ...
 
     written = materialize_pkmnew_sidecars(plan["pkmnew_writes"])
     ratchet_baselines(db, plan["update_baselines"])
     summary = summary_lines(written)
 """
 
+import hashlib
 import os
 import shutil
 from pathlib import Path
 
 from .database import _sha256
+
+# THE ONE LINE THE INSTALLER ADDS. At the end of an installation the installer
+# writes the medium it came from into /etc/os-release (IMAGE_VERSION,
+# installer/backend/config.py), after pkm laid the file down and recorded what
+# was shipped. Read as a person's edit, that line kept the whole file back at
+# every upgrade: a machine brought to a new release went on saying that it was
+# the old one. Where that line is all that differs from what was shipped,
+# nobody has edited the file: the new one is laid down and the line goes with
+# it. Whatever else differs is an edit, and is kept as before.
+INSTALLERS_LINE = {"etc/os-release": b"IMAGE_VERSION="}
+
+
+def _apart_from_the_installers_line(rel, live_path, staging_path):
+    """(sha256 of the live file without the installer's line, that line).
+    None where the installer adds no line to this file, where not exactly one
+    stands in it, and where the new stock brings one of its own."""
+    start = INSTALLERS_LINE.get(rel)
+    if start is None:
+        return None
+    lines = live_path.read_bytes().splitlines(keepends=True)
+    added = [line for line in lines if line.startswith(start)]
+    if len(added) != 1 or any(line.startswith(start) for line in staging_path.read_bytes().splitlines()):
+        return None
+    rest = b"".join(line for line in lines if not line.startswith(start))
+    return hashlib.sha256(rest).hexdigest(), added[0]
 
 
 def prepare_config_protection(staging, file_list, live_root, db):
@@ -52,7 +82,7 @@ def prepare_config_protection(staging, file_list, live_root, db):
         db: PackageDB instance.
 
     Returns:
-        dict with three fields:
+        dict with four fields:
           protect: list[str] — relative paths to EXCLUDE from the deploy
             tar invocation. For each of these the live file must remain
             untouched (user-edited content preserved), and a .pkmnew
@@ -63,12 +93,17 @@ def prepare_config_protection(staging, file_list, live_root, db):
             so subsequent upgrades treat the new stock as the baseline.
           pkmnew_writes: list[tuple[str, str]] — (staging_src, live_dest)
             tuples passed to materialize_pkmnew_sidecars after deploy.
+          with_the_line: list[tuple[str, str, bytes]] — unedited files that
+            hold the installer's own line (INSTALLERS_LINE): in "protect", so
+            that the archive does not lay them down, and in update_baselines;
+            lay_down_with_the_line writes them.
     """
     staging = Path(staging)
     live_root = Path(live_root)
     protect = []
     update_baselines = {}
     pkmnew_writes = []
+    with_the_line = []
 
     for rel in file_list:
         if rel.endswith("/"):
@@ -130,6 +165,15 @@ def prepare_config_protection(staging, file_list, live_root, db):
             # User has not edited. Tar deploy proceeds; baseline
             # ratchets forward to new_sha via ratchet_baselines after deploy.
             update_baselines[rel] = new_sha
+        elif (apart := _apart_from_the_installers_line(rel, live_path, staging_path)) and (
+                apart[0] in {recorded, new_sha} | db.recorded_checksums(rel)):
+            # Only the installer's line differs from what was shipped: by the
+            # baseline, or by the installed package's own record where a
+            # person took an earlier release's file over by hand and the
+            # baseline stayed behind.
+            protect.append(rel)
+            with_the_line.append((str(staging_path), str(live_path), apart[1]))
+            update_baselines[rel] = new_sha
         else:
             # User edited. Protect live file from tar overwrite; write
             # new stock as .pkmnew sidecar after deploy. Baseline stays
@@ -144,7 +188,33 @@ def prepare_config_protection(staging, file_list, live_root, db):
         "protect": protect,
         "update_baselines": update_baselines,
         "pkmnew_writes": pkmnew_writes,
+        "with_the_line": with_the_line,
     }
+
+
+def lay_down_with_the_line(files):
+    """Write each new file with the installer's line behind it. The old file
+    stands until the new one is whole on the disk. Returns (True, "") or
+    (False, why)."""
+    for src, dest, line in files:
+        part = dest + ".pkm-part"
+        try:
+            body = Path(src).read_bytes()
+            if body and not body.endswith(b"\n"):
+                body += b"\n"
+            with open(part, "wb") as out:
+                out.write(body + line)
+                out.flush()
+                os.fsync(out.fileno())
+            shutil.copymode(src, part)
+            os.replace(part, dest)
+        except OSError as e:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+            return False, f"{dest} could not be written ({e}); the old file stands"
+    return True, ""
 
 
 def materialize_pkmnew_sidecars(pkmnew_writes):

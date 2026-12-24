@@ -92,6 +92,7 @@ from .hookrecord import (
     KIND_FILE,
 )
 from .configprotect import (
+    lay_down_with_the_line,
     prepare_config_protection,
     materialize_pkmnew_sidecars,
     ratchet_baselines,
@@ -3072,6 +3073,8 @@ class PackageInstaller:
                 archive_path, self.root, exclude_paths=deploy_excludes,
                 reporter=reporter, counted_as="written into place",
             )
+            if ok:
+                ok, err = lay_down_with_the_line(config_plan["with_the_line"])
             if not ok:
                 if journal.stopped_install(self.db, self.root) == name:
                     record = journal.standing(self.db, self.root)

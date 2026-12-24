@@ -2281,6 +2281,13 @@ class PackageDB:
         ).fetchone()
         return row[0] if row else None
 
+    def recorded_checksums(self, path):
+        """The sha256 sums the installed packages' own records give for one
+        root-relative path: what each of them brought there."""
+        return {row[0] for row in self.conn.execute(
+            "SELECT checksum FROM files WHERE path = ? AND is_dir = 0 "
+            "AND checksum IS NOT NULL", (path.lstrip("/"),))}
+
     def update_original_checksum(self, path, new_checksum, commit=True):
         """Update the recorded original_checksum for a config-file path.
 
