@@ -314,6 +314,60 @@ def test_a_timer_of_the_system_and_a_question_are_none_of_these(asked):
     assert named_outright(asked) == "", asked
 
 
+@pytest.mark.parametrize("asked", [
+    # A file, a folder or a note that has one of them in its name or its content.
+    "create a file called meeting.txt", "make a folder for meeting notes", "create a meeting notes file in my documents",
+    "add the meeting notes to todo.txt", "make a file named appointment.md with the text hello", "make a meeting agenda for monday",
+    "save the file in my calendar folder", "make a meeting template", "write a meeting summary", "add a line about the meeting to my notes",
+    "put the notes in my calendar", "make a table for the appointment", "add a reminder to todo.txt", "add a reminder to my notes",
+    "add a reminder to the readme file", "create a note called reminder", "make a list of meetings", "add a calendar event to ~/plans.md",
+    # Code, and what a program of the desktop shows.
+    "create a timer in python", "make a countdown in javascript", "add an alarm to waybar", "set up an alarm for low battery",
+    "create a timer unit", "make a stopwatch app", "create a countdown page in html", "create a reminder script", "add a reminder to waybar",
+    "create a timer called backup", "set a timer for the backup", "set an alarm for a high cpu temperature", "make a calendar event parser",
+    "add a timer to my script", "set up a timer for shutdown", "make an alarm sound",
+    # A question.
+    "remind me the command for listing files", "remind me the password", "remind me again how to list files", "remind me in one word what a kernel is",
+    "remind me in python how to open a file", "remind me on linux where the logs are", "remind me of the command", "remind me at what time it starts",
+    "hey, tell me the time and set a timer for 5 minutes",
+    "wake me up when the build is done", "make my appointment earlier", "set up the meeting room",
+])
+def test_the_timer_or_the_meeting_must_be_the_thing_asked_for(asked):
+    from intergen.howto import named_outright
+    assert named_outright(asked) == "", asked
+
+
+@pytest.mark.parametrize("asked", [
+    "can you write a script to stop the assistant", "can you make a file that says how to uninstall the assistant",
+    "I want a line in my notes on how to disable the assistant",
+])
+def test_a_file_or_code_about_the_assistant_is_asked_for_itself(asked):
+    from intergen.howto import named_outright
+    assert named_outright(asked) == "", asked
+
+
+@pytest.mark.parametrize("asked, entry", [
+    ("set a timer", TIMER), ("set an alarm", TIMER), ("start a timer for 1 hour and 30 minutes", TIMER), ("set a 10 minute timer for the pasta", TIMER),
+    ("set a timer for 10 minutes for the pasta please", TIMER), ("start a countdown of 30 seconds", TIMER), ("set an alarm for 7", TIMER),
+    ("set an alarm for 7am tomorrow", TIMER), ("set an alarm at 6:30 to wake me up", TIMER), ("set a 7 am alarm", TIMER),
+    ("set an alarm for every weekday at 6.45", TIMER), ("set an alarm for half past six", TIMER), ("set an alarm for 9 a.m.", TIMER),
+    ("wake me up tomorrow at 6", TIMER), ("wake me in 20 minutes", TIMER), ("wake me up", TIMER), ("remind me tomorrow", TIMER),
+    ("remind me in 20 minutes to check the oven", TIMER), ("remind me on friday about the rent", TIMER), ("remind me at noon", TIMER),
+    ("remind me that the car is in the shop", TIMER), ("remind me again in an hour", TIMER), ("remind me to back up my files", TIMER),
+    ("hey, set a timer for five minutes", TIMER), ("please remind me later today to call the bank", TIMER),
+    ("remind me every day at 9 to take my pills", TIMER), ("set a reminder for the dentist", TIMER), ("add a reminder to buy milk", TIMER),
+    ("give me a reminder in 5 minutes", TIMER), ("set a reminder for tomorrow at 9 to call the bank", TIMER), ("make a reminder about the milk", TIMER),
+    ("schedule a meeting", CALENDAR), ("schedule a meeting with Bob on friday at 3", CALENDAR), ("set up a meeting for tomorrow at 10", CALENDAR),
+    ("make a doctor's appointment for tuesday", CALENDAR), ("book an appointment for a haircut", CALENDAR),
+    ("add lunch with anna to my calendar for monday at noon", CALENDAR), ("schedule a meeting called standup every monday", CALENDAR),
+    ("create a calendar event for my birthday", CALENDAR), ("add a meeting to my calendar", CALENDAR), ("put it on my calendar", CALENDAR),
+    ("schedule a team meeting to discuss the budget", CALENDAR), ("make an appointment with the dentist for the 5th of may", CALENDAR),
+])
+def test_an_everyday_way_to_ask_for_one_is_read(asked, entry):
+    from intergen.howto import named_outright
+    assert named_outright(asked) == entry, asked
+
+
 def test_the_text_on_the_assistant_gives_the_steps_that_hold():
     (text,) = [e.answer for e in HowtoCorpus(data_dir=DATA)._entries if e.id == OFF]
     # The unit is enabled for every account, so a "disable" in one does not hold; a mask does.

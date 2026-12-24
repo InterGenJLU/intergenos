@@ -289,22 +289,47 @@ NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry
 # WHAT AN APP OF THE DESKTOP DOES AND THE ASSISTANT DOES NOT: a timer, an alarm,
 # a reminder, an entry in the calendar. One model promised to remind the person,
 # another tried a command, "start a 5 minute timer" was asked which service it
-# meant. A timer of the system ("start the backup timer", "a timer that runs my
-# script") is none of these, and a request with another beside it is split first.
+# meant. It has to be THE THING ASKED FOR: behind it stand a time, a person or a
+# purpose and never another thing ("a meeting agenda", "an alarm to waybar", "a
+# timer in python"), and before it no file and no code. What a word leaves open
+# goes on as before: a file that is not made costs more than this text missed. A
+# timer of the system ("start the backup timer") is none of these, and a request
+# with another beside it is split first.
 _LEAD = (r"(?:(?:please|hey|hi|ok|okay|just|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|i'd\s+like\s+you\s+to)[\s,]+)*")
 _REST = r"(?:[^.?!]|\.(?=\S))"
-_SPAN = r"(?:\d+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty[ -]?five|half\s+an)[\s-]*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)"
+_NUMBER = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+_SPAN = (rf"(?:(?:\d+(?:[.,]\d+)?|an?|{_NUMBER}|fifteen|twenty|thirty|forty[ -]?five|sixty|ninety|half\s+an|a\s+(?:few|couple\s+of))"
+         r"[\s-]*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?)(?:\s+and\s+a\s+(?:half|quarter)|\s+from\s+now)?)")
+_CLOCK = (rf"(?:(?:\d{{1,2}}(?:[:.]\d{{2}})?|{_NUMBER}(?:\s+(?:fifteen|thirty|forty[ -]?five))?|(?:half|quarter)\s+(?:past|to)\s+(?:\d+|{_NUMBER}))"
+          r"(?:\s*(?:[ap]\.?m\b\.?|o'?clock))?|noon|midday|midnight)")
+_DAY = (r"(?:(?:later\s+)?today|later|tonight|tomorrow|(?:(?:this|next|every|each|the)\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekdays?|weekend"
+        r"|morning|afternoon|evening|night)|(?:this|next|every|each)\s+(?:hour|day|week|month|year)"
+        r"|(?:the\s+)?\d{1,2}(?:st|nd|rd|th)(?:\s+of\s+[a-z]+)?"
+        r"|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?)")
+_WHEN = (rf"(?:[\s,]+(?:(?:for|of|at|in|on|by|from|to|until|after|before|and)\s+)?(?:(?:about|around|exactly)\s+)?"
+         rf"(?:every\s+)?(?:{_SPAN}|{_DAY}|{_CLOCK})(?![\w:]))+")
+_KINDLY = r"(?:[\s,]+(?:now|please|right\s+now|for\s+me|thanks|thank\s+you))*\s*[.?!]*"
 _MAKES = r"(?:set|start|create|make|add|give|put|schedule)(?:\s+(?:up|me|us))?\s+(?:(?:an?|another|my|some)\s+)?"
+_FOR_IT = rf"(?:\s+(?:(?:for|called|named)|to\s+(?:wake|remind)\s+(?:me|us))\b{_REST}+)"
+_A_FILE_OR_CODE = (r"(?:files?|folders?|director(?:y|ies)|documents?|docs?|notes?|notebooks?|scripts?|lines?|code|programs?|functions?|class(?:es)?"
+                   r"|commands?|pages?|templates?|tables?|lists?|spreadsheets?|config(?:s|uration)?|accounts?)")
+_NAMES_A_FILE_OR_CODE = re.compile(rf"\b{_A_FILE_OR_CODE}\b|[\w-]{{2,}}\.[a-z]\w{{0,4}}\b|(?:^|\s)[~/.][\w/.]", re.IGNORECASE)
 _SETS_A_TIMER = re.compile(
-    rf"{_LEAD}(?:remind\s+(?:me|us)\s+(?!(?:what|how|who|whom|whose|where|which|why|when|whether|if|of|again)\b){_REST}+"
-    rf"|wake\s+me(?:\s+up)?\b{_REST}*"
-    rf"|{_MAKES}(?:{_SPAN}\s+)?(?:(?:kitchen|egg|countdown)\s+)?(?:timers?|countdowns?|stopwatch)(?:\s+(?:for|of|in|now|please)\b{_REST}*)?"
-    rf"|{_MAKES}(?:{_SPAN}\s+)?(?:new\s+)?(?:alarms?|reminders?)(?:\s+(?:for|at|to|in|on|about|that|tomorrow|tonight|every|now|please)\b{_REST}*)?)"
-    r"\s*[.?!]*", re.IGNORECASE)
+    rf"{_LEAD}(?:remind\s+(?:me|us)(?:\s+(?:to|about|that)\s+{_REST}+|(?:\s+again)?{_WHEN}(?:\s+(?:to|about|that|of|for)\s+{_REST}+)?)"
+    rf"|wake\s+(?:me|us)(?:\s+up)?(?:{_WHEN}{_FOR_IT}?)?"
+    rf"|{_MAKES}(?:(?:kitchen|egg|countdown)\s+)?(?:timers?|countdowns?|stopwatch|alarms?)(?:{_WHEN}{_FOR_IT}?)?"
+    rf"|{_MAKES}(?:{_SPAN}|{_CLOCK})\s+(?:(?:kitchen|egg|countdown)\s+)?(?:timer|countdown|alarm|reminder)(?:{_WHEN})?{_FOR_IT}?"
+    rf"|{_MAKES}(?:new\s+)?reminders?(?:{_WHEN})?(?:\s+(?:about|that|for)\s+{_REST}+"
+    # "a reminder to buy milk", and not "a reminder to my list", "to waybar", "to notes.txt".
+    rf"|\s+to\s+(?!(?:the|an?|my|our|your|this|that|these|those)\b|\S*[./~]\S|(?:\S+\s+)?{_A_FILE_OR_CODE}\b)\S+\s+{_REST}+)?)"
+    rf"{_KINDLY}", re.IGNORECASE)
 _ADDS_TO_THE_CALENDAR = re.compile(
-    rf"{_LEAD}(?:(?:add|put|enter|write|save)\s+{_REST}+\s+(?:to|on|in|into)\s+(?:my|the|our)\s+calendar\b{_REST}*"
-    rf"|(?:schedule|book|plan|set\s+up|create|make|add)\s+(?:me\s+)?(?:an?|my|the)\s+(?:\w+\s+){{0,2}}"
-    rf"(?:meeting|appointment|calendar\s+(?:entry|event))\b{_REST}*)\s*[.?!]*", re.IGNORECASE)
+    rf"{_LEAD}(?:(?:add|put|enter|write|save)\s+{_REST}+\s+(?:to|on|in|into)\s+(?:my|the|our)\s+calendar(?:\s+app(?:lication)?)?"
+    rf"(?:{_WHEN})?(?:\s+(?:for|with|about|called|named|at)\s+{_REST}+)?"
+    r"|(?:schedule|book|plan|set\s+up|create|make|add)\s+(?:me\s+)?(?:an?|another|my|the)\s+"
+    r"(?:(?!(?:for|of|about|named|called|in|to|with|from|on|at|the|and|or|that|which)\b)[\w'-]+\s+){0,2}"
+    rf"(?:meeting|appointment|calendar\s+(?:entry|event))(?:{_WHEN})?(?:\s+(?:with|for|about|called|named|at)\s+{_REST}+"
+    rf"|\s+to\s+(?:discuss|talk|review|go\s+over)\b{_REST}+)?){_KINDLY}", re.IGNORECASE)
 _AND_ANOTHER = re.compile(
     r"(?:,|;|\band\b|\bthen\b)\s*(?:then\s+|also\s+)?(?:tell|show|look|check|open|what|what's|how|who|where|when|why|is|are|do|does|can"
     r"|could|give|list|find|turn|set|start|stop|install|update|remind|play|search|explain)\b", re.IGNORECASE)
@@ -325,10 +350,10 @@ def named_outright(query: str) -> str:
     said = " ".join(query.replace("\u2019", "'").split())
     if _POWERS_THE_COMPUTER.fullmatch(said):
         return "desktop-power-off"
-    if not _AND_ANOTHER.search(said):
+    if not _AND_ANOTHER.search(said, re.match(_LEAD, said, re.IGNORECASE).end()):
         if _SETS_A_TIMER.fullmatch(said):
             return "igos-timer"
-        if _ADDS_TO_THE_CALENDAR.fullmatch(said):
+        if _ADDS_TO_THE_CALENDAR.fullmatch(said) and not _NAMES_A_FILE_OR_CODE.search(said):
             return "igos-calendar-entry"
     found = _ENDS_ITSELF.search(said)
     if found is None:
@@ -336,6 +361,9 @@ def named_outright(query: str) -> str:
     before = re.split(r"[.?!;]\s+", said[:found.start()])[-1]
     # A bare request that goes on is two: "turn yourself off and tell me the time".
     if not before.strip() and re.match(r"\s+and\b", said[found.end():]):
+        return ""
+    # "Can you write a script to stop the assistant" asks for the script.
+    if _NAMES_A_FILE_OR_CODE.search(before):
         return ""
     return "igos-assistant-off" if _ASKS_IT.fullmatch(before) else ""
 
