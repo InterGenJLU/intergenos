@@ -864,6 +864,17 @@ _PACKAGE_NAME_SKIP = frozenset({
 })
 
 
+# "Install all updates", "get the latest updates": the update of the machine,
+# and no package named "all" or "updates". An update of one program names it
+# ("install the update for firefox").
+_INSTALLS_THE_UPDATES_RE = re.compile(
+    r"\b(?:install|get|apply|download(?:\s+and\s+install)?)\s+(?:me\s+)?"
+    r"(?:(?:all|any|every|the|my|these|those|of|new|newest|latest|available|pending|outstanding|remaining|recent|"
+    r"security|system|software|package)\s+)*(?:updates?|upgrades?|patches)\b"
+    r"(?!\s+(?:for|to|of)\s+(?!(?:my|the|this)\s+(?:system|machine|computer|laptop|pc|os)\b|me\b|everything\b))",
+    re.IGNORECASE)
+
+
 # A removal read for a wish, in the shape of a row of _STOPPED_ACTS (safety):
 # what it asked for, and nothing the code offers in its place.
 _REMOVAL_WISH = ("remove", re.compile(r"\b(?:remove|uninstall)\b", re.IGNORECASE),
@@ -1188,6 +1199,10 @@ def _typed_service_act(text: str) -> "str | None":
     if read is None or not (read["run"] or read["sudo"] or read["root"]):
         return None
     return f"{read['act'].lower()} {read['unit'].rstrip('.')}"
+
+
+# "Reboot" with nothing beside it, as the last part of a request is ("... and reboot").
+_REBOOTS_RE = re.compile(r"^\s*(?:(?:and|then|please)\s+)*reboot[\s.!]*$", re.IGNORECASE)
 
 
 # "run ls /root as root": "as root" is the person's word for sudo, and no
@@ -25625,6 +25640,7 @@ class ConversationRouter(RouterInterface):
             # the person could do with what it finds is no install asked for.
             user_input = _package_wishes.without_what_could_be_done(user_input)
             user_input = self._REMOVES_A_PROGRAM_RE.sub("remove ", user_input)
+            user_input = _INSTALLS_THE_UPDATES_RE.sub("update everything", user_input)
             low = user_input.lower()
             parts = low.split()
             # A package's currency, roll-back, installed status or availability is
@@ -26277,6 +26293,10 @@ class ConversationRouter(RouterInterface):
         asked = (text or "").strip()
         if not asked:
             return None
+        if _REBOOTS_RE.match(asked):
+            # The keyword stage says that restarting the machine is the
+            # person's (_no_such_service_told).
+            return "restart this machine"
         service_act = _typed_service_act(asked)
         if service_act is not None:
             # systemctl's own command typed for an act on one service: the
