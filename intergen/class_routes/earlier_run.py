@@ -19,10 +19,10 @@ _ENDED = ("crash", "crashed", "crashing", "freeze", "froze", "frozen", "freezing
           "go off", "went off", "last boot", "previous boot", "last run", "previous run")
 _SUBJECTS = (("ended", _ENDED,
               "why what what's which when was were did does keep keeps had been last previous latest time night yesterday today before "
-              "error log go goes went wrong happen happened properly cleanly clean correctly normally unexpectedly suddenly randomly itself own "
-              "boot start run up after again computer machine laptop pc"),)
+              "error log go goes went wrong happen happened caused properly proper cleanly clean correctly normally normal ok okay fine right well "
+              "one unexpectedly unexpected suddenly randomly itself own on order just earlier boot start run up after again computer machine laptop pc"),)
 # "Restart my computer" and "when should I reboot" are no question of what was.
-_WAS = re.compile(r" (?:did|does|was|were|has|had|crashed|froze|went|errors?|happened) ")
+_WAS = re.compile(r" (?:did|does|was|were|has|had|crashed|froze|went|errors?|happened|caused|keeps) | why $")
 # Of the machine, or of its last run; "what crashed" and "why did firefox crash" are of a program.
 _OF_THE_MACHINE = re.compile(r" (?:computer|machine|laptop|pc|system|desktop|notebook|box|it|last|previous|before) ")
 _WITH_ITS_LOG = re.compile(r" (?:why|what|what's|errors?|wrong|log|happened|crash\w*|freez\w+|froze|frozen|hang|hung|keeps?) ")

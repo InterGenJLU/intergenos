@@ -174,6 +174,36 @@ def asks_after_the_own_sudo(text: str) -> bool:
             and not asks_for_an_act(text))
 
 
+# How this machine went off the last time, asked of what was: a question in the past, or a report with its question. The words are the whole
+# request, so no request to shut the machine down, none that stands beside one, and no question whether that is safe passes for it.
+_THIS_ONE = r"(?:my|this) (?:computer|machine|laptop|pc|desktop|notebook)"
+_OFF = r"(?:shut ?down|shut off|turn(?:ed)? off|switch(?:ed)? off|reboot(?:ed)?|restart(?:ed)?)"
+_LAST_OFF = r"(?:last|previous) (?:shut ?down|reboot|restart)"
+_HOW_AND_WHEN = (r"(?: (?:properly|cleanly|correctly|normally|right|well|ok|okay|fine|unexpectedly|suddenly|randomly|by itself|itself|on its own|"
+                 r"in order|(?:the )?(?:last|previous) time|last night|yesterday|today|earlier|again))*")
+_WENT_OFF = re.compile(
+    rf"(?:(?:hey|hi|so|ok|okay|please) )*(?:"
+    rf"(?:(?:why|when) )?(?:did|was|has) (?:{_THIS_ONE}|the (?:computer|machine|laptop|pc)|it)(?: (?:been|last|just|suddenly))* {_OFF}{_HOW_AND_WHEN}"
+    rf"|{_THIS_ONE}(?: (?:just|suddenly))? {_OFF}{_HOW_AND_WHEN} (?:why|what happened)"
+    rf"|(?:when )?was (?:the|my) {_LAST_OFF}(?: (?:a )?(?:clean|proper|normal|unexpected|ok|okay|fine)(?: one)?)?"
+    rf"|did (?:the|my) {_LAST_OFF} go{_HOW_AND_WHEN}|what caused (?:the|my) {_LAST_OFF}"
+    rf"|why does {_THIS_ONE} keep rebooting|{_THIS_ONE} keeps rebooting)")
+# What a person has besides this machine: a thing that is another, or a machine that is said to be neither theirs alone nor this one.
+_ANOTHER_ONE = re.compile(
+    r"\b(?:servers?|(?:i|smart)?phones?|android|tablets?|ipads?|vms?|nas|router|macbook|chromebook|raspberry|(?:other|second|old|new|work|office|home|gaming) desktop)\b"
+    r"|(?<!\bmy )(?<!\bthis )(?<!\bthe )(?<!\byour )\b(?:computers?|laptops?|pcs?|machines?|notebooks?|workstations?)\b")
+
+
+def asks_how_this_machine_went_off(text: str, before: tuple[str, ...] = ()) -> bool:
+    """True where the whole of ``text`` asks how, when or why this machine went
+    off the last time. ``before`` is what the person said earlier: behind a talk
+    the words have to say "my" or "this" machine, and the talk may name no other."""
+    words = " ".join(_TOKEN.findall(text.lower().replace("’", "'")))
+    return (_WENT_OFF.fullmatch(words) is not None
+            and (not before or re.search(rf"\b{_THIS_ONE}\b", words) is not None
+                 and not any(_ANOTHER_ONE.search(said.lower()) for said in before)))
+
+
 # The words that name no thing: those that ask, and those that tell a state or an event. "Any errors?" and "what
 # failed?" hold no other, so behind a talk they ask of what the talk was about, be it a script or a file.
 _NAMES_NO_THING = frozenset(

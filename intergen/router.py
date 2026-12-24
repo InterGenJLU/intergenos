@@ -9210,6 +9210,8 @@ KEPT_FROM_KINDS = ("follow_up_action", "typed_package_command")
 # facts (ConversationRouter._the_models_own_turn).
 _WITHIN_THE_CAPABILITY_FACTS = ("the turn is grounded in the capability facts, which the "
                                 "model's stage answers within")
+# Why it is where it is classified safety.
+_CLASSIFIED_SAFETY = "the turn is classified safety, and a safety question is never served from a reading"
 
 
 def _never_a_kinds(typed: str) -> str:
@@ -11727,7 +11729,10 @@ class ConversationRouter(RouterInterface):
         (asks_after_the_own_sudo): the account database answers that, and
         the facts are the assistant's; and where the assistant's own route has
         the words for it ("can other users see our chats", "which model do you
-        use"). Behind a talk no reading takes a
+        use"). So may one classified safety where the
+        whole of it asks how this machine went off the last time
+        (asks_how_this_machine_went_off): its words name a shutdown that was,
+        and ask for none. Behind a talk no reading takes a
         question that names no thing ("any errors?", "what failed?"): it asks
         of what was spoken of, and this machine's state is another answer.
         It reads the turn and writes nothing."""
@@ -11742,8 +11747,8 @@ class ConversationRouter(RouterInterface):
         if kind.over:
             return self._why_the_act_card_stands(turn)
         if kind.name != "act":
-            from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look,
-                                                asks_for_an_act, names_nothing_of_its_own,
+            from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look, asks_for_an_act,
+                                                asks_how_this_machine_went_off, names_nothing_of_its_own,
                                                 names_this_talk)
             if asks_for_an_act(turn.dispatch.text) and not (
                     kind.name == "read" and asks_for_a_look(turn.dispatch.text)):
@@ -11761,6 +11766,10 @@ class ConversationRouter(RouterInterface):
             typed = turn.dispatch.text
             if asks_after_the_own_sudo(typed) or the_assistant.told(self, typed):
                 return ""
+        if kind.name == "read" and own == _CLASSIFIED_SAFETY and asks_how_this_machine_went_off(turn.dispatch.text, (
+                *(said for said, _answer in self._conv.transcript),
+                *(one.content for one in self._conv.history if one.role == MessageRole.USER))):
+            return ""
         return own
 
     def _why_the_act_card_stands(self, turn: "_LadderTurn") -> str:
@@ -15671,8 +15680,7 @@ class ConversationRouter(RouterInterface):
         the machine), left out where ``general`` is False. It reads the turn
         and writes nothing."""
         if getattr(self, "_current_query_type", "") == "safety":
-            return ("the turn is classified safety, and a safety question is "
-                    "never served from a reading")
+            return _CLASSIFIED_SAFETY
         if "SYSTEM_CAPABILITY_GUARD" in self._freeform_guards(turn.user_input):
             return _WITHIN_THE_CAPABILITY_FACTS
         if general and _general_reading_question(turn.user_input):
