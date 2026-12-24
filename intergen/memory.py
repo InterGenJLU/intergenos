@@ -495,11 +495,12 @@ _TRANSPARENCY_PATTERNS = [
 # stick, this computer's memory and one named fact are other questions.
 _KEEPS_A_MEMORY_RE = re.compile(
     r"\s*(?:(?:so|and|but|hey|hi|hello|ok|okay|well)\b[\s,.!]*)*"
-    r"(?:(?:do|can|could|will|would)\s+you\s+"
+    r"(?:(?:(?:do|can|could|will|would)\s+you|are\s+you\s+able\s+to)\s+"
     r"(?:(?:actually|really|even|ever|still|always)\s+)?"
     r"(?:have\s+(?:a|your\s+own)\s+"
-    r"(?:(?:long[- ]?term|persistent|permanent|lasting|real)\s+)?memory"
-    r"|have\s+(?:(?:a|any)\s+)?memor(?:y|ies)\s+of\s+"
+    r"(?:(?:long[- ]?term|persistent|permanent|lasting|real|good)\s+)?memory"
+    r"|have\s+(?:long[- ]?term|persistent|permanent|lasting)\s+memory"
+    r"|(?:have|keep)\s+(?:(?:a|any)\s+)?memor(?:y|ies)\s+of\s+"
     r"(?:me|(?:what|the\s+things|anything|everything)\s+i\s+(?:say|said|tell\s+you|told\s+you))"
     r"|(?:remember|keep|save|store)\s+(?:things|facts|"
     r"(?:what|(?:the\s+)?things|anything|everything)\s+i\s+(?:say|tell\s+you|told\s+you)))"

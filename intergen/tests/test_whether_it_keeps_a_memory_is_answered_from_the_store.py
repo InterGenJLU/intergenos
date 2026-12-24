@@ -21,10 +21,12 @@ KEEPS = "Yes. What you ask me to remember, I keep on this machine until you ask 
 ASKED = ("do you have a memory", "Do you have a memory?", "hey, do you have a long term memory?", "can you remember things",
          "do you remember things I tell you?", "do you remember what I tell you", "will you remember what I tell you later",
          "do you keep what I tell you", "do you have any memory of me?", "is your memory persistent",
-         "do you really remember everything I say between sessions?")
+         "do you really remember everything I say between sessions?", "do you have long term memory?",
+         "do you have a good memory?", "are you able to remember things?", "do you keep a memory of what I tell you?")
 OTHER_QUESTIONS = ("how much memory do you have", "do you have a memory leak", "do you have a memory stick for me",
                    "do you remember my car", "do you have memory", "what is a memory", "do you remember to save files",
-                   "remember what I tell you about my car", "can you remember that my dog is rex", "do you have enough memory")
+                   "remember what I tell you about my car", "can you remember that my dog is rex", "do you have enough memory",
+                   "do you have good memory sticks", "are you able to remember my car")
 
 
 @pytest.mark.parametrize("text", ASKED)
