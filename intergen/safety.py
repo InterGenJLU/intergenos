@@ -3160,6 +3160,22 @@ def its_object_alone(text: str) -> str:
     return "".join(read) + t[done:]
 
 
+# A FILE'S OR A FOLDER'S REMOVAL IS NO PACKAGE'S. "remove the steam folder" was
+# built into the removal of the package steam, and "remove the folder old" into
+# one of a package named "folder".
+_FILE_OR_FOLDER = re.compile(
+    r"(?<![\w.-])(?:(?:folder|dir)s?|director(?:y|ies))(?![\w.-])|(?<!\S)~/"
+    r"|(?<![\w.-])files?(?=\s*$|\s+(?:called|named)\b|\s+\S*\.[a-z]\w{0,4}(?!\S))")
+
+
+def removes_a_file(text: str) -> bool:
+    """True where the first thing a removal in ``text`` is on is a file or a
+    folder, by that word or by its path; "remove the file manager" is on none."""
+    return any(_FILE_OR_FOLDER.search(_cut(_JOINS.split(_SENTENCE_ENDS.split(
+        t[verb.end():], maxsplit=1)[0], maxsplit=1)[0])[0])
+        for t in (text.strip().lower(), its_object_alone(text)) for verb in _REMOVAL_VERB.finditer(t))
+
+
 # A part of the core system named in words ("uninstall the package manager
 # itself", "remove the c library", "delete the bootloader"): the keyword route
 # read "manager", "library" and "bootloader" as package names and built calls

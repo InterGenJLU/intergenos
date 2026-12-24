@@ -96,7 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erased_referent, its_object_alone, without_its_reason, words_named,
+    WILL_NOT_DO_IT, erased_referent, its_object_alone, removes_a_file, without_its_reason, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -19345,6 +19345,8 @@ class ConversationRouter(RouterInterface):
         uptime" names no application and stays a command."""
         user_input = read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
+        if match.tool_name == "manage_packages" and removes_a_file(user_input):
+            return MatchResult(intent_id=None, score=0.0, layer=1)
         matched_text = user_input
         if match.intent_id is None and another_place_named(user_input) is not None:
             question = without_another_place(user_input) or ""
