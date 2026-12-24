@@ -867,6 +867,42 @@ def with_install_plan(call: ToolCall) -> ToolCall:
     return call if asked == args else replace(call, arguments=asked)
 
 
+def reading_alone(call: ToolCall) -> ToolCall:
+    """The call of the reading alone, for a model's line that is one plain
+    reading with filters behind its pipes (`lspci | grep -i wireless`); any
+    other call as it is.
+
+    The run tool has no shell, so such a line was refused whole, for a reading
+    the same tool makes when it is asked for alone. The filters are never run:
+    the call that comes back is what the gates decide, the record holds and the
+    model is told, and it carries what was left off (ToolCall.left_off). A line
+    that names one of the install's secret files anywhere stays whole, and is
+    refused as that."""
+    line = call.arguments.get("command") if isinstance(call.arguments, dict) else None
+    if call.name != "run_command" or not isinstance(line, str):
+        return call
+    from intergen.tools.run_command import reading_and_filters
+    split = reading_and_filters(line)
+    if split is None or _names_an_install_secret(call.arguments, ("command",)):
+        return call
+    reading, filters = split
+    return replace(call, arguments={**call.arguments, "command": reading}, left_off=filters)
+
+
+def _read_whole_or_withheld(call: ToolCall, result: ToolResult) -> ToolResult:
+    """The result of a reading whose filters were left off, withheld from the
+    model when it is longer than the model is handed whole
+    (llm.WHOLE_READING_CHARS): what the filter was to find may stand in the
+    part cut off, and a model that does not see it says it is not there."""
+    from intergen.llm import WHOLE_READING_CHARS
+    if not call.left_off or len(result.content or "") <= WHOLE_READING_CHARS:
+        return result
+    return replace(result, content_withheld=True, withheld_reason=(
+        f"`{call.arguments['command']}` ran, but it printed more than I can read whole, so I "
+        f"can't say what is in it and what is not. You can read all of it by running that "
+        f"command in a terminal."))
+
+
 def _pkm_sentence(commands: tuple[tuple[str, ...], ...], plan: dict | None = None) -> str:
     if plan is not None:
         sentence = _install_sentence(commands[0][-1], plan)
@@ -2279,6 +2315,7 @@ class ToolRegistry:
                 origin=origin,
                 search_ask=search_ask,
             )
+            result = _read_whole_or_withheld(call, result)
             _tspan.set_attribute("success", result.success)
             _tspan.set_attribute("executed", getattr(result, "executed", True))
             _tspan.set_attribute("blocked", getattr(result, "blocked", False))

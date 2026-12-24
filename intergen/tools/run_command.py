@@ -19,6 +19,7 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -96,6 +97,46 @@ def home_written_out(command: str) -> str:
         begins = not quote and sign.isspace()
         made.append(sign)
     return "".join(made)
+
+
+#: The programs that pick or order the lines and fields a pipe hands them. One
+#: that counts or adds up is no such filter (wc, grep -c, awk's END): its number
+#: stands nowhere in the reading.
+_FILTERS = frozenset({"grep", "head", "tail", "sort", "awk", "cut"})
+_COUNTS_RE = {"grep": re.compile(r"(?:^|\s)-(?:-cou|[A-Za-z]*c)"),
+              "awk": re.compile(r"\bEND\b")}
+
+
+def reading_and_filters(command: str) -> tuple[str, tuple[str, ...]] | None:
+    """(the reading, the filters) of a line that is one plain reading by the
+    safety classifier with nothing but filters behind its pipes; else None. Any
+    other sign of a second command, a redirection or a substitution makes the
+    line more than that; a quoted one is a sign of its word."""
+    parts, start = [], 0
+    for at, sign, quote in _signs(command):
+        after = command[at + 1:at + 2]
+        if (quote in ("'", "\\") or quote and sign not in "$`"
+                or quote and sign == "$" and after in (quote, " ")):
+            continue
+        if sign == "|" and after not in ("|", "&"):
+            parts.append(command[start:at].strip())
+            start = at + 1
+        elif sign in _SHELL_CONSTRUCT_CHARS:
+            return None
+    reading, *filters = parts + [command[start:].strip()]
+    if not filters or _SHELL_CONSTRUCT_CHARS & set(reading):
+        return None
+    for each in filters:
+        try:
+            program = shlex.split(each)[0]
+        except (ValueError, IndexError):
+            return None
+        counts = _COUNTS_RE.get(program)
+        if program not in _FILTERS or counts is not None and counts.search(each):
+            return None
+    if classify_command(reading) is not SafetyTier.AUTO:
+        return None
+    return reading, tuple(filters)
 
 
 # What a person is told when the sandbox refused the command a system call (its

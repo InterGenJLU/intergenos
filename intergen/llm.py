@@ -447,6 +447,12 @@ _TOOLLESS_MODIFIER_OVERRIDES = {name: _number_modifier_rules(bodies)
 #: used by the runtime identity line below and by the cases that pin it.
 MACHINE_NAME = "InterGenOS"
 
+#: How much of a reading whose filter was left off the model is handed
+#: (tool_registry.reading_alone); a longer one is told as too long to read whole
+#: and no model answers from a part of it. On a desktop machine lspci prints
+#: 5,646 characters and lspci -k 10,489.
+WHOLE_READING_CHARS = 12000
+
 
 def runtime_identity_line(served_model: str | None) -> str:
     """The sentence that says WHERE this assistant runs and WHAT serves it.
@@ -2368,7 +2374,10 @@ class LLMRouter(LLMInterface):
         # tokens, no answer). Tool results put the salient summary (counts,
         # headline) at the FRONT, so truncating the tail keeps the answer while
         # making synthesis fast. This guards every tool, not just packages.
-        _MAX_TOOL_RESULT_CHARS = 4000  # ~1k tokens — ample to synthesize from
+        # A reading whose filter was left off is handed whole: the line the
+        # filter was to find can stand past the cut.
+        _MAX_TOOL_RESULT_CHARS = (WHOLE_READING_CHARS if tool_call.left_off
+                                  else 4000)  # ~1k tokens — ample to synthesize from
         orig_result_len = len(tool_result)
         capped = orig_result_len > _MAX_TOOL_RESULT_CHARS
         if capped:

@@ -142,6 +142,7 @@ from intergen.request_frames import (
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
+    reading_alone,
 )
 # The service tool's own alias map ("ssh" is the unit sshd), imported rather
 # than re-listed so the unit the manager is asked about is by construction the
@@ -20224,6 +20225,26 @@ class ConversationRouter(RouterInterface):
         return _package_questions.availability_answer(
             name, self._pkm_record, said_absent=(kind in {"availability", "installed"}))
 
+    def ground_model_call(self, call: ToolCall,
+                          user_input: str) -> "ToolCall | str":
+        """A call the model built, as it is dispatched: the bus and the panel
+        both take it from here, before any gate reads it. A reading with filters
+        behind it is made alone (tool_registry.reading_alone), unless the person
+        typed that line: theirs is refused with its reason, as it was. A package
+        call without its object takes the one the person named
+        (ground_package_call)."""
+        made = reading_alone(call)
+        if made is not call:
+            line = call.arguments["command"]
+            asked = " ".join(line.split()).casefold()
+            if any(asked in " ".join((text or "").split()).casefold()
+                   for text in (user_input, getattr(self, "_turn_typed_text", None))):
+                return call
+            glass.emit("decision", "filters_left_off", detail={
+                "asked": line, "runs": made.arguments["command"],
+                "not_run": list(made.left_off)})
+        return self.ground_package_call(made, user_input)
+
     def ground_package_call(self, call: ToolCall,
                             user_input: str) -> "ToolCall | str":
         """A model-built package call that names no package (or a search with
@@ -21374,7 +21395,7 @@ class ConversationRouter(RouterInterface):
                 messages, tools=tool_schema_objs
             )):
                 if isinstance(chunk, ToolCall):
-                    grounded = self.ground_package_call(chunk, user_input)
+                    grounded = self.ground_model_call(chunk, user_input)
                     if isinstance(grounded, str):
                         package_ask = grounded
                         break
@@ -21501,7 +21522,7 @@ class ConversationRouter(RouterInterface):
                 # (ground_package_call): a package call that names no package
                 # takes the one the person named, or the turn asks the one
                 # question that names what is missing and runs nothing.
-                grounded = self.ground_package_call(handed.call, user_input)
+                grounded = self.ground_model_call(handed.call, user_input)
                 if isinstance(grounded, str):
                     return self._package_call_ask(user_input, grounded,
                                                   tool_calls, tool_results)

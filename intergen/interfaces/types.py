@@ -60,6 +60,9 @@ class ToolCall:
     arguments: dict[str, Any]
     call_id: str = ""
     source_of_request: "Provenance | None" = None  # required; validated in __post_init__
+    # The filters a model put behind this reading, which were never run
+    # (tool_registry.reading_alone); `arguments` is what runs.
+    left_off: "tuple[str, ...]" = ()
 
     def __post_init__(self) -> None:
         if self.source_of_request is None:

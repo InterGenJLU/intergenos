@@ -175,7 +175,7 @@ class TheToolRouteTellsTheBoundarysWords(_Checks):
 
     def test_a_shell_construct_is_told_the_executors_reason(self):
         result, _ = _route([ToolCall(name="run_command",
-                                     arguments={"command": "df -h | head -n 3"},
+                                     arguments={"command": "df -h | tee found.txt"},
                                      source_of_request=D)], "allow_once")
         self.assertToldInItsOwnWords(result.text, "no shell",
                                      "one plain command at a time")
