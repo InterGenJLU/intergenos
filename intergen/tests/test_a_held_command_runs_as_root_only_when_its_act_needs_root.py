@@ -53,6 +53,7 @@ from intergen.consent_dialog_sanitize import review_risk_copy, tier_effect_sente
 from intergen.interfaces.provenance import (
     ConversationTrustState, IngressTracker, Provenance, ToolRiskTier)
 from intergen.interfaces.types import ToolCall, ToolResult
+from intergen.package_questions import PackageRecord
 from intergen.provenance import verify_tool_call
 from intergen.scanner.policy import ScannerPolicy
 from intergen.tool_registry import (
@@ -138,6 +139,11 @@ class _Recorders:
 
         monkeypatch.setattr(ToolRegistry, "_dispatch_via_pkexec", dispatch)
         monkeypatch.setattr(tool_registry, "mint_token", lambda *a, **k: "stand-in-token")
+        # A package that is here already raises no card, so the package is one that is not here,
+        # whatever the machine under the test has.
+        monkeypatch.setattr(PackageRecord, "install_plan", lambda _, name: {
+            "packages": {name: "1.0-1"}, "sizes": "1 package, 1.0 MiB download, 2.0 MiB installed",
+            "license": ""})
 
     def run(self, command: str, ingress: bool, declared: Provenance):
         call = ToolCall(name="run_command", arguments={"command": command}, call_id="c",

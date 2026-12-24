@@ -244,7 +244,7 @@ class ThePlanIsPkmsOwn(unittest.TestCase):
                 return RepoManager.resolve_dependencies(self, asked, db)
 
         database = SimpleNamespace(root="/", close=lambda: None,
-                                   get_installed=lambda n: {"name": n} if n in installed else None)
+                                   get_installed=lambda n: dict(index[n]) if n in installed else None)
         with mock.patch("pkm.repo.RepoManager", Repo), \
                 mock.patch("pkm.journal.stopped_install", lambda *a: None), \
                 mock.patch.object(PackageRecord, "_database", lambda record: database):

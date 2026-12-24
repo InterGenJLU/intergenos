@@ -39,7 +39,9 @@ def _entry(name, version, **more):
 INDEX = {name: _entry(name, version) for name, version in (
     ("firefox", "140.9.0esr"), ("inkscape", "1.4.2"), ("htop", "3.4.1"), ("nano", "8.6"))}
 INDEX["code"] = _entry("code", "1.2", payload_license="Vendor Terms")
-HERE = {"firefox": "140.9.0esr", "inkscape": "1.4.2", "htop": "3.4.0", "local": "2.0", "code": "1.2"}
+INDEX["torn"] = _entry("torn", "1.0")
+HERE = {"firefox": "140.9.0esr", "inkscape": "1.4.2", "htop": "3.4.0", "local": "2.0", "code": "1.2",
+        "torn": ""}
 SAME = ("firefox is on this machine already, so there is nothing to install. firefox "
         "140.9.0esr-1 is installed, and it is the release the package index lists, so it is up "
         "to date as of the index this machine last synced.")
@@ -120,9 +122,9 @@ def test_its_state_is_the_records_own(turn, name, index, state):
 
 @pytest.mark.parametrize("name,machine", [
     ("nano", {}), ("firefox", {"stopped": "firefox"}), ("firefox", {"superseded": ("firefox",)}),
-    ("firefox", {"helpers": ("firefox",)}), ("code", {}),
+    ("firefox", {"helpers": ("firefox",)}), ("code", {}), ("torn", {}),
 ], ids=["not here", "its install stopped", "another took its place", "a vendor's installer",
-        "a vendor's program"])
+        "a vendor's program", "its release cannot be read"])
 def test_an_install_that_would_do_something_keeps_its_card(turn, name, machine):
     with _machine(**machine):
         _, cards, runner = turn(f"install {name}")

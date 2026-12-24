@@ -96,6 +96,15 @@ def whole_exchange(typed: str, *, locked: bool, route: bool):
 
 class EveryCodeOfferSaysItRunsOnThisMachine(unittest.TestCase):
 
+    def setUp(self):
+        # A package that is here already raises no card, so each is one that is not here, whatever
+        # the machine under the test has.
+        plan = mock.patch("intergen.package_questions.PackageRecord.install_plan", lambda _, name: {
+            "packages": {name: "1.0-1"}, "sizes": "1 package, 1.0 MiB download, 2.0 MiB installed",
+            "license": ""})
+        plan.start()
+        self.addCleanup(plan.stop)
+
     def test_the_card_for_another_machines_act_says_it_runs_here(self):
         for typed in INSTANCES:
             for locked in (True, False):
