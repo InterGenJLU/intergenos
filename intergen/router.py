@@ -26134,10 +26134,10 @@ class ConversationRouter(RouterInterface):
 
     def _no_such_service_told(self) -> "str | None":
         """What is said of an act on a service this machine does not have: that
-        nothing was done, and what the name is here where pkm's record or its
-        index knows it. The machine itself is told as what it is. None where
-        the word may be no service's name at all ("stop talking"), and the
-        turn goes on as an ordinary request."""
+        nothing was done, and where the ones it has are told. The machine
+        itself is told as what it is. None where the word may be no service's
+        name at all ("stop talking"), and the turn goes on as an ordinary
+        request."""
         named = self._no_such_service
         if named is None or self._last_dispatch_decline_reason != "service_unit_not_known":
             return None
@@ -26145,17 +26145,12 @@ class ConversationRouter(RouterInterface):
         if name in _THE_MACHINE:
             return ("I can't restart this machine for you, so it was not restarted. The power button in the menu at "
                     "the top right of the screen restarts it.") if named.act == "restart" else None
-        installed = " " not in name and self._installed_here(name)
-        indexed = " " not in name and not installed and self._package_in_index(name)
-        if not (named.called_one or installed or indexed or name in self._KNOWN_SERVICES
+        if not (named.called_one or name in self._KNOWN_SERVICES
                 or (named.act == "restart" and named.alone and name not in _NAMES_NO_SERVICE)):
             return None
         done = next(form for form in _ACTION_VERB_FORMS[named.act] if form.endswith("ed"))
-        listed = 'Ask me "what services are running" to see the ones it has.'
-        return f"This machine has no service called {named.name}, so nothing was {done}. " + (
-            f"{named.name} is installed as a program, with no service of that name. {listed}" if installed
-            else f'The package {name} is not installed here. Say "install {name}" and I will bring it up for your '
-                 "approval." if indexed else listed)
+        return (f"This machine has no service called {named.name}, so nothing was {done}. "
+                'Ask me "what services are running" to see the ones it has.')
 
     # "is <unit> running / active / up / enabled": the unit the reading below
     # (_extract_arguments, any position) takes from the same words, anchored

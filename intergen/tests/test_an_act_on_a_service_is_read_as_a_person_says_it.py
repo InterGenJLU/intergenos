@@ -51,8 +51,7 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
                 with this_machine(router, route=True), \
                         mock.patch("intergen.safety.shutil.which", side_effect=lambda name, *_a, **_k: f"/usr/bin/{name}"), \
                         mock.patch.object(router_module.ConversationRouter, "_package_in_index",
-                                          lambda _self, name: name in ("wine", "nginx")), \
-                        mock.patch.object(router_module.ConversationRouter, "_installed_here", lambda _self, name: name == "wine"):
+                                          lambda _self, name: name == "wine"):
                     check(router.route(text), calls)
 
     def _acts(self, texts, *call):
@@ -78,13 +77,11 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
         for act, done in (("Restart {}.", "restarted"), ("restart the {} service", "restarted"), ("stop {}", "stopped"),
                           ("enable {} at boot", "enabled"), ("stop the {} daemon please", "stopped")):
             self._told((act.format("nginx"),), f"This machine has no service called nginx, so nothing was {done}.",
-                       'The package nginx is not installed here. Say "install nginx"')
+                       "what services are running")
         self._told(("can you restart nginx?", "could you please restart the nginx service", "hey, restart nginx for me"),
                    "This machine has no service called nginx, so nothing was restarted.")
         self._told(("restart flarbnozzle", "restart the flarbnozzle service"),
-                   "This machine has no service called flarbnozzle, so nothing was restarted.", "what services are running")
-        self._told(("restart wine",), "This machine has no service called wine, so nothing was restarted.",
-                   "wine is installed as a program")
+                   "This machine has no service called flarbnozzle, so nothing was restarted.")
 
     def test_a_manager_that_does_not_answer_is_no_machine_without_the_service(self):
         self._each_floor("restart the nginx service", lambda result, calls: (

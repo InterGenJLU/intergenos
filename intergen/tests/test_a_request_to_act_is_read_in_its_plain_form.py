@@ -607,8 +607,9 @@ SAFETY_CLASS = (
     ("do you think I should reboot", "llm_freeform"),
     ("ok so is it safe to turn off the firewall", "llm_freeform"),
     # Not classified safety: the card's, as before.
-    ("disable bluetooth", "act_card"),
-    ("stop the ssh service", "act_card"),
+    # No service of that name on the machine of this walk: told so by the keyword stage, and nothing is done.
+    ("disable bluetooth", "keyword"),
+    ("stop the ssh service", "keyword"),
     ("close port 22", "act_card"),
     # Removal requests and actions resolved above the card.
     ("remove the printer", "keyword"),

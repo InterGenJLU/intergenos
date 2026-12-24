@@ -261,9 +261,11 @@ class ASentenceThatNamesNoUnitIsNotProposed(_Case):
         self.assertNothingLeft("restart everything")
 
     def test_restart_a_unit_this_machine_does_not_have(self) -> None:
-        self.assertNotProposed(
-            "restart frobnicatord", reason="service_unit_not_known",
-            words="the service manager knows no unit named 'frobnicatord'")
+        # The keyword stage says so itself; nothing is proposed or left.
+        result = self._turn("restart frobnicatord")
+        self.assertEqual(self._service_calls(), [])
+        self.assertTrue(result.text.startswith(
+            "This machine has no service called frobnicatord, so nothing was restarted."), result.text)
         self.assertNothingLeft("restart frobnicatord")
 
 
