@@ -2541,6 +2541,7 @@ def test_the_follow_up_entry_stands_where_its_step_stood_and_the_old_step_and_it
 
 IP = "ip"
 MY_IP = "what is my ip"
+MY_PUBLIC_IP = "what is my public ip"
 MY_IP_THERE = "what's my ip on that server?"
 THERE = "on that server"
 MY_IP_AND_MORE = "what is my ip and what is my hostname"
@@ -2608,9 +2609,10 @@ def test_an_address_question_is_claimed_firmly_for_the_codes_probes_and_the_clai
 
 
 @pytest.mark.parametrize("text, place, answered_by, probes, offered", [
-    (MY_IP, None, "_answer_ip_query", [IFCONFIG, "dig"], True),
+    (MY_PUBLIC_IP, None, "_answer_ip_query", [IFCONFIG, "dig"], True),
+    (MY_IP, None, "_answer_ip_query", [IFCONFIG], True),
     (MY_IP_THERE, THERE, "_answer_ip_elsewhere", [IFCONFIG], False),
-], ids=["this machine", "another place"])
+], ids=["the public address", "this machine", "another place"])
 def test_the_ip_entrys_act_notes_the_winner_then_the_stage_then_runs_its_probes_and_answers(
         h, monkeypatch, text, place, answered_by, probes, offered):
     _the_ip_entry_is_separated()
@@ -2633,7 +2635,7 @@ def test_the_ip_entrys_act_notes_the_winner_then_the_stage_then_runs_its_probes_
     assert own == [WON + ({"matched": True, **({"place": place} if place else {})},),
                    ("path_stage", (IP, "matched"), None)] + [("probe", (command,), None) for command in probes], own
     assert [call[0] for call in h.calls] == ["run_command"] * len(probes), h.calls
-    assert (router._conv.pending_ipv6_offer is not None) is offered     # the IPv6 offer follows this machine's answer
+    assert (router._conv.pending_ipv6_offer is not None) is offered     # a lookup is offered behind this machine's answer
 
 
 @pytest.mark.parametrize("text, given, word, fields", [
@@ -2710,7 +2712,7 @@ def test_a_turn_that_forbids_tools_has_each_of_the_ip_entrys_probes_stopped_at_t
     _path_notes(monkeypatch, notes)
     _trace_writes(monkeypatch, written)
     _the_acts_writes(h, monkeypatch, written)
-    result = router.route(MY_IP, decide_only=True)
+    result = router.route(MY_PUBLIC_IP, decide_only=True)
     assert h.calls == []                                                 # nothing dispatched
     declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
     assert [(d["tool"], d["reason"], d["path"], d["command"].split()[0]) for d in declined] == [
