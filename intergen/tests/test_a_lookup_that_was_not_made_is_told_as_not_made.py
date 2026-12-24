@@ -35,7 +35,10 @@ from intergen.router import _DIG_EXTERNAL_V4
 from intergen.tests.test_router_executes_recognised_search import _build_router
 from intergen.tools.run_command import RunCommandTool
 
-ASKED = "what is my ip address?"
+# The public address by name: asked in so many words, it is looked up on its turn.
+ASKED = "what is my public ip address?"
+# The plain question, which looks it up as well or offers to.
+ASKED_PLAINLY = "what is my ip address?"
 V4, V6 = "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
 IFCONFIG = ("enp5s0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"
             "        inet 192.0.2.17  netmask 255.255.255.0  broadcast 192.0.2.255\n"
@@ -113,6 +116,16 @@ class ALookupThatWasNotMadeIsToldAsNotMade(_AConversation):
         # Its yes would raise the same card.
         self.assertNotIn("Want your IPv6 too?", text)
         self.assertIsNone(self.router._conv.pending_ipv6_offer)
+
+    def test_the_plain_question_or_the_yes_to_its_offer(self):
+        for answer in NOT_RUN:
+            with self.subTest(answer=answer):
+                self.a_new_conversation()
+                text = self.says(ASKED_PLAINLY, answer)
+                if "I have not looked up your external IPv4. " not in text:
+                    self.assertEqual((self.cards, [run for run in self.ran if "dig" in run]), ([], []))
+                    text = self.says("yes", answer)
+                self.assertToldAsNotMade(text, "IPv4", answer)
 
     def test_the_address_question(self):
         for answer in NOT_RUN:
