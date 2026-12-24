@@ -12,7 +12,7 @@ by the syntax tree of router.py:
 A  THE CENSUS. The functions that touch the store, each with the notes it reads and the notes it writes, are the
    table below and no other: the three notes are read by the check alone. The store also keeps the record of the
    calls the floor withheld this turn (`withheld`: added to by _withhold_network_call, read by _network_withheld),
-   the fixed commands the registry did not run this turn (`refused`: kept by _run_fixed_command, read by
+   the fixed commands the registry did not run this turn (`refused`: kept by _run_code_call, read by
    _fixed_command_refused) and the clauses a re-entry's reader read whole (`reentry_read`: set by
    _act_on_resolved for the re-entry's own routing and given back after it, read by _reentry_clauses_read);
    none of them is one of the three. The store is reached in three forms only (an attribute of
@@ -64,7 +64,7 @@ CENSUS = {
     "_offer_the_held_call": (("act_plain_form",), ()),
     "_withhold_network_call": (("withheld",), ("withheld",)),
     "_network_withheld": (("withheld",), ()),
-    "_run_fixed_command": (("refused",), ("refused",)),
+    "_run_code_call": (("refused",), ("refused",)),
     "_fixed_command_refused": (("refused",), ()),
 }
 # what each write of `read` gives it

@@ -773,6 +773,7 @@ READS_THE_CONVERSATION = {
         "get_status": ("how many messages there are", ""),
         "_claim_pro_verb_follow_up": ("whether there is a conversation yet", ""),
         "_claim_follow_up_action": ("whether there is a conversation yet", ""),
+        "_carries_an_earlier_subject": ("whether there is a conversation yet", ""),
         "_recent_topic_is_web_search": ("whether our own last answer was about searching the web", ""),
         "_recent_tool_capability_topic": ("whether our own last answer named a tool", ""),
         "offer_a_held_model_call": ("this turn's own question", ""),
@@ -791,7 +792,8 @@ READS_THE_CONVERSATION = {
 #: Who is handed the talk without these exchanges, and so can write none of
 #: them: into a request to the model, an offer or a call.
 READS_THE_TALK = {"_ladder_opening", "_resolve_follow_up_referent", "_previous_ask_as_action", "_build_messages",
-                  "_build_system_map_messages", "_screen_synthesis"}
+                  "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
+                  "_take_the_act_just_asked"}
 #: Each writer named above, with a sentence that makes it write.
 WRITERS = {
     "_try_direct_ordinal": lambda r: r._try_direct_ordinal("what was my last question", 0.0),

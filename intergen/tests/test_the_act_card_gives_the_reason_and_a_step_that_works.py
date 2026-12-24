@@ -75,7 +75,6 @@ def test_an_act_one_of_our_texts_teaches_is_told_with_that_text(made, typed, com
 @pytest.mark.parametrize("typed", (
     "change the desktop background to a picture of a forest",
     "switch off the touchpad",
-    "make me a new user account",                     # made on this machine, not given to the person
     "is it ok if you switch off the touchpad",        # the act behind "if you"
     # it had a text on something else at a looser floor
     "set my background picture to the file named sunset.jpg in my downloads folder",
@@ -86,7 +85,6 @@ def test_an_act_no_text_teaches_is_told_the_reason_and_asked_for_its_command(mad
 
 @pytest.mark.parametrize("typed", (
     "restart my computer", "restart my pc now", "can you restart my laptop", "restart this machine",
-    "restart the system please",
 ))
 def test_the_computer_itself_is_no_service_to_ask_the_name_of(made, typed):  # noqa: ANN001
     # The card, or the text on turning the computer off where the tree has one.

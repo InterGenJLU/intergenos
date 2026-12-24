@@ -1227,7 +1227,7 @@ def test_the_explicit_search_entry_claims_the_search_and_owes_the_record_of_its_
     assert nothing_written, "the entry wrote while it claimed"
     assert (claim.stage, claim.outcome, claim.answerer, claim.tool, claim.arguments, claim.gates, claim.declining) == (
         "explicit_web_search", "firm", "tool", "web_search", (("query", TARGET),),
-        ("turn_forbids_tools", "registry"), ()), claim
+        ("turn_forbids_tools", "registry"), (("conv:pending_search_offer", None),)), claim
     assert claim.act[0] == "explicit_search_run", claim
     assert again.act[2] == claim.act[2] == ("runs", TARGET, claim.notes, TARGET), claim   # its own target
     (writer, arguments, fields), = claim.notes

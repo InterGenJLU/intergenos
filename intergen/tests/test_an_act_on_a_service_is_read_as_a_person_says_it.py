@@ -128,7 +128,7 @@ class AnActOnAServiceIsReadAsAPersonSaysIt(unittest.TestCase):
 
     def test_the_machine_itself_is_no_service(self):
         self._told(("restart my computer", "can you restart my laptop now", "restart this machine"),
-                   "I can't restart this machine for you, so it was not restarted.", "power button")
+                   "You do this yourself, so save your work first", "power button")
 
     def test_a_request_about_no_service_is_not_answered_as_one(self):
         def check(result, calls):

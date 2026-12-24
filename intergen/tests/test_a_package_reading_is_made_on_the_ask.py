@@ -158,7 +158,7 @@ def _a_route_out(monkeypatch):
 
 @pytest.mark.parametrize("typed,query", [
     ("find a pdf editor and install it", "pdf editor"),
-    ("find a good note-taking app and install it", "good note-taking app"),
+    ("find a good note-taking app and install it", "note-taking app"),
     ("search for a file manager app, and install it if it is missing", "file manager app"),
     ("find a video player and install it", "video player"),
 ])

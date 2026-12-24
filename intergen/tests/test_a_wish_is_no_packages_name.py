@@ -68,6 +68,9 @@ class _Machine:
             mock.patch("intergen.router._indexed_packages", return_value=names),
             mock.patch.object(ConversationRouter, "_package_in_index", lambda _self, name: name in names),
             mock.patch.object(ConversationRouter, "_pkm_record", _Record()),
+            mock.patch("intergen.package_questions.PackageRecord.install_plan", lambda _, name: {
+                "packages": {name: "1.0-1"}, "sizes": "1 package, 1.0 MiB download, 2.0 MiB installed",
+                "license": ""}),
             mock.patch("intergen.package_wishes.descriptions", return_value=DESCRIBED),
             mock.patch("intergen.package_wishes.applications", return_value=APPLICATIONS)]
         for p in self._patches:

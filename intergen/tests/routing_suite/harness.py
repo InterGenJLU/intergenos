@@ -136,7 +136,7 @@ UPDATE_RECORD = ('{"checked_at": 1767605400, "count": 0, "packages": [], "skippe
 # upgrade states its operation alone: the answer reads no more of it.
 NOT_STATED = object()
 PACKAGE_INDEX_ANSWERS = {"audacity": True, "bash": True, "curl": True, "discord": True, "docker": True,
-                         "encryption": False, "every": False, "firefox": True, "gimp": True, "git": True,
+                         "downloads": False, "encryption": False, "every": False, "firefox": True, "gimp": True, "git": True,
                          "gmip": False, "handbrake": True, "handrake": False, "hellp": False, "help": False,
                          "htop": True, "inkscape": True, "kernel": False, "libreoffice": True, "mpv": True,
                          "myself": False, "neovim": True, "nginx": True, "nmap": True, "nodejs": True,

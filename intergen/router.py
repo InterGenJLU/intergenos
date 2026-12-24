@@ -11994,7 +11994,7 @@ class ConversationRouter(RouterInterface):
                 or conv.pending_search_offer is not None):
             return None
         line, tool, _question, args, outcome = kept[0]
-        asked = next((m.content for m in reversed(conv.history or [])
+        asked = next((m.content for m in reversed(self._the_talk())
                       if getattr(m, "role", None) == MessageRole.USER), "") or line
         act = (line, tool, asked, args)
         if outcome == CARD_DECLINED:
@@ -12996,6 +12996,7 @@ class ConversationRouter(RouterInterface):
                          arguments=(() if how == "offered" else
                                     _held(spec["args"] or {"command": spec["display"]})),
                          gates=("turn_forbids_tools", "registry"),
+                         declining=(("note:_reoffer_reminder", None),),
                          act=("asked_act_changed", _s, _held(spec), how))
         runs_its_own = _runs_what_it_names(turn.user_input)
         # The wish to see the result ("run that command and show me the output")
@@ -13362,6 +13363,7 @@ class ConversationRouter(RouterInterface):
                      arguments=(("query", reading[1]),),
                      gates=("turn_forbids_tools", "registry"),
                      notes=() if unsettled else reading[2],
+                     declining=(("conv:pending_search_offer", None),),
                      act=("explicit_search_run", _s, reading))
 
     def _act_explicit_search_run(self, turn: "_LadderTurn", claim: "Claim"
@@ -14547,7 +14549,7 @@ class ConversationRouter(RouterInterface):
         # An earlier part that a barrier holds was declined as this one is.
         answer = WILL_NOT_DO_IT
         before = [(message.role, message.content or "")
-                  for message in self._conv.history or []]
+                  for message in self._the_talk()]
         parts = getattr(self, "_compound_earlier_parts", ())
         before += [(MessageRole.USER, part) for part in parts]
         nameless = {part for part in parts
@@ -27504,6 +27506,10 @@ class ConversationRouter(RouterInterface):
         request."""
         named = self._no_such_service
         if named is None or self._last_dispatch_decline_reason != "service_unit_not_known":
+            return None
+        if act_card.own_service_reason(f"{named.act} the {named.name} service"):
+            # The unit the assistant runs in is one of the person's own, which the
+            # system's manager does not list: the act card says what ending it means.
             return None
         if named.word in _THE_MACHINE:
             return ("I can't restart this machine for you, so it was not restarted. The power button in the menu at "

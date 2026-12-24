@@ -54,7 +54,8 @@ def named_manual(walked, monkeypatch, tmp_path):  # noqa: F811
         (tmp_path / page).parent.mkdir(exist_ok=True)
         (tmp_path / page).touch()
     monkeypatch.setattr(manual_page, "_MAN", tmp_path, raising=False)
-    monkeypatch.setattr(walker, "_reference", SimpleNamespace(lookup=lambda _text: NOTES, conventions=lambda: ""), raising=False)
+    monkeypatch.setattr(walker, "_reference", SimpleNamespace(
+        lookup=lambda _text: NOTES, conventions=lambda: "", reads_this_machine=lambda _text: False), raising=False)
 
     def chat(messages, **_fields):  # noqa: ANN001, ANN003, ANN202
         handed.append("\n".join(str(message.content) for message in messages))
