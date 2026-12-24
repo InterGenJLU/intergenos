@@ -4353,6 +4353,17 @@ def clause_residue(text: str, *, carried: "tuple[str, ...]" = (), a_search: bool
                           lambda clause: _clause_key(clause) in own or _clause_read_as_an_ask(clause))
 
 
+def _holds_only_the_question_shown(text: str, query: str) -> bool:
+    """Whether ``text`` says nothing but words of the search an offer showed,
+    in any order: "how much a generator costs" is "how much does a generator
+    cost", whose "does" leaves its verb without the s."""
+    shown = set(_reply_words(query))
+    if "does" in shown:
+        shown |= {word + ending for word in shown for ending in ("s", "es")}
+    said = set(_reply_words(text))
+    return bool(said) and said <= shown
+
+
 def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[str, ...]":
     """The reply clauses that accept only the staged search's own target."""
     def reads(clause):
@@ -4368,8 +4379,13 @@ def _search_acceptance_clauses_read(clauses: "list[str]", query: str) -> "tuple[
         named = _PRO_VERB_PREPOSITION_RE.fullmatch(bare)
         target = lookup.group(1) if lookup else named.group("rest") if named else ""
         words = set(_reply_words(target))
+        # The question said again beside the yes, by itself or in a search
+        # phrase of any form ("yes, do a web search for how much one costs"),
+        # adds nothing: the yes sends the words the offer showed.
+        asked = (target, _web_search_target(SemanticMatcher._normalize_input(bare)), bare)
         return bool(target in ("it", "that", "this", _clause_key(query))
-                    or words and words <= _staged_object_words(query, None))
+                    or words and words <= _staged_object_words(query, None)
+                    or any(_holds_only_the_question_shown(text or "", query) for text in asked))
     return tuple(clause for clause in clauses if reads(clause))
 
 
