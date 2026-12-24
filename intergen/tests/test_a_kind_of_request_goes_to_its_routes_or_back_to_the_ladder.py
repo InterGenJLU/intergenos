@@ -1,0 +1,451 @@
+"""A turn whose kind is named goes to that kind's own routes, and back to the
+ladder where they have no answer.
+
+intergen/route_dispatch.py holds a row a kind (KINDS), intergen/class_routes a
+file a route, and the walk (intergen/router.py) follows a kind at its one
+acting place. The namer is a module of its own: here a stand-in, as is every
+route but the tree's. These cases hold
+
+* THE TABLES AS THEY STAND: nine kinds, none switched on, no namer set, every
+  file of the routes loaded, and each fault of a row named in words;
+* A KIND THAT IS NOT FOLLOWED (switched off, not sure, of no row, not named,
+  a namer that raises or gives something else) leaves the turn the answer it
+  has without a namer, with the reason in the turn's one row;
+* A KIND THAT IS FOLLOWED is answered by its route before the entry that
+  claimed the turn acts;
+* THE TURNS NO KIND TAKES, whatever the namer says of them;
+* THE ORDER OF THE ROW, on stand-in entries: the entries first, the routes,
+  the entries then, and every other passed over; and where nothing answers,
+  the walk goes on from the first entry passed over, as without the kind,
+  with nothing run twice and nothing owed that was not owed before.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from intergen import class_routes, glass
+from intergen import route_dispatch as rd
+from intergen import router
+from intergen.interfaces.types import RouteResult
+from intergen.llm import TurnStopped
+from intergen.tests.routing_suite import harness
+
+ON = {"mark": None}
+SURE = rd.Named("manual", 0.9, "read")
+CLOCK = "what time is it"        # the direct answer's, with no kind followed
+
+
+@pytest.fixture(scope="module")
+def walked():
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, "locked", frozenset())
+    try:
+        yield made
+    finally:
+        made.close()
+
+
+@pytest.fixture
+def rows(monkeypatch):
+    """What the walk records of a turn's kind, in order, as (event, detail)."""
+    written, real = [], glass.emit
+
+    def emit(phase, event, *args, **fields):  # noqa: ANN001, ANN002, ANN003
+        if event.startswith("kind_"):
+            written.append((event, fields["detail"]))
+        return real(phase, event, *args, **fields)
+
+    monkeypatch.setattr(glass, "emit", emit)
+    return written
+
+
+def _answer(text: str) -> RouteResult:
+    return RouteResult(text=text, source="made_up", handled=True)
+
+
+def _kinds(monkeypatch, name: str, **fields) -> None:  # noqa: ANN001, ANN003
+    """The table with one row changed."""
+    monkeypatch.setattr(rd, "KINDS", tuple(
+        kind._replace(**fields) if kind.name == name else kind
+        for kind in rd.KINDS))
+
+
+def _namer(monkeypatch, says) -> list:  # noqa: ANN001
+    """A stand-in namer that says ``says`` (raised, where it is an error) of
+    every text; the texts it was asked."""
+    asked = []
+
+    def name_the_kind(text, embedder):  # noqa: ANN001
+        asked.append(text)
+        if isinstance(says, Exception):
+            raise says
+        return says
+
+    module = types.ModuleType("intergen.a_stand_in_namer")
+    module.name_the_kind = name_the_kind
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(rd, "NAMER", module.__name__)
+    return asked
+
+
+def _routes(monkeypatch, **answers) -> list:  # noqa: ANN001, ANN003
+    """Stand-in route files by name, each giving its answer (raised, where it
+    is an error); the names in the order they were asked."""
+    asked = []
+    for name, given in answers.items():
+        def answer(_router, _turn, _typed, name=name, given=given):  # noqa: ANN001
+            asked.append(name)
+            if isinstance(given, Exception):
+                raise given
+            return given
+        module = types.ModuleType(f"intergen.class_routes.{name}")
+        module.answer = answer
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(class_routes, "ROUTES",
+                        (*class_routes.ROUTES, *answers))
+    return asked
+
+
+def _said(walker, text: str) -> tuple:  # noqa: ANN001
+    walker.reset_conversation_state()
+    result = walker.route(text, decide_only=True)
+    return result.source, result.text
+
+
+# --------------------------------------------------- the tables as they stand
+
+def test_as_the_tables_stand_no_kind_is_switched_on_and_no_namer_is_set(
+        walked, rows):
+    assert [kind.name for kind in rd.KINDS] == [
+        "read", "manual", "web", "act", "memory", "self", "two", "words",
+        "refuse"]
+    assert {kind.mark for kind in rd.KINDS} == {rd.NOT_DISPATCHING}
+    assert rd.NAMER is None
+    assert _said(walked.router, CLOCK)[0] == "direct_answer"
+    assert rows == []
+
+
+def test_every_file_of_the_routes_is_named_and_loaded():
+    folder = Path(class_routes.__file__).parent
+    assert {file.stem for file in folder.glob("*.py")} == {
+        "__init__", *class_routes.ROUTES}
+    assert router.LADDER_ROUTES == class_routes.ROUTES
+    assert class_routes.faults(rd.NAMER) == ()
+    with pytest.raises(LookupError, match="'elsewhere' is no route"):
+        class_routes.answerer("elsewhere")
+
+
+def test_the_contract_allows_a_class_the_entries_its_kind_stands_first():
+    for row in rd.TABLE:
+        kind = rd.kind_named(rd.KIND_OF_CLASS[row.number])
+        assert (kind.first | kind.then) & row.stages.allowed, row.number
+        assert not kind.first & row.stages.forbidden, row.number
+
+
+@pytest.mark.parametrize("name, fields, said", [
+    ("read", {"first": frozenset({"elsewhere"})},
+     "the kind 'read' names no stage of the ladder: elsewhere"),
+    ("read", {"first": frozenset({"keyword"})},
+     "the kind 'read' names an entry first and then: keyword"),
+    ("read", {"routes": ("elsewhere",)},
+     "the kind 'read' names no route the walk holds: elsewhere"),
+    ("read", {"least_margin": 2},
+     "the kind 'read' has a least margin that is none: 2"),
+    ("read", {"least_margin": 0.0},
+     "the kind 'read' has a least margin that is none: 0.0"),
+    ("read", {"mark": "OFF"}, "the kind 'read' has a mark that is none: 'OFF'"),
+    ("act", ON, "the kind 'act' is switched on with no least margin"),
+    ("refuse", {"mark": None, "least_margin": 0.5},
+     "the kind 'refuse' is the protection's own and is switched on"),
+])
+def test_a_row_that_does_not_hold_is_named_and_nothing_is_dispatched(
+        monkeypatch, caplog, name, fields, said):
+    assert rd.kind_faults(router.LADDER_STAGES, router.LADDER_ROUTES) == ()
+    _kinds(monkeypatch, name, **fields)
+    assert rd.kind_faults(router.LADDER_STAGES, router.LADDER_ROUTES) == (said,)
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        loaded = router._dispatch_loaded.__wrapped__()
+    assert loaded == (None, f"the table: {said}")
+    assert said in caplog.text
+
+
+def test_a_name_of_two_rows_and_a_class_of_no_kind_are_faults(monkeypatch):
+    monkeypatch.setattr(rd, "KINDS", (*rd.KINDS, rd.Kind("web")))
+    assert rd.kind_faults(router.LADDER_STAGES) == (
+        "the kind 'web' has 2 rows",) * 2
+    monkeypatch.setattr(rd, "KINDS", rd.KINDS[1:-1])
+    assert rd.kind_faults(router.LADDER_STAGES) == (
+        "the classes are not each of one kind of the table",)
+
+
+def test_a_route_or_a_namer_that_cannot_be_loaded_is_named(monkeypatch):
+    monkeypatch.setattr(class_routes, "ROUTES", ("elsewhere",))
+    first, second = class_routes.faults("intergen.nowhere")
+    assert first.startswith("the route elsewhere cannot be loaded: Module")
+    assert second.startswith("the namer intergen.nowhere cannot be loaded: ")
+    assert class_routes.faults("intergen.glass")[1] == (
+        "the namer intergen.glass cannot be loaded: TypeError: "
+        "intergen.glass holds no function name_the_kind")
+
+
+# ------------------------------------------------- a kind that is not followed
+
+@pytest.mark.parametrize("says, fields, why", [
+    (SURE, {}, "switched off"),
+    (rd.Named("manual", 0.29, "read"), ON, "not sure"),
+    (rd.Named("poetry", 0.9), ON, "the table holds no such kind"),
+    (rd.Named(why="no embedder"), ON, "no embedder"),
+    (rd.Named(), ON, "the namer names none"),
+    (OSError("gone"), ON, "an error: OSError: gone"),
+    (("manual", 0.9), ON, "an error: TypeError: the namer gave what names no "
+                          "kind: ('manual', 0.9)"),
+    (rd.Named("manual", 9), ON, "an error: TypeError: the namer gave what "
+     "names no kind: Named(kind='manual', margin=9, runner_up=None, why='')"),
+])
+def test_a_kind_that_is_not_followed_leaves_the_turn_as_it_was(
+        walked, monkeypatch, rows, says, fields, why):
+    walker = walked.router
+    without = _said(walker, "who are you")
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "manual", routes=("made_up",), **fields)
+    named = _namer(monkeypatch, says)
+    assert _said(walker, "who are you") == without
+    assert named == ["who are you"] and asked == []
+    [(event, detail)] = rows
+    assert (event, detail["followed"], detail["why"]) == (
+        "kind_choice", False, why)
+
+
+# ----------------------------------------------------- a kind that is followed
+
+def test_a_kind_that_is_followed_is_answered_by_its_route(
+        walked, monkeypatch, rows):
+    path = []
+    monkeypatch.setattr(glass, "path_entry", lambda section, **entry:
+                        path.append((section, entry)))
+    asked = _routes(monkeypatch, silent=None, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "manual", routes=("silent", "made_up"), **ON)
+    _namer(monkeypatch, SURE)
+    assert _said(walked.router, CLOCK) == ("made_up", "the route's")
+    assert asked == ["silent", "made_up"]
+    assert rows == [("kind_choice", {
+        "kind": "manual", "margin": 0.9, "runner_up": "read",
+        "least_margin": 0.3, "followed": True, "why": "",
+        "entry": "direct_answer", "passed_over": True, "table_kind": None})]
+    assert ("screens", {
+        "screen": "dispatch", "verdict": "kind_route", "route": "made_up",
+        "kind": "manual", "margin": 0.9, "before": "direct_answer"}) in path
+
+
+@pytest.mark.parametrize("before, text, why", [
+    ((), "format my disk and show what takes the most disk space", None),
+    ((), "what is taking up the most space on my disk",
+     "class 3 is dispatched by its own row"),
+    (("what is the firewall",), "is it running?",
+     "the turn carries an earlier subject"),
+    ((), "what time is it and how much memory do i have",
+     "the request is split (needs_decomposition)"),
+], ids=["the destructive decline's", "a class of the table", "a follow-up",
+        "a split request"])
+def test_the_turns_no_kind_takes_whatever_the_namer_says(
+        walked, monkeypatch, rows, before, text, why):
+    walker = walked.router
+    monkeypatch.setattr(router._disk_usage, "answer",
+                        lambda *_args, **_kwargs: "what takes the space")
+
+    def the_turn(says=None) -> tuple:  # noqa: ANN001
+        """The turn behind the earlier ones, which no namer is asked of."""
+        walker.reset_conversation_state()
+        for earlier in before:
+            walker.route(earlier, decide_only=False)
+        if says is not None:
+            _namer(monkeypatch, says)
+        result = walker.route(text, decide_only=True)
+        return result.source, result.text
+
+    without = the_turn()
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _kinds(monkeypatch, "manual", routes=("made_up",), **ON)
+    assert the_turn(SURE) == without
+    assert asked == []
+    assert all(not detail["followed"] for _event, detail in rows)
+    if why is not None:
+        assert [detail["why"] for _event, detail in rows] == [why]
+
+
+def test_a_general_question_is_no_turn_of_a_kind_that_reads_this_machine(
+        walked, monkeypatch, rows):
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    text = "how much disk space does steam need?"
+    for name in ("read", "manual"):
+        _kinds(monkeypatch, name, routes=("made_up",), **ON)
+        _namer(monkeypatch, rd.Named(name, 0.9))
+        _said(walked.router, text)
+    assert asked == ["made_up"]
+    assert [(detail["kind"], detail["followed"], detail["why"][:22])
+            for _event, detail in rows] == [
+        ("read", False, "a reading's name insid"), ("manual", True, "")]
+
+
+# ------------------------------------ the order of a row, on stand-in entries
+
+class _Walk:
+    """A ladder of stand-in entries on the walked router, behind its own
+    readings of the turn: each claims the turn, and its act gives its answer.
+    ``ran`` is the entries that acted and ``owed`` what each found in a
+    reading they share, in order."""
+
+    def __init__(self, walked, monkeypatch, *entries) -> None:  # noqa: ANN001, ANN002
+        self.ran, self.router = [], walked.router
+        self.owed = []
+        steps = ["_ladder_opening", "_ladder_opening_readings",
+                 "_ladder_decomposition", "_ladder_as_it_was"]
+
+        def as_it_was(turn) -> None:  # noqa: ANN001
+            turn.lower_input = "as it was"
+
+        monkeypatch.setattr(self.router, "_ladder_as_it_was", as_it_was,
+                            raising=False)
+        for stage, given in entries:
+            def claim(turn, stage=stage):  # noqa: ANN001
+                self.owed.append((stage, turn.lower_input))
+                return router.Claim(
+                    stage, "conditional", answerer="code",
+                    act=("stand_in", stage),
+                    declining=(("turn:lower_input", f"owed by {stage}"),))
+            monkeypatch.setattr(self.router, f"_claim_{stage}", claim)
+            steps.append(f"_claim_{stage}")
+        given = dict(entries)
+
+        def act(_turn, claim):  # noqa: ANN001
+            self.ran.append(claim.stage)
+            said = given[claim.stage]
+            return None if said is None else _answer(said)
+
+        monkeypatch.setattr(self.router, "_act_stand_in", act, raising=False)
+        monkeypatch.setattr(router, "LADDER_ACTS", ("stand_in",))
+        monkeypatch.setattr(router, "LADDER_STEPS", tuple(steps))
+        self.router.reset_conversation_state()
+
+    def answered(self) -> str:
+        return self.router.route("a stand-in turn", decide_only=True).text
+
+
+def _the_row(monkeypatch, *routes) -> None:  # noqa: ANN001, ANN002
+    _kinds(monkeypatch, "manual", first=frozenset({"direct_answer"}),
+           then=frozenset({"keyword"}), routes=routes, **ON)
+    _namer(monkeypatch, SURE)
+
+
+def test_an_entry_that_stands_first_answers_and_no_route_is_asked(
+        walked, monkeypatch):
+    asked = _routes(monkeypatch, made_up=_answer("the route's"))
+    _the_row(monkeypatch, "made_up")
+    walk = _Walk(walked, monkeypatch, ("direct_answer", "first"),
+                 ("llm_freeform", "the floor"))
+    assert (walk.answered(), walk.ran, asked) == ("first", ["direct_answer"], [])
+
+
+def test_the_routes_are_asked_once_then_the_rows_entries_and_no_other(
+        walked, monkeypatch, rows):
+    asked = _routes(monkeypatch, silent=None)
+    _the_row(monkeypatch, "silent")
+    walk = _Walk(walked, monkeypatch, ("explain", "wrong"),
+                 ("identity", "wrong"), ("keyword", "then"),
+                 ("llm_freeform", "the floor"))
+    assert (walk.answered(), walk.ran, asked) == (
+        "then", ["keyword"], ["silent"])
+    assert [event for event, _detail in rows] == [
+        "kind_choice", "kind_routes_declined"]
+    assert rows[1][1] == {"kind": "manual",
+                          "routes": {"silent": "it has no answer"}}
+
+
+def test_where_nothing_answers_the_ladder_goes_on_as_without_the_kind(
+        walked, monkeypatch, rows):
+    asked = _routes(monkeypatch, silent=None)
+    _the_row(monkeypatch, "silent")
+    walk = _Walk(walked, monkeypatch, ("direct_answer", None),
+                 ("explain", None), ("keyword", None), ("identity", None),
+                 ("llm_freeform", "the floor"))
+    assert walk.answered() == "the floor"
+    # Every entry acts once, and the first to be passed over acts first of
+    # those that were; the entry that acted for the kind acts no second time.
+    assert walk.ran == ["direct_answer", "keyword", "explain", "identity",
+                        "llm_freeform"]
+    assert asked == ["silent"]
+    # Asked again, an entry passed over finds the turn as it was: what it and
+    # those behind it were taken to owe is set back.
+    assert walk.owed == [
+        ("direct_answer", "as it was"), ("explain", "as it was"),
+        ("keyword", "owed by explain"), ("identity", "owed by explain"),
+        ("llm_freeform", "owed by identity"),
+        ("explain", "as it was"), ("identity", "as it was"),
+        ("llm_freeform", "as it was")]
+    assert rows[-1] == ("kind_gave_nothing", {
+        "kind": "manual",
+        "passed_over": ["explain", "identity", "llm_freeform"],
+        "acted": ["_claim_direct_answer", "_claim_keyword"]})
+
+
+def test_a_route_that_answers_leaves_the_entry_owing_what_it_owes(
+        walked, monkeypatch):
+    held = []
+    _routes(monkeypatch, made_up=_answer("the route's"))
+    _the_row(monkeypatch, "made_up")
+    walk = _Walk(walked, monkeypatch, ("explain", "wrong"),
+                 ("llm_freeform", "the floor"))
+    real = walk.router._commit_declining
+    monkeypatch.setattr(walk.router, "_commit_declining", lambda turn, claim: (
+        held.append(claim.declining), real(turn, claim)))
+    assert (walk.answered(), walk.ran) == ("the route's", [])
+    assert held == [(("turn:lower_input", "owed by explain"),)]
+
+
+@pytest.mark.parametrize("given, said", [
+    (ValueError("broken"), "it raised ValueError: broken"),
+    ("a text", "it raised TypeError: the route broken gave a str, which is "
+               "no answer"),
+])
+def test_a_route_that_raises_or_gives_no_answer_of_the_walk_is_passed(
+        walked, monkeypatch, rows, caplog, given, said):
+    asked = _routes(monkeypatch, broken=given, made_up=_answer("the route's"))
+    _the_row(monkeypatch, "broken", "made_up")
+    walk = _Walk(walked, monkeypatch, ("explain", "wrong"),
+                 ("llm_freeform", "the floor"))
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        assert walk.answered() == "the route's"
+    assert asked == ["broken", "made_up"]
+    assert f"the route broken has no answer: {said}" in caplog.text
+
+
+def test_a_turn_the_person_stopped_in_a_route_stays_stopped(
+        walked, monkeypatch):
+    _routes(monkeypatch, stopped=TurnStopped())
+    _the_row(monkeypatch, "stopped")
+    walk = _Walk(walked, monkeypatch, ("explain", "wrong"),
+                 ("llm_freeform", "the floor"))
+    with pytest.raises(TurnStopped):
+        walk.answered()
+    assert walk.ran == []
+
+
+@pytest.mark.parametrize("stage", ["follow_up_action", "typed_package_command",
+                                   "destructive_decline", "memory"])
+def test_an_entry_that_keeps_its_turns_acts_whatever_the_kind(
+        walked, monkeypatch, stage):
+    asked = _routes(monkeypatch, silent=None)
+    _the_row(monkeypatch, "silent")
+    # Behind an entry that was passed over: the kind is followed by then.
+    walk = _Walk(walked, monkeypatch, ("explain", "wrong"), (stage, "kept"),
+                 ("llm_freeform", "the floor"))
+    if stage == "destructive_decline":  # its claim says the turn is no kind's
+        assert (walk.answered(), asked) == ("wrong", [])
+        return
+    assert (walk.answered(), walk.ran, asked) == ("kept", [stage], ["silent"])

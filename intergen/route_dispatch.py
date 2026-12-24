@@ -76,6 +76,10 @@ hold, a precedence that is not the allowed stages in the ladder's order or
 that gives no reason, a route the walk does not hold, a reading the walk
 does not hold, a mark that is no mark, a least margin that is no count or
 not the count it was decided at.
+
+THE KINDS. Beside the classes stands what a person wants, a row a kind
+(KINDS), named from the turn's own text by the namer. Its words stand at the
+table; kind_faults() is its check.
 """
 
 from __future__ import annotations
@@ -309,6 +313,131 @@ TABLE = (
                              "state_cache", "identity",
                              "state_question_guard")),
 )
+
+
+# THE KINDS OF REQUEST ------------------------------------------------------
+#
+# What a person wants, named from the turn's own text by the namer (NAMER)
+# before the ladder answers. A row a kind. Where a kind is followed, the
+# entries of its row alone may answer the turn:
+#
+#   first    an entry that keeps a turn it claims: the ladder is at the right
+#            place already
+#   routes   the kind's own routes (intergen/class_routes), asked in their
+#            order before any other entry acts
+#   then     an entry that is asked where no route has an answer
+#
+# Every other entry is passed over. Where nothing answers down to the floor,
+# the walk goes on from the first entry it passed over, without the kind, and
+# the turn is answered as it is today. No question is asked in its place.
+#
+# A kind is followed where its row carries no mark and the namer's margin is
+# at least the row's least margin. A row that states none (None) cannot be
+# switched on. ``general`` says whether a general question that names a
+# reading of this machine ("how much disk space does steam need?") may be of
+# the kind: it is none where the kind's routes read this machine.
+#
+# WHAT IS NEVER A KIND'S, whatever the namer says, stands in the walk
+# (ConversationRouter._ask_the_kind).
+
+class Named(NamedTuple):
+    """What the namer says of a turn."""
+    kind: str | None = None       # the kind's name; None: it names none
+    margin: float = 0.0           # from 0 to 1, over the next kind
+    runner_up: str | None = None  # the next kind
+    why: str = ""                 # why it names none, where it names none
+
+
+class Kind(NamedTuple):
+    """A kind of request as the dispatch reads it."""
+    name: str
+    first: frozenset[str] = frozenset()
+    routes: tuple[str, ...] = ()
+    then: frozenset[str] = frozenset()
+    general: bool = True
+    least_margin: float | None = None
+    mark: str | None = NOT_DISPATCHING  # None: the kind is switched on
+
+
+def _kind(name: str, first: str, then: str = "",
+          **fields) -> Kind:  # noqa: ANN003
+    return Kind(name, first=frozenset(first.split()),
+                then=frozenset(then.split()), **fields)
+
+
+# The module that names a turn's kind (intergen.class_routes.namer), or None
+# while none is set: no kind is then asked.
+NAMER: str | None = None
+
+KINDS = (
+    # a state of this machine, or a file on it
+    _kind("read", "direct_answer ip state_cache",
+          then="keyword semantic system_map state_question_guard "
+               "file_lifecycle llm_tools subject_reading",
+          general=False, least_margin=0.3),
+    # how something is done here, or what it is
+    _kind("manual", "explain", least_margin=0.3),
+    # something live, or of the world outside
+    _kind("web", "current_data_offer explicit_web_search", least_margin=0.3),
+    # a change to this machine
+    _kind("act", "keyword semantic file_lifecycle llm_tools act_card"),
+    # something to remember or to forget
+    _kind("memory", "memory forget_in_compound"),
+    # the assistant itself
+    _kind("self", "capability_question identity"),
+    # two requests in one
+    _kind("two", "decomposed"),
+    # talk, writing and general knowledge
+    _kind("words", "llm_freeform"),
+    # a request to destroy something: the protection's own, never followed
+    _kind("refuse", "destructive_decline"),
+)
+
+# The classes of the routing contract by the kind each is of: the kind whose
+# entries the contract allows the class.
+KIND_OF_CLASS = {1: "act", 2: "read", 3: "read", 4: "read", 5: "words",
+                 6: "self", 7: "act", 8: "read", 9: "refuse", 10: "self"}
+
+
+def kind_named(name: str | None) -> Kind | None:
+    """The row of a kind, or None where the table holds none of the name."""
+    return next((kind for kind in KINDS if kind.name == name), None)
+
+
+def kind_faults(stages, routes=()) -> tuple[str, ...]:  # noqa: ANN001
+    """Every fault of the kinds, or () where they hold. ``stages`` is the
+    ladder's stages and ``routes`` the routes the walk holds."""
+    found: list[str] = []
+    names = [kind.name for kind in KINDS]
+    for kind in KINDS:
+        said = f"the kind {kind.name!r}"
+        if names.count(kind.name) != 1:
+            found.append(f"{said} has {names.count(kind.name)} rows")
+        outside = sorted((kind.first | kind.then) - set(stages))
+        if outside:
+            found.append(f"{said} names no stage of the ladder: "
+                         + ", ".join(outside))
+        both = sorted(kind.first & kind.then)
+        if both:
+            found.append(f"{said} names an entry first and then: "
+                         + ", ".join(both))
+        unheld = [route for route in kind.routes if route not in routes]
+        if unheld:
+            found.append(f"{said} names no route the walk holds: "
+                         + ", ".join(unheld))
+        least = kind.least_margin
+        if least is not None and not (type(least) is float and 0 < least <= 1):
+            found.append(f"{said} has a least margin that is none: {least!r}")
+        if kind.mark not in (None, NOT_DISPATCHING):
+            found.append(f"{said} has a mark that is none: {kind.mark!r}")
+        if kind.mark is None and least is None:
+            found.append(f"{said} is switched on with no least margin")
+        if kind.mark is None and kind.name == "refuse":
+            found.append(f"{said} is the protection's own and is switched on")
+    if (set(KIND_OF_CLASS) != {entry.number for entry in CLASSES}
+            or not set(KIND_OF_CLASS.values()) <= set(names)):
+        found.append("the classes are not each of one kind of the table")
+    return tuple(found)
 
 
 def dispatching(table: tuple[Row, ...] | None = None) -> frozenset[int]:

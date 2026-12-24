@@ -403,7 +403,7 @@ def classify_failed_turn(turn: dict, rows: list[dict],
             and failed & TOOL_ASSERTIONS and path.get("tools") == []
             and _detail(_last_event(rows, "decided")).get("tool_count") == 0):
         return _named("routing", "dispatch/disk_usage_probe",
-                      "intergen/router.py::_class_route_disk_usage_probe",
+                      "intergen/class_routes/disk_usage_probe.py::answer",
                       "required tool was absent at the recorded own-route decision")
 
     card_answer = _last_event(rows, "review_card_answer")

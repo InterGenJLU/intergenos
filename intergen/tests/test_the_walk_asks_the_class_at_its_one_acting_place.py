@@ -691,7 +691,7 @@ def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
 
 
 def test_the_dispatchs_act_is_its_own_table_and_any_other_kind_is_refused(walked):
-    assert router.DISPATCH_ACTS == ("class_floor",)
+    assert router.DISPATCH_ACTS == ("class_floor", "kind_route")
     assert not set(router.DISPATCH_ACTS) & set(router.LADDER_ACTS)
     assert {name for name in vars(router.ConversationRouter)
             if name.startswith("_dispatch_act_")} == {

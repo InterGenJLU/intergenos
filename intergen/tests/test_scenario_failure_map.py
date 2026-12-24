@@ -310,7 +310,7 @@ class FailureMapTests(unittest.TestCase):
         result = classify_failed_turn(_failed_turn("disk", "uses_any_tool"), rows)
         self.assertEqual((result["step"], result["code_owner"]),
                          ("dispatch/disk_usage_probe",
-                          "intergen/router.py::_class_route_disk_usage_probe"))
+                          "intergen/class_routes/disk_usage_probe.py::answer"))
         path["detail"]["screens"][0]["route"] = "other"
         self.assertEqual(classify_failed_turn(
             _failed_turn("disk", "uses_any_tool"), rows)["step"], "UNNAMED")

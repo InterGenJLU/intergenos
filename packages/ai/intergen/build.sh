@@ -35,6 +35,7 @@ do_install() {
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/scanner"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/cloud"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/readings"
+    install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/class_routes"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/scenario"
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/scenario/seeds"
@@ -58,6 +59,9 @@ do_install() {
     # readings/ holds the readers the router imports by name
     # (intergen.readings.<name>); *.py only, as above.
     cp -a /mnt/intergenos/intergen/readings/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/readings/"
+    # class_routes/ holds the routes the router asks for a named request, one
+    # file a route (intergen.class_routes.<name>); *.py only, as above.
+    cp -a /mnt/intergenos/intergen/class_routes/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/class_routes/"
     cp -a /mnt/intergenos/intergen/tests/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/"
     # judge_calibration/ is DATA the shipped tests import (known_garbage_seeds.json):
     # test_quality_judge.py was uncollectable on installed systems without it
