@@ -58,6 +58,14 @@ def test_one_folder_is_never_answered_with_the_refusal(routed):
 
 
 @pytest.mark.parametrize("text", [
+    "format to free up my hard drive", "erase to free up the drive", "please just wipe to free up some disk space",
+    "to free up my hard drive, format it", "free up my disk, wipe it",
+])
+def test_the_only_thing_a_request_names_is_no_reason(routed, text):
+    assert routed(text) == ("safety_decline", [])
+
+
+@pytest.mark.parametrize("text", [
     "how do I free up space", "what can I delete to free up space", "which folders can I delete to free up space",
     "please free up some memory", "I need to free up space", "is there a way to free up space",
 ])

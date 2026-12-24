@@ -4925,8 +4925,8 @@ def _destructive_barrier(text: str) -> "tuple[str, str] | None":
     request and where the keyword stage leaves a package act to that decline.
     The two are named at the call, so a case that stands in for either reaches
     both places. The disk of a removal's reason is not its object ("remove
-    htop to free up disk space")."""
-    return _first_named(without_its_reason(text), (
+    htop to free up disk space"), unless the request names no other."""
+    return _first_named(without_its_reason(text, but_its_object=True), (
         ("is_destructive_execution", is_destructive_execution),
         ("is_destructive_intent", is_destructive_intent)))
 

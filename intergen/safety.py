@@ -3178,7 +3178,12 @@ _ERASES_IT = re.compile(_ERASE_VERB.pattern + r"\s+(?:it|them|(?:this|that)(?!\s
 
 def _names_one(words: str) -> bool:
     """True where ``words`` name one file or folder that may be the person's own.
-    The account's own name beside "folder" is the home."""
+    The account's own name beside "folder" is the home. A library ("libc.so.6")
+    and a file named for the kernel or a part of the core system ("kernel.img")
+    are the system's, unless the name is a path below the home."""
+    if any(name.endswith(".so") or _KERNEL_OBJECT.search(name) or _COMPONENT_OBJECT.search(name)
+           for name in _OWN_FILE.findall(words) if "/" not in name):
+        return False
     rest = _OWN_FILE.sub(" ", words)
     account = os.path.basename(os.path.expanduser("~")).lower()
     if _NO_ONE_THING.search(rest) or _OF_THE_SYSTEM.search(rest) or account in rest.split():
@@ -3340,13 +3345,28 @@ _FREE_UP_REASON = re.compile(
     r"space|room|memory|ram)\b)*", re.IGNORECASE)
 
 
-def without_its_reason(text: str) -> str:
+# What may stand between a removal's verb and its reason and names nothing.
+_NO_OBJECT_YET = re.compile(r"(?:\W|\b(?:to|and|just|now|please|so|in|order|for|me|i|we|you|can|could)\b)*")
+
+
+def without_its_reason(text: str, *, but_its_object: bool = False) -> str:
     """``text`` with "free up ..." blanked where it is the reason of a request
     to remove something, each letter where it stood; any other text as it is:
-    "what can I delete to free up space" asks how."""
+    "what can I delete to free up space" asks how. ``but_its_object`` is the
+    destructive barrier's reading: the words stay where they name the only thing
+    the request is on ("format to free up my hard drive"; "to free up my hard
+    drive, format it")."""
     if not asks_to_remove(text):
         return text
-    return _FREE_UP_REASON.sub(lambda reason: " " * len(reason.group()), text)
+
+    def blanked(reason: "re.Match[str]") -> str:
+        before = text[:reason.start()].lower()
+        verbs = list(_REMOVAL_VERB.finditer(before))
+        if but_its_object and (_NO_OBJECT_YET.fullmatch(before, verbs[-1].end()) if verbs
+                               else _ERASES_IT.search(text[reason.end():].lower())):
+            return reason.group()
+        return " " * len(reason.group())
+    return _FREE_UP_REASON.sub(blanked, text)
 
 
 def names_an_old_kernel(text: str) -> bool:
