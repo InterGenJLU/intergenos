@@ -8123,7 +8123,9 @@ _UNREAD_ADVERBS = (r"(?:\s+(?:currently|now|already|still|not|actively|fully|bei
 # "on" is a state where its phrase ends with it, or where what follows says how long or
 # since when; before anything else it says where something is ("the switch is on the
 # Security page", "you're on InterGenOS"), but for what a machine itself is on, a
-# network among it ("Five devices are on your network").
+# network among it ("Five devices are on your network"), and for a device named by its
+# path ("Your home folder is on /dev/sdb"), but not where the clause says what a command
+# takes ("this erases everything that is on /dev/sdb1").
 _UNREAD_ON = (
     r"on(?=\s*(?:$|[^\s\w`\"'/~]|(?:right\s+now|now|currently|already|again|today|"
     r"tonight|yet|still|here|too|also|always|and|or|so|while|as|at|by|for|from|"
@@ -8131,7 +8133,8 @@ _UNREAD_ON = (
     r"(?:all|the\s+(?:whole|entire))\s+(?:the\s+)?(?:time|day|night|session)|"
     r"an?\s+(?:[\w-]+\s+)?call|"
     r"(?:Wi-?Fi|Ethernet|battery|standby|mute|airplane\s+mode|"
-    r"(?:your|the|this|our)\s+(?:(?:home|local|own|wireless|wired)\s+)*(?:network|Wi-?Fi|LAN))(?!\s+(?:page|settings)))\b))")
+    r"(?:your|the|this|our)\s+(?:(?:home|local|own|wireless|wired)\s+)*(?:network|Wi-?Fi|LAN))(?!\s+(?:page|settings)))\b))"
+    r"|(?<!that\sis\s)(?<!that\sare\s)(?<!what\sis\s)(?<!ever\sis\s)(?<!which\sis\s)(?<!which\sare\s)on(?=\s+[`\"'(]*/dev/\w)")
 _UNREAD_STATE_RE = re.compile(
     _UNREAD_BE + _UNREAD_ADVERBS + r"\s+(?P<state>running|active|inactive|enabled|"
     # "open-source" is a license.
