@@ -60,20 +60,23 @@ def namer(module: str) -> Callable[..., Any]:
     return _function(module, "name_the_kind")
 
 
-def faults(namer_module: str | None = None) -> tuple[str, ...]:
-    """What cannot be loaded: a route's file, or the namer's module where one
-    is set. () where all can. A file may raise anything as it is loaded."""
-    found = []
-    for route in ROUTES:
-        try:
-            answerer(route)
-        except Exception as error:  # noqa: BLE001
-            found.append(f"the route {route} cannot be loaded: "
-                         f"{type(error).__name__}: {error}")
-    if namer_module is not None:
-        try:
-            namer(namer_module)
-        except Exception as error:  # noqa: BLE001
-            found.append(f"the namer {namer_module} cannot be loaded: "
-                         f"{type(error).__name__}: {error}")
-    return tuple(found)
+def faults() -> tuple[str, ...]:
+    """The routes whose file cannot be loaded; () where all can. A file may
+    raise anything as it is loaded."""
+    return tuple(filter(None, (_fault(f"the route {route}", answerer, route)
+                               for route in ROUTES)))
+
+
+def namer_fault(module: str | None) -> str | None:
+    """Why the namer's module cannot be loaded; None where it can, or where
+    none is set. It is no fault of the table: the classes are named without
+    it, and only no kind is followed."""
+    return None if module is None else _fault(f"the namer {module}", namer, module)
+
+
+def _fault(said: str, load: Callable[[str], Any], name: str) -> str | None:
+    try:
+        load(name)
+    except Exception as error:  # noqa: BLE001
+        return f"{said} cannot be loaded: {type(error).__name__}: {error}"
+    return None

@@ -12,6 +12,10 @@ def read(root: str | Path = "/") -> dict:
     kernel gives no state, as it does for a tunnel. The loopback, bridges and
     the pairs of a container are no connection. That a link is up does not
     say that the internet answers.
+
+    A tunnel is a VPN's. A network card made in software (a tap) is a virtual
+    machine's, where it is plugged into a bridge, and is left out; any other
+    is of the kind "tap": a virtual machine or a VPN may have made it.
     """
     root = Path(root).resolve()
     readings, errors = [], []
@@ -35,9 +39,13 @@ def read(root: str | Path = "/") -> dict:
         devtype = "\n" + text(path / "uevent") + "\n"
         if (path / "wireless").exists() or (path / "phy80211").exists():
             return "wifi"
-        if ("\nDEVTYPE=wireguard\n" in devtype or (path / "tun_flags").exists()
-                or text(path / "type") == "512"):
+        if "\nDEVTYPE=wireguard\n" in devtype or text(path / "type") == "512":
             return "vpn"
+        flags = text(path / "tun_flags")
+        if flags:
+            if not int(flags, 16) & 2:  # IFF_TAP
+                return "vpn"
+            return None if (path / "brport").exists() else "tap"
         if text(path / "type") == "1" and (path / "device").exists():
             return "wired"
         return None

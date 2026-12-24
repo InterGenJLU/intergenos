@@ -14,26 +14,31 @@ from intergen.class_routes import asked
 from intergen.readings import attached, bluetooth
 from intergen.state_cache import read_display_adapters
 
-_STATE = ("brightness", "resolution", "refresh rate", "volume", "temperature", "hot", "full",
-          "space", "system monitor", "speed", "quality")
+# What the reading answers of each of them: that it is there, which and how many.
+_THERE = ("connected attached plugged inserted installed detected recognized recognised external "
+          "second another other extra more than one what which what's")
+_ONE = _THERE + " kind type model"  # and where it tells the model
 _SUBJECTS = (
-    ("dock", ("docked", "dock", "docking station", "undocked"), _STATE),
-    ("fingerprint", ("fingerprint reader", "fingerprint sensor", "fingerprint scanner"), ()),
-    ("bluetooth device", ("bluetooth device", "bluetooth keyboard", "bluetooth mouse",
-                          "bluetooth headphone", "bluetooth headset", "bluetooth speaker",
-                          "over bluetooth", "by bluetooth", "via bluetooth", "paired"), ()),
-    ("bluetooth", ("bluetooth",), ()),
-    ("headphone", ("headphone", "headset", "earphone", "earbud"), _STATE),
-    ("monitor", ("monitor", "display", "screen"), _STATE + ("lock", "screenshot", "app")),
-    ("camera", ("webcam", "camera"), _STATE),
-    ("scanner", ("scanner",), ("virus", "security", "port", "malware")),
-    ("card", ("sd card", "memory card", "microsd", "micro sd"), _STATE),
+    ("dock", ("docked", "dock", "docking station", "undocked"), _THERE),
+    ("fingerprint", ("fingerprint reader", "fingerprint sensor", "fingerprint scanner"), _THERE),
+    ("bluetooth device", ("bluetooth device", "bluetooth keyboard", "bluetooth mouse", "bluetooth headphone",
+                          "bluetooth headset", "bluetooth speaker", "bluetooth connected", "over bluetooth",
+                          "by bluetooth", "via bluetooth", "to bluetooth", "paired"),
+     _THERE + " wireless controller gamepad phone anything something"),
+    ("bluetooth", ("bluetooth",), "on off enabled disabled turned switched active available support supported "
+                                  "adapter radio status state what's"),
+    ("headphone", ("headphone", "headset", "earphone", "earbud"), _THERE + " wireless usb"),
+    ("monitor", ("monitor", "display", "screen"), _THERE),
+    ("camera", ("webcam", "camera"), _ONE),
+    ("scanner", ("scanner",), _ONE),
+    ("card", ("sd card", "memory card", "microsd", "micro sd"), _THERE),
     ("drive", ("external hard drive", "external drive", "external disk", "external ssd",
-               "usb drive", "usb stick", "thumb drive", "flash drive", "usb disk"), _STATE),
-    ("sound card", ("sound card", "audio card", "sound device", "audio device"), _STATE),
-    ("graphics card", ("graphics card", "video card", "graphics adapter", "gpu"),
-     _STATE + ("used", "usage", "using", "memory", "vram", "running", "load", "utilization")),
-    ("usb", ("usb device", "usb port", "usb", "plugged in"), _STATE + ("battery", "charger")),
+               "usb drive", "usb stick", "thumb drive", "flash drive", "usb disk"), _ONE),
+    ("sound card", ("sound card", "audio card", "sound device", "audio device"), _ONE),
+    ("graphics card", ("graphics card", "video card", "graphics adapter", "gpu"), _ONE),
+    # "Is my laptop plugged in?" asks for the power, which is not read here.
+    ("usb", ("usb device", "usb", "devices are plugged in", "device is plugged in", "anything plugged in",
+             "something plugged in", "have plugged in", "what's plugged in"), _THERE),
 )
 _NO_BLUETOOTH = "This machine has no Bluetooth adapter"
 _MAKERS = (("advanced micro devices", "AMD"), ("nvidia", "NVIDIA"), ("intel", "Intel"))
@@ -93,7 +98,7 @@ def _over_bluetooth(rows: list[dict]) -> str | None:
         return radio and (_NO_BLUETOOTH + ", so nothing is paired or connected over Bluetooth.")
     names = _names(rows, "bluetooth device")
     told = (f"{_count(names, 'device', 'devices')} connected over Bluetooth: {asked.listed(names)}."
-            if names else "No keyboard, mouse or other input device is connected over Bluetooth.")
+            if names else "This machine has no keyboard, mouse or other input device connected over Bluetooth.")
     return told + (" Paired devices that are not connected are not read here: Settings, Bluetooth "
                    "lists them, and so does `bluetoothctl devices Paired`.")
 
@@ -110,7 +115,7 @@ def _monitors(rows: list[dict]) -> str:
                 f"{_count(outside, 'external monitor', 'external monitors')} connected "
                 f"({asked.listed(outside)}), beside the built-in screen.")
     if not outside:
-        return "No monitor is connected to this machine."
+        return "This machine has no monitor connected."
     second = " There is no second one." if len(outside) == 1 else ""
     return f"{_count(outside, 'monitor', 'monitors')} connected: {asked.listed(outside)}.{second}"
 
@@ -119,25 +124,25 @@ def _cards(rows: list[dict]) -> str:
     drives = [row for row in rows if row["kind"] == "drive" and row["size_bytes"]]
     cards = [_drive(row) for row in drives if row["card"]]
     if cards:
-        return f"Yes, a memory card is inserted: {asked.listed(cards)}."
+        return f"A memory card is inserted: {asked.listed(cards)}."
     maybe = [_drive(row) for row in drives if row["removable"] and row["by_usb"]]
-    return "No SD card is inserted." + (
+    return "This machine has no SD card inserted." + (
         f" A card in a USB reader shows as a drive, and there is {asked.listed(maybe)}." if maybe else "")
 
 
 def _drives(rows: list[dict]) -> str:
     found = [_drive(row) for row in rows if row["kind"] == "drive" and row["size_bytes"]
              and (row["by_usb"] or row["removable"]) and not row["card"]]
-    return (f"Yes. {_count(found, 'external drive', 'external drives')} connected: {asked.listed(found)}."
-            if found else "No external drive is connected.")
+    return (f"{_count(found, 'external drive', 'external drives')} connected: {asked.listed(found)}."
+            if found else "This machine has no external drive connected.")
 
 
 def _dock(rows: list[dict]) -> str:
     if any(row["kind"] == "dock" and row["docked"] for row in rows):
-        return "Yes, this machine is docked."
+        return "This machine is docked."
     named = [name for name in _names(rows, "usb") if "dock" in name.lower()]
     return (f"A dock is connected by USB: {asked.listed(named)}." if named else
-            "No dock is connected: the machine reports none, and no USB device calls itself one.")
+            "This machine reports no dock, and no USB device calls itself one.")
 
 
 def _usb_by_name(thing: str, wanted: str, interface: str | None = None):  # noqa: ANN202
@@ -146,8 +151,8 @@ def _usb_by_name(thing: str, wanted: str, interface: str | None = None):  # noqa
         found = [row["name"] for row in usb
                  if wanted in row["name"].lower() or interface in row["interfaces"]]
         if found:
-            return f"Yes, there is a {thing}: {asked.listed(found)}."
-        return (f"No {thing} shows among this machine's USB devices"
+            return f"This machine has a {thing}: {asked.listed(found)}."
+        return (f"I see no {thing} among this machine's USB devices"
                 + (f": {asked.listed([row['name'] for row in usb])}." if usb else ": none is connected.")
                 + (" A scanner on the network is not read here." if thing == "scanner" else ""))
     return said
@@ -157,8 +162,8 @@ def _headphones(rows: list[dict]) -> str:
     found = [name for kind in ("usb", "bluetooth device") for name in _names(rows, kind)
              if re.search(r"head(?:phone|set)|ear(?:phone|bud)|airpod", name.lower())]
     if found:
-        return f"Yes, by their name these are connected: {asked.listed(found)}."
-    return ("No USB or Bluetooth device here calls itself headphones. A plain headphone plug is not "
+        return f"By their name these are connected: {asked.listed(found)}."
+    return ("I see no USB or Bluetooth device that calls itself headphones. A plain headphone plug is not "
             "read here: Settings, Sound shows the output in use.")
 
 
@@ -166,7 +171,7 @@ def _listing(kind: str, one: str, more: str):  # noqa: ANN202
     def said(rows: list[dict]) -> str:
         names = _names(rows, kind)
         return (f"{_count(names, one, more)} connected: {asked.listed(names)}." if names
-                else f"This machine has no {one}." if kind != "usb" else "No USB device is connected.")
+                else f"This machine has no {one}" + (" connected." if kind == "usb" else "."))
     return said
 
 

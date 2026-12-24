@@ -1,10 +1,17 @@
 """What the routes that read this machine share: the words of a request, and
 how an answer is given.
 
-A route's subjects are a table: a row is (its name, the phrases a person says
-for it, the words beside it that make it another subject). The first row that
-one of its phrases names, and none of its other words, is what is asked. A
-phrase is read by whole words, and a plural s is tried on its last word.
+A ROUTE ANSWERS ONLY WHAT IT READS. Its subjects are a table: a row is (its
+name, the phrases a person says for it, the words that may stand beside them).
+The first row is asked that one of its phrases names and that knows EVERY
+other word of the request, as one of its own or as one that only asks
+(_ASKING). "Is my wifi on?" is a link's state; "is my wifi secure?" holds a
+word no row knows, so no route answers it: that the thing is there says
+nothing of whether it is safe, encrypted, up to date or watched, and an answer
+would read as a check that nobody made. A word belongs in a row only where the
+row's reading answers it.
+
+NO ANSWER OPENS WITH YES OR NO: it says what was read.
 """
 
 from __future__ import annotations
@@ -12,25 +19,37 @@ from __future__ import annotations
 import re
 
 from intergen import router as walk
-from intergen.intents import another_place_named
 
 _SPELLINGS = ((re.compile(r"\bwi[- ]fi\b"), "wifi"),
               (re.compile(r"\bblue tooth\b"), "bluetooth"),
-              (re.compile(r"\bweb ?cam"), "webcam"))
-_WORD = re.compile(r"[a-z0-9]+(?:['’][a-z]+)?")
-# A request that holds one of these asks for advice, a purchase, a cause or a
-# way, which no reading answers.
-_NO_READING = ("should", "best", "better", "recommend", "buy", "why", "how to",
-               "how do i", "how can i", "how do you", "how would", "driver",
-               "what is a", "what's a", "what does", "mean")
-# A closing phrase that is read as another place and names a part of this one:
-# "over bluetooth", "at the back".
-_OF_THIS_MACHINE = ("bluetooth", "usb", "wifi", "cable", "port", "back", "front", "side")
+              (re.compile(r"\bweb ?cam"), "webcam"),
+              (re.compile(r"\bwhat(?: i|')?s\b"), "what's"),
+              (re.compile(r"\bhow(?: i|')?s\b"), "how's"))
+_WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
+# What stands in a request and asks nothing of its subject: an opening, this
+# machine as the place or the owner, the time, and a wish that no command runs.
+_ASIDE = re.compile(
+    r"^(?: (?:hey|hi|so|and|ok|okay|well|please|plaese))+(?= )"
+    r"| (?:can|could|would) you(?= )| do you know(?= )| how(?= (?:many|much) )"
+    r"| (?:right now|at the moment|(?:on|in) here)(?= )"
+    r"| what's the (?:current )?(?:status|state) of(?= )| what's(?=(?: \S+)* (?:status|state) )"
+    r"| (?:(?:on|in|to|with|of|for|at|from|by) )?(?:this|my|the|our) "
+    r"(?:machine|computer|laptop|pc|box|system|desktop|notebook)(?= )(?! monitor )"
+    r"| (?:without (?:running|using)|(?:don't|do not) (?:run|use)|no)(?: (?:any|a|the))? (?:commands?|tools?)(?= )")
+# The words that ask and name nothing. None of them is a property: "right" and
+# "well" stand above, where they are none, and "can" asks what is possible.
+_ASKING = frozenset(
+    "tell show give list check know if whether me us i we my our the a an any some all this that these those it its "
+    "there here is are am do does have has got to in at with by of for about and or many number count now currently "
+    "current today still already just please immediately".split())
+# "What is a dns server", "what does a webcam do": what a thing is at all.
+_WHAT_IT_IS = re.compile(r" what's(?: an?)? (.+) $")
+_WHAT_IT_DOES = re.compile(r" what (?:does|do (?!i |we )) ")
 
 
 def said(typed: str) -> str:
     """The words of a request in lower case, a space at each side."""
-    text = typed.lower()
+    text = typed.lower().replace("’", "'")
     for spelled, word in _SPELLINGS:
         text = spelled.sub(word, text)
     return " " + " ".join(_WORD.findall(text)) + " "
@@ -42,30 +61,31 @@ def holds(words: str, phrases: tuple[str, ...]) -> bool:
                for phrase in phrases)
 
 
-def open_words(typed: str) -> str | None:
-    """The words of a request that a reading of this machine may answer, or
-    None: one for advice, a cause or a way, or about another machine or place."""
-    words, place = said(typed), another_place_named(typed)
-    # "without running any commands" closes a request as a place does.
-    if holds(words, _NO_READING) or (
-            place is not None and not place.startswith("without ")
-            and not holds(said(place), _OF_THIS_MACHINE)):
+def asks_only(words: str, known: tuple[str, ...]) -> bool:
+    """Whether every word of a request asks or is one of ``known``, alone or
+    in the plural."""
+    held = _ASKING.union(*(phrase.split() for phrase in known))
+    return all(word in held or word.removesuffix("s") in held
+               for word in _ASIDE.sub("", words).split())
+
+
+def subject(typed: str, rows: tuple[tuple[str, tuple[str, ...], str], ...],
+            named: tuple[str, ...] = ()) -> str | None:
+    """The name of the row that the request asks, or None: it asks something
+    that no row reads, or what a thing is at all. ``named`` are names that may
+    stand beside every row's words, where a reading holds them."""
+    words = said(typed)
+    if _WHAT_IT_DOES.search(words):
         return None
-    return words
-
-
-def subject(typed: str, rows: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]
-            ) -> str | None:
-    """The name of the row that the request asks about, or None: no row, or a
-    request that no reading answers."""
-    words = open_words(typed)
-    return None if words is None else next(
-        (name for name, phrases, others in rows
-         if holds(words, phrases) and not holds(words, others)), None)
+    alone = _WHAT_IT_IS.search(words)
+    return next((name for name, phrases, beside in rows
+                 if holds(words, phrases) and asks_only(words, (*phrases, beside, *named))
+                 and not (alone and {alone[1], alone[1].removesuffix("s")} & set(phrases))), None)
 
 
 def yes_or_no(words: str) -> bool:
-    """Whether the words ask a question that yes or no opens the answer to."""
+    """Whether the words ask a question that yes or no would answer: the
+    answer then gives what decides it, and no list."""
     return bool(re.search(r"^ (?:(?:hey|so|and|ok|okay|well|please|plaese) )*"
                           r"(?:is|are|am|do|does|did|has|have|any) ", words))
 

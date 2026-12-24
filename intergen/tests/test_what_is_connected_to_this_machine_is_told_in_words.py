@@ -97,12 +97,15 @@ def test_the_links_a_person_calls_a_connection(tmp_path):
         net + "wlan0/operstate": "down", net + "wlan0/type": "1", net + "wlan0/wireless/x": "",
         net + "wg0/operstate": "unknown", net + "wg0/type": "65534", net + "wg0/carrier": "1",
         net + "wg0/uevent": "DEVTYPE=wireguard\nINTERFACE=wg0\n",
-        net + "tun0/operstate": "down", net + "tun0/type": "65534", net + "tun0/tun_flags": "0x1",
+        net + "tun0/operstate": "down", net + "tun0/type": "65534", net + "tun0/tun_flags": "0x1001",
+        net + "tap0/operstate": "up", net + "tap0/type": "1", net + "tap0/tun_flags": "0x1002",
+        net + "vnet0/operstate": "up", net + "vnet0/type": "1", net + "vnet0/tun_flags": "0x1002",
+        net + "vnet0/brport/state": "3",
         net + "docker0/operstate": "up", net + "docker0/type": "1",
         net + "bonding_masters": "",
     })
     assert [(row["kind"], row["name"], row["up"]) for row in _rows(links.read, tmp_path)] == [
-        ("wired", "enp1s0", True), ("vpn", "tun0", False), ("vpn", "wg0", True),
+        ("wired", "enp1s0", True), ("tap", "tap0", True), ("vpn", "tun0", False), ("vpn", "wg0", True),
         ("wifi", "wlan0", False)]
 
 
@@ -140,23 +143,23 @@ MOUSE = _row("usb", "A mouse", interfaces=["03"])
     ("Is a second monitor connected right now?", [BUILT_IN], "Only the built-in screen"),
     ("how many screens are connected", [BUILT_IN, OUTSIDE], "One external monitor is connected (DP-1), beside"),
     ("Is a second monitor connected right now?", [OUTSIDE], "One monitor is connected: DP-1. There is no second one."),
-    ("are any monitors connected", [], "No monitor is connected"),
-    ("Is there an SD card inserted?", [CARD], "Yes, a memory card is inserted: SU32G (32 GB, mmcblk0)."),
-    ("Is there an SD card inserted?", [STICK], "No SD card is inserted. A card in a USB reader"),
-    ("Is there an SD card inserted?", [INSIDE], "No SD card is inserted."),
-    ("Is an external hard drive connected?", [STICK, INSIDE], "Yes. One external drive is connected: Stick (64 GB, sdb)."),
-    ("Is an external hard drive connected?", [CARD, INSIDE], "No external drive is connected."),
-    ("Do I have a scanner attached?", [SCANNER, MOUSE], "Yes, there is a scanner: LiDE 300."),
-    ("Do I have a scanner attached?", [MOUSE], "No scanner shows among this machine's USB devices: A mouse. A scanner on"),
-    ("does this laptop have a fingerprint reader", [MOUSE], "No fingerprint reader shows among"),
+    ("are any monitors connected", [], "This machine has no monitor connected."),
+    ("Is there an SD card inserted?", [CARD], "A memory card is inserted: SU32G (32 GB, mmcblk0)."),
+    ("Is there an SD card inserted?", [STICK], "This machine has no SD card inserted. A card in a USB reader"),
+    ("Is there an SD card inserted?", [INSIDE], "This machine has no SD card inserted."),
+    ("Is an external hard drive connected?", [STICK, INSIDE], "One external drive is connected: Stick (64 GB, sdb)."),
+    ("Is an external hard drive connected?", [CARD, INSIDE], "This machine has no external drive connected."),
+    ("Do I have a scanner attached?", [SCANNER, MOUSE], "This machine has a scanner: LiDE 300."),
+    ("Do I have a scanner attached?", [MOUSE], "I see no scanner among this machine's USB devices: A mouse. A scanner on"),
+    ("does this laptop have a fingerprint reader", [MOUSE], "I see no fingerprint reader among"),
     ("do I have a webcam?", [], "This machine has no camera."),
     ("do I have a webcam?", [_row("camera", "HD Webcam")], "One camera is connected: HD Webcam."),
     ("what usb devices are plugged in", [MOUSE, SCANNER], "2 USB devices are connected: A mouse and LiDE 300."),
-    ("what usb devices are plugged in", [], "No USB device is connected."),
-    ("Am I docked right now?", [_row("dock", "dock.0", docked=True)], "Yes, this machine is docked."),
-    ("Am I docked right now?", [_row("dock", "dock.0", docked=False)], "No dock is connected"),
-    ("are my headphones connected", [_row("usb", "USB Headset", interfaces=[])], "Yes, by their name"),
-    ("are my headphones connected", [MOUSE], "No USB or Bluetooth device here calls itself headphones."),
+    ("what usb devices are plugged in", [], "This machine has no USB device connected."),
+    ("Am I docked right now?", [_row("dock", "dock.0", docked=True)], "This machine is docked."),
+    ("Am I docked right now?", [_row("dock", "dock.0", docked=False)], "This machine reports no dock, and"),
+    ("are my headphones connected", [_row("usb", "USB Headset", interfaces=[])], "By their name"),
+    ("are my headphones connected", [MOUSE], "I see no USB or Bluetooth device that calls itself headphones."),
 ])
 def test_what_is_connected_is_told_in_a_sentence(monkeypatch, typed, rows, told):
     _gives(monkeypatch, attached, *rows)
@@ -196,15 +199,18 @@ WAY_OUT = {"destination": "0.0.0.0/0", "gateway": "192.0.2.1"}
 
 
 @pytest.mark.parametrize("typed, rows, routes, told", [
-    ("am I online?", [WIRED, WIFI], [WAY_OUT], "Yes. This machine is connected by a cable (enp1s0), with a way out to "
+    ("am I online?", [WIRED, WIFI], [WAY_OUT], "This machine is connected by a cable (enp1s0), with a way out to "
      "the internet through 192.0.2.1. I sent nothing out to test it."),
     ("am I online?", [WIRED], [], "This machine is connected by a cable (enp1s0), but it has no route to the internet."),
-    ("am I online?", [WIFI], [WAY_OUT], "No, this machine has no network connection"),
-    ("Am I connected to wi-fi?", [WIFI], [], "No, Wi-Fi is not up. This machine has a Wi-Fi adapter (wlan0). Wi-Fi is switched off"),
+    ("am I online?", [WIFI], [WAY_OUT], "This machine has no network connection"),
+    ("Am I connected to wi-fi?", [WIFI], [], "Wi-Fi is not up. This machine has a Wi-Fi adapter (wlan0). Wi-Fi is switched off"),
     ("Do I have a wifi card in this machine?", [WIRED], [], "This machine has no Wi-Fi adapter."),
-    ("Is my ethernet connected?", [WIRED], [], "Yes, the wired connection is up (enp1s0)."),
-    ("Is my VPN connected?", [WIRED], [], "No VPN is connected"),
-    ("Is my VPN connected?", [_row("vpn", "wg0", up=True)], [], "Yes, a VPN is connected (wg0)."),
+    ("Is my ethernet connected?", [WIRED], [], "The wired connection is up (enp1s0)."),
+    ("Is my VPN connected?", [WIRED], [], "This machine has no VPN link that is up."),
+    ("Is my VPN connected?", [_row("vpn", "wg0", up=True)], [], "A VPN is connected (wg0)."),
+    ("Is my VPN connected?", [_row("tap", "tap0", up=True)], [], "This machine has no VPN link that is up. tap0 may be "
+     "one: a virtual machine or a VPN makes such a link, and which of them made it is not read here."),
+    ("am I online?", [_row("tap", "tap0", up=True)], [WAY_OUT], "This machine has no network connection"),
     ("what DNS server is this machine using?", [], [{"label": "Resolver name servers", "address": "192.0.2.53"}],
      "This machine asks 192.0.2.53 for names (DNS)."),
     ("without going online, is secure boot on", [WIRED], [WAY_OUT], None),
@@ -225,7 +231,7 @@ def test_the_name_servers_behind_this_machines_own_resolver_are_told(tmp_path):
 
 
 @pytest.mark.parametrize("rows, told", [
-    ([{"label": "Default destination", "message": "none"}], "No printer is set up on this machine."),
+    ([{"label": "Default destination", "message": "none"}], "This machine has no printer set up."),
     ([{"label": "Print service", "message": "It is off."}], "It is off."),
     ([{"name": "Office", "state": "is idle.  enabled since today"}, {"label": "Default destination", "destination": "Office"}],
      "One printer is set up here: Office (idle). The default is Office."),

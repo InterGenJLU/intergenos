@@ -62,6 +62,14 @@ FATES = ("moves", "stays", "undecided")
 # (file, the name the literal is bound to, the function it stands in):
 #     (the criteria that find it, what becomes of it, why)
 OUTSIDE_THE_LEAF = {
+    ("class_routes/memory_use.py", "_BY_PROGRAM", "-"): (
+        "M", "stays",
+        "the words that ask which program holds the memory (hog beside "
+        "hogging): a set of words, no mapping of a form to its verb"),
+    ("class_routes/services.py", "_CALLED", "-"): (
+        "D M", "stays",
+        "what a person calls the print service: print beside printing are "
+        "two names of it, no mapping of a form to its verb"),
     ("config.py", "(unbound)", "_validate_log_level"): (
         "M", "stays",
         "the names of the log levels: WARN beside WARNING reads as a word and "

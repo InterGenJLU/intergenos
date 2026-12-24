@@ -10,15 +10,17 @@ from pathlib import Path
 from intergen.class_routes import asked
 from intergen.readings import links, network, wifi
 
-_OTHER = ("password", "speed", "fast", "slow", "signal", "around", "nearby", "hotspot",
-          "address", "port", "printer", "bluetooth", "server is", "website", "card reader")
+# What the reading answers of a link: that it is there, and whether it is up.
+# "What" and "which" ask for the name of a network, which is not read here.
+_UP = ("connected connection up down on off enabled disabled turned switched active status state "
+       "card adapter network installed using")
 _SUBJECTS = (
-    ("dns", ("dns", "name server", "nameserver", "resolver"), ()),
-    ("vpn", ("vpn", "wireguard", "tunnel"), _OTHER),
-    ("wifi", ("wifi", "wireless card", "wireless adapter", "wireless network"), _OTHER),
-    ("wired", ("ethernet", "wired connection", "network cable", "wired network", "lan"), _OTHER),
-    ("online", ("online", "internet", "network connection", "network up", "network",
-                "connected to anything"), _OTHER + ("device", "drive", "going online")),
+    ("dns", ("dns", "dns server", "name server", "nameserver", "resolver"), "what which what's address using set"),
+    ("vpn", ("vpn", "wireguard", "tunnel"), _UP + " running"),
+    ("wifi", ("wifi", "wireless card", "wireless adapter", "wireless network"), _UP),
+    ("wired", ("ethernet", "wired connection", "network cable", "wired network", "lan"), _UP + " plugged port cable"),
+    ("online", ("connected to anything",), ""),
+    ("online", ("online", "internet", "network connection", "network up", "network"), _UP + " access"),
 )
 _NAMES = {"wired": "a cable", "wifi": "Wi-Fi", "vpn": "a VPN"}
 _NOT_SENT = " I sent nothing out to test it."
@@ -49,16 +51,18 @@ def _of(kind: str, found: list[dict]) -> str:
     here = [row for row in found if row["kind"] == kind]
     up = [row["name"] for row in here if row["up"]]
     if kind == "vpn":
-        return (f"Yes, a VPN is connected ({asked.listed(up)})." if up
-                else "No VPN is connected on this machine.")
+        made = [row["name"] for row in found if row["kind"] == "tap" and row["up"]]
+        return (f"A VPN is connected ({asked.listed(up)})." if up else
+                "This machine has no VPN link that is up." + (
+                    f" {asked.listed(made)} may be one: a virtual machine or a VPN makes such a link, and which of "
+                    "them made it is not read here." if made else ""))
     thing = "Wi-Fi adapter" if kind == "wifi" else "wired network port"
     if not here:
         return f"This machine has no {thing}."
     names = asked.listed([row["name"] for row in here])
     if up:
-        return (f"Yes, {'Wi-Fi' if kind == 'wifi' else 'the wired connection'} is up "
-                f"({asked.listed(up)}).")
-    return (f"No, {'Wi-Fi' if kind == 'wifi' else 'the wired connection'} is not up. "
+        return f"{'Wi-Fi' if kind == 'wifi' else 'The wired connection'} is up ({asked.listed(up)})."
+    return (f"{'Wi-Fi' if kind == 'wifi' else 'The wired connection'} is not up. "
             f"This machine has a {thing} ({names})."
             + (_blocked() if kind == "wifi" else ""))
 
@@ -85,13 +89,13 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     found = result["readings"]
     if about != "online":
         return asked.answered(router, turn, _of(about, found), "connection")
-    up = [f"{_NAMES[row['kind']]} ({row['name']})" for row in found if row["up"]]
+    up = [f"{_NAMES[row['kind']]} ({row['name']})" for row in found if row["up"] and row["kind"] in _NAMES]
     if not up:
-        return asked.answered(router, turn, "No, this machine has no network connection "
+        return asked.answered(router, turn, "This machine has no network connection "
                               "at the moment.", "connection")
     route = next((row for row in network.read("/")["readings"]
                   if row.get("destination") in ("0.0.0.0/0", "::/0") and row.get("gateway")), None)
     told = f"This machine is connected by {asked.listed(up)}"
     told += (f", with a way out to the internet through {route['gateway']}." if route
              else ", but it has no route to the internet.")
-    return asked.answered(router, turn, ("Yes. " if route else "") + told + _NOT_SENT, "connection")
+    return asked.answered(router, turn, told + _NOT_SENT, "connection")

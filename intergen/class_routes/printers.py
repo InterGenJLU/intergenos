@@ -7,9 +7,9 @@ from intergen.class_routes import asked
 from intergen.readings import printer
 
 _SUBJECTS = (
-    # The print service itself is a service: what it does is no printer's state.
     ("printers", ("printer", "print to", "print anything", "print something"),
-     ("spooler", "print service", "print server", "cups", "3d printer", "ink", "toner")),
+     "connected configured set up installed added available default online offline ready idle status state "
+     "can what which what's"),
 )
 
 
@@ -29,7 +29,7 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         default = next((row["destination"] for row in result["readings"]
                         if row.get("destination")), None)
         if not queues:
-            told = "No printer is set up on this machine."
+            told = "This machine has no printer set up."
         else:
             states = [f"{row['name']} ({row['state'].split('.')[0].removeprefix('is ')})"
                       for row in queues]

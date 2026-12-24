@@ -61,7 +61,10 @@ def test_the_memory_and_the_programs_with_what_each_holds_for_itself(tmp_path):
             (7, "kworker/0:1", b"", "0 0 0 0"),
             (20, "firefox", b"/usr/lib/firefox/firefox\0-new\0", "900 100 40 1"),
             (21, "Isolated Web Co", b"/usr/lib/firefox/firefox\0-child\0", "900 60 40 1"),
-            (22, "intergen", b"/usr/bin/python3\0/usr/bin/intergen\0", "900 10 4 1"),
+            (22, "python3", b"/usr/bin/python3\0-X\0dev\0-I\0/usr/bin/intergen\0daemon\0", "900 10 4 1"),
+            (26, "python3", b"python3\0-c\0import this\0", "900 9 9 1"),
+            (27, "python3", b"python3\0-m\0http.server\0", "900 9 9 1"),
+            (28, "run-parts", b"/bin/sh\0", "900 9 9 1"),
             (23, "sshd", b"sshd: someone@pts/0\0", "900 9 9 1"),
             (24, "gnome-terminal-", b"/usr/libexec/gnome-terminal-server\0", "900 5 1 1")):
         (proc / str(pid)).mkdir()
@@ -76,6 +79,7 @@ def test_the_memory_and_the_programs_with_what_each_holds_for_itself(tmp_path):
         ("memory", "memory", 1024000, 409600), ("swap", "swap", 0, 0),
         ("program", "firefox", 2, 80 * page), ("program", "init", 1, 30 * page),
         ("program", "intergen", 1, 6 * page), ("program", "gnome-terminal-server", 1, 4 * page),
+        ("program", "http.server", 1, 0), ("program", "python3", 1, 0), ("program", "run-parts", 1, 0),
         ("program", "sshd", 1, 0)]
 
 
@@ -141,29 +145,28 @@ def this_machine(monkeypatch):  # noqa: ANN001, ANN201
 
 
 @pytest.mark.parametrize("typed, told", [
-    ("is the print spooler running on this machine?", "Yes. cups (the print spooler) is running."),
-    ("Is my ssh service active?", "Yes. sshd is running."),
-    ("is NetworkManager running", "Yes. NetworkManager is running."),
-    ("are sshd, cups and avahi running?", "Yes. sshd, cups and avahi-daemon are running."),
-    ("can you tell me if sshd is running?", "Yes. sshd is running."),
-    ("is sshd down?", "No. sshd is running."),
+    ("is the print spooler running on this machine?", "cups (the print spooler) is running."),
+    ("Is my ssh service active?", "sshd is running."),
+    ("is NetworkManager running", "NetworkManager is running."),
+    ("are sshd, cups and avahi running?", "sshd, cups and avahi-daemon are running."),
+    ("can you tell me if sshd is running?", "sshd is running."),
+    ("is sshd down?", "sshd is running."),
     ("What is the current status of avahi-daemon?", "avahi-daemon is running."),
     ("check cups now", "cups is running."),
-    ("Is cron running?", "No. fcron (the cron service) is not running."),
-    ("is setup active", "Yes. setup is active: it did its work at the start and ended, as it is meant to."),
-    ("is quiet running", "No. quiet is not running, and starts by itself when something asks for it."),
-    ("Is the docker service up?", "No. docker is not running: this machine has no service of that name"),
+    ("Is cron running?", "fcron (the cron service) is not running."),
+    ("is setup active", "setup is active: it did its work at the start and ended, as it is meant to."),
+    ("is quiet running", "quiet is not running, and starts by itself when something asks for it."),
+    ("Is the docker service up?", "docker is not running: this machine has no service of that name"),
     ("check nginx immediately", "nginx is not running: this machine has no service of that name"),
-    ("is gone running", "No. gone is not running: this machine has no service of that name"),
     ("are nginx and sshd running", "nginx is not running: this machine has no service of that name, and no "
                                    "program of that name runs; sshd is running."),
-    ("is firefox running?", "Yes. firefox is running, as a program and not as a system service."),
-    ("is python running?", "Yes. python3 is running, as a program"),
-    ("is sshd enabled?", "Yes. sshd is enabled, so it starts with this machine, and it is running."),
-    ("is fcron enabled?", "No. fcron is disabled, so it does not start with this machine by itself, and it is not"),
+    ("is firefox running?", "firefox is running, as a program and not as a system service."),
+    ("is python running?", "python3 is running, as a program"),
+    ("is sshd enabled?", "sshd is enabled, so it starts with this machine, and it is running."),
+    ("is fcron enabled?", "fcron is disabled, so it does not start with this machine by itself, and it is not"),
     ("is avahi enabled?", "avahi-daemon is static: other services start it, and it is running."),
-    ("Are my services running?", "Yes: 4 services are running on this machine, and none has failed."),
-    ("Are all my background services healthy?", "Yes: 4 services are running on this machine, and none"),
+    ("Are my services running?", "4 services are running on this machine, and none has failed."),
+    ("Are all my background services healthy?", "4 services are running on this machine, and none"),
     ("What services are running on my system?", "4 services are running on this machine: sshd, cups, avahi-daemon, "
                                                "NetworkManager. None has failed."),
     ("What's running on my system right now?", "3 programs are running on this machine. These hold the most "
@@ -178,27 +181,27 @@ def test_a_service_is_told_by_its_state(typed, told):
     "Is my microphone working?", "is github down?", "is steam up", "check disk", "check this file now",
     "is everything ok?", "is the firewall running", "Is bluetooth on?", "is my server up", "is the kernel running",
     "is my backup running", "why is sshd running?", "is nginx running on web1", "how do I restart cups",
-    "what's running on port 8080", "What kernel am I running?", "is the service running", "which services failed",
+    "what's running on port 8080", "What kernel am I running?", "is the service running", "which services failed", "is gone running",
 ])
 def test_what_names_no_service_of_this_machine_goes_on(typed):
     assert _tell(services, typed) is None
 
 
 @pytest.mark.parametrize("typed, units, told", [
-    ("is anything failing right now?", (), "No. Nothing has failed on this machine: 4 services are running"),
+    ("is anything failing right now?", (), "Nothing has failed on this machine: 4 services are running"),
     ("What's failing on my machine?", (), "Nothing has failed on this machine: 4 services are running"),
     ("What's failing on my machine?", (FAILED,), "backup.service has failed; `systemctl status backup.service`"),
     ("any failed services?", (FAILED, _unit("b.mount", "failed", "failed")),
-     "Yes. 2 have failed: backup.service and b.mount; `systemctl status NAME` shows why."),
-    ("is everything ok?", (), "Yes, by what I read. Nothing has failed on this machine. 4 services are running "
+     "2 have failed: backup.service and b.mount; `systemctl status NAME` shows why."),
+    ("is everything ok?", (), "Nothing has failed on this machine. 4 services are running "
                               "(sshd, cups, avahi-daemon and NetworkManager). 40.0 GiB of 64.0 GiB of memory is "
                               "available, 50.0 GiB of 100.0 GiB is free on the system's disk, and the load is 0.5 "
                               "on 8 processors."),
-    ("is everything ok?", (FAILED,), "No, by what I read. backup.service has failed;"),
-    ("is anything wrong?", (), "No, by what I read. Nothing has failed"),
-    ("is anything wrong?", (FAILED,), "Yes, by what I read. backup.service has failed;"),
+    ("is everything all right?", (FAILED,), "backup.service has failed;"),
+    ("is anything wrong?", (), "Nothing has failed"),
+    ("any services failed?", (FAILED,), "backup.service has failed;"),
     ("Give me a status overview of my system.", (), "Nothing has failed on this machine. 4 services are running"),
-    ("Are my services running?", (FAILED,), "Not all of them: 4 services are running on this machine, and backup.ser"),
+    ("Are my services running?", (FAILED,), "4 services are running on this machine, and backup.service has failed;"),
 ])
 def test_the_machine_is_told_by_what_was_read(this_machine, typed, units, told):
     this_machine.units = HERE + units
@@ -206,10 +209,10 @@ def test_the_machine_is_told_by_what_was_read(this_machine, typed, units, told):
     assert _tell(route, typed).startswith(told)
 
 
-def test_what_runs_short_is_no_yes(this_machine):
+def test_what_runs_short_is_told(this_machine):
     this_machine.free = 3
     told = _tell(machine_state, "is everything ok?")
-    assert told.startswith("No, by what I read. Nothing has failed on this machine. It is short of memory. 4 ")
+    assert told.startswith("Nothing has failed on this machine. It is short of memory. 4 ")
 
 
 def test_units_that_were_not_read_give_no_state(this_machine):
@@ -232,7 +235,7 @@ def test_the_errors_of_the_log_are_told_once_each_with_their_time():
                     "- Dec 23, 18:44, systemd-coredump: Process 12 (python3) of user 1000 dumped core. (2 times)\n"
                     "- Dec 23, 18:44, kernel: usb 1-2: device not accepting address")
     assert router.ran == ["journalctl -p err -n 30 -r --no-pager -o short-iso"]
-    assert _tell(machine_state, typed, log="-- No entries --\n").startswith("No error is recorded")
+    assert _tell(machine_state, typed, log="-- No entries --\n").startswith("I found no error in the part")
     assert _tell(machine_state, typed, log="something else") is None
     assert _tell(machine_state, typed) is None
 
@@ -247,18 +250,18 @@ def test_what_asks_after_another_thing_is_no_state_of_the_machine(typed):
 
 
 @pytest.mark.parametrize("typed, free, swap, told", [
-    ("Is my RAM maxed out?", 40, (8, 6), "No. 40.0 GiB of 64.0 GiB of memory is available for programs."),
-    ("Am I running low on memory?", 8, (8, 6), "Nearly. Only 8.0 GiB of 64.0 GiB of memory is available"),
-    ("Is my RAM maxed out?", 2, (8, 6), "Yes. Only 2.0 GiB of 64.0 GiB of memory is available"),
+    ("Is my RAM maxed out?", 40, (8, 6), "40.0 GiB of 64.0 GiB of memory is available for programs."),
+    ("Am I running low on memory?", 8, (8, 6), "Only 8.0 GiB of 64.0 GiB of memory is available"),
+    ("Is my RAM maxed out?", 2, (8, 6), "Only 2.0 GiB of 64.0 GiB of memory is available"),
     ("How much RAM do I have?", 40, (8, 6), "This machine has 64.0 GiB of memory; 40.0 GiB of it is available"),
     ("how much memory is in use", 40, (8, 6), "24.0 GiB of 64.0 GiB of memory is in use; 40.0 GiB is available"),
     ("What's using my memory?", 40, (8, 6), "The programs that hold the most memory: firefox (3.0 GiB), gnome-shell "
                                           "(512 MiB) and python3 (1 MiB). This machine has 64.0 GiB"),
-    ("Is something eating all my memory?", 40, (8, 6), "No. 40.0 GiB of 64.0 GiB of memory is available for "
+    ("Is something eating all my memory?", 40, (8, 6), "40.0 GiB of 64.0 GiB of memory is available for "
                                                      "programs. The programs that hold the most memory: firefox"),
     ("how much memory is gnome-shell using", 40, (8, 6), "gnome-shell holds 512 MiB of memory. This machine has"),
-    ("Is my swap full?", 40, (8, 6), "No. This machine has 8.0 GiB of swap; 2.0 GiB of it is in use (25 percent)."),
-    ("Is my swap full?", 40, (8, 0), "Yes. This machine has 8.0 GiB of swap; 8.0 GiB of it is in use (100 percent). "
+    ("Is my swap full?", 40, (8, 6), "This machine has 8.0 GiB of swap; 2.0 GiB of it is in use (25 percent)."),
+    ("Is my swap full?", 40, (8, 0), "This machine has 8.0 GiB of swap; 8.0 GiB of it is in use (100 percent). "
                                    "That is no shortage by itself: 40.0 GiB of 64.0 GiB of memory is available."),
     ("How much swap do I have?", 40, (0, 0), "This machine has no swap space"),
 ])

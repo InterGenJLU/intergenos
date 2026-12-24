@@ -9534,17 +9534,22 @@ def _dispatch_loaded() -> "tuple[types.MappingProxyType | None, str | None]":
     The table's check (route_dispatch.faults) runs here: against the routing
     contract, the ladder's stages, and the routes and the direct readings
     the walk holds; and with it the check of the kinds (kind_faults) and of
-    what is loaded for them (class_routes.faults). A table that
+    the routes' files (class_routes.faults). A table that
     fails it, or a check that raises, dispatches no class and no kind: every turn is the
     walk's as it stands, with the fault on its decision path
     (_dispatch_for_the_turn). THE FAILURE IS LOUD: ONE line at error level
-    in the service's log, naming the row and the reason."""
+    in the service's log, naming the row and the reason. A namer that cannot
+    be loaded has its line here too and turns nothing off but the kinds
+    (_ask_the_kind)."""
+    unnamed = class_routes.namer_fault(route_dispatch.NAMER)
+    if unnamed:
+        logger.error("no kind of a turn is named: %s", unnamed)
     try:
         found = route_dispatch.faults(LADDER_STAGES, LADDER_ROUTES,
                                       readings=LADDER_READINGS)
         found += tuple((None, reason) for reason in (
             *route_dispatch.kind_faults(LADDER_STAGES, LADDER_ROUTES),
-            *class_routes.faults(route_dispatch.NAMER)))
+            *class_routes.faults()))
         rows = {row.number: row for row in route_dispatch.TABLE}
     except Exception as error:  # noqa: BLE001 - any failure is the closed side
         found, rows = ((None, "its check raised "
@@ -9568,16 +9573,11 @@ class _DispatchTurn:
 
     kind_asked   whether the turn's kind has been asked.
     named        what the namer said, where its kind is followed.
-    kind         the row of the kind that is followed on this turn, or None.
-    routes_asked whether the kind's own routes have been asked.
-    passed       the entries passed over for the kind, in order: each its
-                 place in the walk and the claim that sets back what it was
-                 taken to owe.
-    spent        the places of the entries that acted while the kind was
-                 followed and answered nothing."""
+    kind         the row of the kind that is followed on this turn, or None:
+                 none was named, or its own routes had no answer."""
 
     __slots__ = ("rows", "text", "asked", "row", "margin", "kind_asked",
-                 "named", "kind", "routes_asked", "passed", "spent")
+                 "named", "kind")
 
     def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
@@ -9588,9 +9588,6 @@ class _DispatchTurn:
         self.kind_asked = False
         self.named = None
         self.kind = None
-        self.routes_asked = False
-        self.passed = []
-        self.spent = set()
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
 # for it. The table is closed and holds trace writers only: the route trail,
@@ -11015,11 +11012,6 @@ class ConversationRouter(RouterInterface):
         dispatch = turn.dispatch = self._dispatch_for_the_turn(user_input)
         at = 0
         while at < len(steps):
-            if dispatch is not None and at in dispatch.spent:
-                # It acted and answered nothing before the turn was walked on
-                # without its kind (_resume_after): it is not asked again.
-                at += 1
-                continue
             said = getattr(self, steps[at])(turn)
             if not isinstance(said, Claim):
                 # An entry not yet separated: its answer, or None.
@@ -11050,46 +11042,35 @@ class ConversationRouter(RouterInterface):
         it, so nothing behind an answer is asked or committed. Without a
         dispatch it is the entry's own claim.
 
-        WHERE A KIND IS FOLLOWED (_ask_the_kind) its row says what may answer
-        (route_dispatch.Kind): an entry the row names first acts; before any
-        other, the kind's own routes are asked, once a turn; where none has
-        an answer, an entry the row names behind them acts, and every other
-        is passed over. An entry that keeps every turn it claims
-        (_keeps_its_turns) acts whatever the kind.
+        WHERE A KIND IS FOLLOWED (_ask_the_kind) its own routes are asked once,
+        before the first entry that its row does not name first
+        (route_dispatch.Kind) and that does not keep every turn it claims
+        (_keeps_its_turns). Where none has an answer THE TURN IS GIVEN BACK
+        WHOLE: no kind is followed from there on, nothing was passed over and
+        nothing is owed, and every card, offer and refusal below stands as
+        without a kind. So a kind changes a turn only where one of its own
+        routes answers it.
 
         WHERE THE TURN'S CLASS IS DISPATCHED by its own row, an entry the row
         does not allow is passed over (_passes_over): its act does not run,
-        and at the floor the class's own answer stands in for it.
-
-        What an entry passed over owes the entries below it when it does not
-        win is committed, as for an entry that does not claim."""
+        and at the floor the class's own answer stands in for it. What it owes
+        the entries below it when it does not win is committed, as for an
+        entry that does not claim."""
         if dispatch is not None:
             self._ask_the_kind(turn, claim, dispatch)
-            kind = dispatch.kind
-            if kind is None:
-                if self._passes_over(turn, claim, dispatch):
-                    self._commit_declining(turn, claim)
-                    if at == len(LADDER_STEPS) - 1:
-                        yield self._class_floor_claim(dispatch)
-                    return
-            elif not (self._keeps_its_turns(claim)
-                      or claim.stage in kind.first):
-                if kind.routes and not dispatch.routes_asked:
-                    dispatch.routes_asked = True
-                    yield Claim(None, "conditional", answerer="code",
-                                declining=claim.declining,
-                                act=("kind_route", claim.stage))
-                if claim.stage not in kind.then:
-                    self._note_passed_over(
-                        claim, f"the turn is of the kind {kind.name}, named "
-                               f"at margin {dispatch.named.margin}, and its "
-                               "row does not hold this entry")
-                    dispatch.passed.append((at, self._as_it_stands(turn, claim)))
-                    self._commit_declining(turn, claim)
-                    return
+            if dispatch.kind is not None and not (
+                    self._keeps_its_turns(claim)
+                    or claim.stage in dispatch.kind.first):
+                yield Claim(None, "conditional", answerer="code",
+                            declining=claim.declining,
+                            act=("kind_route", claim.stage))
+                dispatch.kind = None
+            if self._passes_over(turn, claim, dispatch):
+                self._commit_declining(turn, claim)
+                if at == len(LADDER_STEPS) - 1:
+                    yield self._class_floor_claim(dispatch)
+                return
         yield claim
-        if dispatch is not None and dispatch.kind is not None:
-            dispatch.spent.add(at)
 
     def _note_claim(self, turn: "_LadderTurn", claim: "Claim") -> None:
         """Write what an entry's claim owes the trace: its notes, in its
@@ -11162,19 +11143,6 @@ class ConversationRouter(RouterInterface):
                 raise ValueError(
                     f"the ladder's entry {claim.stage!r} names a slot the walk "
                     f"does not write: {slot!r}")
-
-    def _as_it_stands(self, turn: "_LadderTurn", claim: "Claim") -> "Claim":
-        """The slots a claim owes a value where it does not win, each with the
-        value it holds now, as a claim that sets them back when it is
-        committed (_commit_declining). A slot nothing has set yet is left
-        out: no entry reads one before the entry that sets it."""
-        owners = {"turn": turn, "conv": self._conv, "note": self}
-        held = []
-        for slot, _value in claim.declining:
-            kind, _, name = slot.partition(":")
-            if hasattr(owners.get(kind), name):
-                held.append((slot, getattr(owners[kind], name)))
-        return Claim(claim.stage, declining=tuple(held))
 
     def _act(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult | None":
         """THE ONE PLACE THE LADDER ACTS: run the act a claim names.
@@ -11326,29 +11294,8 @@ class ConversationRouter(RouterInterface):
     def _resume_after(self, at: int, turn: "_LadderTurn", claim: "Claim") -> int:
         """THE RESUME ROW: an act that answers nothing lets the ladder resume
         at the next entry. What the act did stays done: nothing is undone and
-        nothing is replayed. One function, with one call site in the walk.
-
-        BACK TO THE LADDER: where a kind is followed and nothing its row holds
-        answered down to the floor, the ladder resumes at the first entry
-        passed over for it, and the turn is walked on from there without the
-        kind, as today. What the entries passed over were taken to owe is set
-        back first, for each is asked again; an entry that acted is not
-        (_DispatchTurn.spent). The decision path starts a new pass, and the
-        record says that the kind gave nothing."""
-        dispatch = turn.dispatch
-        if (dispatch is None or not dispatch.passed
-                or at != len(LADDER_STEPS) - 1):
-            return at + 1
-        passed, dispatch.passed = dispatch.passed, []
-        kind, dispatch.kind = dispatch.kind, None
-        for _place, held in reversed(passed):
-            self._commit_declining(turn, held)
-        self._record_the_kind(
-            "kind_gave_nothing", kind=kind.name,
-            passed_over=[held.stage for _place, held in passed],
-            acted=[LADDER_STEPS[place] for place in sorted(dispatch.spent)])
-        glass.path_stages(LADDER_STAGES)
-        return passed[0][0]
+        nothing is replayed. One function, with one call site in the walk."""
+        return at + 1
 
     def _dispatch_for_the_turn(self, typed: str) -> "_DispatchTurn | None":
         """The dispatch's state for one turn, or None where no class is
@@ -11395,34 +11342,17 @@ class ConversationRouter(RouterInterface):
         return (claim.stage in KEPT_FROM_KINDS
                 or self._ahead_of_the_count(claim))
 
-    def _ask_the_class(self, turn: "_LadderTurn",
-                       dispatch: "_DispatchTurn") -> None:
-        """Ask the class of the turn (_class_of_the_turn), ONCE a turn."""
-        if not dispatch.asked:
-            dispatch.asked = True
-            dispatch.row, dispatch.margin = self._class_of_the_turn(
-                turn, dispatch)
-
-    def _note_passed_over(self, claim: "Claim", reason: str) -> None:
-        """Write to the decision path that an entry is passed over, and why."""
-        if claim.stage is None:
-            glass.path_entry("screens", screen="dispatch",
-                             verdict="passed_over", reason=reason)
-        else:
-            self._stage(claim.stage, "skipped", None, reason=reason)
-
     def _ask_the_kind(self, turn: "_LadderTurn", claim: "Claim",
                       dispatch: "_DispatchTurn") -> None:
         """Ask the kind of the turn, ONCE a turn, and follow it where it may
-        be: its row is held on ``dispatch`` from here on.
+        be: its row is held on ``dispatch`` until its routes were asked.
 
         It is asked where the first entry claims that does not keep its turns
         (_keeps_its_turns), once the request's split is read: an entry above
         the split answers a turn from what was said before it. Every turn it
         is asked on leaves ONE ROW: the kind, its margin and the next one,
-        whether it is followed and, where it is not, why. Where a kind is
-        followed the class of the turn is not asked; where none is, the walk
-        asks it and goes on as without a namer.
+        whether it is followed and, where it is not, why. What its routes
+        said is a row of its own (_dispatch_act_kind_route).
 
         THE CLOSED SIDE: a namer or a reading that raises names no kind, with
         the failure in the log, on the decision path and in that row; the
@@ -11453,9 +11383,7 @@ class ConversationRouter(RouterInterface):
             "kind_choice", kind=named.kind, margin=named.margin,
             runner_up=named.runner_up,
             least_margin=None if kind is None else kind.least_margin,
-            followed=not why, why=why, entry=claim.stage,
-            passed_over=(not why
-                         and claim.stage not in kind.first | kind.then))
+            followed=not why, why=why, entry=claim.stage)
 
     def _named(self, typed: str) -> "route_dispatch.Named":
         """What the namer says of a text as it was typed. Anything but a kind
@@ -11539,7 +11467,10 @@ class ConversationRouter(RouterInterface):
         does today."""
         if self._ahead_of_the_count(claim):
             return False
-        self._ask_the_class(turn, dispatch)
+        if not dispatch.asked:
+            dispatch.asked = True
+            dispatch.row, dispatch.margin = self._class_of_the_turn(
+                turn, dispatch)
         row = dispatch.row
         if row is None or claim.stage in row.stages.allowed:
             return False
@@ -11547,9 +11478,13 @@ class ConversationRouter(RouterInterface):
                 and claim.stage not in (THE_MODELS_OWN_WORDS,
                                         THE_SUBJECTS_READING, THE_ACT_CARD)):
             return False
-        self._note_passed_over(
-            claim, f"class {row.number} is dispatched at margin "
-                   f"{dispatch.margin} and its row does not allow this entry")
+        reason = (f"class {row.number} is dispatched at margin "
+                  f"{dispatch.margin} and its row does not allow this entry")
+        if claim.stage is None:
+            glass.path_entry("screens", screen="dispatch",
+                             verdict="passed_over", reason=reason)
+        else:
+            self._stage(claim.stage, "skipped", None, reason=reason)
         return True
 
     def _class_of_the_turn(self, turn: "_LadderTurn",
@@ -11709,10 +11644,12 @@ class ConversationRouter(RouterInterface):
         """The dispatch's act before the first entry that the row of the
         turn's kind does not name first: the kind's own routes, asked in
         their order until one answers. Where one does, what the entry owes
-        where it does not win is committed, and the decision path says which
-        route answered. A route that raises has no answer, with the failure
-        in the log; a turn the person stopped stays stopped. What each said
-        is recorded where none answers."""
+        where it does not win is committed, and the decision path and a row
+        of the record say which route answered, and before which entry. A
+        route that raises has no answer, with the failure in the log and in a
+        row of the record, whatever answers behind it; a turn the person
+        stopped stays stopped. Where none answers, what each said is
+        recorded."""
         dispatch = turn.dispatch
         said = {}
         for route in dispatch.kind.routes:
@@ -11724,6 +11661,9 @@ class ConversationRouter(RouterInterface):
                 said[route] = f"it raised {type(error).__name__}: {error}"
                 logger.error("the route %s has no answer: %s", route,
                              said[route])
+                self._record_the_kind("kind_route_failed",
+                                      kind=dispatch.kind.name, route=route,
+                                      why=said[route])
                 continue
             if result is not None:
                 self._commit_declining(turn, claim)
@@ -11732,6 +11672,9 @@ class ConversationRouter(RouterInterface):
                                  kind=dispatch.kind.name,
                                  margin=dispatch.named.margin,
                                  before=claim.act[1])
+                self._record_the_kind("kind_route_answered",
+                                      kind=dispatch.kind.name, route=route,
+                                      passed_over=claim.act[1])
                 return result
             said[route] = "it has no answer"
         self._record_the_kind("kind_routes_declined",

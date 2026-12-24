@@ -2,6 +2,11 @@
 which run at all, from this machine's own service manager
 (intergen.readings.unit). A name that is no service is looked for among the
 programs that run (intergen.readings.memory).
+
+A STATE IS TOLD OF WHAT IS KNOWN HERE: a service of this machine, a program
+that runs, or one of the services people commonly ask after. Of any other name
+nothing is said: that no service is called "rootkit" or "spyware" is no sign
+that none is there.
 """
 
 from __future__ import annotations
@@ -31,41 +36,38 @@ _FORMS = tuple(re.compile(form) for form in (
     rf"^check (?:on )?{_THINGS}{_WHEN}"))
 _FILLER = frozenset("my the a an this your both all of".split())
 _A_SERVICE = frozenset("service daemon server".split())
-_SERVICES = frozenset("services daemons".split())
-# Beside the word services these name none of them: every service is meant.
-_EVERY = frozenset("what which any other background system running".split())
 # Words that stand in a service's place and name none: a part that another
 # reading answers, or no thing at all.
-_NO_SERVICE = _EVERY | _SERVICES | frozenset(
-    "it that these those they everything anything something nothing machine computer laptop pc box os "
-    "internet network wifi bluetooth vpn dns firewall apparmor boot printer scanner screen monitor sound "
-    "camera battery fan disk drive time light lights update updates backup backups website site page i we "
-    "you he she file files kernel desktop".split())
-_LISTED = ("running services", "services running", "active services", "list services", "my services")
-_AT_ALL = ("what's running", "whats running", "what is running", "running processes", "running programs",
-           "running apps", "processes are running", "programs are running", "apps are running")
-_ANOTHER = ("port", "container", "gpu", "graphics card", "start", "stop", "restart", "failed", "failing")
+_NO_SERVICE = frozenset(
+    "what which any other background system running services daemons it that these those they everything anything "
+    "something nothing machine computer laptop pc box os internet network wifi bluetooth vpn dns firewall apparmor boot "
+    "printer scanner screen monitor sound camera battery fan disk drive time light lights update updates backup backups "
+    "website site page i we you he she file files kernel desktop".split())
+_SUBJECTS = (
+    ("all", ("services", "daemons"), "running run up on active started working healthy ok okay background system what "
+                                     "which what's"),
+    ("everything", ("what's running", "running processes", "running programs", "running apps", "processes are running",
+                    "programs are running", "apps are running"), "what which background"),
+)
 
 
-def _named(typed: str) -> tuple[list[tuple[str, bool]], str] | None:
-    """The services a request names, each with whether it is called a service,
-    and what it asks of them; no name where it means every service. None where
-    it asks after none."""
+def _named(typed: str) -> tuple[list[str], str] | None:
+    """The services a request names and what it asks of them, or None where it
+    names none or asks anything more."""
     text = " ".join(re.sub(r"[?!.]+(?=\s|$)", "", typed.lower()).split())
     text = re.sub(r"^(?:(?:hey|so|and|ok|okay|well|please|plaese)[, ]+)+", "", text)
     found = next(filter(None, (form.search(text) for form in _FORMS)), None)
-    if found is None:
+    if found is None or not asked.asks_only(
+            asked.said(text[:found.start("names")] + text[found.end("names"):]),
+            (*_UP, *_DOWN, "enabled working healthy status state what what's actually all immediately today")):
         return None
     names = []
     for part in re.split(r", ?and | and |, ?", found["names"]):
-        words = [word for word in part.split() if word not in _FILLER]
-        bare = [word for word in words if word not in _A_SERVICE | _SERVICES]
+        bare = [word for word in part.split() if word not in _FILLER | _A_SERVICE]
         name = " ".join(bare)
-        if _SERVICES & set(words) and set(bare) <= _EVERY:
-            return [], "all"
         if name not in _CALLED and (len(bare) != 1 or name in _NO_SERVICE):
             return None
-        names.append((name, len(bare) < len(words)))
+        names.append(name)
     return names, found.groupdict().get("how") or "status"
 
 
@@ -86,65 +88,60 @@ def _unit_of(name: str, units: dict[str, dict]) -> dict | None:
     return None
 
 
-def _started(row: dict) -> tuple[bool | None, str]:
+def _started(row: dict) -> str:
     """Whether a service is set to start with this machine, in words."""
     read = unit.read("/", row["name"])["readings"]
     state = (read[0].get("unit_file_state") if read else "") or "without a setting of its own"
     if state.startswith("enabled"):
-        return True, "is enabled, so it starts with this machine, and "
+        return "is enabled, so it starts with this machine, and it "
     if state in ("disabled", "masked"):
-        return False, f"is {state}, so it does not start with this machine by itself, and "
-    return None, f"is {state}: other services start it, and "
+        return f"is {state}, so it does not start with this machine by itself, and it "
+    return f"is {state}: other services start it, and it "
 
 
-def _state(name: str, row: dict, units: dict[str, dict]) -> tuple[bool, str, str]:
-    """Whether a service runs, what it is called here, and its state in words."""
+def _state(name: str, row: dict, units: dict[str, dict]) -> tuple[str, str]:
+    """What a service is called here, and its state in words."""
     called = row["name"].removesuffix(".service")
     if not called.lower().startswith(name):
         called += f" (the {name}{'' if ' ' in name else ' service'})"
     active = row["active_state"]
     if active == "active":
-        return True, called, ("is running" if row["sub_state"] != "exited" else
-                              "is active: it did its work at the start and ended, as it is meant to")
+        return called, ("is running" if row["sub_state"] != "exited" else
+                        "is active: it did its work at the start and ended, as it is meant to")
     if active == "failed":
-        return False, called, f"has failed; `systemctl status {row['name']}` shows why"
+        return called, f"has failed; `systemctl status {row['name']}` shows why"
     if active in ("activating", "reloading"):
-        return False, called, "is starting"
+        return called, "is starting"
     waits = units.get(row["name"].lower().removesuffix(".service") + ".socket", {})
-    return False, called, "is not running" + (
+    return called, "is not running" + (
         ", and starts by itself when something asks for it" if waits.get("active_state") == "active" else "")
 
 
-def _of_the_named(names: list[tuple[str, bool]], how: str, units: dict[str, dict]) -> str | None:
+def _of_the_named(names: list[str], how: str, units: dict[str, dict]) -> str | None:
     """The state of each service that is named, in a sentence. None where a
-    name is no service, no program that runs, and not called a service."""
-    good, told, programs = [], [], None
-    for name, called_a_service in names:
+    name is no service of this machine, no program that runs, and none of the
+    services people commonly ask after."""
+    told, programs = [], None
+    for name in names:
         row = _unit_of(name, units)
         if row is not None:
-            runs, called, state = _state(name, row, units)
+            called, state = _state(name, row, units)
             if how == "enabled":
-                runs, starts = _started(row)
-                state = starts + "it " + state
+                state = _started(row) + state
         else:
             if programs is None:
                 programs = [held["name"] for held in memory.read("/")["readings"] if held["kind"] == "program"]
             called = next((held for held in programs if name in (held.lower(), held.lower().rstrip("0123456789."))), None)
-            runs, state = called is not None, "is running, as a program and not as a system service"
+            state = "is running, as a program and not as a system service"
             if called is None:
-                if not (called_a_service or how == "running"
-                        or name in walk.ConversationRouter._KNOWN_SERVICES):
+                if name not in walk.ConversationRouter._KNOWN_SERVICES:
                     return None
                 called, state = name, ("is not running: this machine has no service of that name, "
                                        "and no program of that name runs")
-        good.append(runs)
         told.append((called, state))
-    opening = ""
-    if len(set(good)) == 1 and good[0] is not None and how in (*_UP, *_DOWN, "enabled"):
-        opening = "Yes. " if good[0] != (how in _DOWN) else "No. "
     if len(told) > 1 and {state for _called, state in told} == {"is running"}:
-        return f"{opening}{asked.listed([called for called, _state in told])} are running."
-    return opening + "; ".join(f"{called} {state}" for called, state in told) + "."
+        return f"{asked.listed([called for called, _state in told])} are running."
+    return "; ".join(f"{called} {state}" for called, state in told) + "."
 
 
 def failed(units: dict[str, dict]) -> str:
@@ -172,11 +169,12 @@ def of_this_machine() -> dict[str, dict] | None:
 
 
 def _of_all(words: str, units: dict[str, dict]) -> str:
-    """Whether the services run, or which do."""
+    """How many services run and what has failed, with their names where the
+    request asks which."""
     up, down = running(units), failed(units)
     told = f"{len(up)} services are running on this machine"
     if asked.yes_or_no(words):
-        return f"Not all of them: {told}, and {down}" if down else f"Yes: {told}, and none has failed."
+        return f"{told}, and {down or 'none has failed.'}"
     return f"{told}: {', '.join(up)}. {down or 'None has failed.'}"
 
 
@@ -191,25 +189,15 @@ def _of_everything(units: dict[str, dict]) -> str | None:
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
-    words = asked.open_words(typed)
-    if words is None:
+    about = asked.subject(typed, _SUBJECTS)
+    named = None if about else _named(typed)
+    if about is None and named is None:
         return None
-    named = _named(typed)
-    if named is None:
-        if asked.holds(words, _ANOTHER):
-            return None
-        if asked.holds(words, _LISTED):
-            named = [], "all"
-        elif asked.holds(words, _AT_ALL):
-            named = [], "running"
-        else:
-            return None
     told = asked.ran_nothing(router, "which services are running")
     if told is None:
         units = of_this_machine()
         if units is None:
             return None
-        names, how = named
-        told = (_of_the_named(names, how, units) if names else
-                _of_all(words, units) if how == "all" else _of_everything(units))
+        told = (_of_the_named(*named, units) if named else
+                _of_all(asked.said(typed), units) if about == "all" else _of_everything(units))
     return told and asked.answered(router, turn, told, "services")

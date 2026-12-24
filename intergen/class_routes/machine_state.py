@@ -16,25 +16,23 @@ import shutil
 from intergen.class_routes import asked, services
 from intergen.readings import memory
 
-# A part of the machine has a state of its own, which no unit's state tells.
-_PART = ("disk", "drive", "ssd", "battery", "fan", "printer", "mouse", "keyboard", "screen", "monitor", "camera",
-         "microphone", "sound", "audio", "wifi", "bluetooth", "internet", "network", "connection", "vpn", "usb",
-         "update", "install", "installation", "package", "download", "backup", "boot", "login", "password",
-         "sign in", "attempt", "app", "program", "game", "file", "code", "test", "build", "script")
+# Neither a part of the machine nor its security has a word here: no unit's
+# state tells how a disk is, or that nobody has been at the machine.
 _MACHINE = [f"{whose} {what}" for whose in ("my", "this", "the")
             for what in ("system", "machine", "computer", "laptop", "pc")]
 _SUBJECTS = (
     ("errors", ("recent error", "system error", "error on this", "error on my", "any error", "error log",
-                "errors lately", "last errors", "latest errors", "recent crash"), _PART + ("fix", "message")),
+                "errors lately", "last errors", "latest errors", "recent crash"), "log journal system have been new"),
     ("state", ("system status", "system health", "health check", "status overview", "anything wrong",
                "something wrong", "anything is wrong", "something is wrong",
                *(f"everything {good}" for good in ("ok", "okay", "alright", "all right", "fine", "good")),
                *(form.format(machine) for machine in _MACHINE for form in (
-                   "status of {}", "state of {}", "health of {}", "overview of {}", "how is {}", "how's {}",
-                   "{} ok", "{} okay", "{} healthy", "{} health"))), _PART + ("with you",)),
-    ("failed", (*(f"{what} {how}" for what in ("anything", "something", "what's", "whats", "what is", "what has",
-                                               "what", "service", "unit") for how in ("failing", "failed", "broken")),
-                "failed service", "failing service", "failed unit"), _PART),
+                   "status of {}", "state of {}", "health of {}", "overview of {}", "how's {}",
+                   "{} ok", "{} okay", "{} healthy", "{} health"))),
+     "doing running smoothly well fine good right full quick short general overall summary report"),
+    ("failed", (*(f"{what} {how}" for what in ("anything", "something", "what's", "what has", "what", "service",
+                                               "services", "unit") for how in ("failing", "failed", "broken")),
+                "failed service", "failing service", "failed unit"), "which what's been"),
 )
 # The newest first: what is cut from a long log is its oldest part.
 _LOG = "journalctl -p err -n 30 -r --no-pager -o short-iso"
@@ -42,14 +40,11 @@ _LOG_NOT_READ = " Its log was not read for this; ask me for the recent errors to
 _ENTRY = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* \S+ ([^:]+?)(?:\[\d+\])?: (.*)")
 
 
-def _failed(words: str, units: dict[str, dict]) -> str:
+def _failed(units: dict[str, dict]) -> str:
     """What has failed, or that nothing has."""
-    down = services.failed(units)
-    if down:
-        return ("Yes. " if asked.yes_or_no(words) else "") + down
-    return (("No. " if asked.yes_or_no(words) else "") + "Nothing has failed on this machine: "
-            f"{len(services.running(units))} services are running, and no unit is marked as failed."
-            + _LOG_NOT_READ)
+    return services.failed(units) or (
+        f"Nothing has failed on this machine: {len(services.running(units))} services are running, and no unit is "
+        f"marked as failed.{_LOG_NOT_READ}")
 
 
 def _up_since() -> str:
@@ -65,25 +60,22 @@ def _up_since() -> str:
     return " It started less than a minute ago."
 
 
-def _state(words: str, units: dict[str, dict]) -> str | None:
+def _state(units: dict[str, dict]) -> str | None:
     """The machine as a whole: what failed, what runs, and what is left of its
     memory, its disk and its processors."""
     whole = next((row for row in memory.read("/")["readings"] if row["kind"] == "memory"), None)
     if whole is None:
         return None
     disk, load, processors = shutil.disk_usage("/"), os.getloadavg()[1], os.cpu_count() or 1
-    down, up = services.failed(units), services.running(units)
+    up = services.running(units)
     short = [name for name, is_short in (
         ("memory", whole["free_bytes"] * 10 < whole["total_bytes"]),
         ("disk space", disk.free * 10 < disk.total),
         ("processor time", load > processors)) if is_short]
-    said = down if down else "Nothing has failed on this machine."
+    said = services.failed(units) or "Nothing has failed on this machine."
     if short:
         said += f" It is short of {asked.listed(short)}."
-    good, wrong = not (down or short), asked.holds(words, ("wrong",))
-    opening = ("" if not asked.yes_or_no(words) else
-               f"{'Yes' if good != wrong else 'No'}, by what I read. ")
-    return (f"{opening}{said} {len(up)} services are running ({asked.listed(up)}). "
+    return (f"{said} {len(up)} services are running ({asked.listed(up)}). "
             f"{asked.gib(whole['free_bytes'])} of {asked.gib(whole['total_bytes'])} of memory is available, "
             f"{asked.gib(disk.free)} of {asked.gib(disk.total)} is free on the system's disk, and the load is "
             f"{load:.1f} on {processors} processors.{_up_since()}{_LOG_NOT_READ}")
@@ -97,7 +89,7 @@ def _errors(router) -> str | None:  # noqa: ANN001
         return None
     entries = [found.groups() for found in map(_ENTRY.match, log.splitlines()) if found]
     if not entries:
-        return ("No error is recorded in the part of this machine's log that you can read."
+        return ("I found no error in the part of this machine's log that you can read."
                 if "No entries" in log else None)
     told: dict[tuple[str, str], list] = {}
     for when, source, message in entries:
@@ -116,12 +108,11 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     about = asked.subject(typed, _SUBJECTS)
     if about is None:
         return None
-    words = asked.said(typed)
     told = asked.ran_nothing(router, "the errors in this machine's log" if about == "errors"
                              else "how this machine is")
     if told is None and about == "errors":
         told = _errors(router)
     elif told is None:
         units = services.of_this_machine()
-        told = units and (_failed if about == "failed" else _state)(words, units)
+        told = units and (_failed if about == "failed" else _state)(units)
     return told and asked.answered(router, turn, told, "machine_state")

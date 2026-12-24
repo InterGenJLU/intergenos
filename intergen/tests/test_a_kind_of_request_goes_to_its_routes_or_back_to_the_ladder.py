@@ -14,10 +14,9 @@ route but the tree's. These cases hold
 * A KIND THAT IS FOLLOWED is answered by its route before the entry that
   claimed the turn acts;
 * THE TURNS NO KIND TAKES, whatever the namer says of them;
-* THE ORDER OF THE ROW, on stand-in entries: the entries first, the routes,
-  the entries then, and every other passed over; and where nothing answers,
-  the walk goes on from the first entry passed over, as without the kind,
-  with nothing run twice and nothing owed that was not owed before.
+* THE ORDER OF THE ROW, on stand-in entries: the entries first, then the
+  routes, once; and where no route answers, every entry acts as without the
+  kind, with nothing run twice and nothing owed that was not owed before.
 """
 
 from __future__ import annotations
@@ -136,7 +135,7 @@ def test_every_file_of_the_routes_is_named_and_loaded():
     assert {file.stem for file in folder.glob("*.py")} == {
         "__init__", "asked", *class_routes.ROUTES}  # asked: what the routes share
     assert router.LADDER_ROUTES == class_routes.ROUTES
-    assert class_routes.faults(rd.NAMER) == ()
+    assert class_routes.faults() == () and class_routes.namer_fault(rd.NAMER) is None
     with pytest.raises(LookupError, match="'elsewhere' is no route"):
         class_routes.answerer("elsewhere")
 
@@ -144,15 +143,13 @@ def test_every_file_of_the_routes_is_named_and_loaded():
 def test_the_contract_allows_a_class_the_entries_its_kind_stands_first():
     for row in rd.TABLE:
         kind = rd.kind_named(rd.KIND_OF_CLASS[row.number])
-        assert (kind.first | kind.then) & row.stages.allowed, row.number
+        assert kind.first & row.stages.allowed, row.number
         assert not kind.first & row.stages.forbidden, row.number
 
 
 @pytest.mark.parametrize("name, fields, said", [
     ("read", {"first": frozenset({"elsewhere"})},
      "the kind 'read' names no stage of the ladder: elsewhere"),
-    ("read", {"first": frozenset({"keyword"})},
-     "the kind 'read' names an entry first and then: keyword"),
     ("read", {"routes": ("elsewhere",)},
      "the kind 'read' names no route the walk holds: elsewhere"),
     ("read", {"least_margin": 2},
@@ -184,14 +181,32 @@ def test_a_name_of_two_rows_and_a_class_of_no_kind_are_faults(monkeypatch):
         "the classes are not each of one kind of the table",)
 
 
-def test_a_route_or_a_namer_that_cannot_be_loaded_is_named(monkeypatch):
+def test_a_route_that_cannot_be_loaded_is_a_fault_of_the_table(monkeypatch):
     monkeypatch.setattr(class_routes, "ROUTES", ("elsewhere",))
-    first, second = class_routes.faults("intergen.nowhere")
-    assert first.startswith("the route elsewhere cannot be loaded: Module")
-    assert second.startswith("the namer intergen.nowhere cannot be loaded: ")
-    assert class_routes.faults("intergen.glass")[1] == (
+    (fault,) = class_routes.faults()
+    assert fault.startswith("the route elsewhere cannot be loaded: Module")
+
+
+def test_a_namer_that_cannot_be_loaded_turns_off_the_kinds_and_no_class(
+        walked, monkeypatch, rows, caplog):
+    text = "what is taking up the most space on my disk"
+    monkeypatch.setattr(router._disk_usage, "answer",
+                        lambda *_args, **_kwargs: "what takes the space")
+    without = _said(walked.router, text)
+    assert without[1] == "what takes the space"
+    assert class_routes.namer_fault("intergen.glass") == (
         "the namer intergen.glass cannot be loaded: TypeError: "
         "intergen.glass holds no function name_the_kind")
+    monkeypatch.setattr(rd, "NAMER", "intergen.nowhere")
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        table, fault = router._dispatch_loaded.__wrapped__()
+    assert fault is None and table
+    assert caplog.text.count("no kind of a turn is named: the namer "
+                             "intergen.nowhere cannot be loaded: Module") == 1
+    assert _said(walked.router, text) == without
+    ((event, detail),) = rows
+    assert (event, detail["followed"], detail["why"][:29]) == (
+        "kind_choice", False, "an error: ModuleNotFoundError")
 
 
 # ------------------------------------------------- a kind that is not followed
@@ -237,7 +252,9 @@ def test_a_kind_that_is_followed_is_answered_by_its_route(
     assert rows == [("kind_choice", {
         "kind": "manual", "margin": 0.9, "runner_up": "read",
         "least_margin": 0.5, "followed": True, "why": "",
-        "entry": "direct_answer", "passed_over": True})]
+        "entry": "direct_answer"}), ("kind_route_answered", {
+            "kind": "manual", "route": "made_up",
+            "passed_over": "direct_answer"})]
     assert ("screens", {
         "screen": "dispatch", "verdict": "kind_route", "route": "made_up",
         "kind": "manual", "margin": 0.9, "before": "direct_answer"}) in path
@@ -289,7 +306,7 @@ def test_a_general_question_is_no_turn_of_a_kind_that_reads_this_machine(
         _said(walked.router, text)
     assert asked == ["made_up"]
     assert [(detail["kind"], detail["followed"], detail["why"][:22])
-            for _event, detail in rows] == [
+            for event, detail in rows if event == "kind_choice"] == [
         ("read", False, "a reading's name insid"), ("manual", True, "")]
 
 
@@ -339,7 +356,7 @@ class _Walk:
 
 def _the_row(monkeypatch, *routes) -> None:  # noqa: ANN001, ANN002
     _kinds(monkeypatch, "manual", first=frozenset({"direct_answer"}),
-           then=frozenset({"keyword"}), routes=routes, **ON)
+           routes=routes, **ON)
     _namer(monkeypatch, SURE)
 
 
@@ -352,46 +369,25 @@ def test_an_entry_that_stands_first_answers_and_no_route_is_asked(
     assert (walk.answered(), walk.ran, asked) == ("first", ["direct_answer"], [])
 
 
-def test_the_routes_are_asked_once_then_the_rows_entries_and_no_other(
+def test_where_no_route_answers_the_turn_is_given_back_whole(
         walked, monkeypatch, rows):
+    """The routes are asked once; then every entry acts in its place and finds
+    the turn as it does without a kind, and the row says what each route said."""
+    entries = (("direct_answer", None), ("explain", None), ("keyword", None),
+               ("identity", None), ("llm_freeform", "the floor"))
+    without = _Walk(walked, monkeypatch, *entries)
+    assert without.answered() == "the floor"
     asked = _routes(monkeypatch, silent=None)
     _the_row(monkeypatch, "silent")
-    walk = _Walk(walked, monkeypatch, ("explain", "wrong"),
-                 ("identity", "wrong"), ("keyword", "then"),
-                 ("llm_freeform", "the floor"))
-    assert (walk.answered(), walk.ran, asked) == (
-        "then", ["keyword"], ["silent"])
+    walk = _Walk(walked, monkeypatch, *entries)
+    assert (walk.answered(), walk.ran, walk.owed) == (
+        "the floor", without.ran, without.owed)
+    assert walk.ran == [stage for stage, _given in entries]
+    assert asked == ["silent"]
     assert [event for event, _detail in rows] == [
         "kind_choice", "kind_routes_declined"]
     assert rows[1][1] == {"kind": "manual",
                           "routes": {"silent": "it has no answer"}}
-
-
-def test_where_nothing_answers_the_ladder_goes_on_as_without_the_kind(
-        walked, monkeypatch, rows):
-    asked = _routes(monkeypatch, silent=None)
-    _the_row(monkeypatch, "silent")
-    walk = _Walk(walked, monkeypatch, ("direct_answer", None),
-                 ("explain", None), ("keyword", None), ("identity", None),
-                 ("llm_freeform", "the floor"))
-    assert walk.answered() == "the floor"
-    # Every entry acts once, and the first to be passed over acts first of
-    # those that were; the entry that acted for the kind acts no second time.
-    assert walk.ran == ["direct_answer", "keyword", "explain", "identity",
-                        "llm_freeform"]
-    assert asked == ["silent"]
-    # Asked again, an entry passed over finds the turn as it was: what it and
-    # those behind it were taken to owe is set back.
-    assert walk.owed == [
-        ("direct_answer", "as it was"), ("explain", "as it was"),
-        ("keyword", "owed by explain"), ("identity", "owed by explain"),
-        ("llm_freeform", "owed by identity"),
-        ("explain", "as it was"), ("identity", "as it was"),
-        ("llm_freeform", "as it was")]
-    assert rows[-1] == ("kind_gave_nothing", {
-        "kind": "manual",
-        "passed_over": ["explain", "identity", "llm_freeform"],
-        "acted": ["_claim_direct_answer", "_claim_keyword"]})
 
 
 def test_a_route_that_answers_leaves_the_entry_owing_what_it_owes(
@@ -423,6 +419,8 @@ def test_a_route_that_raises_or_gives_no_answer_of_the_walk_is_passed(
         assert walk.answered() == "the route's"
     assert asked == ["broken", "made_up"]
     assert f"the route broken has no answer: {said}" in caplog.text
+    assert ("kind_route_failed", {"kind": "manual", "route": "broken",
+                                  "why": said}) in rows
 
 
 def test_a_turn_the_person_stopped_in_a_route_stays_stopped(
@@ -442,13 +440,9 @@ def test_an_entry_that_keeps_its_turns_acts_whatever_the_kind(
         walked, monkeypatch, stage):
     asked = _routes(monkeypatch, silent=None)
     _the_row(monkeypatch, "silent")
-    # Behind an entry that was passed over: the kind is followed by then.
-    walk = _Walk(walked, monkeypatch, ("explain", "wrong"), (stage, "kept"),
+    walk = _Walk(walked, monkeypatch, (stage, "kept"), ("explain", "wrong"),
                  ("llm_freeform", "the floor"))
-    if stage == "destructive_decline":  # its claim says the turn is no kind's
-        assert (walk.answered(), asked) == ("wrong", [])
-        return
-    assert (walk.answered(), walk.ran, asked) == ("kept", [stage], ["silent"])
+    assert (walk.answered(), walk.ran, asked) == ("kept", [stage], [])
 
 
 def test_where_a_kind_is_followed_the_class_of_the_turn_is_not_asked(

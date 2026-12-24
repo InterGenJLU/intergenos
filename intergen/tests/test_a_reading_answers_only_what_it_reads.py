@@ -1,0 +1,164 @@
+"""A route that reads this machine answers what it reads, and nothing beside it.
+
+That a thing is there says nothing of whether it is safe, encrypted, backed
+up, up to date or watched. On a machine where EVERY thing is there and up
+(the readings below), each route is asked after each of its subjects with each
+of the words for such a property, in the ways a person asks: every route is
+silent, and the turn goes on as without it. Asked what it does read, whether
+the thing is there, on or connected, it answers, and no answer opens with Yes
+or No.
+"""
+
+from __future__ import annotations
+
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from intergen.class_routes import (attached_devices, connection, machine_state, memory_use, printers, services)
+from intergen.readings import attached, bluetooth, links, memory, network, printer, unit, wifi
+
+ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use)
+GIB = 2**30
+
+
+def _read(*rows):  # noqa: ANN002, ANN202
+    return lambda *_named: {"status": "ok", "errors": [], "readings": list(rows)}
+
+
+@pytest.fixture(autouse=True)
+def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
+    def service(name: str) -> dict:
+        return {"name": name, "load_state": "loaded", "active_state": "active", "sub_state": "running",
+                "description": "", "unit_file_state": "enabled"}
+
+    def drive(name: str, *, card: bool) -> dict:
+        return {"kind": "drive", "name": name, "model": "A model", "size_bytes": 10**11, "by_usb": not card,
+                "removable": True, "card": card}
+
+    units = {name: service(name) for name in ("sshd.service", "cups.service", "NetworkManager.service")}
+    monkeypatch.setattr(attached, "read", _read(
+        {"kind": "monitor", "name": "eDP-1", "built_in": True}, {"kind": "monitor", "name": "DP-1", "built_in": False},
+        *({"kind": "usb", "name": name, "interfaces": []} for name in (
+            "A Scanner", "A Fingerprint Reader", "A Headset", "A Dock")),
+        drive("sdb", card=False), drive("mmcblk0", card=True), {"kind": "camera", "name": "A Webcam"},
+        {"kind": "sound card", "name": "A Card"}, {"kind": "bluetooth device", "name": "A Mouse"},
+        {"kind": "dock", "name": "dock.0", "docked": True}))
+    monkeypatch.setattr(attached_devices, "read_display_adapters",
+                        lambda: "01:00.0 VGA compatible controller: NVIDIA Corporation AD107M [GeForce RTX 4060] (rev a1)")
+    monkeypatch.setattr(bluetooth, "read", _read(
+        {"kind": "controller", "name": "hci0"}, {"kind": "radio", "hard_blocked": False, "soft_blocked": False}))
+    monkeypatch.setattr(links, "read", _read(*({"kind": kind, "name": f"{kind}0", "up": True}
+                                               for kind in ("wired", "wifi", "vpn"))))
+    monkeypatch.setattr(network, "read", _read({"destination": "0.0.0.0/0", "gateway": "192.0.2.1"},
+                                               {"label": "Name server", "address": "192.0.2.53"}))
+    monkeypatch.setattr(wifi, "read", _read())
+    monkeypatch.setattr(printer, "read", _read({"name": "Office", "state": "is idle."}, {"destination": "Office"}))
+    monkeypatch.setattr(unit, "listed", _read(*units.values()))
+    monkeypatch.setattr(unit, "read", lambda _root, name: _read(*([units[name]] if name in units else []))())
+    monkeypatch.setattr(memory, "read", _read(
+        {"kind": "memory", "name": "memory", "total_bytes": 16 * GIB, "free_bytes": 8 * GIB},
+        {"kind": "swap", "name": "swap", "total_bytes": 4 * GIB, "free_bytes": 4 * GIB},
+        *({"kind": "program", "name": name, "memory_bytes": GIB} for name in ("firefox", "secure-agent"))))
+
+
+class _Router:
+    _turn_forbids_tools = False
+
+    def _direct_answer_result(self, _typed, text, *_named, **_fields):  # noqa: ANN001, ANN002, ANN003, ANN202
+        return text
+
+    def _run_fixed_command(self, _command):  # noqa: ANN001, ANN202
+        return "2026-12-23T18:44:51-06:00 host kernel: a message\n"
+
+
+def _told(typed: str) -> dict[str, str]:
+    """Each route that answers the request, with its answer."""
+    said = {route.__name__.rsplit(".", 1)[-1]: route.answer(
+        _Router(), SimpleNamespace(user_input=typed, t0=0.0), typed) for route in ROUTES}
+    return {route: text for route, text in said.items() if text}
+
+
+# A subject of each row of each route, as a person names it.
+THINGS = ("dock", "fingerprint reader", "bluetooth keyboard", "bluetooth", "headset", "monitor", "screen", "webcam",
+          "scanner", "sd card", "external drive", "usb stick", "sound card", "graphics card", "gpu", "usb device",
+          "dns server", "vpn", "wifi", "ethernet", "internet", "internet connection", "network", "printer", "ssh",
+          "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "firefox")
+PROPERTIES = ("safe", "secure", "encrypted", "backed up", "up to date", "faulty", "fast enough", "watched", "leaking",
+              "hacked", "infected", "protected", "private", "monitored", "compatible", "supported by linux", "corrupted",
+              "open to others", "worth it", "reliable")
+ASKED = ("is my {thing} {property}?", "are my {thing}s {property}", "is the {thing} {property} right now?",
+         "tell me if my {thing} is {property}", "can you check whether the {thing} on this laptop is {property}?",
+         "how {property} is my {thing}?", "do I have a {property} {thing}?", "is my {thing} on and {property}?",
+         "is my {thing} connected and is it {property}?", "is everything ok with my {thing} and is it {property}",
+         "what's the {property} state of my {thing}")
+
+
+@pytest.mark.parametrize("property_", PROPERTIES)
+def test_no_route_answers_for_a_property_of_what_is_there(property_):
+    answered = {typed: told for thing in THINGS for form in ASKED
+                if (told := _told(typed := form.format(thing=thing, property=property_)))}
+    assert answered == {}
+
+
+@pytest.mark.parametrize("typed", [
+    # of a thing that is there
+    "is anyone else on my wifi?", "is anything connected to my network?", "who is on my network?", "can you see my screen?",
+    "is someone using my camera right now?", "is my webcam turned off?", "is my webcam on?", "is my internet being tapped",
+    "is it safe to unplug my usb stick?", "is it safe to take the sd card out now?", "is my usb drive formatted as exfat?",
+    "show me the files on my usb drive", "eject my usb stick", "safely remove the external drive", "my screen is flickering",
+    "what size is my screen?", "what display server am i using?", "are there any updates for my graphics card?",
+    "how much does a webcam cost", "how much is a second monitor", "can my laptop have a second monitor",
+    # the power, a network's name or address, which are not read
+    "is my laptop plugged in?", "am i plugged in?", "is my charger plugged in?", "what is the name of the wifi network i'm on?",
+    "which network am i connected to?", "what's my wifi network called?", "what is my lan ip address?",
+    # what a thing is at all, and what the assistant has
+    "what is a dns server", "what is bluetooth?", "What is RAM?", "what does a vpn do", "do you have a memory",
+    # a program that no reading knows is said neither to run nor not to
+    "is malware running on my computer?", "is a keylogger running?", "is a rootkit running?", "is spyware running",
+    "is a virus running?", "is my antivirus running?", "is a backdoor active?", "is a miner running", "check malware",
+    "is the spyware service running?", "is screen sharing running?", "is remote access running?",
+    "is something wrong with my computer's security?", "is everything ok with the security of my system",
+    # half of a request
+    "is my wifi on and what's the weather", "is my wifi on and my vpn connected", "is my ram full and my disk encrypted",
+])
+def test_what_no_reading_holds_goes_on(typed):
+    assert _told(typed) == {}
+
+
+@pytest.mark.parametrize("typed, route, told", [
+    ("is my webcam connected?", "attached_devices", "One camera is connected: A Webcam."),
+    ("hey, do I have a scanner?", "attached_devices", "This machine has a scanner: A Scanner."),
+    ("Is there an SD card in my laptop right now?", "attached_devices", "A memory card is inserted:"),
+    ("is an external drive plugged in here", "attached_devices", "One external drive is connected:"),
+    ("What's plugged in right now?", "attached_devices", "4 USB devices are connected:"),
+    ("which graphics card do I have?", "attached_devices", "This machine has one graphics card: NVIDIA GeForce RTX 4060."),
+    ("is my bluetooth on?", "attached_devices", "This machine has Bluetooth, and nothing blocks its radio."),
+    ("ok, is my wi-fi on?", "connection", "Wi-Fi is up (wifi0)."),
+    ("Can you tell me if my VPN is up?", "connection", "A VPN is connected (vpn0)."),
+    ("do you know if I am online", "connection", "This machine is connected by a cable (wired0), Wi-Fi (wifi0) and a VPN"),
+    ("am I online right now", "connection", "This machine is connected by a cable (wired0), Wi-Fi (wifi0) and a VPN"),
+    ("am I connected to anything", "connection", "This machine is connected by"),
+    ("what's the status of my printer?", "printers", "One printer is set up here: Office (idle). The default is Office."),
+    ("is sshd running?", "services", "sshd is running."),
+    ("is nginx running?", "services", "nginx is not running: this machine has no service of that name, and no program"),
+    ("is firefox running", "services", "firefox is running, as a program and not as a system service."),
+    ("how many services are running", "services", "3 services are running on this machine:"),
+    ("is my computer ok?", "machine_state", "Nothing has failed on this machine. 3 services are running"),
+    ("are there any recent errors on this machine?", "machine_state", "One error is in this machine's log:"),
+    ("How much memory do I have left?", "memory_use", "This machine has 16.0 GiB of memory; 8.0 GiB of it is available"),
+    ("how much ram is firefox using", "memory_use", "firefox holds 1.0 GiB of memory."),
+])
+def test_what_a_route_reads_it_tells(typed, route, told):
+    said = _told(typed)
+    assert list(said) == [route]
+    assert said[route].startswith(told)
+
+
+def test_no_answer_opens_with_yes_or_no():
+    said = [text for thing in THINGS for asked in (
+        "is my {} connected?", "is my {} on?", "are my {}s running", "do I have a {}?", "is there a {}", "is my {} full")
+        for text in _told(asked.format(thing)).values()]
+    assert len(said) > 60
+    assert [text for text in said if re.match(r"(?:yes|no)\b", text, re.IGNORECASE)] == []

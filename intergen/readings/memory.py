@@ -7,20 +7,35 @@ from pathlib import Path
 import re
 
 _PAGE = os.sysconf("SC_PAGE_SIZE")
-# A program run by one of these is named by its own process name, which is the
-# script's: the first word of its command line is the interpreter.
+# What one of these runs is named by the script, not by the interpreter.
 _INTERPRETER = re.compile(r"(?:python|perl|ruby|node|bash|dash|zsh|sh)[0-9.]*")
 
 
+def _script(words: list[str]) -> str:
+    """The script or the module on an interpreter's command line, or "" where
+    it runs a text of the line itself, or nothing that the line names."""
+    words = iter(words)
+    for word in words:
+        if re.fullmatch(r"-[A-Za-z]*[ce]", word):
+            return ""
+        if word == "-m":
+            return next(words, "")
+        if word in ("-W", "-X"):
+            next(words, "")
+        elif word and not word.startswith("-"):
+            return word.rsplit("/", 1)[-1]
+    return ""
+
+
 def _name(process: Path) -> str:
-    """What a person calls a process: the file it was started by, or its own
-    name where that says more (a script's) or its command line is a title."""
+    """What a person calls a process: the file it was started by, the script
+    where that file is an interpreter, or its own name where neither says."""
     own = (process / "comm").read_text(encoding="utf-8", errors="replace").strip()
-    line = (process / "cmdline").read_bytes().split(b"\0", 1)[0].decode("utf-8", "replace")
-    started = line.split(" ", 1)[0].rsplit("/", 1)[-1].lstrip("-")
-    if not started or started.endswith(":") or _INTERPRETER.fullmatch(started):
-        return own
-    return started
+    words = (process / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+    started = words[0].split(" ", 1)[0].rsplit("/", 1)[-1].lstrip("-")
+    if _INTERPRETER.fullmatch(started):
+        return _script(words[1:]) or own
+    return own if not started or started.endswith(":") else started
 
 
 def read(root: str | Path = "/") -> dict:

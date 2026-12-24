@@ -325,11 +325,12 @@ TABLE = (
 #            place already
 #   routes   the kind's own routes (intergen/class_routes), asked in their
 #            order before any other entry acts
-#   then     an entry that is asked where no route has an answer
 #
-# Every other entry is passed over. Where nothing answers down to the floor,
-# the walk goes on from the first entry it passed over, without the kind, and
-# the turn is answered as it is today. No question is asked in its place.
+# Every other entry is passed over. Where none of these has an answer, the walk
+# goes on from the first entry it passed over, without the kind, and THE TURN
+# IS GIVEN BACK WHOLE: every card, offer and refusal of the ladder stands as
+# without a kind, so a kind that is named wrongly changes a turn only where one
+# of its own places answers it. No question is asked in its place.
 #
 # A kind is followed where its row carries no mark and the namer's margin is
 # at least the row's least margin. A row that states none (None) cannot be
@@ -353,16 +354,13 @@ class Kind(NamedTuple):
     name: str
     first: frozenset[str] = frozenset()
     routes: tuple[str, ...] = ()
-    then: frozenset[str] = frozenset()
     general: bool = True
     least_margin: float | None = None
     mark: str | None = NOT_DISPATCHING  # None: the kind is switched on
 
 
-def _kind(name: str, first: str, then: str = "",
-          **fields) -> Kind:  # noqa: ANN003
-    return Kind(name, first=frozenset(first.split()),
-                then=frozenset(then.split()), **fields)
+def _kind(name: str, first: str, **fields) -> Kind:  # noqa: ANN003
+    return Kind(name, first=frozenset(first.split()), **fields)
 
 
 # The module that names a turn's kind (intergen.class_routes.namer), or None
@@ -374,8 +372,6 @@ KINDS = (
     _kind("read", "direct_answer ip",
           routes=("attached_devices", "connection", "printers", "services",
                   "machine_state", "memory_use"),
-          then="state_cache keyword semantic system_map state_question_guard "
-               "file_lifecycle llm_tools subject_reading",
           general=False, least_margin=0.4),
     # how something is done here, or what it is
     _kind("manual", "explain", least_margin=0.5),
@@ -415,14 +411,10 @@ def kind_faults(stages, routes=()) -> tuple[str, ...]:  # noqa: ANN001
         said = f"the kind {kind.name!r}"
         if names.count(kind.name) != 1:
             found.append(f"{said} has {names.count(kind.name)} rows")
-        outside = sorted((kind.first | kind.then) - set(stages))
+        outside = sorted(kind.first - set(stages))
         if outside:
             found.append(f"{said} names no stage of the ladder: "
                          + ", ".join(outside))
-        both = sorted(kind.first & kind.then)
-        if both:
-            found.append(f"{said} names an entry first and then: "
-                         + ", ".join(both))
         unheld = [route for route in kind.routes if route not in routes]
         if unheld:
             found.append(f"{said} names no route the walk holds: "
