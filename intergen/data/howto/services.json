@@ -27,7 +27,7 @@
       "what's the command to restart something",
       "how do I bring a service back up"
     ],
-    "answer": "Start, stop, or restart a service with `systemctl` (system services need `sudo`):\n\n```\nsudo systemctl start <name>\nsudo systemctl stop <name>\nsudo systemctl restart <name>     # stop then start\nsudo systemctl reload <name>      # re-read config without dropping connections\n```\n\nFor example `sudo systemctl restart NetworkManager`. Use `restart` after changing a service's configuration; `reload` if the service supports it and you don't want to interrupt it.",
+    "answer": "Start, stop, or restart a service with `systemctl` (system services need `sudo`):\n\n```\nsudo systemctl start <name>\nsudo systemctl stop <name>\nsudo systemctl restart <name>     # stop then start\nsudo systemctl reload <name>      # re-read config without dropping connections\n```\n\nFor example `sudo systemctl restart NetworkManager`. Use `restart` after changing a service's configuration; `reload` if the service supports it and you don't want to interrupt it.\n\nThe names of some services: `sshd` is the remote login (SSH) service, `NetworkManager` the network, `bluetooth` Bluetooth and `cups` printing. `systemctl list-unit-files --type=service` lists them all.\n\nThe remote login service is off unless it was chosen at the installation. This starts it now and at every boot; other computers reach it only when TCP port 22 is open in the firewall:\n\n```\nsudo systemctl enable --now sshd\n```",
     "doc_source": "wiki sysadmin/users-services.md",
     "requires": [
       "systemctl"

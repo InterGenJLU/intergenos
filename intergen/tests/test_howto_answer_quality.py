@@ -154,3 +154,12 @@ def test_curated_first_party_commands_pass_the_real_capability_screen(monkeypatc
                  "violation", "pkm clean --all")])
         finally:
             safety.reset_surface_cache()
+
+
+def test_the_start_text_names_the_remote_login_service():
+    corpus = HowtoCorpus(data_dir=DATA, embedder=None)
+    text = next(e.answer for e in corpus._entries if e.id == "svc-start-stop-restart")
+    assert "remote login (SSH)" in text
+    assert "sudo systemctl enable --now sshd" in text
+    # Started alone it is still not reached: the inbound policy drops port 22.
+    assert "port 22" in text and "firewall" in text
