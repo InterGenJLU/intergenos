@@ -4106,7 +4106,8 @@ _WEB_SEARCH_REQUEST_FRAME_RE = re.compile(
 _WEB_SEARCH_EXPLANATION_TAIL_RE = re.compile(
     r"\s+and\s+(?:(?:tell|show)\s+me\s+"
     r"(?:about\s+(?:it|that|them)|what\s+(?:it|that)\s+(?:is|says)|it|that)"
-    r"|(?:explain|summari[sz]e)\s+(?:it|that|them))"
+    r"|(?:explain|summari[sz]e)\s+(?:it|that|them)"
+    r"|(?:link|cite|name|list|(?:give|show)(?:\s+me)?)\s+(?:(?:the|your|its)\s+)?(?:sources?|links?))"
     r"(?:\s*[-,]?\s*in\s+(?:a\s+)?(?:human[- ]readable\s+format"
     r"|plain\s+(?:english|language)))?\s*[?!.]*\s*$", re.IGNORECASE)
 _WEB_SEARCH_REFERENCE_RE = re.compile(
@@ -4114,6 +4115,29 @@ _WEB_SEARCH_REFERENCE_RE = re.compile(
     r"|google\s+(?:it|that|this)"
     r"|(?:web\s*search|search\s+(?:the\s+)?(?:web|internet))"
     r"(?:\s+for)?\s+(?:it|that|this))\s*[?!.]*", re.IGNORECASE)
+
+
+# A search to check what was said before ("search the web to check that claim")
+# names no subject of its own: "claim" was once the word it looked for. What it looks
+# for is the claim, in the words of the message that made it, without the words that
+# only say where it was heard ("I read that ...").
+_CHECKS_AN_EARLIER_CLAIM_RE = re.compile(
+    r"(?:(?:" + _WEB_SEARCH_PHRASES + r")|google|(?:go|look)\s+online)\s+(?:to|and)\s+"
+    r"(?:check|verify|confirm|see)\s+(?:(?:if|whether)\s+)?"
+    r"(?:it|(?:that|this|the)\s+(?:claim|statement|story|fact|rumou?r)|that|this)"
+    r"(?:\s+(?:is|was)\s+(?:true|right|correct|so))?", re.IGNORECASE)
+_WHERE_IT_WAS_HEARD_RE = re.compile(
+    r"\s*(?:(?:i|we)(?:\s+have|['\u2019]ve)?\s+(?:just\s+)?(?:read|heard|saw|seen|(?:was|were)\s+told|think|thought|believe)"
+    r"|(?:they|people|some(?:one|body)|my\s+\w+)\s+(?:say|says|said|told\s+me|claims?|claimed))"
+    r"(?:\s+(?:somewhere|once|online|today|yesterday))?(?:\s+that)?\s+", re.IGNORECASE)
+
+
+def _the_claim_made(text: str) -> str:
+    """The claim a message makes, to be shown before it is looked for; empty
+    where the message asks, or says nothing to look for."""
+    said = _WHERE_IT_WAS_HEARD_RE.sub("", " ".join((text or "").split()), count=1).strip(" .!,;:")
+    asks = (text or "").rstrip().endswith("?") or _the_asking_part(said)
+    return _EarlierSearchToShow("" if asks or not _content_words(said) else said)
 
 
 _WEB_SEARCH_SENTENCE_RE = re.compile(
@@ -16428,6 +16452,13 @@ class ConversationRouter(RouterInterface):
                 return _answer(key)
         return None
 
+    def _the_claim_told_before(self) -> str:
+        """The claim of the person's last message before this one (_the_claim_made)."""
+        history = getattr(getattr(self, "_conv", None), "history", ()) or ()
+        told = next((message.content or "" for message in reversed(history)
+                     if getattr(message.role, "value", message.role) == "user"), "")
+        return _the_claim_made(told)
+
     def _previous_web_query(self, subject: str = "") -> str:
         """Resolve a lookup reference from the most recent user topic: the
         search that message asks for (_search_of_an_earlier_message), never
@@ -16562,6 +16593,8 @@ class ConversationRouter(RouterInterface):
             own = target
             request = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub(
                 "", _web_request_text(normalized))
+            if _CHECKS_AN_EARLIER_CLAIM_RE.fullmatch(request):
+                return self._the_claim_told_before(), True, own
             reference = _WEB_SEARCH_REFERENCE_RE.fullmatch(request)
             if reference or (target and re.search(
                     r"\b(?:it|that|this|them|those|these)\b", request, re.IGNORECASE)):
