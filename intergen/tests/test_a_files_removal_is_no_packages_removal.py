@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from intergen.safety import removes_a_file
+from intergen.safety import package_removal_named, removes_a_file
 from intergen.tests.routing_suite import harness
 
 INVENTORY = frozenset({"sshd.service", "nginx.service", "bluetooth.service", "cups.service"})
@@ -37,6 +37,9 @@ def routed(request, monkeypatch):
     "Remove the old_project folder and everything inside it", "remove the steam folder",
     "remove the firefox folder in my home directory", "remove the folder old-project", "please remove the file steam.txt",
     "remove the folder old-project in my home directory and everything inside it",
+    # a file by a name without a known ending, by a clause, or by a word that points at it
+    "remove the file README", "remove the file backup.001", "remove the file I just saved", "remove this file for me",
+    "remove file README",
 ])
 def test_a_file_or_folder_goes_the_deletes_way(routed, text):
     assert routed(text) == ({"locked": "act_card", "native": "llm_tools"}[routed.floor], [])
@@ -54,6 +57,21 @@ def test_a_package_keeps_its_route(routed, text):
     ("remove htop and the old folder", False), ("remove htop. where is my downloads folder?", False),
     ("open my downloads folder", False), ("remove the package file", False), ("uninstall file", False),
     ("remove file", False), ("remove the file", True), ("remove files", True), ("remove file notes.txt", True),
+    ("remove the file README", True), ("remove the file backup.001", True), ("remove the file libglib-2.0.so.0", True),
+    ("remove the file I just saved", True), ("remove a file for me", True), ("please remove my file now", True),
+    ("remove that file it made", True), ("remove file README", True), ("remove file backup.001 from my desktop", True),
+    ("remove file please", False), ("remove file for me", False), ("remove the file package", False), ("uninstall the file command", False),
+    ("remove the file utility please", False), ("remove the package file now", False), ("remove the package called file", False),
 ])
 def test_what_is_a_files_removal(text, is_one):
     assert removes_a_file(text) is is_one
+
+
+@pytest.mark.parametrize("text,name", [
+    ("remove the file", None), ("remove this file for me", None), ("remove my file please", None),
+    ("is it safe to remove this file?", None), ("delete the file now", None),
+    ("remove file", "file"), ("please uninstall file", "file"), ("remove the file package", "file"),
+    ("remove the package file from my system", "file"), ("is it safe to remove htop?", "htop"),
+])
+def test_a_package_is_named_by_its_own_name_and_not_by_the_word_file(text, name):
+    assert package_removal_named(text) == name

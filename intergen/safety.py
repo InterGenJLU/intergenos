@@ -3254,11 +3254,14 @@ def its_object_alone(text: str) -> str:
 # A FILE'S OR A FOLDER'S REMOVAL IS NO PACKAGE'S. "remove the steam folder" was
 # built into the removal of the package steam, and "remove the folder old" into
 # one of a package named "folder". "remove file" and "remove the package file" name
-# the package of that name.
+# the package of that name; "the file README", "file README", "the file I just saved"
+# and "this file" name a file, unless a word for a program follows ("the file utility").
 _FILE_OR_FOLDER = re.compile(
     r"(?<![\w.-])(?:(?:folder|dir)s?|director(?:y|ies))(?![\w.-])|(?<!\S)~/"
     r"|(?<![\w.-])files?(?=\s+(?:called|named)\b|\s+\S*\.[a-z]\w{0,4}(?!\S))"
-    r"|(?<![\w.-])files(?=\s*$)|(?<=\w\s)(?<!\bpackage\s)file(?=\s*$)")
+    r"|(?<![\w.-])files(?=\s*$)|(?<=\w\s)(?<!\bpackage\s)(?<!\bpackage called\s)(?<!\bpackage named\s)file(?=\s*$)"
+    r"|(?<![\w.-])(?:(?:the|a|this|that|my)\s+file|(?<!\bpackage\s)file(?!\s+(?:please|now|for|again|too|completely)\b))"
+    r"(?=\s+\S)(?!\s+(?:package|manager|utility|command|program|tool)\b)")
 
 
 def removes_a_file(text: str) -> bool:
@@ -3477,9 +3480,10 @@ def package_removal_named(text: str) -> "str | None":
     """The package a request or question of removing one names, by its name
     alone ("delete glibc", "please purge systemd", "is it safe to remove
     glibc?"), or None: a how-to, a sentence that says more than the removal,
-    and a word of no package's shape name none."""
+    a file or a folder ("remove this file"), and a word of no package's shape
+    name none."""
     t = re.sub(r"\s+", " ", (text or "").strip().lower())
-    if not t or is_how_to_question(t):
+    if not t or is_how_to_question(t) or removes_a_file(t):
         return None
     m = _PACKAGE_REMOVAL_REQUEST.match(t)
     return package_name_or_none(m.group("name")) if m else None
