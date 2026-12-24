@@ -21389,12 +21389,14 @@ class ConversationRouter(RouterInterface):
 
         return RouteResult(handled=False)
 
-    def _grounding_of(self, user_input: str, *, for_tools: bool = False
+    def _grounding_of(self, user_input: str, *, for_tools: bool = False,
+                      page: "tuple[str, str, str] | None" = None
                       ) -> "tuple[str | None, str | None, str | None, str | None]":
         """What either route grounds a request on, as (block, kind, citation,
         passage): a VERIFIED page of the installed wiki and its citation
         (RC001), and, where the wiki has none, the installed-tool facts. The
-        two never compete.
+        two never compete. A ``page`` the caller has found (_wiki_grounding)
+        stands as it is, and nothing is asked here.
 
         The wiki is asked first. The facts are chosen by one matching word, and
         in front of the wiki they kept its page from every question that held
@@ -21404,6 +21406,8 @@ class ConversationRouter(RouterInterface):
         that name the command that reads it: asked from the page on peripherals
         which bluetooth devices are paired, a model named the kinds of device
         the page lists."""
+        if page is not None:
+            return page[0], "wiki", page[1], page[2]
         reference = getattr(self, "_reference", None)
         if (reference is None
                 or not reference.reads_this_machine(_state_question(user_input))):

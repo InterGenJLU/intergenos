@@ -169,6 +169,14 @@ def test_where_the_manual_has_no_page_the_note_comes_as_before(question, subject
     assert f"Subject: {subject}\n" in grounding
 
 
+def test_a_page_its_caller_found_stands_and_nothing_is_asked():
+    router = _router_with_hit("an answer")
+    router._wiki_retrieval = router._reference = None      # asked, either would raise
+    router._wiki_grounding = router._grounding_context = None
+    assert router._grounding_of("Do I have a printer connected?", page=("a block", CITATION, PASSAGE)) == (
+        "a block", "wiki", CITATION, PASSAGE)
+
+
 @pytest.mark.parametrize("question", ONLY_A_PLACE)
 def test_a_word_in_the_name_of_a_place_brings_no_note(question):
     assert _subject(question) is None
