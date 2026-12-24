@@ -54,6 +54,30 @@ _RUNNING_UPDATE = re.compile(
     r"\bupdates? (?:" + "|".join(re.escape(value) for value in _RUNNING_PREDICATES) + r")\b"
 )
 
+# WINDOWS, THE SYSTEM, IS NO WINDOW OF THE DESKTOP. "windows or linux" and "is
+# this a windows machine" hold the name of a system, and the table's word is a
+# part of the running desktop. The name is told by how it stands, in capitals or
+# not. The windows of a desktop are counted, pointed at or handled ("which
+# windows", "my open windows", "close all windows") with nothing behind them that
+# a name would qualify ("which windows apps", "my windows laptop", "windows 11"),
+# or are said to be open ("list windows open here"). Every other "windows" is the
+# name: it stands bare and takes the singular ("is windows safer", "from
+# windows"). One window is always the desktop's, but for a version of the system
+# typed without its s ("window 11").
+_SHOWN = r"(?:open(?:ed)?(?![\s-]+source)|active|running|minimi[sz]ed|maximi[sz]ed|focused|hidden|visible|showing)"
+_COUNTED = (r"(?:which|what|whose|many|any|some|all|no|more|other|several|few|both|the|my|your|our|their|these|those|two|three|four"
+            r"|\d+|open|active|visible|minimi[sz]ed|hidden|terminal|browser|app|application|desktop|(?:list|number|names|titles)\s+of"
+            r"|list|show|display|count|close|minimi[sz]e|maximi[sz]e|hide|arrange|tile|move|resize|snap|stack|switch"
+            r"|(?:switch|move|cycle|toggle|jump|drag|copy)\s+between)")
+_AFTER_THEM = (r"(?:are|were|do|did|have|had|can|could|should|would|will|that|which|who|does|i|we|you|they|there|on|in|at|from|to|of|by|with"
+               r"|for|and|or|but|if|so|when|while|side|behind|not|right|now|currently|still|already|again|please|today|here|only)")
+_A_DESKTOPS_WINDOW = re.compile(
+    r"\bwindow\b(?!\s+(?:1[01]|xp|vista)\b)"
+    r"|(?<!\bis )\bwindows\s+(?:(?:that|which|are|were|(?:do\s+)?(?:i|we|you)\s+have|currently|still|now|right\s+now)\s+)*"
+    + _SHOWN + r"\b"
+    r"|\b" + _COUNTED + r"\s+windows\b(?!\s+(?:and|or|vs\.?|versus|to)\s+(?:linux|unix|mac\w*|android|chrome\s?os)\b)"
+    r"(?=\s*(?:[^\w\s]|$)|\s+" + _AFTER_THEM + r"\b)")
+
 
 @lru_cache(maxsize=1)
 def _table():
@@ -92,6 +116,8 @@ def read_subject_kinds(
     low = text.lower()
     tokens = set(_TOKEN.findall(low))
     words = (tokens | _subject_words(text)) - _FUNCTION
+    if "window" in words and not _A_DESKTOPS_WINDOW.search(" ".join(low.split())):
+        words.discard("window")
     found = defaultdict(set)
     for word in words:
         for family in table_words.get(word, ()):
