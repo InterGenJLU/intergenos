@@ -2196,6 +2196,35 @@ SERVICES_NETWORK_NOTICE = (
     'them off here.')
 
 
+# The SSH row. A fixed "key-only" stood here while the server took passwords, so
+# the words now follow what the helper reads from the machine.
+SSH_ROW = 'Allow incoming SSH connections to this machine. Opens tcp/22. '
+SSH_LOGINS = {
+    'keys': 'Only SSH keys are accepted, no passwords.',
+    'password': (
+        'Your password is accepted too, so use a strong one. To accept keys '
+        'only, add an SSH key to ~/.ssh/authorized_keys (ssh-copy-id on the '
+        'other computer does it), then turn this off and on again.'),
+}
+
+
+def _ssh_logins():
+    """'keys' or 'password': what a login over SSH takes on this machine, or
+    would take once SSH is turned on. The helper answers, by the rule its switch
+    follows; it only reads, so no password is asked. No answer counts as
+    'password': the page never promises more than it knows."""
+    try:
+        r = subprocess.run([PRIVHELPER, 'ssh-logins'],
+                           capture_output=True, text=True, timeout=15)
+        return 'keys' if r.returncode == 0 and r.stdout.strip() == 'keys' else 'password'
+    except Exception:
+        return 'password'
+
+
+def ssh_row_description():
+    return SSH_ROW + SSH_LOGINS[_ssh_logins()]
+
+
 def build_services_page():
     """Enable Services: opt-in privileged toggles (print / discovery / SSH)."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -2264,9 +2293,7 @@ def build_services_page():
          'network (mDNS / Avahi). Opens udp/5353 on the LAN. With Print '
          'Services on as well, printers other machines advertise are added '
          'for you.'),
-        ('ssh', 'Enable SSH Server',
-         'Allow incoming SSH connections to this machine (key-only). Opens '
-         'tcp/22.'),
+        ('ssh', 'Enable SSH Server', ssh_row_description()),
     ]
 
     # Guard so the revert-on-failure set_active() does not re-fire the handler.
@@ -2292,12 +2319,14 @@ def build_services_page():
 
             def worker():
                 result = _apply_service(k, want)
+                # Read again: turning SSH on may have turned passwords off.
+                words = ssh_row_description() if k == 'ssh' else _row_descriptions[k]
 
                 def finish():
                     sw.set_sensitive(True)
                     if result.ok:
                         # Back to the row's own description once it worked.
-                        r.set_subtitle(_row_descriptions[k])
+                        r.set_subtitle(words)
                         return False
                     guard['busy'] = True
                     sw.set_active(not want)

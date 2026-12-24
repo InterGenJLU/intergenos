@@ -403,18 +403,18 @@ def test_the_rule_for_a_port_is_the_one_the_firewall_page_gives():
 
 
 def test_the_text_on_port_22_says_which_login_the_server_takes():
-    # The switch starts the server on the packaged settings. As long as neither turns passwords off, a password logs in,
-    # and a text that says "a key, not a password" leaves a weak one open to everybody who reaches the port.
+    # The packaged settings take a password, and the switch turns passwords off only where the account has a key. A text
+    # that says "a key, not a password" leaves a weak one open to everybody who reaches the port.
     tree = DATA.parents[2]
     helper = (tree / "assets/intergen-welcome/intergen-welcome-privhelper").read_text(encoding="utf-8")
     switch = helper[helper.index("    enable-ssh)"):helper.index("    disable-ssh)")]
     settings = "".join(f.read_text(encoding="utf-8")
                        for f in sorted((tree / "packages/core/openssh/files/etc/ssh/sshd_config.d").glob("*.conf")))
-    assert "PermitRootLogin no" in settings and "sshd.service" in switch   # both were read
-    takes_a_password = not re.search(r"(?m)^\s*PasswordAuthentication\s+no\b", settings + switch)
+    assert "PermitRootLogin no" in settings and "PasswordAuthentication" not in re.sub(r"(?m)^#.*$", "", settings)
+    assert "&& has_usable_ssh_key; then" in switch and "ssh_keys_only_text" in switch
     port = _said("net-open-a-port")
-    assert ("You then log in with your password, so have a strong one" in port) is takes_a_password
-    assert ("not a password" in port) is not takes_a_password
+    assert "has an SSH key when you turn it on, only keys log in" in port
+    assert "If it has none, your password does, so have a strong one" in port
 
 
 # Twelve texts for what people ask on an ordinary day: each asked in three ways and more, on both floors.

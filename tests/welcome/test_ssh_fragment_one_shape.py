@@ -53,7 +53,7 @@ class OneFragmentShape(unittest.TestCase):
         src = HELPER.read_text()
         arm = re.search(r"    disable-ssh\)\n(.*?)        ;;\n", src, re.S).group(1)
         self.assertIn('rm -f "$SSH_DROPIN"', arm)
-        self.assertIn("strip_legacy_ssh_rule /etc/nftables.conf", arm)
+        self.assertIn('strip_legacy_ssh_rule "${WELCOME_ROOT}/etc/nftables.conf"', arm)
         self.assertIn("reload_firewall", arm)
 
 

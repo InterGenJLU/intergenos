@@ -69,6 +69,7 @@ w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 ON = set()
 w._service_enabled = lambda unit: unit in ON
 w._apply_service = lambda key, want_on: w.PrivilegedResult(True, 0)
+w._ssh_logins = lambda: "password"
 Adw.init()
 css = Gtk.CssProvider()
 css.load_from_string(w.CUSTOM_CSS)

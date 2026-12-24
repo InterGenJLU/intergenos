@@ -56,7 +56,7 @@ class FragmentIsTheOneShape(unittest.TestCase):
     def test_fragment_path_is_the_one_the_helper_deletes(self):
         src = HELPER.read_text()
         self.assertIn('SSH_DROPIN="$NFTD/40-intergen-ssh.conf"', src)
-        self.assertIn('NFTD=/etc/nftables.d', src)
+        self.assertIn('NFTD="${WELCOME_ROOT}/etc/nftables.d"', src)
         self.assertEqual(users.SSH_FIREWALL_FRAGMENT_RELPATH,
                          "etc/nftables.d/40-intergen-ssh.conf")
 

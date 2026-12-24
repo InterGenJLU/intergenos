@@ -50,13 +50,36 @@ SSH_FIREWALL_FRAGMENT_RELPATH = "etc/nftables.d/40-intergen-ssh.conf"
 SSH_FIREWALL_FRAGMENT = (
     "#!/usr/sbin/nft -f\n"
     "# Added by the InterGenOS Welcomer \"Enable SSH Server\" toggle.\n"
-    "# OpenSSH inbound on tcp/22 (key-only authentication per D-007). Delete this\n"
-    "# file (or toggle SSH off in the Welcomer) to revert.\n"
+    "# OpenSSH inbound on tcp/22. Which logins the server takes is set in\n"
+    "# /etc/ssh/sshd_config.d, not here. Delete this file (or toggle SSH off in the\n"
+    "# Welcomer) to revert.\n"
     "table inet filter {\n"
     "    chain input {\n"
     "        tcp dport 22 accept\n"
     "    }\n"
     "}\n"
+)
+
+# The file that turns password logins off. The Welcomer's helper writes these
+# bytes too, when SSH is turned on after the install for an account with a key.
+# tests/welcome/test_the_ssh_switch_says_which_logins_it_takes.py holds the two
+# copies equal.
+SSH_KEYS_ONLY_TEXT = (
+    "# InterGenOS -- key-based SSH authentication only\n"
+    "# Written by the installer when it was given an SSH public key, and by the\n"
+    "# InterGenOS Welcomer when SSH is turned on for an account that has one.\n"
+    "#\n"
+    "# No file that sorts before this one sets these four, and sshd keeps the\n"
+    "# first value it reads.\n"
+    "#\n"
+    "# To revert (and allow password SSH login again):\n"
+    "#   rm /etc/ssh/sshd_config.d/02-intergenos-keys-only.conf\n"
+    "#   systemctl reload sshd.service\n"
+    "\n"
+    "PasswordAuthentication no\n"
+    "ChallengeResponseAuthentication no\n"
+    "KbdInteractiveAuthentication no\n"
+    "PubkeyAuthentication yes\n"
 )
 
 # C-006: orchestrator (install.py PHASE_VIRTUAL_FS) owns virtual_fs
@@ -1339,33 +1362,14 @@ def _ship_ssh_keys_only_dropin(target):
     01-intergenos-hardening.conf (Mozilla Modern). The 02- drop-in
     disables PasswordAuthentication + ChallengeResponseAuthentication
     + KbdInteractiveAuthentication and sets PubkeyAuthentication yes
-    explicit. Drop-in numbering 02- ensures load order after the
-    hardening profile so this is the last writer.
+    explicit. Neither of the two sets these, and sshd keeps the first
+    value it reads.
     """
     dropin_dir = Path(target) / "etc" / "ssh" / "sshd_config.d"
     dropin_path = dropin_dir / "02-intergenos-keys-only.conf"
 
     dropin_dir.mkdir(parents=True, exist_ok=True)
-    dropin_path.write_text(
-        "# InterGenOS -- key-based SSH authentication only\n"
-        "# Shipped by the installer when the user provided an SSH\n"
-        "# public key during the Forge install (decided\n"
-        "# 2026-05-22 Option C; sshd-password-auth audit closure).\n"
-        "#\n"
-        "# Composes with 00-intergenos-d007.conf (PermitRootLogin no)\n"
-        "# and 01-intergenos-hardening.conf (Mozilla Modern). The\n"
-        "# 02- prefix puts this drop-in last in sshd_config.d/ load\n"
-        "# order so it overrides any earlier permissive setting.\n"
-        "#\n"
-        "# To revert (and allow password SSH login again):\n"
-        "#   rm /etc/ssh/sshd_config.d/02-intergenos-keys-only.conf\n"
-        "#   systemctl reload sshd.service\n"
-        "\n"
-        "PasswordAuthentication no\n"
-        "ChallengeResponseAuthentication no\n"
-        "KbdInteractiveAuthentication no\n"
-        "PubkeyAuthentication yes\n"
-    )
+    dropin_path.write_text(SSH_KEYS_ONLY_TEXT)
     dropin_path.chmod(0o644)
 
 

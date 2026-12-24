@@ -38,7 +38,8 @@
 # an address, writes nothing, touches nothing, and exits 0 or 2. The Welcomer
 # runs it directly (no pkexec) to tell the user their address is malformed
 # before asking them for a password, so the check the interface shows and the
-# check the privileged write enforces are the same code.
+# check the privileged write enforces are the same code. `ssh-logins` is run the
+# same way: it reads, writes nothing, and prints which logins the SSH server takes.
 #
 # Firewall: the discovery/ssh verbs drop a removable fragment into
 # /etc/nftables.d/ (which intergenos-firewall-defaults' nftables.conf includes)
@@ -62,7 +63,7 @@ set -euo pipefail
 # That is how two defects in the name-server half reached a second read with
 # the suite green: the half was pinned by assertions on this file's TEXT.
 #
-# INTERGEN_WELCOME_ROOT moves every path the NAME-SERVER verbs touch under a
+# INTERGEN_WELCOME_ROOT moves every path the NAME-SERVER and SSH verbs touch under a
 # directory the caller names, and it is read ONLY when this script is not
 # running as root. pkexec runs it as root, so on the privileged path the
 # value is read and discarded; whoever could set it for a root run is already
@@ -76,9 +77,15 @@ if [ "$(id -u)" -ne 0 ]; then
     WELCOME_ROOT="${INTERGEN_WELCOME_ROOT:-}"
 fi
 
-NFTD=/etc/nftables.d
+NFTD="${WELCOME_ROOT}/etc/nftables.d"
 MDNS_DROPIN="$NFTD/50-intergen-mdns.conf"
 SSH_DROPIN="$NFTD/40-intergen-ssh.conf"
+
+# The packaged SSH settings accept a password. This file turns passwords off, and
+# the record says that this helper wrote it: turning SSH off takes away its own
+# file and never the installer's or one that somebody changed.
+SSH_KEYS_ONLY="${WELCOME_ROOT}/etc/ssh/sshd_config.d/02-intergenos-keys-only.conf"
+SSH_KEYS_ONLY_RECORD="${WELCOME_ROOT}/var/lib/intergen/welcome/ssh-keys-only"
 
 RESOLVED_CONF_D="${WELCOME_ROOT}/etc/systemd/resolved.conf.d"
 DNS_DROPIN="$RESOLVED_CONF_D/50-intergen-welcome-dns.conf"
@@ -135,6 +142,58 @@ reload_firewall() {
     systemctl reload nftables 2>/dev/null \
         || systemctl restart nftables 2>/dev/null \
         || nft -f /etc/nftables.conf
+}
+
+# The bytes the installer writes (users.py, SSH_KEYS_ONLY_TEXT); a test holds the
+# two copies equal.
+ssh_keys_only_text() {
+    cat <<'SSHD'
+# InterGenOS -- key-based SSH authentication only
+# Written by the installer when it was given an SSH public key, and by the
+# InterGenOS Welcomer when SSH is turned on for an account that has one.
+#
+# No file that sorts before this one sets these four, and sshd keeps the
+# first value it reads.
+#
+# To revert (and allow password SSH login again):
+#   rm /etc/ssh/sshd_config.d/02-intergenos-keys-only.conf
+#   systemctl reload sshd.service
+
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+SSHD
+}
+
+# Does the account that asks hold an SSH key the server would take? The rule is the
+# installer's: passwords go off only where a key gets in. sshd passes over an
+# authorized_keys that others may write, and root never logs in, so both count as
+# none. The file is the account's own, so it is read with the account's rights.
+has_usable_ssh_key() {
+    local uid="${PKEXEC_UID:-$(id -u)}" gid home path as=()
+    [ "$uid" -ne 0 ] || return 1
+    IFS=: read -r _ _ _ gid _ home _ < <(getent passwd "$uid") || return 1
+    [ -n "$home" ] || return 1
+    home="${WELCOME_ROOT}${home}"
+    for path in "$home" "$home/.ssh" "$home/.ssh/authorized_keys"; do
+        [[ "$(stat -Lc '%u %A' "$path" 2>/dev/null)" =~ ^(0|$uid)\ .{5}-..-.$ ]] || return 1
+    done
+    [ "$(id -u)" -ne 0 ] || as=(setpriv --reuid="$uid" --regid="$gid" --init-groups)
+    timeout 10 "${as[@]}" ssh-keygen -l -f "$home/.ssh/authorized_keys" >/dev/null 2>&1
+}
+
+# What a login over SSH takes here: "keys", or "password" where a password is
+# accepted as well. While the server is off it says what turning it on brings, by the
+# rule enable-ssh follows.
+ssh_logins() {
+    if grep -qsiE '^[[:space:]]*PasswordAuthentication[[:space:]]+no\b' "$SSH_KEYS_ONLY"; then
+        echo keys
+    elif [ ! -e "$SSH_KEYS_ONLY" ] && ! systemctl is-enabled --quiet sshd.service 2>/dev/null && has_usable_ssh_key; then
+        echo keys
+    else
+        echo password
+    fi
 }
 
 caller_user() {
@@ -929,13 +988,26 @@ NFT
         sync_cups_browsed
         ;;
     enable-ssh)
+        # Passwords go off before the server starts and the port opens, never after.
+        if [ ! -e "$SSH_KEYS_ONLY" ] && has_usable_ssh_key; then
+            mkdir -p "${SSH_KEYS_ONLY%/*}" "${SSH_KEYS_ONLY_RECORD%/*}"
+            : > "$SSH_KEYS_ONLY_RECORD"
+            ssh_keys_only_text > "$SSH_KEYS_ONLY"
+            chmod 0644 "$SSH_KEYS_ONLY" "$SSH_KEYS_ONLY_RECORD"
+        fi
+        # A server that runs already has to read the file; one that is only starting
+        # reads it by itself, and could be ended by the signal.
+        running=no
+        if systemctl is-active --quiet sshd.service; then running=yes; fi
         systemctl enable --now sshd.service
+        if [ "$running" = yes ]; then systemctl reload sshd.service; fi
         mkdir -p "$NFTD"
         cat > "$SSH_DROPIN" <<'NFT'
 #!/usr/sbin/nft -f
 # Added by the InterGenOS Welcomer "Enable SSH Server" toggle.
-# OpenSSH inbound on tcp/22 (key-only authentication per D-007). Delete this
-# file (or toggle SSH off in the Welcomer) to revert.
+# OpenSSH inbound on tcp/22. Which logins the server takes is set in
+# /etc/ssh/sshd_config.d, not here. Delete this file (or toggle SSH off in the
+# Welcomer) to revert.
 table inet filter {
     chain input {
         tcp dport 22 accept
@@ -946,9 +1018,16 @@ NFT
         ;;
     disable-ssh)
         systemctl disable --now sshd.service 2>/dev/null || true
+        if [ -f "$SSH_KEYS_ONLY_RECORD" ]; then
+            if ssh_keys_only_text | cmp -s - "$SSH_KEYS_ONLY"; then rm -f "$SSH_KEYS_ONLY"; fi
+            rm -f "$SSH_KEYS_ONLY_RECORD"
+        fi
         rm -f "$SSH_DROPIN"
-        strip_legacy_ssh_rule /etc/nftables.conf
+        strip_legacy_ssh_rule "${WELCOME_ROOT}/etc/nftables.conf"
         reload_firewall
+        ;;
+    ssh-logins)
+        ssh_logins
         ;;
     dns-use-network-default)
         # Removing the fragments IS the revert: the network's own servers were
