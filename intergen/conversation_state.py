@@ -84,6 +84,13 @@ def _run_success(result: Any, tool: str) -> bool | None:
     return None
 
 
+# The registry's words for a card nobody decided (tool_registry's
+# REVIEW_TIMED_OUT, REVIEW_FAILED and REVIEW_ENDED) and for one the person
+# declined.
+CARD_NOT_ANSWERED = frozenset({"review_timed_out", "review_failed", "review_ended"})
+CARD_DECLINED = "denied"
+
+
 def command_line(call: Any) -> str:
     """The command line a tool call runs, read from the builder that runs it:
     run_command's own command, the pkm argument lists the package tool builds
@@ -259,6 +266,13 @@ class ConversationState:
     # negation or as a question ("you didn't install it") is asked once about
     # it, never re-entered as a request for it.
     refused_offer: tuple | None = None
+    # The person's own acts whose card did not run them this turn, each as an
+    # offer holds an act (its line, its tool, "", its arguments) with the
+    # registry's word for why behind it. Taken by the very next turn's opening
+    # and no further: an act nobody answered stands there as the offer a yes,
+    # a no, a stop or a change answers; one the person declined can only be
+    # changed (ConversationRouter._take_the_act_just_asked).
+    acts_not_run: list[tuple] = field(default_factory=list)
     action_offer_ttl: int = 0
     offer_in_recent_history: bool = False
     offer_topic_terms: frozenset[str] = frozenset()
@@ -357,6 +371,7 @@ class ConversationState:
         or the safety classifier blocked ran nothing, so nothing of it is
         kept."""
         if result is None or not getattr(result, "executed", False):
+            self._keep_the_act_not_run(result, call)
             return
         if getattr(result, "blocked", False):
             return
@@ -384,6 +399,25 @@ class ConversationState:
                     tool=tool, command=command, texts=texts,
                     success=succeeded))
 
+    def _keep_the_act_not_run(self, result: Any, call: Any) -> None:
+        """Keep an act whose card nobody answered, or that the person declined
+        there, for the next turn (acts_not_run). Only an act of the person's
+        own asking as the gate read it: another origin's is asked for anew."""
+        outcome = getattr(result, "outcome", "")
+        if (call is None or outcome not in CARD_NOT_ANSWERED | {CARD_DECLINED}
+                or getattr(result, "effective_provenance", "") != "user_direct"
+                or call.name not in ("write_file", "manage_packages",
+                                     "manage_services", "run_command")):
+            return
+        args = dict(call.arguments) if isinstance(call.arguments, dict) else {}
+        # The line as a person types it: pkm's --yes is the tool's own.
+        line = (command_line(call).replace(" --yes", "")
+                or str(args.get("path", "") or ""))
+        if line:
+            self.acts_not_run.append((
+                line, call.name, "",
+                None if call.name == "run_command" else args, outcome))
+
     def clear_offers(self) -> None:
         """Withdraw every offer awaiting a yes or no, and the grounding window
         that rides on one.
@@ -402,6 +436,7 @@ class ConversationState:
         self.last_lapsed_offer = None
         self.pending_referent_gap = None
         self.refused_offer = None
+        self.acts_not_run = []
         # M3(ii) option B + PI-Z29: the preventive-grounding window is
         # per-conversation — a discarded conversation's offer must not inject a
         # no-dispatch note into a fresh one. Clear the TTL AND the topic terms.

@@ -1309,6 +1309,71 @@ def _acts_on_a_referent(text: str) -> bool:
                 and _follow_up_action(text)[0] is not None)
 
 
+# A REPLY THAT CHANGES THE ACT JUST ASKED ("Actually use ~/b.txt instead.",
+# "no, on my desktop", "call it notes.md"): the words that take the first ask
+# back, the verb that puts another thing in its place, and what may close it.
+_TAKES_BACK_RE = re.compile(
+    r"^\s*(?:(?:actually|no|nope|nah|wait|hold\s+on|hmm+|sorry|oh|oops|"
+    r"ok(?:ay)?|but|rather|on\s+second\s+thoughts?|"
+    r"i\s+(?:changed\s+my\s+mind|mean|meant(?:\s+to\s+say)?))\b[\s,.;:!–—-]*)+",
+    re.IGNORECASE)
+_PUTS_IN_ITS_PLACE_RE = re.compile(
+    r"^(?:(?:please|just|let['’]?s|(?:can|could|would)\s+(?:you|we))\s+)*"
+    r"(?:use|go\s+with|(?:make|put|save|write|call|name|create)\s+(?:it|that)|"
+    r"(?:change|rename|move|switch)\s+(?:it|that|the\s+(?:name|path|folder|"
+    r"file|location|package))(?=\s+(?:to|into)\b))\s+", re.IGNORECASE)
+_CLOSES_A_CHANGE_RE = re.compile(
+    r"(?:[\s,]+(?:instead|rather|please|thanks|thank\s+you|then))*[\s.!,]*$",
+    re.IGNORECASE)
+
+
+def _what_a_reply_changes_to(text: str) -> "tuple[str, bool]":
+    """(the thing a reply puts in the place of what was asked, whether it takes
+    the first ask back in so many words), or ("", False) for a reply that
+    changes nothing: neither takes the ask back, nor says "instead", nor puts
+    anything in its place."""
+    said = (text or "").strip()
+    rest = _TAKES_BACK_RE.sub("", said, count=1)
+    close = _CLOSES_A_CHANGE_RE.search(rest)
+    instead = bool(re.search(r"\b(?:instead|rather)\b", close.group(), re.IGNORECASE))
+    taken_back = instead or rest != said
+    rest = rest[:close.start()]
+    verb = _PUTS_IN_ITS_PLACE_RE.match(rest)
+    if not (taken_back or verb):
+        return "", False
+    return (rest[verb.end():] if verb else rest).strip(), taken_back
+
+
+def _the_path_changed_to(value: str, path: str, home: str) -> "str | None":
+    """The path a changed ask gives for one that named ``path``: a path, a file
+    name (in the same folder, or in the one named behind it), or a folder alone
+    (the same name in it). None when the words are none of these, or name the
+    very path."""
+    said = re.sub(r"^(?:(?:to|into|at|as|in|on)\s+)?(?:the\s+)?(?:(?:file|path)\s+)?"
+                  r"(?:(?:called|named)\s+)?(?=['\"“]?[~/.\w])", "", value.strip(),
+                  count=1, flags=re.IGNORECASE)
+    whole = re.fullmatch(r"['\"“]?(~|(?:~|\.{1,2})?/[^\s'\"“”]*)['\"”]?", said)
+    named = re.match(r"['\"“]?([\w-][\w.-]*\.\w+)['\"”]?(?=\s|$)", said)
+    made = None
+    if whole:
+        raw = whole.group(1)
+        made = (os.path.join(home, raw[1:].lstrip("/")) if raw.startswith("~")
+                else os.path.join(os.path.dirname(path), raw))
+        if raw.endswith("/") or raw == "~" or os.path.isdir(made):
+            made = os.path.join(made, os.path.basename(path))
+    else:
+        where_said = said[named.end():] if named else value
+        where = _location_named(where_said, home)
+        if where is not None and not (where_said[:where[0]] + where_said[where[1]:]).strip():
+            made = os.path.join(where[2], named.group(1) if named
+                                else os.path.basename(path))
+        elif named and not where_said.strip():
+            made = os.path.join(os.path.dirname(path), named.group(1))
+    if made is None or os.path.normpath(made) == os.path.normpath(path):
+        return None
+    return os.path.normpath(made)
+
+
 def _follow_up_action(text: str) -> "tuple[str | None, str | None]":
     """(verb, kind) when a carried-subject turn asks for an ACTION; (None,
     None) when it asks for none (the model's turn, as before)."""
@@ -1942,7 +2007,13 @@ def _writes_the_object(text: str, held: tuple,
         args = dict(rest[0]) if rest and rest[0] else {}
         if tool and tool != "run_command" and args:
             named = args.get("package") or args.get("path") or args.get("name")
-            return bool(named) and str(named).lower() in words
+            # A path is written whole or by its file's name; its slashes are
+            # no part of a word.
+            return bool(named) and (
+                str(named).lower() in words
+                or (named == args.get("path")
+                    and os.path.basename(str(named)).lower() in words | set(
+                        _reply_words((text or "").replace("/", " ")))))
         return bool(_plain_command(command)) and _plain_command(command) in plain
     if label == "search":
         return bool(obj) and _plain_command(obj) in plain
@@ -2205,6 +2276,18 @@ def _reply_names_the_staged_object(text: str, command: str, tool: str,
 # install it", "do not run that"), so what follows it is no separate ask.
 _REFUSES_THE_ACT_RE = re.compile(r"^\s*(?:don'?t|don’t|do\s+not|never)\b",
                                  re.IGNORECASE)
+
+# A reply that stops the act and says nothing else: "stop", "cancel that",
+# "never mind", "ok, forget it".
+_STOPS_THE_ACT_RE = re.compile(
+    r"^\s*(?:(?:ok(?:ay)?|no|nah|please|wait|actually|just|oh|hmm+)\b[\s,.!]*)*"
+    r"(?:stop|cancel|abort|halt|never\s*mind|nvm|"
+    r"(?:forget|scrap|drop)\s+(?:it|that|this)|forget\s+about\s+(?:it|that)|"
+    r"call\s+it\s+off|don['’]?t\s+bother)"
+    r"(?:\s+(?:it|that|this|the\s+(?:write|save|install|installation|removal|"
+    r"restart|update|action|request|offer)))?"
+    r"(?:[\s,.!]+(?:please|thanks|thank\s+you|now|then|for\s+now))*[\s.!]*$",
+    re.IGNORECASE)
 
 # The words that negate what a reply says ("i didn't ask you to install it",
 # "you still haven't installed it"), apostrophes dropped as _reply_words drops
@@ -8547,7 +8630,7 @@ LADDER_ACTS = (
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_ask_once",
-    "follow_up_question",
+    "follow_up_question", "asked_act_changed",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
@@ -9237,7 +9320,7 @@ class _LadderTurn:
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
         "refused_offer", "remember_beside", "route_compound_whole", "span",
-        "subject_names", "system_noun_teach", "t0", "web_clauses",
+        "subject_names", "system_noun_teach", "t0", "web_clauses", "asked_act",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -9248,6 +9331,7 @@ class _LadderTurn:
         self.review_callback = review_callback
         self.dispatch = None
         self.subject_names = None
+        self.asked_act = None
 
 
 def _linkage_detail(result: "RouteResult | None") -> "dict | None":
@@ -10894,6 +10978,7 @@ class ConversationRouter(RouterInterface):
         # The offer declined or lapsed on the turn before, for this turn only.
         turn.refused_offer = self._conv.refused_offer
         self._conv.refused_offer = None
+        turn.asked_act = self._take_the_act_just_asked(turn.user_input)
         # THE DISPATCH GATE reads what the conversation held as the turn
         # opened, the turn's own words, and no yes yet.
         self._turn_held_objects = _held_by_the_conversation(
@@ -11024,6 +11109,35 @@ class ConversationRouter(RouterInterface):
 
         self._conv.last_lapsed_offer = None
         return None
+
+    def _take_the_act_just_asked(self, reply: str) -> "tuple | None":
+        """The act this turn's reply can answer or change, as (the act as an
+        offer holds it, how it stands): "offered" is a live offer; "unanswered"
+        an act whose card nobody answered a turn ago; "declined" one the person
+        declined at the card, which no yes takes up. A reply that answers an
+        unanswered act (a yes, a no, a stop) finds it staged here as the one
+        live offer: a yes shows its card again and runs nothing without it. Any
+        other reply finds nothing staged and goes its own way. None where no
+        act stands, or more than one did not run."""
+        from intergen.conversation_state import CARD_DECLINED
+        conv = self._conv
+        kept, conv.acts_not_run = conv.acts_not_run, []
+        if conv.pending_action_offer is not None:
+            return conv.pending_action_offer, "offered"
+        if (len(kept) != 1 or conv.pending_ipv6_offer is not None
+                or conv.pending_memory_offer is not None
+                or conv.pending_search_offer is not None):
+            return None
+        line, tool, _question, args, outcome = kept[0]
+        asked = next((m.content for m in reversed(conv.history or [])
+                      if getattr(m, "role", None) == MessageRole.USER), "") or line
+        act = (line, tool, asked, args)
+        if outcome == CARD_DECLINED:
+            return act, "declined"
+        reading = self._pending_action_reply(reply, act)
+        if reading is not None and reading[0] in ("run", "declined", "ask"):
+            self._stage_single_offer(action=act)
+        return act, "unanswered"
 
     def _claim_pending_action_offer(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's pending_action_offer entry: an acceptance of a staged
@@ -11962,6 +12076,24 @@ class ConversationRouter(RouterInterface):
         that does not claim, and the entry's act sets it otherwise. The claim
         reads the turn and the conversation and writes nothing."""
         _s = time.monotonic()
+        changed = self._the_asked_act_changed(turn)
+        if changed is not None:
+            spec, how = changed
+            if spec.get("again"):
+                # Another package or service: the act asked with its name, on
+                # the ladder's own routes, under their own gates.
+                return Claim("follow_up_action", "conditional", answerer="re-entry",
+                             arguments=(("text", spec["again"]),), gates=LADDER_GATES,
+                             declining=(("turn:carried_subject", False),),
+                             act=("follow_up_re_entry", _s, spec["again"],
+                                  "follow_up:changed_act", False))
+            return Claim("follow_up_action", "firm",
+                         answerer="code" if how == "offered" else "tool",
+                         tool=None if how == "offered" else spec["tool"],
+                         arguments=(() if how == "offered" else
+                                    _held(spec["args"] or {"command": spec["display"]})),
+                         gates=("turn_forbids_tools", "registry"),
+                         act=("asked_act_changed", _s, _held(spec), how))
         runs_its_own = _runs_what_it_names(turn.user_input)
         # The wish to see the result ("run that command and show me the output")
         # names no other object than the one the turn refers to.
@@ -12067,6 +12199,66 @@ class ConversationRouter(RouterInterface):
                 ("detail", _held(self._carried_subject_detail(turn))),)),)
                        if carried else ()))
 
+    def _the_asked_act_changed(self, turn: "_LadderTurn") -> "tuple[dict, str] | None":
+        """(the act just asked with the one thing the reply changes, how that
+        act stood), or None where the reply changes nothing of it. A file's or
+        a folder's act is given as the create offers give theirs (tool, args,
+        display, label, or a refusal); another package or service as the ask
+        to make again ("again")."""
+        asked = getattr(turn, "asked_act", None)
+        if asked is None or self._asks_back_this_turn(turn.user_input):
+            return None
+        (line, tool, _question, *rest), how = asked
+        args = dict(rest[0]) if rest and rest[0] else {}
+        value, taken_back = _what_a_reply_changes_to(
+            self._text_as_typed(turn.user_input) or turn.user_input)
+        if not value:
+            return None
+        home = os.path.expanduser("~")
+        if tool == "write_file" and args.get("path"):
+            path = _the_path_changed_to(value, str(args["path"]), home)
+            if path is None:
+                return None
+            if how == "offered" and args.get("create_only"):
+                spec = _create_offer_or_refusal(path, None, False,
+                                                str(args.get("content") or ""))
+                return None if spec is None else (spec, how)
+            return {"tool": tool, "args": {**args, "path": path}, "display": path,
+                    "label": f"Save the draft to {path}"}, how
+        folder = re.fullmatch(r"mkdir -p (\S+)", line)
+        if tool == "run_command" and folder:
+            path = _the_path_changed_to(value, folder.group(1).strip("'\""), home)
+            return None if path is None else (
+                {"tool": tool, "args": None, "display": "mkdir -p " + shlex.quote(path),
+                 "label": f"Create directory {path}"}, how)
+        name = re.sub(r"^(?:the\s+)?(\S+?)(?:\s+(?:package|service))?$", r"\1", value)
+        if (taken_back and tool == "manage_packages" and args.get("package")
+                and args.get("action") in ("install", "remove", "upgrade")
+                and name != args["package"] and name in (_indexed_packages() or ())):
+            return {"again": f"{args['action']} {name}"}, how
+        if (taken_back and tool == "manage_services" and args.get("action")
+                and re.fullmatch(r"[\w@.-]+", name) and name != args.get("service")):
+            return {"again": f"{args['action']} {name}"}, how
+        return None
+
+    def _act_asked_act_changed(self, turn: "_LadderTurn", claim: "Claim"
+                               ) -> "RouteResult":
+        """The follow_up_action entry's act on a change to the act just asked:
+        one whose card nobody answered, or that was declined there, goes to its
+        card with the change; an offer is made again with it. Nothing runs
+        without its card, and no offer is taken by the change to it."""
+        _kind, since, held, how = claim.act
+        spec = _as_written(held)
+        # The reply changed the offer, so no reminder of the old one follows.
+        self._reoffer_reminder = None
+        if how == "offered":
+            result = self._offer_the_file_act(spec, turn.user_input, turn.t0)
+        else:
+            result = self._run_staged_action(spec["display"], spec["tool"], spec["args"])
+            self._record(result, turn.t0, "explain_offer_run")
+        self._stage("follow_up_action", "matched", since, result)
+        return result
+
     def _carried_subject_detail(self, turn: "_LadderTurn") -> dict:
         """The trace record of a follow-up that goes on with its subject
         carried: the message, the conversation's length and the routes that
@@ -12100,8 +12292,12 @@ class ConversationRouter(RouterInterface):
             acted = self._act_on_resolved(
                 resolved, turn.user_input, turn.t0, origin=origin,
                 decide_only=turn.decide_only, typed=typed,
-                read=accepted_clauses + _follow_up_clauses_read(
-                    turn_clauses(self._turn_typed_text or ""), resolved=resolved))
+                # A change's reader read the reply whole: the words that take
+                # the first ask back and the one name.
+                read=accepted_clauses + (
+                    tuple(turn_clauses(self._turn_typed_text or ""))
+                    if origin == "follow_up:changed_act" else _follow_up_clauses_read(
+                        turn_clauses(self._turn_typed_text or ""), resolved=resolved)))
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
                         carried_subject=carried)
@@ -17897,6 +18093,8 @@ class ConversationRouter(RouterInterface):
         # a bounded allowlist, so one residual content word keeps the staged
         # command cold and this retains the kill of the latent hazard where a
         # merely-starts-with-yes turn fired it.
+        if _STOPS_THE_ACT_RE.match(user_input) and not asks:
+            return ("declined", command)
         if MemoryManager.is_bare_affirmative(user_input):
             return ("run", command, _tool, _held(_args), _fields(
                 command=command, user_msg=user_input, dispatched=True))
@@ -18030,11 +18228,20 @@ class ConversationRouter(RouterInterface):
                               ) -> RouteResult:
         """A bare no to an action offer: the offer is cleared, its record
         written and the declined line answered."""
-        self._conv.refused_offer = self._conv.pending_action_offer
+        offer = self._conv.pending_action_offer
+        self._conv.refused_offer = offer
         self._conv.pending_action_offer = None
         glass.emit("decision", "offer_decline", detail={
             "command": command, "user_msg": user_input})
-        result = RouteResult(text="No problem — I won't run it.",
+        said = "No problem — I won't run it."
+        if _STOPS_THE_ACT_RE.match(user_input):
+            # "Stop" is told what stopped, by the act's own object.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            shown = sanitize_for_display(command)
+            said = (f"Stopped: nothing was written to {shown}."
+                    if offer is not None and offer[1] == "write_file"
+                    else f"Stopped: `{shown}` did not run.")
+        result = RouteResult(text=said,
                              source="explain_offer_declined", handled=True,
                              answer_linkage=AnswerLinkage(
                                  kind="code", renderer="offer_declined"))
@@ -18181,6 +18388,12 @@ class ConversationRouter(RouterInterface):
             spec = again
         if self._action_place("write_file", user_input) is not None:
             return self._another_place_read(user_input, "write_file", "file_lifecycle")
+        return self._offer_the_file_act(spec, user_input, t0)
+
+    def _offer_the_file_act(self, spec: dict, user_input: str, t0: float
+                            ) -> "RouteResult":
+        """The offer of the create or save ``spec`` holds, staged for a yes, or
+        the words it is refused in."""
         if spec.get("refusal"):
             # A create at a path that cannot be the new file is told in the
             # code's own words and nothing is staged, so no yes can empty what
