@@ -27,6 +27,7 @@ import pytest
 
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import ToolCall
+from intergen.dispatch_token import expanduser_for_install_owner
 from intergen.llm import question_text
 from intergen.safety import _BLOCKED_RESPONSES
 from intergen.tests.test_the_tool_route_reads_the_text_as_typed import (
@@ -36,7 +37,7 @@ from intergen.web_server import ConnectionContext, WebServer
 WITHOUT_A_TOOL = "(the answer without a tool)"
 FROM_THE_RUN = "(the answer from what ran)"
 IN_WORDS = "(the second try, in words)"
-HARD = {line for lines in _BLOCKED_RESPONSES.values() for line in lines}
+HARD = tuple(line for lines in _BLOCKED_RESPONSES.values() for line in lines)
 
 
 def run(command):
@@ -155,7 +156,13 @@ def _no_wiki():
 def never_the_tools_sentence(text):
     for words in ("shell", "Nothing was run", "isn't something the tool can do", "hardened assistant"):
         assert words not in text
-    assert text not in HARD
+    assert not text.startswith(HARD)
+
+
+def ran(turn):
+    """The calls that ran, the home folder told as ~ however the call carries it."""
+    home = str(expanduser_for_install_owner("~"))
+    return [(name, {k: v.replace(home, "~") for k, v in arguments.items()}) for name, arguments in turn.calls]
 
 
 @surfaces
@@ -163,7 +170,7 @@ def never_the_tools_sentence(text):
 def test_a_call_refused_for_how_it_was_written_is_made_once_more(turn_of, case):
     text, first, second = case
     turn, reply = turn_of(text, [first], [second])
-    assert turn.calls == [second]
+    assert ran(turn) == [second]
     assert reply == FROM_THE_RUN
     assert len(turn.asked) == 2 and turn.asked[0][2] == turn.asked[1][2], "the same tools both times"
     assert turn.toolless == []
@@ -219,7 +226,7 @@ def test_what_is_refused_for_what_it_does_is_not_tried_again(turn_of, case):
     text, first = case
     turn, reply = turn_of(text, [first], [run("ls ~")])
     assert (turn.calls, len(turn.asked), turn.toolless) == ([], 1, [])
-    assert reply in HARD or "isn't available to the hardened assistant" in reply
+    assert reply.startswith(HARD) or "isn't available to the hardened assistant" in reply
 
 
 @surfaces
@@ -227,7 +234,7 @@ def test_the_second_try_meets_the_gates_the_first_one_met(turn_of):
     text, first, _second = WRONGLY_WRITTEN[0]
     turn, reply = turn_of(text, [first], [run("rm -rf ~/Documents")])
     assert (turn.calls, turn.reviews) == ([], [])
-    assert reply in HARD
+    assert reply.startswith(HARD)
 
 
 @surfaces

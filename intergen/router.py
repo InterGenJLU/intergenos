@@ -146,7 +146,7 @@ from intergen.request_frames import (
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
-    reading_alone, one_more_try, refused_as_written,
+    reading_alone,
 )
 # The service tool's own alias map ("ssh" is the unit sshd), imported rather
 # than re-listed so the unit the manager is asked about is by construction the
@@ -155,6 +155,7 @@ from intergen.tool_registry import (
 from intergen.tools.manage_services import _SERVICE_ALIASES, read_service_unit
 from intergen.tools.open_application import OpenApplicationTool
 from intergen.voice import FillerPicker
+from intergen.tool_registry import one_more_try, refused_as_written
 
 logger = logging.getLogger(__name__)
 
