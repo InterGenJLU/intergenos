@@ -185,7 +185,7 @@ def _of_all(words: str, units: dict[str, dict]) -> str:
     """How many services run and what has failed, with their names where the
     request asks which."""
     up, down = running(units), failed(units)
-    told = f"{len(up)} services are running on this machine"
+    told = f"{len(up)} system services are running on this machine"
     if asked.yes_or_no(words):
         return f"{told}, and {down or 'none has failed.'}"
     return f"{told}: {', '.join(up)}. {down or 'None has failed.'}"

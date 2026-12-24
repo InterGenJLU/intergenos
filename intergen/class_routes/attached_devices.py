@@ -136,7 +136,7 @@ def _drives(rows: list[dict]) -> str:
     found = [_drive(row) for row in rows if row["kind"] == "drive" and row["size_bytes"]
              and (row["by_usb"] or row["removable"]) and not row["card"]]
     return (f"{_count(found, 'external drive', 'external drives')} connected: {asked.listed(found)}."
-            if found else "This machine has no external drive connected.")
+            if found else "No external drive is connected by USB.")
 
 
 def _dock(rows: list[dict]) -> str:
@@ -154,8 +154,8 @@ def _usb_by_name(thing: str, wanted: str, interface: str | None = None):  # noqa
                  if wanted in row["name"].lower() or interface in row["interfaces"]]
         if found:
             return f"This machine has a {thing}: {asked.listed(found)}."
-        return (f"I see no {thing} among this machine's USB devices"
-                + (f": {asked.listed([row['name'] for row in usb])}." if usb else ": none is connected.")
+        return ((f"None of this machine's USB devices calls itself a {thing}: {asked.listed([row['name'] for row in usb])}." if usb
+                 else f"No USB device is connected, so I see no {thing}.")
                 + (" A scanner on the network is not read here." if thing == "scanner" else ""))
     return said
 

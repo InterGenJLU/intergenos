@@ -43,8 +43,8 @@ _SUBJECTS = (
 _OF_ANOTHER_THING = re.compile(r" (?:with|in|about|of) (?:this|that|it|these|those|them) $")
 # The newest first: what is cut from a long log is its oldest part.
 _LOG = "journalctl -p err -n 30 -r --no-pager -o short-iso"
-_DAYS = ((" yesterday", "yesterday", " --since yesterday --until today"), (" today", "today", " --since today"),
-         (" since midnight", "today", " --since today"))
+_DAYS = ((" since yesterday", " since yesterday", " --since yesterday"), (" yesterday", " of yesterday", " --since yesterday --until today"),
+         (" today", " of today", " --since today"), (" since midnight", " of today", " --since today"))
 _LOG_NOT_READ = " Its log was not read for this; ask me for the recent errors to see it."
 _ENTRY = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* \S+ ([^:]+?)(?:\[\d+\])?: (.*)")
 
@@ -52,7 +52,7 @@ _ENTRY = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* \S+ ([^:]+?)(?:\[\d+\]
 def _failed(units: dict[str, dict]) -> str:
     """What has failed, or that nothing has."""
     return services.failed(units) or (
-        f"Nothing has failed on this machine: {len(services.running(units))} services are running, and no unit is "
+        f"No system service has failed: {len(services.running(units))} are running, and nothing else of the system is "
         f"marked as failed.{_LOG_NOT_READ}")
 
 
@@ -76,7 +76,7 @@ def _of_today(router) -> str:  # noqa: ANN001
     if not sources:
         return " The part of its log that you can read holds no error from today." if "No entries" in (log or "") else _LOG_NOT_READ
     count, (most, often) = sum(sources.values()), sources.most_common(1)[0]
-    return (f" Its log holds {'more than ' if count >= 500 or '... (truncated at ' in log else ''}{count} "
+    return (f" The part of its log that you can read holds {'more than ' if count >= 500 or '... (truncated at ' in log else ''}{count} "
             f"error{'' if count == 1 else 's'} from today, {f'{often} of them ' if len(sources) > 1 else ''}from "
             f"{asked.quoted(most)}; ask me for today's errors to see {'it' if count == 1 else 'them'}.")
 
@@ -97,9 +97,11 @@ def _updates() -> str:
     try:
         told = json.loads(walk._PKM_ADVISORY.read_text(encoding="utf-8"))
         count, when = int(told["count"]), datetime.fromtimestamp(int(told["checked_at"]))
+        apart = int(told.get("skipped_count") or 0)
     except (OSError, ValueError, KeyError, TypeError):
         return ""
-    return f" {count or 'No'} update{'' if count == 1 else 's'} {'was' if count == 1 else 'were'} waiting at pkm's check of {when:%B %-d}."
+    return f" {count or 'No'} update{'' if count == 1 else 's'} {'was' if count == 1 else 'were'} waiting at pkm's check of {when:%B %-d}" + (
+        f"; it could not compare {apart} package{'' if apart == 1 else 's'}." if apart else ".")
 
 
 def _state(router, units: dict[str, dict]) -> str | None:  # noqa: ANN001
@@ -112,7 +114,7 @@ def _state(router, units: dict[str, dict]) -> str | None:  # noqa: ANN001
     load, processors = os.getloadavg()[1], os.cpu_count() or 1
     short = [name for name, is_short in (("memory", whole["free_bytes"] * 10 < whole["total_bytes"]),
                                          ("processor time", load > processors)) if is_short]
-    return ((services.failed(units) or "Nothing has failed on this machine.")
+    return ((services.failed(units) or "No system service has failed.")
             + (f" It is short of {asked.listed(short)}." if short else "")
             + f" {len(services.running(units))} services are running.{_of_today(router)}{_room()} "
             f"{asked.gib(whole['free_bytes'])} of {asked.gib(whole['total_bytes'])} of memory is available, and the load is "
@@ -122,8 +124,7 @@ def _state(router, units: dict[str, dict]) -> str | None:  # noqa: ANN001
 def _errors(router, words: str) -> str | None:  # noqa: ANN001
     """The last errors of the log, the newest first, each message once with
     how often it stands there: its first line alone, no trace of a crash."""
-    day, since = next((row[1:] for row in _DAYS if row[0] in words), ("", ""))
-    of_the_day = f" of {day}" if day else ""
+    of_the_day, since = next((row[1:] for row in _DAYS if row[0] in words), ("", ""))
     log = router._run_fixed_command(_LOG + since)
     if log is None:
         return None

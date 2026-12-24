@@ -40,8 +40,8 @@ def _most(programs: list[dict], count: int, busy: float) -> str:
             told += f" {most[0]['name']} alone keeps {whole} of its {count} threads busy."
     rest = busy - sum(row["share"] for row in programs)
     if rest >= max(0.01, busy / 4):
-        told += (f" Programs that I cannot see from here used {asked.share(rest)} of it: another account's, the system's, or ones that "
-                 "ended while I looked.")
+        told += (f" What used {asked.share(rest)} of it cannot be seen from here: programs of another account or of the system, ones that "
+                 "ended while I looked, or work for the machine's devices.")
     return told
 
 

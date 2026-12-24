@@ -213,9 +213,9 @@ def test_what_no_reading_holds_goes_on(typed):
     ("is sshd running?", "services", "sshd is running."),
     ("is nginx running?", "services", "nginx is not running: this machine has no service of that name, and no program"),
     ("is firefox running", "services", "firefox is running, as a program and not as a system service."),
-    ("how many services are running", "services", "3 services are running on this machine:"),
-    ("is my computer ok?", "machine_state", "Nothing has failed on this machine. 3 services are running"),
-    ("is anything wrong with this computer?", "machine_state", "Nothing has failed on this machine."),
+    ("how many services are running", "services", "3 system services are running on this machine:"),
+    ("is my computer ok?", "machine_state", "No system service has failed. 3 services are running"),
+    ("is anything wrong with this computer?", "machine_state", "No system service has failed."),
     ("are there any recent errors on this machine?", "machine_state", "One error is in this machine's log:"),
     ("How much memory do I have left?", "memory_use", "This machine has 16.0 GiB of memory; 8.0 GiB of it is available"),
     ("how much ram is firefox using", "memory_use", "firefox holds 1.0 GiB of memory."),
@@ -249,7 +249,7 @@ def test_a_name_that_a_device_gives_itself_draws_no_link(monkeypatch):
 def test_a_loaded_machine_is_told_as_short_of_processor_time(monkeypatch):
     monkeypatch.setattr(machine_state.os, "getloadavg", lambda: (9.5, 9.5, 9.5))
     said = _told("is my computer ok?")["machine_state"]
-    assert said.startswith("Nothing has failed on this machine. It is short of processor time. 3 services are running")
+    assert said.startswith("No system service has failed. It is short of processor time. 3 services are running")
     assert "the load is 9.5 on 8 processors" in said
 
 

@@ -18,7 +18,7 @@ _WITH_A_WORD = ("password", "passwordless", "typing", "nopasswd")
 _NAMES_NO_GROUP = frozenset("required needed necessary relevant appropriate suitable usual expected special specific "
                             "certain particular mentioned right correct proper".split())
 # How the own-account answer opens, and how a route says the same.
-_OPENINGS = (("Yes. The ", "Your account can use sudo: the "), ("No. The ", "Your account cannot use sudo: the "))
+_OPENINGS = (("Yes. The ", "Your account can use sudo: the "), ("No. The ", "By its groups your account cannot use sudo: the "))
 
 
 def _of_the_account(router, question: str) -> str | None:  # noqa: ANN001

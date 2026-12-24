@@ -215,13 +215,13 @@ def this_machine(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
     ("is sshd enabled?", "sshd is enabled, so it starts with this machine, and it is running."),
     ("is fcron enabled?", "fcron is disabled, so it does not start with this machine by itself, and it is not"),
     ("is avahi enabled?", "avahi-daemon is static: other services start it, and it is running."),
-    ("Are my services running?", "4 services are running on this machine, and none has failed."),
-    ("Are all my background services healthy?", "4 services are running on this machine, and none"),
-    ("What services are running on my system?", "4 services are running on this machine: sshd, cups, avahi-daemon, "
+    ("Are my services running?", "4 system services are running on this machine, and none has failed."),
+    ("Are all my background services healthy?", "4 system services are running on this machine, and none"),
+    ("What services are running on my system?", "4 system services are running on this machine: sshd, cups, avahi-daemon, "
                                                "NetworkManager. None has failed."),
     ("What's running on my system right now?", "3 programs are running on this machine. These hold the most "
                                               "memory: firefox (3.0 GiB), gnome-shell (512 MiB), python3 (1 MiB). "
-                                              "4 services are running on this machine: sshd, cups"),
+                                              "4 system services are running on this machine: sshd, cups"),
 ])
 def test_a_service_is_told_by_its_state(typed, told):
     assert _tell(services, typed).startswith(told)
@@ -238,21 +238,21 @@ def test_what_names_no_service_of_this_machine_goes_on(typed):
 
 
 @pytest.mark.parametrize("typed, units, told", [
-    ("is anything failing right now?", (), "Nothing has failed on this machine: 4 services are running"),
-    ("What's failing on my machine?", (), "Nothing has failed on this machine: 4 services are running"),
+    ("is anything failing right now?", (), "No system service has failed: 4 are running, and nothing else of the system is"),
+    ("What's failing on my machine?", (), "No system service has failed: 4 are running, and nothing else of the system is"),
     ("What's failing on my machine?", (FAILED,), "backup.service has failed; `systemctl status backup.service`"),
     ("any failed services?", (FAILED, _unit("b.mount", "failed", "failed")),
      "2 have failed: backup.service and b.mount; `systemctl status NAME` shows why."),
-    *((typed, (), "Nothing has failed on this machine. 4 services are running. Its log was not read for this; ask me for the recent "
+    *((typed, (), "No system service has failed. 4 services are running. Its log was not read for this; ask me for the recent "
                   "errors to see it. No disk is nearly full: 50.0 GiB of 100.0 GiB is free on the system's. 40.0 GiB of 64.0 GiB of "
                   "memory is available, and the load is 0.5 on 8 processors. No updates were waiting at pkm's check of December 23.")
       for typed in ("is everything ok?", "is my computer ok", "is anything wrong with this machine", "is my system healthy?",
                     "does my computer have any problems", "are there any problems with this machine", "how is my computer doing?")),
     ("is everything all right?", (FAILED,), "backup.service has failed;"),
-    ("is anything wrong?", (), "Nothing has failed"),
+    ("is anything wrong?", (), "No system service has failed"),
     ("any services failed?", (FAILED,), "backup.service has failed;"),
-    ("Give me a status overview of my system.", (), "Nothing has failed on this machine. 4 services are running"),
-    ("Are my services running?", (FAILED,), "4 services are running on this machine, and backup.service has failed;"),
+    ("Give me a status overview of my system.", (), "No system service has failed. 4 services are running"),
+    ("Are my services running?", (FAILED,), "4 system services are running on this machine, and backup.service has failed;"),
 ])
 def test_the_machine_is_told_by_what_was_read(this_machine, typed, units, told):
     this_machine.units = HERE + units
@@ -263,7 +263,7 @@ def test_the_machine_is_told_by_what_was_read(this_machine, typed, units, told):
 def test_what_runs_short_is_told(this_machine):
     this_machine.free = 3
     told = _tell(machine_state, "is everything ok?")
-    assert told.startswith("Nothing has failed on this machine. It is short of memory. 4 ")
+    assert told.startswith("No system service has failed. It is short of memory. 4 ")
 
 
 def test_the_errors_of_today_a_full_disk_and_the_updates_stand_in_the_one_answer(this_machine):
@@ -273,13 +273,15 @@ def test_the_errors_of_today_a_full_disk_and_the_updates_stand_in_the_one_answer
     this_machine.advisory.write_text('{"count": 3, "checked_at": 1798010069, "packages": []}')
     told = machine_state.answer(router, SimpleNamespace(user_input=typed, t0=0.0), typed)
     assert router.ran == ["journalctl -p err -n 500 -r --no-pager -o short-iso --since today"]
-    assert ("4 services are running. Its log holds 3 errors from today, 2 of them from `systemd-coredump`; ask me for today's errors to "
+    assert ("4 services are running. The part of its log that you can read holds 3 errors from today, 2 of them from `systemd-coredump`; ask me for today's errors to "
             "see them. The filesystem at `/home` is 96 percent full. 40.0 GiB") in told
     assert " 3 updates were waiting at pkm's check of December 23." in told
+    this_machine.advisory.write_text('{"count": 0, "checked_at": 1798010069, "packages": [], "skipped_count": 2}')
+    assert " No updates were waiting at pkm's check of December 23; it could not compare 2 packages." in _tell(machine_state, typed, log=LOG)
     this_machine.advisory.unlink()  # no check has run: nothing is said of updates
     told = _tell(machine_state, typed, log="-- No entries --\n")
     assert " The part of its log that you can read holds no error from today. " in told and "update" not in told
-    assert " Its log holds 1 error from today, from `kernel`; ask me for today's errors to see it." in _tell(
+    assert " The part of its log that you can read holds 1 error from today, from `kernel`; ask me for today's errors to see it." in _tell(
         machine_state, typed, log="2026-12-23T18:44:51-06:00 host kernel: usb 1-2: a message\n")
 
 
@@ -288,13 +290,15 @@ def test_the_errors_of_today_a_full_disk_and_the_updates_stand_in_the_one_answer
     ("show me today's errors", " --since today", "The last 3 errors of today in"),
     ("did any errors happen since midnight?", " --since today", "The last 3 errors of today in"),
     ("were there any errors yesterday?", " --since yesterday --until today", "The last 3 errors of yesterday in"),
+    ("were there any errors since yesterday?", " --since yesterday", "The last 3 errors since yesterday in"),
     ("are there any recent errors", "", "The last 3 errors in this machine's log"),
 ])
 def test_the_errors_of_a_day_are_those_of_that_day(typed, since, told):
     router = _Router(log=LOG)
     assert machine_state.answer(router, SimpleNamespace(user_input=typed, t0=0.0), typed).startswith(told)
     assert router.ran == ["journalctl -p err -n 30 -r --no-pager -o short-iso" + since]
-    assert not since or _tell(machine_state, typed, log="-- No entries --\n").startswith("I found no error of ")
+    assert not since or _tell(machine_state, typed, log="-- No entries --\n").startswith(
+        "I found no error since yesterday " if "since yesterday" in typed else "I found no error of ")
 
 
 def test_units_that_were_not_read_give_no_state(this_machine):
@@ -426,7 +430,8 @@ def test_a_quiet_processor_is_told_as_quiet(this_machine):
 
 
 def test_what_no_program_that_was_seen_accounts_for_is_told_as_such(this_machine):
-    hidden = "Programs that I cannot see from here used {} percent of it: another account's, the system's, or ones that ended while I looked."
+    hidden = ("What used {} percent of it cannot be seen from here: programs of another account or of the system, ones that ended while I "
+              "looked, or work for the machine's devices.")
     this_machine.busy, this_machine.uses = 1.0, (("python3", 0.001),)
     assert _tell(processor_use, "what is using my cpu") == (
         f"No program that I can see uses as much as 1 percent of the processor. {hidden.format(100)} The processor as a whole is 100 "

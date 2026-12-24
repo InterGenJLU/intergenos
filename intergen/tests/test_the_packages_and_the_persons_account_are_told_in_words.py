@@ -372,12 +372,12 @@ ADMIN, PLAIN = ID.format(",97(wheel)"), ID.format("")
 
 @pytest.mark.parametrize("typed, record, told", [
     ("does my user have sudo on this machine?", ADMIN, "Your account can use sudo: the account database lists you in the "),
-    ("does my user have sudo on this machine?", PLAIN, "Your account cannot use sudo: the account database does not list "),
+    ("does my user have sudo on this machine?", PLAIN, "By its groups your account cannot use sudo: the account database does not list "),
     ("am I allowed to run commands as root?", ADMIN, "Your account can use sudo: the account database lists you in the wh"),
     ("do I need sudo for this, and can I use it?", ADMIN, "Your account can use sudo: the account database lists you in "
                                                           "the wheel group, which sudo lets run commands as root on "
                                                           "InterGenOS. What you need it"),
-    ("do I need root for this?", PLAIN, "Your account cannot use sudo: the account database does not list you in the wheel "
+    ("do I need root for this?", PLAIN, "By its groups your account cannot use sudo: the account database does not list you in the wheel "
                                         "group, which is the group sudo lets run commands as root on InterGenOS. What you"),
     ("can I sudo without typing a password?", ADMIN, "Whether sudo asks you for your password I have not read:"),
     ("does sudo ask me for my password?", ADMIN, None),

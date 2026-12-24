@@ -91,11 +91,12 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         return asked.answered(router, turn, _of(about, found), "connection")
     up = [f"{_NAMES[row['kind']]} ({row['name']})" for row in found if row["up"] and row["kind"] in _NAMES]
     if not up:
-        return asked.answered(router, turn, "This machine has no network connection "
+        return asked.answered(router, turn, "This machine has no connection over Wi-Fi, a cable or a VPN "
                               "at the moment.", "connection")
-    route = next((row for row in network.read("/")["readings"]
-                  if row.get("destination") in ("0.0.0.0/0", "::/0") and row.get("gateway")), None)
+    # A way out needs no gateway where the link itself leads to one other end.
+    route = min((row for row in network.read("/")["readings"] if row.get("destination") in ("0.0.0.0/0", "::/0")),
+                key=lambda row: not row.get("gateway"), default=None)
     told = f"This machine is connected by {asked.listed(up)}"
-    told += (f", with a way out to the internet through {route['gateway']}." if route
+    told += (f", with a way out to the internet through {route.get('gateway') or route['interface']}." if route
              else ", but it has no route to the internet.")
     return asked.answered(router, turn, told + _NOT_SENT, "connection")

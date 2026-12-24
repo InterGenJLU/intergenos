@@ -127,12 +127,12 @@ def test_a_home_folder_without_one_and_a_boot_partition_are_told_as_that(held):
                                    "are my drives full"])
 def test_anywhere_is_every_file_system_and_the_full_ones_first(held, typed):
     held.update({"/data": _filled(100, 20), "/home": _filled(1000, 60)})
-    assert _tell(typed) == ("Nothing here is running out of space: the fullest of the 3 filesystems on this machine is `/home`, at 60 percent.\n"
+    assert _tell(typed) == ("Nothing here is running out of space: the fullest of the 3 mounted filesystems on this machine is `/home`, at 60 percent.\n"
                             "- `/home`: 60 percent full, 400.0 GiB of 1000.0 GiB free\n- `/`: 40 percent full, 300.0 GiB of 500.0 GiB free\n"
                             "- `/data`: 20 percent full, 80.0 GiB of 100.0 GiB free")
     held.update({"/data": _filled(100, 97)})
     said = _tell(typed)
-    assert said.startswith("`/data` is running out of space, of the 3 filesystems on this machine:\n- `/data`: 97 percent full, 3.0 GiB of")
+    assert said.startswith("`/data` is running out of space, of the 3 mounted filesystems on this machine:\n- `/data`: 97 percent full, 3.0 GiB of")
     assert said.endswith("\nAsk me what takes up the space and I will look.")
 
 
@@ -145,9 +145,9 @@ def test_the_name_of_a_stick_is_drawn_as_a_name(held):
 def test_a_full_one_that_the_memory_holds_is_named_and_a_roomy_one_is_not(held, monkeypatch):
     totals = {"/tmp": _filled(8, 10)}
     monkeypatch.setattr(disk_usage, "filesystem_totals", totals.get)
-    assert "It is the only filesystem on this machine's disks." in _tell("am I running out of space anywhere?")
+    assert "It is the only mounted filesystem on this machine's disks." in _tell("am I running out of space anywhere?")
     totals["/tmp"] = _filled(8, 99)
-    assert _tell("am I running out of space anywhere?").startswith("`/tmp` is running out of space, of the 2 filesystems")
+    assert _tell("am I running out of space anywhere?").startswith("`/tmp` is running out of space, of the 2 mounted filesystems")
 
 
 # ----------------------------------------------------------------- how large
@@ -158,7 +158,7 @@ def test_how_large_a_partition_and_a_disk_are(held, monkeypatch):
     monkeypatch.setattr(attached, "read", lambda _root: {"errors": [], "readings": rows})
     root = "The root filesystem (/) holds 500.0 GiB, and 200.0 GiB of it is in use."
     assert _tell("how big is my root partition?") == _tell("what is the size of my root filesystem") == root
-    assert _tell("how large is my hard drive?") == f"This machine has one disk: Force MP600 (1.0 TB, nvme0n1). {root}"
+    assert _tell("how large is my hard drive?") == f"This machine has one internal disk: Force MP600 (1.0 TB, nvme0n1). {root}"
     rows += [{**drive, "name": "sda"}, {**drive, "name": "sdb", "by_usb": True}]
     assert _tell("what size is my ssd").startswith("This machine has 2 internal disks: Force MP600 (1.0 TB, nvme0n1) and Force MP600 (1.0 TB, sda). ")
 
@@ -288,7 +288,10 @@ def test_folders_closed_to_this_account_are_told_where_they_hold_much(held, monk
     said = _tell("what is taking up space on my disk?")
     assert "What I saw holds 100.0 GiB of the 200.0 GiB in use; most of the rest lies in folders that your account may not read. In a terminal" in said
     reports[0] = _report("/", {"/": 190, "/usr": 190}, unreadable=["/root"])
-    assert "account" not in _tell("what is taking up space on my disk?")
+    assert _tell("what is taking up space on my disk?").endswith("\nFolders that your account may not read are left out.")
+    reports[0] = _report("/", {"/": 190, "/usr": 190}, (("/usr/one.iso", 9),), unreadable=["/root"])
+    assert _tell("list the largest files on my disk").endswith(
+        "\nFolders that your account may not read are left out, so a larger file may be missing here.")
 
 
 def test_the_walk_goes_through_the_root_and_a_home_folder_elsewhere_within_its_time(monkeypatch, tmp_path):

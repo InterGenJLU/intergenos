@@ -179,12 +179,12 @@ def _full(words: str) -> str | None:
              f"{human_size(held[place].total)} free" for place in order]
     short = [place for place in order if _percent(held[place]) >= _NEARLY]
     if len(order) == 1:
-        return _sentences([_how_full("/", held["/"])]) + (_LOOK if short else "") + " It is the only filesystem on this machine's disks."
+        return _sentences([_how_full("/", held["/"])]) + (_LOOK if short else "") + " It is the only mounted filesystem on this machine's disks."
     if not short:
-        return "\n".join([f"Nothing here is running out of space: the fullest of the {len(order)} filesystems on this machine is "
+        return "\n".join([f"Nothing here is running out of space: the fullest of the {len(order)} mounted filesystems on this machine is "
                           f"{_shown(order[0])}, at {_percent(held[order[0]])} percent.", *lines])
     return "\n".join([f"{asked.listed([*map(_shown, short)])} {'is' if len(short) == 1 else 'are'} running out of space, of the {len(order)} "
-                      "filesystems on this machine:", *lines, _LOOK.strip()])
+                      "mounted filesystems on this machine:", *lines, _LOOK.strip()])
 
 
 def _size(words: str) -> str | None:
@@ -201,7 +201,7 @@ def _size(words: str) -> str | None:
                  and not (row["by_usb"] or row["removable"] or row["card"])]
         if rows["errors"] or not disks:
             return None
-        told.insert(0, f"this machine has {'one disk' if len(disks) == 1 else f'{len(disks)} internal disks'}: {asked.listed(disks)}.")
+        told.insert(0, f"this machine has {'one internal disk' if len(disks) == 1 else f'{len(disks)} internal disks'}: {asked.listed(disks)}.")
     return _sentences(told)
 
 
@@ -290,7 +290,8 @@ def _walked() -> list[DiskUsageReport]:
 
 def _left_out(reports: list[DiskUsageReport], command: str, missing: str = "") -> str:
     """What the walk did not see: where its time ended, or where a folder is
-    closed to this account and holds much. Empty where it saw it all."""
+    closed to this account, and how much that is where it is much. Empty
+    where it saw it all."""
     command = command.format(" ".join(shlex.quote(report.root) for report in reports))
     in_use = sum(used for _total, used in {(held.total, held.used) for held in (
         disk_usage.filesystem_totals(report.root) for report in reports) if held})  # one filesystem once
@@ -301,7 +302,7 @@ def _left_out(reports: list[DiskUsageReport], command: str, missing: str = "") -
     if any(report.unreadable for report in reports) and seen < 0.9 * in_use:
         return (f"What I saw holds {human_size(seen)} of the {human_size(in_use)} in use; most of the rest lies in folders that your "
                 f"account may not read{missing}. In a terminal this goes through all of it:\n```\n{command}\n```")
-    return ""
+    return f"Folders that your account may not read are left out{missing}." if any(report.unreadable for report in reports) else ""
 
 
 def _files(words: str) -> str | None:
