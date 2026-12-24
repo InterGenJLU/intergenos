@@ -4195,15 +4195,110 @@ _WEB_SEARCH_EXPLANATION_TAIL_RE = re.compile(
     r"|(?:link|cite|name|list|(?:give|show)(?:\s+me)?)\s+(?:(?:the|your|its)\s+)?(?:sources?|links?))"
     r"(?:\s*[-,]?\s*in\s+(?:a\s+)?(?:human[- ]readable\s+format"
     r"|plain\s+(?:english|language)))?\s*[?!.]*\s*$", re.IGNORECASE)
+# A word that points back names nothing to look for, nor do the small words behind it:
+# "search the web for that again" and "... for it tomorrow" sent "that again" and "it
+# tomorrow" (2026-12-24). With one of the first the earlier question is meant.
+_NOW_OR_AGAIN = r"(?:\s+(?:again|once\s+more|too|instead|first|today|now|right\s+now|quickly|fast))*"
+_ONLY_POINTS_BACK_RE = re.compile(
+    r"(?:it|that|this|them|those|these)(?:" + _NOW_OR_AGAIN + r"|(?:\s+(?:later|tomorrow|tonight|soon))*)", re.IGNORECASE)
 _WEB_SEARCH_REFERENCE_RE = re.compile(
     r"(?:look\s+(?:it|that|this)\s+up(?:\s+on\s+(?:the\s+)?(?:web|internet))?"
     r"|google\s+(?:it|that|this)"
     r"|(?:web\s*search|search\s+(?:the\s+)?(?:web|internet))"
-    r"(?:\s+for)?\s+(?:it|that|this))\s*[?!.]*", re.IGNORECASE)
+    r"(?:\s+for)?\s+(?:it|that|this))" + _NOW_OR_AGAIN + r"\s*[?!.]*", re.IGNORECASE)
 # A search asked for with nothing named ("search the web", "do a web search"):
 # behind an offer it is the offered one, and its words are no query.
 _WEB_SEARCH_ALONE_RE = re.compile(
     r"(?:" + _WEB_SEARCH_PHRASES + r"|(?:web\s+)?search|google|(?:go|look|check)\s+online)\s*[?!.]*", re.IGNORECASE)
+
+
+# A SEARCH ASKED FOR AND TAKEN BACK IN ONE MESSAGE is neither made nor offered
+# (2026-12-24). "Search the web? no, I have a rash on my leg" was held, and the
+# person was asked whether to search the web for just that, the no and the rash in
+# it; "search the web for it tomorrow" sent "it tomorrow". What refuses a search or
+# puts it off stands behind its verb: it opens a clause, or it follows a search that
+# names nothing to look for. A word of what is looked for is none ("no-bake cookies",
+# "the weather tomorrow", "recipes, no nuts", "how to say no"), nor is one in
+# quotation marks. A day puts off only a search that names nothing.
+# The words in front of the asking are at most six, and a run of blanks is read once:
+# a pasted text is read at a cost in step with its length.
+_IN_FRONT_OF_THE_ASKING = (r"\s*+(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|please|go\s+(?:ahead|on)|just|then|also|now|maybe|and|so|hey|hi"
+                           r"|(?:can|could|would|will)\s+you|i\s+(?:want(?:ed)?|need)\s+you\s+to)\b[\s,]*+){0,6}+")
+_ASKS_FOR_A_SEARCH_RE = re.compile(
+    _IN_FRONT_OF_THE_ASKING
+    + r"(?:(?:" + _WEB_SEARCH_PHRASES + r"|go\s+online)\b|google\b|look\s+(?:(?:it|that|this|them)\s+)?up\b"
+    r"|search(?:\s+for)?\s+(?:it|that|this)\b)", re.IGNORECASE)
+_A_CLAUSE_OPENS_RE = re.compile(
+    r"[.,;:!?\u2026](?=\s|$)\s*+|(?<!\s)\s++(?:[-\u2013\u2014]++\s++|(?=(?:but|though|actually|on\s+second)\b))|[\u2013\u2014]|\n", re.IGNORECASE)
+_NO_TO_IT = (
+    r"(?:no\s+(?:thanks?|thank\s+you|thx|way|need)|no|nope|nah|naw|never\s*mind|nvm|not\s+necessary|forget\s+(?:about\s+)?(?:it|that)"
+    r"|(?:cancel|stop)(?:\s+(?:it|that))?|(?:scratch|strike|skip|leave)\s+(?:it|that)|on\s+second\s+thoughts?"
+    r"|i(?:['\u2019]ve|\s+have)?\s+changed\s+my\s+mind"
+    r"|(?:i(?:['\u2019]?d|\s+would)\s+)?(?:rather|better)\s+(?:not|you\s+did(?:n['\u2019]?t|\s+not))"
+    r"|(?:don['\u2019]?t|do\s+not)(?:\s+bother|\s+(?:do|search|google|look)(?:\s+(?:it|that))?(?:\s+up)?)?)")
+_NOT_NOW = (
+    r"(?:not\s+(?:right\s+now|now|yet|today|tonight|this\s+time)"
+    r"|(?:(?:maybe|perhaps)\s+)?(?:later(?:\s+on)?|another\s+(?:time|day)|some\s+other\s+(?:time|day))"
+    r"|(?:wait|hold\s+on|hang\s+on)(?:\s+(?:a|one)\s+(?:moment|minute|second|sec|bit))?|(?:one|just\s+a)\s+(?:moment|second|sec))")
+_AT_ANOTHER_TIME = (
+    r"(?:tomorrow(?:\s+(?:morning|afternoon|evening|night))?|tonight|soon|this\s+(?:afternoon|evening|weekend)"
+    r"|(?:next|on)\s+(?:week|month|time|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+    r"|in\s+(?:a|an|a\s+few|some|\d+)\s+(?:bit|while|minute|min|hour|day|week)s?"
+    r"|(?:when|once|after|as\s+soon\s+as)\s+(?:i|i['\u2019]m|we|my|the|lunch|dinner|breakfast|work|school)\b[^.!?]*)")
+_THE_NO_ENDS = (
+    r"(?=\s*(?:$|[,;:!\u2026\u2013\u2014]|\.(?=[\s.]|$))|\s+-|\s+(?:thanks?|thank\s+you|thx|please|for\s+now|but|because|cause|cuz"
+    r"|i|i['\u2019]\w+|my|just|sorry|wait|actually|never\s*mind|don['\u2019]?t|not\s+(?:now|yet|today)|what|who|how|when|where|why)\b)")
+_IN_FRONT_OF_THE_NO = (
+    r"(?:(?:actually|oh|u[hm]+|well|hm+|but|though|and|ok(?:ay)?|please|sorry|wait|hey|yeah|on\s+second\s+thoughts?)\b[\s,.]*)*")
+_TAKEN_BACK_RE = re.compile(
+    _IN_FRONT_OF_THE_NO + r"(?:(?P<no>" + _NO_TO_IT + r")|(?P<later>" + _NOT_NOW + r")|(?P<time>" + _AT_ANOTHER_TIME + r"))" + _THE_NO_ENDS,
+    re.IGNORECASE)
+_NOTHING_NAMED_RE = re.compile(r"(?:(?:\s+for)?\s+(?:it|that|this|them))?(?:\s+(?:up|for\s+me|please))*\s+", re.IGNORECASE)
+_NO_THANKS_AT_ITS_END_RE = re.compile(r"(?<!\s)\s++no\s++(?:thanks|thank\s++you|thx)\s*+[.!]*+\s*+$", re.IGNORECASE)
+_BEHIND_THE_NO_RE = re.compile(
+    r"(?:[\s.,;:!?\u2026\u2013\u2014-]+|(?:but|and|so|then|because|cause|cuz)\b"
+    r"|(?:just\s+)?(?:tell\s+me|say|answer(?:\s+(?:me|it))?(?:\s+with|\s+from)?)\s+what\s+you(?:\s+already)?\s+know\b(?=\s*(?:$|[.,;:!?]))"
+    r"|(?:please|thanks?(?:\s+you)?|thx|ok(?:ay)?|sorry|anyway|for\s+(?:now|me)|right\s+now|now|today|instead)\b(?=\s*(?:$|[.,;:!?])))+", re.IGNORECASE)
+_YES_AND_NO_WORDS = frozenset({"yes", "no", "nope", "never", "not", "stop", "wait", "maybe"})
+
+
+def _search_taken_back(text: str) -> "tuple[str, str] | None":
+    """Whether a message asks for a web search and takes it back (the section
+    above): ("no", ...) where it refuses it and ("later", ...) where it puts it
+    off, with what else the message says, "" where that is nothing; None where it
+    takes none back."""
+    text = text or ""
+    starts = (0, *(found.end() for found in _A_CLAUSE_OPENS_RE.finditer(text)))
+    asked = next(((start, found.end()) for start in starts if (found := _ASKS_FOR_A_SEARCH_RE.match(text, start))), None)
+    if asked is None:
+        return None
+    start, end = asked
+    named = _NOTHING_NAMED_RE.match(text, end)
+    # Google alone looks for the word behind it ("google tomorrow").
+    alone = named is not None and not named.group().strip() and text[:end].lower().endswith("google")
+    places = [] if named is None or alone else [named.end()]
+    places += [found.end() for found in _A_CLAUSE_OPENS_RE.finditer(text, end)]
+    taken = None
+    for at in places[:50]:      # what stands further behind is no answer to the search
+        found = _TAKEN_BACK_RE.match(text, at)
+        if found is None:
+            continue
+        before = re.findall(r"\w+", text[end:at].lower())
+        names = any(word not in _WEB_SEARCH_EMPTY_WORDS for word in before)
+        quoted = sum(text.count(mark, end, at) for mark in "\"\u201c\u201d") % 2
+        if not quoted and not (names and (found["time"] or before[-1] in _YES_AND_NO_WORDS)):
+            taken = ("no" if found["no"] else "later", found.end())
+            break
+    if taken is None and (found := _NO_THANKS_AT_ITS_END_RE.search(text, end)):
+        taken = ("no", found.end())
+    if taken is None:
+        return None
+    how, at = taken
+    while more := _BEHIND_THE_NO_RE.match(text, at) or _TAKEN_BACK_RE.match(text, at):
+        at = more.end()
+    in_front = [clause for clause in turn_clauses(text[:start]) if _without_search_courtesy(clause) and not _a_framing(clause)]
+    left = (text[:start].strip(" \t\n,;:-\u2013\u2014") if in_front else "", text[at:].strip())
+    return how, " ".join(part for part in left if re.search(r"\w", part))
 
 
 # A search to check what was said before ("search the web to check that claim")
@@ -4942,7 +5037,7 @@ def _web_search_target(normalized: str, *, for_query: bool = False
     if not text:
         return None
     words = [w.strip(".,;:!?\"'") for w in text.lower().split()]
-    if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
+    if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words) or _ONLY_POINTS_BACK_RE.fullmatch(text.strip(" .,;:!?")):
         return None
     if _FOR_FORM_RE.match(verb.string) and _reads_as_a_statement(text):
         return None
@@ -11318,9 +11413,13 @@ class ConversationRouter(RouterInterface):
             span.set_attribute("decide_only", decide_only)
             span.set_attribute("conversation_active", conversation_active)
             started = time.monotonic()
+            left = self._left_behind_a_search(user_input)
+            if left is not None:
+                self._conv.pending_search_offer = None
+                glass.emit("decision", "search_taken_back", detail={"user_msg": user_input, "left": left})
             try:
                 result = self._route_impl(
-                    user_input,
+                    user_input if left is None else left,
                     conversation_active=conversation_active,
                     decide_only=decide_only,
                     review_callback=review_callback,
@@ -11362,6 +11461,12 @@ class ConversationRouter(RouterInterface):
                 result.reoffer_reminder = reminder
                 if not decide_only and result.text:
                     result.text = result.text.rstrip() + "\n\n" + reminder
+            if left is not None and self._turn_exchanges is not None:
+                # The conversation keeps the message as the person typed it (the
+                # delivering service writes it), and a model that answers is asked
+                # what is left of it.
+                self._turn_exchanges = (user_input.strip(), self._turn_exchanges[1])
+                self._effective_input = getattr(self, "_effective_input", None) or left
             # M3(i): hand the stripped tail to the streamer so it prompts the model
             # with the clean tail (a prefixed "yes"/"no" whose tail routed to the
             # LLM path). Independent of the reminder (a prefixed "no" strips too).
@@ -11473,6 +11578,21 @@ class ConversationRouter(RouterInterface):
         for event, detail in owed:
             self._decision(event, detail)
         return command
+
+    @staticmethod
+    def _left_behind_a_search(typed: str) -> "str | None":
+        """What a message says beside a web search that it asks for and takes back
+        (_search_taken_back): the turn is routed on that alone, as a message of its
+        own. None where it takes none back, or says nothing else: the search entry
+        of the ladder answers it. A message about hurting oneself or somebody else
+        is read whole (_for_a_person_at_risk), and so is one that forbids running
+        anything in the words that would go."""
+        if at_risk.writes_of_it(typed) or at_risk.asks_for_someone(typed):
+            return None
+        left = None
+        while (taken := _search_taken_back(typed if left is None else left)) is not None and taken[1]:
+            left = taken[1]
+        return None if left is not None and turn_forbids_tools(typed) and not turn_forbids_tools(left) else left
 
     def _asked_as_a_reading(self, ask: "Callable[..., Any]", *args: "Any"
                             ) -> "tuple[Any, tuple, tuple]":
@@ -12888,6 +13008,14 @@ class ConversationRouter(RouterInterface):
         # no affirmative vocabulary recognises. The words a person used to say
         # yes are the words this has to read.
         _s = time.monotonic()
+        # A SEARCH ASKED FOR AND TAKEN BACK IN THE MESSAGE ITSELF is a no as
+        # well, with an offer standing or none (_search_taken_back). What else the
+        # message says was made the turn's own text before the walk
+        # (_left_behind_a_search).
+        taken = _search_taken_back(turn.original_input)
+        if taken is not None and not taken[1]:
+            return Claim("pending_search_offer", "firm", answerer="code",
+                         act=("search_offer_declined", _s, str(self._conv.pending_search_offer or ""), taken[0]))
         reply = self._pending_search_reply(
             turn.original_input, asks_back=self._turn_asks_back)
         if reply is None:
@@ -12919,14 +13047,17 @@ class ConversationRouter(RouterInterface):
 
     def _act_search_offer_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
         """The pending_search_offer entry's act on a no: the offer is cleared
-        and the declined line answered, with the entry's records."""
-        _kind, since, offered = claim.act
+        and the declined line answered, with the entry's records. A search that is
+        put off ("later" behind the claim's offered words) is told as not made: the
+        assistant starts none by itself."""
+        _kind, since, offered, *how = claim.act
         user_input = turn.original_input
         self._conv.pending_search_offer = None
         glass.emit("decision", "search_offer_decline", detail={
             "offered_query": offered, "user_msg": user_input})
         result = RouteResult(
-            text="All right — I won't look it up.",
+            text=("All right — I have not looked it up. I can't do it later on my own, so ask me again when you want it."
+                  if how == ["later"] else "All right — I won't look it up."),
             source="search_offer_declined", handled=True,
             answer_linkage=AnswerLinkage(
                 kind="code", renderer="search_offer_declined"))
