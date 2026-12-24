@@ -147,7 +147,8 @@ do_install() {
     # intergen/data/ file is accounted for (package-data, system-staged, or explicitly
     # excluded), halting do_install if a new data/ file is added without being routed.
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/data"
-    for _pkgdata in capability-surface.json readonly-state-map.json act-plain-forms.json subject-kinds.tsv reading-openings.json; do
+    for _pkgdata in capability-surface.json readonly-state-map.json act-plain-forms.json subject-kinds.tsv reading-openings.json \
+            request-kinds-examples.tsv request-kinds.json request-kinds.npz; do
         install -Dm644 "/mnt/intergenos/intergen/data/${_pkgdata}" \
             "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/data/${_pkgdata}"
     done
@@ -158,7 +159,8 @@ do_install() {
     #   SYSTEM: routed to a /usr/share|/etc|... path by an install line below.
     #   EXCLUDED (with why): in the source tree but deliberately not packaged.
     _data_src="/mnt/intergenos/intergen/data"
-    _pkg_data="capability-surface.json readonly-state-map.json act-plain-forms.json subject-kinds.tsv reading-openings.json"
+    _pkg_data="capability-surface.json readonly-state-map.json act-plain-forms.json subject-kinds.tsv reading-openings.json \
+        request-kinds-examples.tsv request-kinds.json request-kinds.npz"
     _sys_data="org.intergenos.intergen.policy intergen-privileged-runner \
         intergen-model-setup-runner intergen-tool-dispatch.logrotate \
         models-manifest.json models-manifest.json.asc internvl-tool-template.jinja \
@@ -189,9 +191,12 @@ do_install() {
     fi
     # Assert the M4 gate ground-truth actually landed (verify_paths backstops this at
     # squashfs; failing here catches a staging miss in do_install, not phases later).
-    for _gt in capability-surface.json readonly-state-map.json; do
+    # The same for the layer that names a request's kind: without its files no request
+    # is named, and nothing but a line in the log would say so.
+    for _gt in capability-surface.json readonly-state-map.json \
+            request-kinds-examples.tsv request-kinds.json request-kinds.npz; do
         test -s "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/data/${_gt}" \
-            || { echo "FATAL(intergen do_install): M4 ground-truth ${_gt} not staged" >&2; exit 1; }
+            || { echo "FATAL(intergen do_install): ${_gt} not staged" >&2; exit 1; }
     done
 
     # Compile the extension's keybinding settings schema. extension.js

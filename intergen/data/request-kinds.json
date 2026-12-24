@@ -1,0 +1,19 @@
+{
+ "embedder": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+ "examples": "6ccf1c32121a5dfae8242798ea381c286b022f55f6c54a444298c1cb2ef410dc",
+ "layer": "7f555cd60884bd8e6f918ec84d2d4d25f8b3094220a90b9fb0b76c09dc5639a2",
+ "longest": 146,
+ "script": "240834dde5f6fa3851e4a79b33b434aa4807c799922ae802511bd23c8e9bf0f6",
+ "set_aside_taught": false,
+ "taught": {
+  "act": 65,
+  "manual": 168,
+  "memory": 15,
+  "read": 120,
+  "refuse": 61,
+  "self": 28,
+  "two": 24,
+  "web": 46,
+  "words": 89
+ }
+}
