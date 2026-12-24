@@ -8,6 +8,9 @@ told as a success. The site had answered each with status 202 and a page that
 asks whether a person sits there: the request named the assistant and the
 question and nothing else. The one thing it lacked is the Accept header.
 
+The reply to a search that was answered names the page it read as its source,
+and the other results with their links under it.
+
 No case here sends anything: the site is stood in by pages cut down from its
 own, with the marks the reader goes by and no word of theirs."""
 
@@ -18,6 +21,9 @@ import urllib.error
 import urllib.parse
 from unittest import mock
 
+from intergen.interfaces.provenance import Provenance
+from intergen.interfaces.types import ToolCall
+from intergen.router import ConversationRouter, RouteResult
 from intergen.tests.test_router_executes_recognised_search import _build_router
 from intergen.tools import web_search
 from intergen.tools.web_search import WebSearchTool
@@ -174,6 +180,78 @@ class ASearchTheSiteAnswered(_Searches):
                 self.assertTrue(result.success)
                 self.assertEqual(result.refusal, "")
                 self.assertIn("https://example.org/3", result.content)
+
+
+class TheReplyShowsEveryLink(_Searches):
+    """A person who asks for a search wants its links, and not the first alone."""
+
+    MORE = ("\n\nMore results:\n- Title 2: https://example.org/2"
+            "\n- Title 3: https://example.org/3")
+    PAGE = ("https://example.org/1", "The lighthouse was first lit in 1823.", False)
+
+    def reply(self, *turns: str, results: int = 3, says: str = "It was first lit in 1823."):
+        """The router and its reply to the last of `turns`."""
+        router, registry, _ = _build_router()
+        del registry.execute
+        router._llm.stream = lambda *_args, **_kwargs: iter([says])
+        with _site(200, _results_page(results)):
+            for turn in turns:
+                result = router.route(turn)
+        return router, result.text
+
+    def test_under_the_models_words_and_the_source(self):
+        with mock.patch.object(web_search, "_fetch_page_text", return_value=self.PAGE):
+            _, text = self.reply(f"search the web for {QUESTION}")
+        self.assertEqual(text, f'I searched the web for "{QUESTION}".\n\nIt was first lit in '
+                               "1823.\n\nSource: https://example.org/1" + self.MORE)
+
+    def test_under_the_snippets_where_the_page_gave_no_text(self):
+        _, text = self.reply(f"search the web for {QUESTION}")
+        self.assertIn("From the search snippets:\nSnippet 1.", text)
+        self.assertTrue(text.endswith("\n\nSource: https://example.org/1" + self.MORE), text)
+
+    def test_after_the_yes_to_an_offered_search(self):
+        with mock.patch.object(web_search, "_fetch_page_text", return_value=self.PAGE):
+            _, text = self.reply("what is the weather in Oslo right now", "yes")
+        self.assertTrue(text.endswith("\n\nSource: https://example.org/1" + self.MORE), text)
+
+    def test_one_result_has_no_others(self):
+        _, text = self.reply(f"search the web for {QUESTION}", results=1)
+        self.assertTrue(text.endswith("\n\nSource: https://example.org/1"), text)
+
+    def test_the_sites_titles_are_not_kept_in_the_conversation(self):
+        with mock.patch.object(web_search, "_fetch_page_text", return_value=self.PAGE):
+            router, text = self.reply(f"search the web for {QUESTION}")
+        self.assertIn("Title 2", text)
+        self.assertNotIn("Title 2", repr(router._conv.history))
+        self.assertIn("first lit in 1823", repr(router._conv.history))
+
+    def test_an_address_the_reply_holds_is_not_said_twice(self):
+        with _site(200, _results_page(3)):
+            content = self.search().content
+        self.assertEqual(self.with_links("web_search", "See https://example.org/2.", content),
+                         "See https://example.org/2.\n\nMore results:"
+                         "\n- Title 3: https://example.org/3")
+        # A longer address on the same site is another page.
+        self.assertEqual(self.with_links("web_search", "See https://example.org/22", content),
+                         "See https://example.org/22" + self.MORE)
+
+    def test_a_commands_output_in_the_form_of_a_search_adds_nothing(self):
+        with _site(200, _results_page(3)):
+            content = self.search().content
+        self.assertEqual(self.with_links("run_command", "Done.", content), "Done.")
+
+    def test_a_search_without_a_result_adds_nothing(self):
+        for output in ("", f"No results found for: {QUESTION}"):
+            with self.subTest(output=output):
+                self.assertEqual(self.with_links("web_search", "Nothing.", output), "Nothing.")
+
+    @staticmethod
+    def with_links(tool: str, text: str, output: str) -> str:
+        return ConversationRouter._with_the_other_links(
+            RouteResult(text=text, full_output=output),
+            ToolCall(name=tool, arguments={"query": QUESTION},
+                     source_of_request=Provenance.USER_DIRECT)).text
 
 
 if __name__ == "__main__":

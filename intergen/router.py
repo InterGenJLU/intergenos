@@ -4708,23 +4708,28 @@ def _distilled_web_query(text: str) -> str:
     return text
 
 
-def _web_page_details(output: str) -> tuple[str, str] | None:
-    """Read source and page fields from the producer's JSON frame."""
+def _web_evidence(output: str) -> dict:
+    """The producer's JSON frame of a web search's result; empty where there is none."""
     if output.startswith("<UNTRUSTED-INGRESS "):
         from intergen.spotlighting import extract_first_wrapped_region
         wrapped = extract_first_wrapped_region(output)
         if wrapped is None or wrapped[1] != "web_search":
-            return None
+            return {}
         output = wrapped[2]
     prefix = "Web search evidence v1: "
     if not output.startswith(prefix):
-        return None
+        return {}
     try:
         evidence = json.loads(output[len(prefix):].partition("\n")[0])
     except (ValueError, TypeError):
-        return None
-    if (not isinstance(evidence, dict)
-            or not isinstance(evidence.get("source"), str)
+        return {}
+    return evidence if isinstance(evidence, dict) else {}
+
+
+def _web_page_details(output: str) -> tuple[str, str] | None:
+    """Read source and page fields from the producer's JSON frame."""
+    evidence = _web_evidence(output)
+    if (not isinstance(evidence.get("source"), str)
             or not isinstance(evidence.get("page"), str)):
         return None
     return evidence["source"], evidence["page"]
@@ -4752,22 +4757,9 @@ def _empty_search_told(output: str) -> str | None:
 
 def _web_search_snippets(output: str) -> str:
     """Read only snippet fields from the producer's JSON frame."""
-    if output.startswith("<UNTRUSTED-INGRESS "):
-        from intergen.spotlighting import extract_first_wrapped_region
-        wrapped = extract_first_wrapped_region(output)
-        if wrapped is None or wrapped[1] != "web_search":
-            return ""
-        output = wrapped[2]
-    prefix = "Web search evidence v1: "
-    if not output.startswith(prefix):
+    results = _web_evidence(output).get("results")
+    if not isinstance(results, list):
         return ""
-    try:
-        evidence = json.loads(output[len(prefix):].partition("\n")[0])
-    except (ValueError, TypeError):
-        return ""
-    if not isinstance(evidence, dict) or not isinstance(evidence.get("results"), list):
-        return ""
-    results = evidence["results"]
     if any(not isinstance(result, dict) or not isinstance(result.get("snippet"), str)
            for result in results):
         return ""
@@ -19558,8 +19550,9 @@ class ConversationRouter(RouterInterface):
         content_answer = self._content_result_route(
             display, call, tool_result, source="explain_offer_run")
         if content_answer is not None:
-            return (self._naming_the_query(content_answer, call)
-                    if explicit_search else content_answer)
+            return self._with_the_other_links(
+                self._naming_the_query(content_answer, call)
+                if explicit_search else content_answer, call)
         # Synthesize (template first for run_command, LLM fallback) — same shape as
         # the P1/P2 paths. A write_file success synthesizes from the tool's own
         # result ("Wrote N bytes to <path>"), which is TRUE — it executed + gated.
@@ -19586,7 +19579,7 @@ class ConversationRouter(RouterInterface):
         if explicit_search:
             response = self._naming_the_query(RouteResult(text=response), call).text
         self._append_history(display, response)
-        return RouteResult(
+        return self._with_the_other_links(RouteResult(
             text=response,
             source="explain_offer_run",
             handled=True,
@@ -19598,7 +19591,7 @@ class ConversationRouter(RouterInterface):
             used_llm=used_llm,
             answer_linkage=self._synthesis_linkage(
                 tool, tool_result, used_llm, fallbacks),
-        )
+        ), call)
 
     @staticmethod
     def _naming_the_query(result: RouteResult, call: ToolCall) -> RouteResult:
@@ -19610,6 +19603,25 @@ class ConversationRouter(RouterInterface):
             return result
         return dataclasses.replace(
             result, text=f"I searched the web for \"{query}\".\n\n{result.text or ''}")
+
+    @staticmethod
+    def _with_the_other_links(result: RouteResult, call: ToolCall) -> RouteResult:
+        """``result`` of a web search with the title and address of each further
+        result under its text. The reply names the page that was read as its
+        source; the others stood in the full output alone, and a person who asks
+        for a search wants its links. They are the sites' own words: written
+        after the screens, which read the assistant's, and not kept in the
+        conversation."""
+        if call.name != "web_search":
+            return result
+        held = {word.strip(".,;:!?()[]<>\"'") for word in result.text.split()}
+        others = _web_evidence(result.full_output).get("results") or []
+        links = [f"- {other['title']}: {other['url']}" for other in others[1:]
+                 if other["url"] not in held]
+        if not links:
+            return result
+        return dataclasses.replace(
+            result, text="\n".join([f"{result.text}\n\nMore results:", *links]))
 
     def _run_fixed_command(self, command: str, *,
                            keep_failed: bool = False,
