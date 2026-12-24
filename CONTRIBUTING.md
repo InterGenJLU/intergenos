@@ -33,7 +33,7 @@ If a change adds complexity that doesn't serve the user, it's not welcome, regar
 
 ### Code Contributions
 
-InterGenOS is currently maintained by a small team. If you'd like to contribute:
+InterGenOS is currently maintained by a small team led by a single developer. If you'd like to contribute:
 
 1. Open an issue first to discuss the change
 2. Fork the repo and create a branch
@@ -66,11 +66,12 @@ If our review surfaces an issue in your contribution, we will work with you to r
 
 #### Public Content Audit
 
-All pull requests to `master` are scanned by an automated public-content audit
-(`.github/workflows/public-content-audit.yml`). This check ensures that
-internal development artifacts — host-specific paths, internal file references,
-and credential-like strings — do not enter the public repository. If the audit
-fails on your PR, amend the flagged files and push again. Legitimate public
+Every change is scanned by an automated public-content audit before a maintainer
+pushes it to the public repository. It runs in the pre-push hook, not on the pull
+request itself (`.github/workflows/public-content-audit.yml` says why). The audit
+ensures that internal development artifacts — host-specific paths, internal file
+references, and credential-like strings — do not enter the public repository. If
+it flags a file of your pull request, we tell you what to amend. Legitimate public
 content that happens to match a flagged pattern can be added to
 `scripts/check-public-content.allowlist`.
 
@@ -110,8 +111,8 @@ git commit -s
 (or `--signoff`) adds the trailer automatically using your `user.name`
 and `user.email` git configuration. Every commit in a pull request
 must carry the trailer; pull requests whose commits are not all
-signed off will fail the public-content + DCO audit workflow and
-cannot merge until the trailer is added.
+signed off will fail the DCO check (`.github/workflows/dco-check.yml`)
+and cannot merge until the trailer is added.
 
 To add the trailer to existing commits retroactively:
 
