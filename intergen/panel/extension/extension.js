@@ -264,7 +264,7 @@ class InterGenIndicator extends PanelMenu.Button {
         if (this.menu.isOpen) this.menu.close();
         _launchPanel();
       } else {
-        // right-click (or middle) → the dock/float/browser/console menu
+        // right-click (or middle) → the menu: open, browser, console
         this.menu.toggle();
       }
       return Clutter.EVENT_STOP;
@@ -286,7 +286,7 @@ class InterGenIndicator extends PanelMenu.Button {
     let consoleItem = new PopupMenu.PopupMenuItem("Open Terminal Console");
     consoleItem.connect("activate", () => {
       Gio.AppInfo.create_from_commandline(
-        "x-terminal-emulator -e intergen console", null,
+        "gnome-terminal -- intergen console", null,
         Gio.AppInfoCreateFlags.NONE
       ).launch([], null);
     });

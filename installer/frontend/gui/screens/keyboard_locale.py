@@ -536,8 +536,10 @@ class KeyboardLocalePage(_ForgePage):
         kb_group = Adw.PreferencesGroup()
         kb_group.set_title("Keyboard")
         kb_group.set_description(
-            "Physical keyboard layout. Test it in the field below before "
-            "moving on — special characters, symbols, the works."
+            "The keyboard layout of the text console. This installer and "
+            "the first login of the desktop type US English, whatever you "
+            "pick here. Add your own layout after that login, in Settings, "
+            "under Keyboard."
         )
         self._keymap_row = Adw.ComboRow()
         self._keymap_row.set_title("Layout")
@@ -554,11 +556,12 @@ class KeyboardLocalePage(_ForgePage):
         test_row = Adw.ActionRow()
         test_row.set_title("Type to test")
         test_row.set_subtitle(
-            "Characters typed here use the layout you picked above."
+            "This field types US English, as your passwords on the next "
+            "pages will; the layout picked above is not used here."
         )
         self._test_entry = Gtk.Entry()
         self._test_entry.set_placeholder_text(
-            "Try shift, AltGr, dead keys — anything that matters to you."
+            "Try the keys you will use in your passwords."
         )
         self._test_entry.set_valign(Gtk.Align.CENTER)
         self._test_entry.set_hexpand(True)

@@ -281,8 +281,7 @@ class DiskPage(_ForgePage):
         boot_group = Adw.PreferencesGroup()
         boot_group.set_title("Boot options")
         boot_group.set_description(
-            "GRUB's behavior when scanning the disk during install + "
-            "every kernel update."
+            "What GRUB may read while the install writes its boot menu."
         )
         self._dualboot_switch = Adw.SwitchRow()
         self._dualboot_switch.set_title(
@@ -290,8 +289,9 @@ class DiskPage(_ForgePage):
         )
         self._dualboot_switch.set_subtitle(
             f"{GLib.markup_escape_text(OTHER_SYSTEMS_NOT_ADDED)} With this "
-            "on, GRUB searches for them at every kernel update anyway, and a later update may be "
-            "able to add what it finds. Turn it off and other partitions are "
+            "on, GRUB reads the other partitions while the install writes its "
+            "menu, and again if you rebuild that menu yourself; a kernel "
+            "update does not search. Turn it off and other partitions are "
             "never read, for a smaller GRUB attack surface."
         )
         self._dualboot_switch.set_active(True)  # default ON

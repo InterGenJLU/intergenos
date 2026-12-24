@@ -450,3 +450,13 @@ def format_local_clock(tz_id: str) -> str:
         return datetime.now(ZoneInfo(tz_id)).strftime("%H:%M:%S")
     except Exception:
         return "--:--:--"
+
+
+def typing_layout_note(keymap):
+    """What the page that asks for passwords adds for a person who picked
+    another layout than US English: the pick reaches the text console alone,
+    so these fields and the first login of the desktop do not use it."""
+    if (keymap or "us") == "us":
+        return ""
+    return (" Your keys type US English here and at the first login, not the "
+            "layout you picked: use the eye to see what you typed.")

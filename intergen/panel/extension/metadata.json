@@ -1,7 +1,7 @@
 {
   "uuid": "intergen@intergenos.org",
   "name": "InterGen Panel",
-  "description": "InterGen AI Assistant — panel indicator with ECG pulse icon. Press Super+I to toggle the AI assistant panel. Right-click for dock/float/preferences options.",
+  "description": "InterGen AI Assistant — panel indicator with ECG pulse icon. Press Super+I to toggle the AI assistant panel. Right-click for its menu: open the panel, open it in the browser, open a terminal console.",
   "shell-version": ["46", "47", "48", "49", "50"],
   "version": 1,
   "url": "https://github.com/InterGenJLU/intergenos",

@@ -2764,8 +2764,8 @@ _DNS_CHOICES = (
     ('cloudflare', 'Cloudflare — 1.1.1.1, encrypted',
      'Lookups go to Cloudflare inside an encrypted connection, so the network '
      'you are sitting on can no longer read them or alter the answers. '
-     'Cloudflare itself can see every name you look up; their published '
-     'policy says they do not retain it. Encryption is part of this choice '
+     'Cloudflare itself can see every name you look up; its published '
+     'policy says the log of those names is deleted within 25 hours. Encryption is part of this choice '
      'and cannot be switched off: a privacy-branded name server queried in '
      'plain text gives you the appearance of protection and none of it.'),
     ('quad9', 'Quad9 — 9.9.9.9, encrypted',
@@ -5377,7 +5377,7 @@ def build_intergen_page():
               'first. Your IP address is looked up at a public DNS resolver '
               'only when you ask for it, and a question goes to a cloud '
               'provider only if you set one up. You\'ll be asked to '
-              'authenticate once, and the model\'s license is shown as it installs.'
+              'authenticate once.'
     )
     setup_desc.add_css_class('intergen-summon-text')
     setup_desc.set_justify(Gtk.Justification.CENTER)

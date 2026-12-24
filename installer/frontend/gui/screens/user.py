@@ -44,6 +44,7 @@ from installer.backend.mok_guidance import (
     prior_key_advisory,
 )
 from .. import doc_viewer
+from ..locale_data import typing_layout_note
 
 
 def _ca_line():
@@ -77,6 +78,12 @@ def _mok_group_description(sb_state):
         + MOK_WINDOW_ADVISORY
         + _ca_line()
     )
+
+
+_USER_GROUP_TEXT = (
+    "The account you'll use day-to-day. Pick something memorable "
+    "but hard to guess — minimum 8 characters."
+)
 
 
 def _is_efi_install():
@@ -171,10 +178,8 @@ class UserPage(_ForgePage):
         # ─── USER ACCOUNT GROUP ──────────────────────────────────────
         user_group = Adw.PreferencesGroup()
         user_group.set_title("User account")
-        user_group.set_description(
-            "The account you'll use day-to-day. Pick something memorable "
-            "but hard to guess — minimum 8 characters."
-        )
+        user_group.set_description(_USER_GROUP_TEXT)
+        self._user_group = user_group
 
         self._user_pw_row = Adw.PasswordEntryRow()
         self._user_pw_row.set_title("Password")
@@ -201,9 +206,10 @@ class UserPage(_ForgePage):
         root_group = Adw.PreferencesGroup()
         root_group.set_title("Administrator")
         root_group.set_description(
-            "The root account, used only for system maintenance via "
-            "sudo. Pick a different password from your user account; "
-            "minimum 8 characters."
+            "The root account, for repairing the system. For everyday "
+            "administration sudo asks for your own password, not this one. "
+            "Pick a different password from your user account; minimum 8 "
+            "characters."
         )
 
         self._root_pw_row = Adw.PasswordEntryRow()
@@ -516,6 +522,10 @@ class UserPage(_ForgePage):
         self._key_confirm_row.set_text("")
         self._user_strength_row.set_visible(False)
         self._root_strength_row.set_visible(False)
+        # Whoever picked another layout learns here, not at the login screen,
+        # that these fields do not use it.
+        self._user_group.set_description(
+            _USER_GROUP_TEXT + typing_layout_note(state.keymap))
         self._update_hero()
 
     def on_next(self, state):

@@ -125,6 +125,10 @@ RECORDED = {
         "a certificate date parsed from mokutil's output",
     ('installer/frontend/gui/screens/user.py', 'subtitle', "key['sha1']"):
         'a hexadecimal fingerprint',
+    ('installer/frontend/gui/screens/user.py', 'description', '_USER_GROUP_TEXT'):
+        "a literal without '&' or '<'",
+    ('installer/frontend/gui/screens/user.py', 'description', '_USER_GROUP_TEXT + typing_layout_note(state.keymap)'):
+        "that literal and a fixed sentence without '&' or '<'",
 }
 
 #: (file, property, the value's source, its first 80 characters) -> why the row shows it as written: its widget is set

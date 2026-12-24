@@ -1107,8 +1107,9 @@ def prompt_install_io():
     detect_other_oses = _ask_yesno(
         "Dual-boot detection",
         f"{bootloader.OTHER_SYSTEMS_NOT_ADDED}\n\n"
-        "Let GRUB search other partitions at every kernel update anyway?\n\n"
-        "YES: a later update may be able to add what the search finds.\n"
+        "Let GRUB read the other partitions anyway?\n\n"
+        "YES: now, and again if you rebuild the boot menu yourself; a\n"
+        "  kernel update does not search.\n"
         "NO: other partitions are never read (a slightly smaller attack\n"
         "  surface). GRUB_DISABLE_OS_PROBER in /etc/default/grub changes it.",
     )

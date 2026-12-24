@@ -76,4 +76,4 @@ def test_the_rest_of_the_step_stays():
     text = _setup_description()
     assert text.startswith("One click downloads the local AI model that fits your hardware ({}")
     assert "no terminal needed" in text
-    assert text.endswith("the model's license is shown as it installs.")
+    assert text.endswith("You'll be asked to authenticate once.")
