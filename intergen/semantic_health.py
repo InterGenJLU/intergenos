@@ -72,7 +72,8 @@ _USER_FOREIGN_EXEMPT_RATIO = 0.05    # the user's turns already use non-Latin sc
 _ECHO_MIN_TOKENS = 8                 # verbatim system-prompt run length that flags
 _REPEAT_RUN_MAX = 12                 # generous: identical token >12x in a row
 _TOKEN_DOMINANCE_MAX = 0.50          # generous: one token > half a multi-token output
-_NGRAM_LOOP_MIN = 6                  # a bigram repeated this many times = a loop
+_LOOP_MIN = 6                        # one sequence this many times in a row = a loop
+_LOOP_TOKENS_MAX = 40                # the longest sequence read for a loop
 _CHARSET_FUSION_MIN = 2              # this many Latin<->foreign fusions = corruption
 _SHORT_NONSENSE_MAX_WORDS = 8        # above this, the other checks have enough text
 
@@ -85,6 +86,7 @@ is are was were be been being am s re ve ll has have had do does did done
 can could will would shall should may might must let lets need needs
 run runs running ran use uses used using see sees show shows shown
 find finds found return returns returned report reports reported
+stand stands mean means
 install installed installs enable enabled disable disabled start started
 stop stopped exist exists list lists set sets get gets make makes made
 active inactive available unavailable enabled disabled running stopped
@@ -137,6 +139,8 @@ _LATEX_SPAN = re.compile(
     r"\\[a-zA-Z]+(?:\s*(?:\{[^{}]*\}|\[[^\[\]]*\]|[_^]\s*\{[^{}]*\}|[_^]\S))*"
     r"|\\[()\[\]]"
     r"|[_^]\s*\{[^{}]*\}")
+# Nor is a price: "**$5,000 and $20,000+**", "($250–$450)".
+_PRICE = re.compile(r"(?<![^\W_])\$(?=\d)")
 
 
 def _strip_math(text: str) -> str:
@@ -208,22 +212,31 @@ def _check_system_prompt_echo(response: str, system_prompt: str) -> tuple[bool, 
     return matches > 0, {"echo_grams": matches, "gram_len": _ECHO_MIN_TOKENS}
 
 
+def _times_in_a_row(toks: list[str]) -> int:
+    """How often one sequence of two to forty tokens stands in a row, at the most."""
+    most = min(1, len(toks))
+    for size in range(2, _LOOP_TOKENS_MAX + 1):
+        run = 0
+        for a, b in zip(toks, toks[size:]):
+            run = run + 1 if a == b else 0
+            most = max(most, run // size + 1)
+    return most
+
+
 def _check_repetition(unfenced: str) -> tuple[bool, dict]:
     longest_run, dominance = repetition_metrics(unfenced)
-    toks = _tokens(unfenced)
-    # A short-n-gram loop (e.g. "of of of", "the cat the cat") that the
-    # single-token metrics miss.
-    ngram_loop = 0
-    if len(toks) >= 4:
-        bigrams: dict[tuple[str, str], int] = {}
-        for i in range(len(toks) - 1):
-            bg = (toks[i], toks[i + 1])
-            bigrams[bg] = bigrams.get(bg, 0) + 1
-        ngram_loop = max(bigrams.values())
+    # A loop the single-token metrics miss ("the cat the cat the cat ..."): one
+    # sequence said again right after itself. A pair of words said six times anywhere
+    # is none: a page on a security deposit says "security deposit" that often. Read
+    # over the 4,496 texts of a full run (2026-12-22), a count of pairs called 118 a
+    # loop and 4 were; those said one sequence 11 times in a row or more, and no other
+    # text more than 3 times. A bullet or a comma is no word of it: a list of commands
+    # leaves its marks alone behind the fences.
+    loop = _times_in_a_row([t for t in _tokens(unfenced) if any(map(str.isalnum, t))])
     tripped = (longest_run > _REPEAT_RUN_MAX or dominance > _TOKEN_DOMINANCE_MAX
-               or ngram_loop >= _NGRAM_LOOP_MIN)
+               or loop >= _LOOP_MIN)
     return tripped, {"max_run": longest_run, "dominance": round(dominance, 4),
-                     "ngram_loop": ngram_loop}
+                     "loop": loop}
 
 
 def _is_foreign_alpha(ch: str) -> bool:
@@ -249,7 +262,7 @@ def _check_charset(unfenced: str) -> tuple[bool, dict]:
     # LaTeX is made of the same symbols a decode weld is, and counting it as
     # corruption called a correct answer incoherent. The replacement and control
     # counts above deliberately still read the WHOLE text.
-    for tok in _tokens(_strip_math(unfenced)):
+    for tok in _tokens(_PRICE.sub("", _strip_math(unfenced))):
         for a, b in zip(tok, tok[1:]):
             latin_a = a.isalpha() and ord(a) <= _LATIN_ALPHA_CEILING
             latin_b = b.isalpha() and ord(b) <= _LATIN_ALPHA_CEILING

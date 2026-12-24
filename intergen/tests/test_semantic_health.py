@@ -113,5 +113,53 @@ class CheckIsolationTests(unittest.TestCase):
         self.assertEqual(r.flags, [])
 
 
+class ARightAnswerIsNoGarbageTests(unittest.TestCase):
+    """The recorded full run of 2026-12-22: of 4,496 texts the check called 127 garbage,
+    and 6 were."""
+
+    def _flags(self, text, ask="how much does one cost?"):
+        return assess_semantic_health(
+            text, system_prompt="", conversation_texts=[ask]).flags
+
+    def test_a_page_says_its_subject_again(self):
+        page = " ".join(
+            f"The security deposit {rest}" for rest in (
+                "is held by the landlord.", "has a limit in most states.",
+                "comes back after you move out.", "may pay for damage.",
+                "never pays for ordinary wear.", "goes into an account of its own.",
+                "is one month's rent as a rule.", "is listed in the lease."))
+        self.assertEqual(self._flags(page), [])
+
+    def test_a_loop_is_one_sequence_said_again_right_after_itself(self):
+        for said in ("pkm install text2csv ", "the cat ",
+                     " ".join(f"word{i}" for i in range(40)) + " "):
+            for times, flags in ((5, []), (6, [FLAG_REPETITION]), (30, [FLAG_REPETITION])):
+                with self.subTest(said=said[:30], times=times):
+                    self.assertEqual(self._flags("It is this. " + said * times), flags)
+
+    def test_a_list_of_commands_is_no_loop(self):
+        names = "\n".join(f"- `tool{i}`" for i in range(12))
+        self.assertEqual(self._flags(
+            f"These read a file, each in its own way:\n\n{names}\n\nPick the one you know "
+            "best, and read its page first if you have never used it before."), [])
+
+    def test_a_price_is_no_weld(self):
+        for text in ("A generator typically costs between **$5,000 and $20,000+**, or "
+                     "**$3,000** for a small one.",
+                     "Expect to pay more ($250–$450) for a large one ($450–$800+)."):
+            with self.subTest(text=text):
+                self.assertEqual(self._flags(text), [])
+        self.assertEqual(self._flags("The cost$5now is not the total$6then of it."),
+                         [FLAG_CHARSET])
+
+    def test_a_short_sentence_on_what_a_word_means(self):
+        for text in ("CPU stands for Central Processing Unit",
+                     "These stand for Central Processing Unit",
+                     "The word means Central Processing Unit there",
+                     "Both words mean Central Processing Unit there"):
+            with self.subTest(text=text):
+                self.assertEqual(self._flags(text, "what does CPU stand for"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
