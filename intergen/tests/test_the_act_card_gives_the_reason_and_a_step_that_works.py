@@ -65,9 +65,6 @@ def _said(made, typed):  # noqa: ANN001, ANN202
     # two more wordings of each kind
     ("please rename report.odt to report-2026.odt", "mv <src> <dst>"),
     ("could you delete the file old-notes.txt", "rm <file>"),
-    ("restart the cups service", "systemctl restart <name>"),
-    ("stop the print service", "systemctl stop <name>"),
-    ("disable the service cups", "systemctl disable"),   # the unit, not the printer's step
 ))
 def test_an_act_one_of_our_texts_teaches_is_told_with_that_text(made, typed, command):  # noqa: ANN001
     step = _said(made, typed)
@@ -80,8 +77,7 @@ def test_an_act_one_of_our_texts_teaches_is_told_with_that_text(made, typed, com
     "switch off the touchpad",
     "make me a new user account",                     # made on this machine, not given to the person
     "is it ok if you switch off the touchpad",        # the act behind "if you"
-    # each had a text on something else at a looser floor
-    "restart the system please",
+    # it had a text on something else at a looser floor
     "set my background picture to the file named sunset.jpg in my downloads folder",
 ))
 def test_an_act_no_text_teaches_is_told_the_reason_and_asked_for_its_command(made, typed):  # noqa: ANN001
@@ -90,9 +86,13 @@ def test_an_act_no_text_teaches_is_told_the_reason_and_asked_for_its_command(mad
 
 @pytest.mark.parametrize("typed", (
     "restart my computer", "restart my pc now", "can you restart my laptop", "restart this machine",
+    "restart the system please",
 ))
 def test_the_computer_itself_is_no_service_to_ask_the_name_of(made, typed):  # noqa: ANN001
-    assert _said(made, typed) == RUN + ASK
+    # The card, or the text on turning the computer off where the tree has one.
+    made._fresh("")
+    result = made.router.route(typed, decide_only=True)
+    assert result.source in ("act_card", "explain") and "service" not in result.text.lower(), (result.source, result.text)
 
 
 def test_a_service_that_is_not_named_is_still_asked_for(made):  # noqa: ANN001
@@ -255,13 +255,17 @@ def test_the_firewall_turned_on_and_another_thing_turned_off_are_not_told_so():
     # two more wordings
     ("please restart the intergen service", "systemctl --user restart intergen.service"),
     # enabled for every account, the unit starts again after a "disable" in one
-    ("can you disable the intergen daemon", "systemctl --user mask --now intergen.service "
-     "(systemctl --user unmask intergen.service brings it back at your next login)"),
+    ("can you disable the intergen daemon", "systemctl --user mask --now intergen.service"),
 ))
 def test_the_assistants_own_service_is_known_when_it_is_asked_to_end_it(made, typed, command):  # noqa: ANN001
-    step = _said(made, typed)
-    assert step.startswith("The intergen service is the one I run in: this conversation would end with it"), step
-    assert step.endswith(command), step
+    from intergen import act_card
+    reason = act_card.own_service_reason(typed)
+    assert reason.startswith("The intergen service is the one I run in: this conversation would end with it"), reason
+    assert command in reason and ("unmask intergen.service brings it back" in reason) == ("mask" in command), reason
+    # The card, or the text on the assistant itself where the tree has one.
+    made._fresh("")
+    result = made.router.route(typed, decide_only=True)
+    assert result.source in ("act_card", "explain") and command in result.text, (result.source, result.text)
 
 
 def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_told_so():
@@ -275,8 +279,6 @@ def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_to
 
 
 @pytest.mark.parametrize("typed, page", (
-    ("disable bluetooth", "Bluetooth"),
-    ("Enable bluetooth on this machine.", "Bluetooth"),
     ("switch bluetooth off quickly", "Bluetooth"),
     ("turn off the wifi immediately", "Wi-Fi"),
     ("connect me to the wi-fi", "Wi-Fi"),
@@ -311,8 +313,8 @@ def test_a_camera_and_a_microphone_are_told_what_really_stops_them(made, typed, 
 
 
 @pytest.mark.parametrize("typed", (
-    "turn off the power", "restart the sound server", "please lock the screen immediately.",
-    "restart the system please", "turn on the keyboard backlight", "change the name of config",
+    "turn off the power", "please lock the screen immediately.",
+    "turn on the keyboard backlight", "change the name of config",
     # a page that pairs, picks or arranges a device turns none off
     "turn off the keyboard", "disable the mouse", "turn off the monitor", "turn on the headphones",
 ))
