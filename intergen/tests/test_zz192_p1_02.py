@@ -177,6 +177,7 @@ def _router(tools: _RecordingTools, matcher_hook) -> ConversationRouter:
 
     sem = mock.Mock()
     sem._normalize_input.side_effect = lambda x: x
+    sem.base_form.side_effect = lambda text, _tool: text
     sem._match_keywords.side_effect = matcher_hook
     sem._match_embeddings.side_effect = lambda _t: _Match(score=0.0)
     sem.get_intent_count.return_value = 0

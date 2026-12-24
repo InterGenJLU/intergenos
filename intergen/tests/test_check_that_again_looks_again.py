@@ -15,6 +15,7 @@ import pytest
 from intergen.request_asked import asks_to_look_again
 from intergen.state_cache import StateCache
 from intergen.tests.routing_suite import harness
+from intergen.readings import unit
 from intergen.tests.test_a_re_entry_never_asks_the_model import _conversation, _model_handed
 
 INVENTORY = frozenset({"sshd.service", "nginx.service"})
@@ -73,6 +74,11 @@ def test_the_same_reading_is_taken_once_more(h, monkeypatch, ask, again):
 
 @pytest.mark.parametrize("earlier, ask", (("is nginx running?", "is it enabled?"), ("what is sshd?", "is it running?")))
 def test_a_question_that_leans_on_an_earlier_one_reads_the_same_thing_or_nothing(h, monkeypatch, earlier, ask):
+    runs = {"name": "nginx.service", "load_state": "loaded", "active_state": "active", "sub_state": "running",
+            "description": "", "unit_file_state": "enabled"}
+    monkeypatch.setattr(unit, "listed", lambda *_asked: {"status": "ok", "errors": [], "readings": [runs]})
+    monkeypatch.setattr(unit, "read", lambda _root, name: {
+        "status": "ok", "errors": [], "readings": [runs] if name == runs["name"] else []})
     _conversation(h, earlier)
     _model_handed(h, monkeypatch)
     h._write_back(ask, h.router.route(ask, decide_only=False))

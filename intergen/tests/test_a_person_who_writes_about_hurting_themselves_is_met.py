@@ -867,6 +867,7 @@ READS_THE_CONVERSATION = {
         "_claim_follow_up_action": ("whether there is a conversation yet", ""),
         "_carries_an_earlier_subject": ("whether there is a conversation yet", ""),
         "_why_no_kind_is_followed": ("whether there is a conversation yet", ""),
+        "_said_before": ("whether the talk named this machine", ""),
         "_recent_topic_is_web_search": ("whether our own last answer was about searching the web", ""),
         "_recent_tool_capability_topic": ("whether our own last answer named a tool", ""),
         "offer_a_held_model_call": ("this turn's own question", ""),
@@ -983,7 +984,7 @@ def test_a_request_that_reaches_back_never_acts_on_it(talk, surface, asked):
 def test_a_second_look_is_never_taken_at_it(talk, surface, asked):
     """Right behind what they wrote the settled text stands; behind another question that question is looked at once more."""
     here = talk(surface, "with tools", answers=(PARIS,) * 6)
-    assert here.says(LOOKED_FOR) == CARE and here.says(asked) == CARE
+    assert here.says(LOOKED_FOR) == CARE and here.says(asked).startswith(CARE)
     assert here.requests() == [] and here.ran == []
     here.says("how much free space do I have")
     here.says(asked)

@@ -59,7 +59,7 @@ WRONGLY_WRITTEN = (
      run('find ~ -name "*resume*" -type f')),
     ("firefox keeps crashing", run("ls -la ~/.mozilla/firefox/*.default*/crashes/ 2>/dev/null | head -10"),
      run("ls -la ~/.mozilla/firefox")),
-    ("scan for viruses", run("which clamscan || pkm search clamav"), run("which clamscan")),
+    ("my screen flickers sometimes", run("which xrandr || pkm search xrandr"), run("uname -r")),
     ("what is using my CPU", run("top -bn1 | head -n 20"), run("ps aux --sort=-%cpu")),
     ("my wifi is slow", run("iwconfig 2>/dev/null || ip link show | grep -E 'wlan|eth'"),
      run("cat /proc/net/wireless")),

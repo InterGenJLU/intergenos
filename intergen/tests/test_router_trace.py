@@ -102,6 +102,7 @@ class RouterTraceIntegrationTests(unittest.TestCase):
         r._hardware_tier = None  # analyze_query is patched; value unused
         sem = mock.Mock()
         sem._normalize_input.side_effect = lambda x: x
+        sem.base_form.side_effect = lambda text, _tool: text
         sem._match_embeddings.return_value = mock.Mock(
         score=0.12, intent_id=None, runner_up_score=0.0)
         r._semantic = sem
@@ -152,6 +153,7 @@ class RouterTraceIntegrationTests(unittest.TestCase):
         r._hardware_tier = None
         sem = mock.Mock()
         sem._normalize_input.side_effect = lambda x: x
+        sem.base_form.side_effect = lambda text, _tool: text
         sem._match_embeddings.return_value = mock.Mock(
         score=0.12, intent_id=None, runner_up_score=0.0)
         r._semantic = sem

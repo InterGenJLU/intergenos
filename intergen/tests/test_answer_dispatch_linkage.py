@@ -52,7 +52,7 @@ class RouterDeclaresItsCompositionTests(unittest.TestCase):
         tr = ToolResult(call_id="c7", name="manage_packages",
                         content="pdfarranger 1.11.0 available")
         match = mock.Mock(intent_id="pkg", tool_name="manage_packages")
-        r._semantic = mock.Mock(_match_keywords=mock.Mock(return_value=match))
+        r._semantic = mock.Mock(base_form=lambda text, _tool: text, _match_keywords=mock.Mock(return_value=match))
         r._execute_tool_for_intent = mock.Mock(return_value=(None, tr))
         r._append_history = mock.Mock()
         r._synthesize_tool_result = mock.Mock(return_value="No packages matching.")
@@ -75,7 +75,7 @@ class RouterDeclaresItsCompositionTests(unittest.TestCase):
         r = self._router()
         tr = ToolResult(call_id="c8", name="run_command", content="box-01")
         match = mock.Mock(intent_id="host", tool_name="run_command")
-        r._semantic = mock.Mock(_match_keywords=mock.Mock(return_value=match))
+        r._semantic = mock.Mock(base_form=lambda text, _tool: text, _match_keywords=mock.Mock(return_value=match))
         r._execute_tool_for_intent = mock.Mock(return_value=(None, tr))
         r._append_history = mock.Mock()
         with mock.patch.object(ConversationRouter, "_template_synthesis",
@@ -276,6 +276,7 @@ class EveryDeliveredTurnDeclaresCompositionTests(unittest.TestCase):
         r._conversation_history = []
         r._handed_off_commands = set()
         r._semantic = mock.Mock(
+            base_form=lambda text, _tool: text,
             _keyword_intents=[],
             _match_keywords=mock.Mock(
                 return_value=mock.Mock(intent_id=None)),

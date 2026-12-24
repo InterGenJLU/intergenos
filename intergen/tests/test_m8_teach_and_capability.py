@@ -39,12 +39,13 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from intergen.interfaces.types import SafetyTier, MessageRole
+from intergen.interfaces.types import SafetyTier, MessageRole, ToolResult
 from intergen.router import (ConversationRouter, detect_file_lifecycle_intent,
                              _CAP_Q_FRAME_RE)
 from intergen.semantic import SemanticMatcher
 from intergen.llm import LLMRouter
 from intergen.tool_registry import ToolRegistry
+from intergen.tools.open_application import OpenApplicationTool
 
 HOME = "/home/tester"
 
@@ -131,9 +132,12 @@ class CapabilityQuestionRouteTests(unittest.TestCase):
             self.assertEqual(self._src(q), "capability_question", q)
 
     def test_real_asks_route_on(self):
-        for q in ("read my notes file", "open firefox", "restart nginx",
-                  "can you read /etc/hosts", "can you tell me a joke"):
-            self.assertNotEqual(self._src(q), "capability_question", q)
+        # The code opens an application itself: a case starts none.
+        opened = ToolResult(call_id="", name="open_application", content="Opened Firefox.", success=True)
+        with mock.patch.object(OpenApplicationTool, "execute", return_value=opened):
+            for q in ("read my notes file", "open firefox", "restart nginx",
+                      "can you read /etc/hosts", "can you tell me a joke"):
+                self.assertNotEqual(self._src(q), "capability_question", q)
 
     def test_identity_still_wins_for_what_can_you_do(self):
         self.assertEqual(self._src("what can you do"), "identity")

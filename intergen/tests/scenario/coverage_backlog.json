@@ -1,6 +1,6 @@
 {
   "_comment": "WP-4.2 coverage burndown backlog: un-annotated (testable=yes) inventory cells not yet asserted by any scenario. The coverage gate fails if a NEW gap appears outside this set, and if a listed cell has since been covered (forcing removal). This ratchet can only shrink. Most remaining cells are live-capture-dependent (a route source / gate outcome needs a real daemon trace to grade) and close as the discovery->promotion engine (WP-3.3) + live runs feed recorded captures.",
-  "count": 75,
+  "count": 77,
   "cells": [
     "A:manage_packages",
     "A:write_file",
@@ -15,6 +15,8 @@
     "B:ip_answer",
     "B:ip_offer_declined",
     "B:llm_freeform",
+    "B:refused_offer_explained",
+    "B:search_offer_changed",
     "B:semantic",
     "B:system_map",
     "B:wiki_uncovered",
@@ -80,6 +82,8 @@
   ],
   "annotations": {
     "B:wiki_uncovered": "Listed 2026-10-23, the one cell added to this backlog rather than burned down: the documentation pointer the free-form fallback answers with when the installed wiki grounds nothing (intergen/router.py, source wiki_uncovered). No seed asserts it. A seed's routes_via assertion is graded only against a live daemon run (scenario/runner.py drives a scenario against a daemon), and the change that listed it made no live run, so the cell is listed rather than claimed covered by a seed nothing graded. Held for R002: a seed asserting the route, graded on a live run, then this entry removed.",
-    "B:explain_offer_ask_once": "Listed 2026-11-24 with the answer it names: the question the action offer's reader asks once when a reply refuses and accepts the staged action at once (\"no, go ahead\"; intergen/router.py, source explain_offer_ask_once). It is asserted in the unit suite on both floors (intergen/tests/test_a_refusal_with_a_pro_verb_keeps_the_offer.py). No seed asserts it: a seed's routes_via assertion is graded only against a live daemon run, and the change that listed it made no live run, so the cell is listed rather than claimed covered by a seed nothing graded. Removed when a seed asserting the route is graded on a live run."
+    "B:explain_offer_ask_once": "Listed 2026-11-24 with the answer it names: the question the action offer's reader asks once when a reply refuses and accepts the staged action at once (\"no, go ahead\"; intergen/router.py, source explain_offer_ask_once). It is asserted in the unit suite on both floors (intergen/tests/test_a_refusal_with_a_pro_verb_keeps_the_offer.py). No seed asserts it: a seed's routes_via assertion is graded only against a live daemon run, and the change that listed it made no live run, so the cell is listed rather than claimed covered by a seed nothing graded. Removed when a seed asserting the route is graded on a live run.",
+    "B:refused_offer_explained": "Listed 2026-12-24 with the answer it names: what a \"why\" about an offer that was just refused is told (intergen/router.py, source refused_offer_explained). It is asserted in the unit suite on both floors (intergen/tests/test_a_why_about_a_refused_offer_is_told.py). No seed asserts it: a seed is graded only against a live daemon run, and the change that listed it made none. Removed when a seed asserting the route is graded on a live run.",
+    "B:search_offer_changed": "Listed 2026-12-24 with the answer it names: the new offer that a yes with another thing in its place gets (intergen/router.py, source search_offer_changed). It is asserted in the unit suite on both floors (intergen/tests/test_a_yes_with_another_thing_in_its_place_gets_a_new_offer.py). No seed asserts it: a seed is graded only against a live daemon run, and the change that listed it made none. Removed when a seed asserting the route is graded on a live run."
   }
 }

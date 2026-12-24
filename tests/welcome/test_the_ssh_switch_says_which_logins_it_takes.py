@@ -279,7 +279,3 @@ class TheTextsBesideIt(unittest.TestCase):
         page = (REPO / "docs/users/security-defaults.md").read_text(encoding="utf-8")
         line = next(l for l in page.splitlines() if l.startswith("- **Remote Login Posture**"))
         self.assertIn("With no key your password is accepted", line)
-
-
-if __name__ == "__main__":
-    unittest.main()

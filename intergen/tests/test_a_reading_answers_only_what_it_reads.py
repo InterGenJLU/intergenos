@@ -61,6 +61,8 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
     monkeypatch.setattr(disks, "_takes", lambda: "What takes the space.")
     monkeypatch.setattr(logins.logins, "read", _read({"kind": "since", "door": "system", "at": "2026-12-16T10:24:39+00:00"}, {
         "kind": "let in", "door": "here", "account": "anna", "host": "", "tries": 1, "at": "2026-12-16T10:25:24+00:00"}))
+    monkeypatch.setattr(this_system.sessions, "managed", _read())
+    monkeypatch.setattr(this_system.sessions, "read", _read({"records": []}))
     monkeypatch.setattr(disks, "_files", lambda _words: "The largest files.")
     monkeypatch.setattr(attached_devices, "read_display_adapters",
                         lambda: "01:00.0 VGA compatible controller: NVIDIA Corporation AD107M [GeForce RTX 4060] (rev a1)")

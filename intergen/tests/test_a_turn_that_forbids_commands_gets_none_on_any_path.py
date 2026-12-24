@@ -128,6 +128,7 @@ class _RouterMixin(_StateDirMixin):
         r._turn_forbids_tools = forbidden
         sem = mock.Mock()
         sem._normalize_input.side_effect = lambda x: x
+        sem.base_form.side_effect = lambda text, _tool: text
         r._semantic = sem
         return r
 

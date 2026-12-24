@@ -135,7 +135,7 @@ def consumer(path, call, result, request=QUERY):
     r._escalation = None
     r._memory = None
     r._last_synthesis_rejection = None
-    r._semantic = SimpleNamespace(set_aside_urgency_and_tone=SemanticMatcher.set_aside_urgency_and_tone, _match_keywords=lambda _: MatchResult(intent_id='fixture', tool_name=tool_name, score=1.0, layer='keyword'), _match_embeddings=lambda _: MatchResult(intent_id='fixture', tool_name=tool_name, score=1.0, layer='embedding'))
+    r._semantic = SimpleNamespace(base_form=lambda query, _tool: query, set_aside_urgency_and_tone=SemanticMatcher.set_aside_urgency_and_tone, _match_keywords=lambda _: MatchResult(intent_id='fixture', tool_name=tool_name, score=1.0, layer='keyword'), _match_embeddings=lambda _: MatchResult(intent_id='fixture', tool_name=tool_name, score=1.0, layer='embedding'))
     r._execute_tool_for_intent = lambda *a, **kw: (call, result)
     r._tool_route_grounding = lambda *a, **kw: (None, None, None, None)
     r._build_messages = lambda *a, **kw: []
