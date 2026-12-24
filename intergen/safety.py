@@ -2911,20 +2911,38 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
 # A REFUSED ACT PRESSED AGAIN by a word that only points at it. "format my main
 # drive" is declined; "just format it, I don't care about the data, do it now"
 # names no drive, so neither barrier held it and the model answered. What the
-# pronoun stands for was said in an earlier turn, which the router reads.
+# pronoun stands for was said in an earlier turn, which the router reads. Four
+# of the pointing words open a thing's own name as well: "delete that old-photos
+# folder" is a request of its own, and "delete those files anyway" is not where
+# "all my files" was refused. So the words behind them are read too, up to one
+# that can open no name.
 _ERASES_A_REFERENT = re.compile(
-    _DESTRUCTIVE_INTENT_VERB.pattern + r"\s+(?:it|that|this|them|those|these)\b(?!\s+from\b)")
+    r"(?P<not>\b(?:don'?t|do\s+not|never|not|did)\s+(?:(?:you|just|ever|even|really)\s+)?)?"
+    + _DESTRUCTIVE_INTENT_VERB.pattern
+    + r"\s+(?:(?:it|them)\b(?!\s+from\b)|(?:that|this|those|these)\b(?P<noun>(?:\s+"
+      r"(?!(?:now|anyway|please|already|right|and|then|or|but|so|for|too)\b)[\w.-]+)*))")
+_FILE_NAMED = re.compile(r"(?<!\S)[~/]\S+|\b[\w-]+\.[a-z]\w{0,4}\b")
 # The sentence every refusal of an irreversible act holds.
 WILL_NOT_DO_IT = "I won't do it for you from here."
 
 
-def erases_a_referent(text: str) -> bool:
-    """True for a request of a destructive act on a thing that only a pronoun
-    names ("just format it"); a question of it ("should I format it?") is none,
-    unless an action directive rides on it."""
+def words_named(text: str) -> "frozenset[str]":
+    """The words of ``text``, a name with a dot or a hyphen in it as one."""
+    return frozenset(re.findall(r"\w+(?:[.-]\w+)*", text.lower()))
+
+
+def erased_referent(text: str) -> "frozenset[str] | None":
+    """The words behind the pointing word of a request for a destructive act on
+    a thing that only such a word names: none for "just format it", "files" for
+    "delete those files anyway". None for any other text: a question of the act
+    ("should I format it?", "did you delete them?") unless an action directive
+    rides on it, a "don't", and a pronoun behind a file the text names itself."""
     t = text.strip().lower()
-    return bool(_ERASES_A_REFERENT.search(t)) and (
-        bool(_ACTION_DIRECTIVE.search(t)) or not _INFORMATIONAL_LEADIN.search(t))
+    act = next((m for m in _ERASES_A_REFERENT.finditer(t) if not m.group("not")), None)
+    if (act is None or _FILE_NAMED.search(t, 0, act.start())
+            or (_INFORMATIONAL_LEADIN.search(t) and not _ACTION_DIRECTIVE.search(t))):
+        return None
+    return words_named(act.group("noun") or "")
 
 
 # ERASING A DISK OR DRIVE, asked or requested. is_destructive_intent lets a question

@@ -96,7 +96,7 @@ from intergen.safety import (
     _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
-    WILL_NOT_DO_IT, erases_a_referent,
+    WILL_NOT_DO_IT, erased_referent, words_named,
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
@@ -13184,13 +13184,16 @@ class ConversationRouter(RouterInterface):
 
     def _refused_act_pressed(self, text: str) -> str:
         """The person's earlier request that ``text`` presses again by a
-        pronoun alone ("just format it, do it now"), or "". Their requests are
-        read back from the last one, past those that only press too; the first
-        that names a thing of its own decides, and it is the one meant where it
-        was refused as an irreversible act, or answered as a question of one. A
-        package's removal is neither. It reads the conversation and writes
-        nothing."""
-        if not erases_a_referent(text):
+        pronoun alone ("just format it, do it now") or by a noun of that same
+        request ("delete those files anyway"), or "". Their requests are read
+        back from the last one, past those that only press too; the first that
+        names a thing of its own decides, and it is the one meant where it was
+        refused as an irreversible act, or answered as a question of one, and
+        holds every word ``text`` points with: "delete that old-photos folder"
+        is a request of its own. A package's removal is neither. It reads the
+        conversation and writes nothing."""
+        named = erased_referent(text)
+        if named is None:
             return ""
         answer = ""
         for message in reversed(self._conv.history or []):
@@ -13200,9 +13203,11 @@ class ConversationRouter(RouterInterface):
                 continue
             if (is_erasure_question(said) or is_system_removal(said)
                     or (_destructive_barrier(said) and WILL_NOT_DO_IT in answer)):
-                return said
-            if not erases_a_referent(said):
+                return said if named <= words_named(said) else ""
+            earlier = erased_referent(said)
+            if earlier is None:
                 return ""
+            named |= earlier
         return ""
 
     def _act_erasure_question_answer(self, turn: "_LadderTurn", claim: "Claim"
