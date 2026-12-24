@@ -3265,6 +3265,16 @@ _WHICH_ONE_WORDS = frozenset((
 ))
 
 
+def _names_one_of_a_kind(question: str) -> bool:
+    """Whether a how-to asks about one thing by a name before its kind: "the
+    apache service", "a hypothetical systemd service", and not "all installed
+    python packages"."""
+    return re.search(r"\b(?:a|an|the|my|this|that)\s+(?:[\w@.-]+\s+){1,2}"
+                     r"(?![\w-]*[^s\W]s\b)[\w-]+(?=\s*(?:[?.!,;]|$|"
+                     + _HOW_TO_CIRCUMSTANCE_RE.pattern + r"))",
+                     question or "", re.IGNORECASE) is not None
+
+
 def _how_to_thing(question: str) -> "list[tuple[set[str], ...]]":
     """The words that name what a how-to asks about: what follows its verb, up
     to the first circumstance; an adverb ("permanently") says how. Each word is
@@ -20125,10 +20135,17 @@ class ConversationRouter(RouterInterface):
         # one with the installer's. A package question's object is read above.
         thing = (_how_to_thing(normalized)
                  if prior and not orientation and package is None else [])
+        one_of_a_kind = _names_one_of_a_kind(normalized)
 
         def covers_operation(candidate):
             words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
-            if not all(any(spelling <= words for spelling in word) for word in thing):
+            unknown = [word for word in thing
+                       if not any(spelling <= words for spelling in word)]
+            # A page whose command takes a service's name ("systemctl restart
+            # <name>") answers for any one of them: "the apache service".
+            if unknown and not (one_of_a_kind and thing[-1] not in unknown
+                                and re.search(r"\bsystemctl\b[^\n]*<name>",
+                                              candidate.answer)):
                 return False
             if package is not None:
                 taught = set(re.findall(

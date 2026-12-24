@@ -74,6 +74,9 @@ def served():
     ("how do I change the default web browser", "how do I change my default shell", .731),
     ("how do I delete an email account", "how do I delete a user", .751),
     ("how do I update my bios", "how do I update my system", .827),
+    ("What command lists all installed Python packages with pip?",
+     "how do I list installed packages", .735),
+    ("How do I set up a new email account in Thunderbird?", "how do I create a new account", .734),
 ])
 def test_a_text_on_another_thing_is_not_the_answer(served, question, nearest, score):
     assert served(question, nearest, score) is None
@@ -102,6 +105,11 @@ def test_a_text_on_another_thing_is_not_the_answer(served, question, nearest, sc
      .808, "system-processes"),
     ("how do I delete a file permanently", "how do I delete a file", .85,
      "files-copy-move-delete"),
+    # a text whose command takes a name answers for any one of its kind
+    ("how to restart the apache service", "how do I restart a service", .842,
+     "svc-start-stop-restart"),
+    ("How do I enable a hypothetical systemd service?", "how do I enable a service", .85,
+     "svc-enable-disable"),
     # another everyday name for the thing the text is on
     ("How do I mount a USB stick in the terminal?", "how do I mount a usb drive", .891,
      "net-how-do-i-mount-a-usb-drive"),
