@@ -234,13 +234,18 @@ it yourself with `sudo` if you intend to; I just won't be the one to touch it."*
 | `run_command` | every path a state-changing command names is matched against the never-list, `write_file`'s floor, InterGen's own state trees and Z3 (`safety.classify_command`); the command's service holds the same locations read-only (`tool_process.read_only_paths`) | **FORBIDDEN** on a match; otherwise the tier its command classifies to |
 
 `write_file`'s `_classify_path` is this model in miniature, and the Z3 half of
-it has since landed. It now resolves a write path against four layers, in order:
+it has since landed. It now resolves a write path against five layers, in order:
 an exact protected-file list, a set of danger-equivalent path prefixes, the
 **operator-signed never-list manifest** (the primary and comprehensive Z3 set,
 which canonicalizes both pattern and candidate so a symlink or `..` detour
-cannot launder the comparison), and a defense-in-depth floor of canonicalized
+cannot launder the comparison), a defense-in-depth floor of canonicalized
 prefixes covering InterGen's own configuration and state that holds even if the
-signed manifest could not be loaded. Anything matching returns BLOCKED; every
+signed manifest could not be loaded, and the places of the never-list's kinds
+that it does not name (`KIND_PLACES`): what starts on its own, what grants
+rights, what opens the machine to others and what is loaded into every program
+is held wherever the installed programs read it, and the refusal says which kind
+it is. A settings file a person asks to have changed is not among them and keeps
+its card. Anything matching returns BLOCKED; every
 other write is at least CONFIRM. The same function is called by both the
 gate-side classifier and the root-side enforcement, so the two cannot diverge.
 
@@ -434,3 +439,4 @@ the other tools.
 | 2026-11-03 | §5 `run_command` row: every path a state-changing command names is matched against the never-list, `write_file`'s floor, InterGen's own per-user state trees and Z3, and refused on a match; the tool's service holds the same locations read-only. The per-user data, state, config and cache trees join `write_file`'s floor and Z3b. |
 | 2026-11-03 | §8 "The kernel holds InterGen's own state, to the kernel's limit": each per-user state tree absent at a launch is made, owner-only, before the tool's service starts, and held read-only or the service is not started; a rename of a directory above a held location is the kernel's limit, refused by the classifier where it can read it and a CONFIRM in a program's own syntax. |
 | 2026-11-04 | §5 "A write inside the person's own home": a `write_file` call whose resolved target lies below the install owner's home and is theirs to write is `USER_SCOPE_STATE_CHANGING` and runs in a transient service of their own user manager behind the tool boundary, the content on its standard input, under umask 0077; every other write keeps the privileged path; §8: the root side refuses such a write. |
+| 2026-12-24 | §7: a place that does to the machine what a held place does is held with it (`write_file.KIND_PLACES`, 230 places of the never-list's kinds, read from what the installed programs open): the folders units, schedules, device rules and sign-in scripts are read from, the policy folders under `/usr/share` and `/usr/local`, the ssh server's added settings, the administrator's own keys and start files, and what is preloaded into programs. `run_command` and the tool's service read the same list. |

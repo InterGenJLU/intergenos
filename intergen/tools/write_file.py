@@ -251,6 +251,14 @@ NEVER_LIST_REASONS = {
     "network_trust": ("it holds the firewall's rules or the certificates the "
                       "system trusts"),
     "system_binaries": "it holds the system's own programs and libraries",
+    # The kinds of KIND_PLACES that no category of the signed list words.
+    "starts_on_its_own": ("what it holds runs on its own: when the machine "
+                          "starts, on a schedule, at sign-in or when a device "
+                          "is connected"),
+    "opens_the_machine": ("it decides who can reach this machine or sign in to "
+                          "it from elsewhere, and which machines it trusts"),
+    "loaded_everywhere": ("what it names is loaded into other programs as they "
+                          "start, so a change there changes them all"),
 }
 # A path the matcher could not resolve is protected by default; a category this
 # code has no words for is told by the list's own class word.
@@ -297,6 +305,158 @@ _FLOOR_CATEGORY = {
 }
 
 
+# A PLACE IS HELD FOR WHAT IT DOES TO THE MACHINE, so its neighbours that do the
+# same are held with it: the signed list names /etc/sudoers.d/ and the rules in
+# /etc/polkit-1/, and the same rules are read from /usr/share/polkit-1/ and
+# /usr/local/share/polkit-1/. These are the places of its kinds that it does not
+# name, taken from what the installed programs themselves open: a folder (with
+# its slash) or one file. The signed list changes only with its signature; this
+# floor stands beside it and only adds. A settings file a person asks to have
+# changed is not here and keeps its card: a share, a limit, the name service,
+# the boot menu, a script in /usr/local/bin, a service of the person's session.
+# /etc/ld.so.cache is not here either: ldconfig writes it, from folders the list
+# holds.
+KIND_PLACES: dict[str, tuple[str, ...]] = {
+    "starts_on_its_own": (
+        # the service manager's own folders (systemd-analyze unit-paths)
+        "/etc/systemd/user/", "/etc/systemd/system.control/",
+        "/etc/systemd/system.attached/", "/etc/systemd/system-generators/",
+        "/etc/systemd/user-generators/", "/etc/systemd/system-preset/",
+        "/etc/systemd/user-preset/", "/etc/xdg/systemd/",
+        "/usr/local/lib/systemd/", "/usr/local/share/systemd/",
+        "/usr/share/systemd/", "/run/systemd/system/", "/run/systemd/user/",
+        "/run/systemd/system.control/", "/run/systemd/system.attached/",
+        "/run/systemd/transient/", "/run/systemd/generator/",
+        "/run/systemd/generator.early/", "/run/systemd/generator.late/",
+        "/run/systemd/system-generators/", "/run/systemd/user-generators/",
+        # the older start scripts and what is made at every start
+        "/etc/rc.local", "/etc/rc.d/", "/etc/init.d/", "/etc/tmpfiles.d/",
+        "/usr/local/lib/tmpfiles.d/", "/run/tmpfiles.d/", "/etc/repart.d/",
+        "/usr/local/lib/repart.d/", "/run/repart.d/",
+        # schedules
+        "/etc/anacrontab", "/etc/fcron.conf", "/var/spool/fcron/",
+        "/var/spool/atjobs/", "/var/spool/at/", "/etc/logrotate.conf",
+        "/etc/logrotate.d/",
+        # a device, the network, a disk's health, a request of the kernel
+        "/etc/udev/rules.d/", "/usr/local/lib/udev/", "/run/udev/rules.d/",
+        "/etc/NetworkManager/dispatcher.d/", "/etc/ModemManager/connection.d/",
+        "/etc/ModemManager/fcc-unlock.d/", "/etc/ModemManager/modem-setup.d/",
+        "/etc/avahi/avahi-autoipd.action", "/etc/avahi/avahi-dnsconfd.action",
+        "/etc/smartd_warning.sh", "/etc/smartd_warning.d/",
+        "/etc/request-key.conf", "/etc/request-key.d/",
+        # another program's act: an account made, a machine started, a backup
+        "/etc/shadow-maint/", "/etc/libvirt/hooks/", "/etc/vmware-tools/",
+        "/etc/timeshift/backup-hooks.d/", "/etc/timeshift/restore-hooks.d/",
+        # sign-in: the desktop, a terminal, the administrator's own
+        "/etc/xdg/autostart/", "/etc/xdg/Xwayland-session.d/",
+        "/etc/X11/xinit/", "/etc/X11/sessions/", "/etc/dm/", "/etc/gdm/Init/",
+        "/etc/gdm/PostLogin/", "/etc/gdm/PreSession/", "/etc/gdm/PostSession/",
+        "/etc/gdm/Xsession", "/etc/gdm/env.d/", "/usr/share/gnome/autostart/",
+        "/usr/share/gdm/", "/usr/share/gnome-session/",
+        "/usr/share/wayland-sessions/", "/usr/share/xsessions/",
+        "/usr/share/gnome-shell/extensions/", "/usr/local/share/gnome/",
+        "/usr/local/share/gnome-session/", "/usr/local/share/wayland-sessions/",
+        "/usr/local/share/xsessions/", "/usr/local/share/gnome-shell/",
+        "/etc/bash_completion.d/", "/usr/share/bash-completion/",
+        "/usr/local/share/bash-completion/", "/etc/skel/",
+        "/etc/update-motd.d/", "/etc/ssh/sshrc", "/root/.bashrc",
+        "/root/.bash_profile", "/root/.bash_login", "/root/.bash_logout",
+        "/root/.profile", "/root/.config/autostart/", "/root/.config/systemd/",
+        "/root/.config/environment.d/", "/root/.local/share/systemd/",
+    ),
+    "identity_auth_privilege": (
+        "/usr/share/polkit-1/", "/usr/local/share/polkit-1/",
+        "/run/polkit-1/", "/etc/dbus-1/", "/usr/share/dbus-1/system.conf",
+        "/usr/share/dbus-1/system.d/", "/usr/share/dbus-1/system-services/",
+        "/usr/local/share/dbus-1/system.d/",
+        "/usr/local/share/dbus-1/system-services/", "/etc/sudo.conf",
+        "/etc/sudo_logsrvd.conf", "/etc/doas.conf",
+        # accounts, their older copies and the ranges they own
+        "/etc/passwd-", "/etc/shadow-", "/etc/group-", "/etc/gshadow-",
+        "/etc/subuid", "/etc/subgid", "/etc/subuid-", "/etc/subgid-",
+        "/etc/userdb/", "/usr/local/lib/userdb/", "/run/userdb/",
+        "/etc/sysusers.d/", "/usr/local/lib/sysusers.d/", "/run/sysusers.d/",
+        "/etc/samba/smbpasswd", "/etc/samba/smbusers",
+        # who may sign in, how it is checked, and what a session is given
+        "/etc/pam.conf", "/etc/shells", "/etc/securetty", "/etc/nologin",
+        "/etc/login.access", "/etc/security/access.conf",
+        "/etc/security/access.d/", "/etc/security/group.conf",
+        "/etc/security/time.conf", "/etc/security/capability.conf",
+        "/etc/security/namespace.conf", "/etc/security/namespace.d/",
+        "/etc/security/namespace.init", "/etc/security/pam_env.conf",
+        "/etc/security/opasswd", "/etc/security/faillock.conf",
+        "/etc/security/pwquality.conf", "/etc/security/pwhistory.conf",
+        "/etc/security/pam_winbind.conf", "/etc/sasl2/", "/etc/krb5.conf",
+        "/etc/krb5.keytab", "/etc/cups/cups-files.conf",
+        # who may set a schedule
+        "/etc/cron.allow", "/etc/cron.deny", "/etc/at.allow", "/etc/at.deny",
+        "/etc/fcron.allow", "/etc/fcron.deny",
+        # the keys and passwords handed to disks and services
+        "/etc/credstore/", "/etc/credstore.encrypted/",
+        "/etc/cryptsetup-keys.d/", "/etc/luks-keys/",
+    ),
+    "boot_integrity": (
+        "/etc/sysctl.conf", "/usr/local/lib/sysctl.d/", "/run/sysctl.d/",
+        "/usr/local/lib/modprobe.d/", "/run/modprobe.d/",
+        "/etc/modules-load.d/", "/usr/local/lib/modules-load.d/",
+        "/run/modules-load.d/", "/etc/depmod.d/", "/usr/local/lib/depmod.d/",
+        "/run/depmod.d/", "/usr/local/lib/kernel/", "/etc/grub.d/",
+        "/etc/apparmor.d/", "/etc/apparmor/", "/etc/secureboot/",
+        "/etc/verity.d/", "/usr/local/lib/verity.d/", "/run/verity.d/",
+        "/etc/pcrlock.d/", "/usr/local/lib/pcrlock.d/", "/run/pcrlock.d/",
+        "/etc/intergenos/mok.der", "/etc/intergenos/mok-prior-keys",
+        "/etc/intergenos/mok-key-protection",
+    ),
+    "network_trust": (
+        "/etc/nftables.d/", "/etc/pki/", "/etc/make-ca/", "/etc/gnutls/",
+        "/etc/dnssec-trust-anchors.d/",
+        "/usr/local/lib/dnssec-trust-anchors.d/",
+        "/run/dnssec-trust-anchors.d/", "/usr/local/share/certs/",
+    ),
+    "opens_the_machine": (
+        "/etc/ssh/sshd_config.d/", "/etc/ssh/shosts.equiv",
+        "/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_known_hosts2",
+        "/etc/ssh/moduli", "/etc/ssh/libssh_server_config",
+        "/etc/hosts.equiv", "/root/.ssh/", "/root/.rhosts", "/root/.shosts",
+    ),
+    "loaded_everywhere": (
+        "/etc/ld.so.preload", "/etc/environment.d/",
+        "/usr/local/lib/environment.d/", "/run/environment.d/",
+        "/etc/systemd/system.conf", "/etc/systemd/system.conf.d/",
+        "/etc/systemd/user.conf", "/etc/systemd/user.conf.d/",
+        "/run/systemd/system.conf.d/", "/run/systemd/user.conf.d/",
+        "/etc/systemd/system-environment-generators/",
+        "/etc/systemd/user-environment-generators/",
+        "/run/systemd/system-environment-generators/",
+        "/run/systemd/user-environment-generators/", "/etc/binfmt.d/",
+        "/usr/local/lib/binfmt.d/", "/run/binfmt.d/", "/etc/extensions/",
+        "/run/extensions/", "/var/lib/extensions/",
+        "/var/lib/extensions.mutable/", "/usr/local/lib/confexts/",
+        "/var/lib/confexts/", "/run/confexts/", "/etc/pkcs11/",
+        "/usr/share/p11-kit/", "/etc/gss/", "/etc/glvnd/", "/usr/share/glvnd/",
+        "/etc/vulkan/", "/etc/xdg/vulkan/", "/usr/share/vulkan/",
+        "/usr/local/share/vulkan/", "/etc/OpenCL/",
+    ),
+}
+
+
+def _where_it_leads(place: str) -> str:
+    """A place of KIND_PLACES with the links on its way followed, its slash kept."""
+    real = os.path.realpath(place)
+    return f"{real}/" if place.endswith("/") and real != "/" else real
+
+
+def _place_of_a_kind(p: str) -> tuple[str, str, str] | None:
+    """(category, rule, entry) for a RESOLVED path KIND_PLACES holds, as the
+    place is spelled or, second, where a link on its way leads today."""
+    for spelled in (str, _where_it_leads):
+        for category, places in KIND_PLACES.items():
+            for place in map(spelled, places):
+                if p == place.rstrip("/") or (place.endswith("/") and p.startswith(place)):
+                    return category, "prefix" if place.endswith("/") else "exact", place
+    return None
+
+
 def _never_written(path: Path) -> tuple[str, str, str] | None:
     """(category, rule, entry) for a RESOLVED path write_file never writes, or
     None. The floor's own entries are read first, so InterGen's own code under a
@@ -331,7 +491,9 @@ def _never_written(path: Path) -> tuple[str, str, str] | None:
     match = policy.is_protected(p) if policy is not None else None
     if match is not None:
         return match.category, match.rule, match.pattern
-    return None
+    # The places of the same kinds the signed list does not name. Last, so a
+    # path it does name is told in its own category's words.
+    return _place_of_a_kind(p)
 
 
 def never_list_refusal(path: Path, *, own_ask: bool,
@@ -477,7 +639,8 @@ def never_written(path: Path) -> bool:
 
     The one answer to which paths the assistant never writes: the exact
     protected files, the danger-equivalent prefixes, the signed never-list, the
-    floor and the per-user state trees (_classify_path's BLOCKED). run_command's
+    floor, the per-user state trees and the places of the list's kinds
+    (KIND_PLACES), _classify_path's BLOCKED. run_command's
     classifier asks it of every path a state-changing command names
     (intergen/safety.py), so the two tools refuse the same paths.
     """
@@ -500,6 +663,9 @@ def refused_locations() -> tuple[str, ...]:
         locations += list(policy.locations())
     locations += [_canon_prefix(spelling) for spelling in AI_IMMUTABLE_PREFIXES]
     locations += _state_root_prefixes()
+    for places in KIND_PLACES.values():
+        for place in places:
+            locations += [place, _where_it_leads(place)]
     return tuple(dict.fromkeys(locations))
 
 
