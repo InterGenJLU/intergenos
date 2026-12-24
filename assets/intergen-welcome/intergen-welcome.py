@@ -2767,7 +2767,8 @@ _DNS_CHOICES = (
      'Lookups go to Cloudflare inside an encrypted connection, so the network '
      'you are sitting on can no longer read them or alter the answers. '
      'Cloudflare itself can see every name you look up; its published '
-     'policy says the log of those names is deleted within 25 hours. Encryption is part of this choice '
+     'policy says its logs are deleted within 25 hours, while a list of the '
+     'names looked up, without who asked, may be kept for good. Encryption is part of this choice '
      'and cannot be switched off: a privacy-branded name server queried in '
      'plain text gives you the appearance of protection and none of it.'),
     ('quad9', 'Quad9 — 9.9.9.9, encrypted',

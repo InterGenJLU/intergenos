@@ -133,7 +133,7 @@ def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
         of.add("kept")
     model = _serves(router)
     here = (f"You run on this machine, and so does the model that answers{f', {model}' if model else ''}. What the user types "
-            "goes to no server and to no cloud service. Something leaves this machine only while you work on something the user "
+            "goes to no server and to no cloud service on its own. Something leaves this machine only while you work on something the user "
             "asked: a web search, a network check, a software download, or a Phone-A-Friend question the user approves.")
     facts = []
     if "kept" in of:
@@ -153,7 +153,7 @@ def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
             "That is true of a password too: once typed, it may stand in those files.",
             "Only the user's own account and this machine's administrator can read those files: no other user of this machine, "
             "and no family member with an account of their own. You send them nowhere.",
-            "Asked whether you listen, say that you have no microphone and record only what the user types."]
+            "Asked whether you listen, say that you have no microphone and take in only what the user gives you."]
     if of & {"kept", "here", "internet", "model"}:
         facts.append(here)
     if "internet" in of:
