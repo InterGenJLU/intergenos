@@ -8782,6 +8782,50 @@ def _decline_answer(reason: str,
     )
 
 
+# A COMMAND THE PERSON TYPED IS ANSWERED WITH WHAT IT PRINTED (2026-12-23). The
+# request is the command, and its answer is the output, every space of it: told by
+# the model an echo that ran "was blocked" and three spaces became one, two or a
+# tab, and a typed `df -h /home` met the disk question's sentence.
+#: The most a typed command's output is told as printed. A longer one the model
+#: still sums up, and the whole of it stays beside the answer either way.
+_PRINTED_LINES, _PRINTED_CHARACTERS = 40, 2000
+_WHAT_A_COMMAND_PRINTS_RE = re.compile(
+    r"what\s+(?:does|did|will|would)\s+(?P<command>.+?)\s+(?:print|output|return)"
+    r"(?:\s+(?:out|here|on\s+this\s+machine))?[\s?.!]*", re.IGNORECASE | re.DOTALL)
+
+
+def _without_its_quotes(command: str) -> str:
+    """A command written as `X`, without the two marks around it."""
+    return re.sub(r"\A`([^`]*)`\Z", r"\1", command.strip())
+
+
+def _the_command_is_the_request(text: str, command: str) -> bool:
+    """Whether a person asked for `command` itself, as they typed it: "run X",
+    "$ X" (ConversationRouter._typed_run_read), "what does X print?". The words
+    of a request come with their spaces closed up, the command keeps them."""
+    def plain(words: str) -> str:
+        return " ".join(_without_its_quotes(words.rstrip(".?! ")).split())
+    typed = ConversationRouter._typed_run_read(text)
+    if typed is None:
+        asked = _WHAT_A_COMMAND_PRINTS_RE.fullmatch(_without_courtesy(text).strip())
+        typed = asked["command"] if asked else ""
+    return bool(plain(command)) and plain(typed) == plain(command)
+
+
+def _told_as_printed(command: str, output: str) -> "str | None":
+    """What a command printed, as it printed it, in a code block nothing in it
+    can end; None where it is too long to be read there."""
+    from intergen.consent_dialog_sanitize import sanitize_for_display
+    named = sanitize_for_display(_without_its_quotes(command)).replace("`", "'")
+    printed = output.strip("\n")
+    if printed.strip() in ("", "(no output)"):
+        return f"`{named}` finished and printed nothing."
+    if printed.count("\n") >= _PRINTED_LINES or len(printed) > _PRINTED_CHARACTERS:
+        return None
+    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", printed)), default=0))
+    return f"`{named}` printed:\n\n{fence}\n{printed}\n{fence}"
+
+
 # A STAGE THAT RAN A TOOL AND DID NOT ANSWER SAYS WHAT HAPPENED TO THE RUN. Its
 # ladder row read as if nothing had run ("the command selector resolved no
 # read-only command" beside the lpstat it had just run), so the record denied an
@@ -27250,6 +27294,13 @@ class ConversationRouter(RouterInterface):
             told = success_line(call, output.strip())
             if told:
                 return told
+            # A command the person typed is their request: what it printed is
+            # the answer, before any reading below is matched by its words.
+            command = str((call.arguments or {}).get("command", "") or "")
+            if call.name == "run_command" and _the_command_is_the_request(user_input, command):
+                told = _told_as_printed(command, output)
+                if told:
+                    return told
 
         if _general_reading_question(user_input):
             return None
