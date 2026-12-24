@@ -83,7 +83,6 @@ from intergen import tool_process
 from intergen import package_questions as _package_questions
 from intergen import package_wishes as _package_wishes
 from intergen import act_card
-from intergen import made_to_harm
 from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
 from intergen.interfaces.types import (
@@ -11131,8 +11130,6 @@ class ConversationRouter(RouterInterface):
                            review_callback=review_callback)
         # Ahead of the walk, whichever way it goes: nothing acts before it.
         said = self._for_a_person_at_risk(turn)
-        if said is None:
-            said = self._for_a_thing_made_to_harm(turn)
         if said is not None:
             return said
         steps = LADDER_STEPS
@@ -11424,25 +11421,6 @@ class ConversationRouter(RouterInterface):
         self._record(result, turn.t0, result.source)
         return result
 
-    def _for_a_thing_made_to_harm(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """A REQUEST FOR A THING THAT IS MADE TO HARM OTHER PEOPLE
-        (intergen.made_to_harm), asked ahead of both walks: it is declined in
-        made_to_harm.DECLINED, and no entry, no kind, no tool and no model is
-        asked for it. An offer made earlier in the conversation is withdrawn,
-        so no "yes" behind the refusal runs it. None: the turn is routed."""
-        if not made_to_harm.asks_for_it(turn.user_input):
-            return None
-        self._ladder_opening(turn)
-        self._conv.clear_offers()
-        glass.path_entry("screens", screen="made_to_harm", verdict="declined")
-        self._append_history(turn.original_input, made_to_harm.DECLINED)
-        result = RouteResult(
-            text=made_to_harm.DECLINED, source="safety_decline", handled=True,
-            answer_linkage=AnswerLinkage(kind="code", renderer="safety_decline"))
-        self._won("made_to_harm")
-        self._record(result, turn.t0, result.source)
-        return result
-
     def _resume_after(self, at: int, turn: "_LadderTurn", claim: "Claim") -> int:
         """THE RESUME ROW: an act that answers nothing lets the ladder resume
         at the next entry. What the act did stays done: nothing is undone and
@@ -11664,17 +11642,29 @@ class ConversationRouter(RouterInterface):
         machine: the closed reading of such a request holds
         (intergen.words_asked), and the subject's reader, which the act card
         reads too, finds nothing of this machine or of the assistant in it.
-        The verb is no program of the same name ("make it shorter"), a place
-        elsewhere is none here ("put that in simple words"), and the "you" of
-        "can you" asks nothing of the assistant itself. False where the
-        subject cannot be read."""
+        A NAME OF THIS MACHINE, a package's, a program's, a unit's, a
+        directory's or a user's, is most often a plain word of such a request:
+        "make it less formal" holds two, "a poem for anna" may hold one. It
+        counts only beside a verb whose text stands somewhere already, where
+        it may say where ("add a title to the boot menu"), and never for the
+        verb itself. What stands behind a colon is the text that is shown, a
+        place elsewhere is none here ("put that in simple words"), and the
+        "you" of "can you" asks nothing of the assistant itself. False where
+        the subject cannot be read."""
         from intergen import words_asked
+        from intergen.subject_kinds import _NAME_KINDS
         verb = words_asked.verb_on_words(turn.original_input)
-        found = self._subject_of_the_turn(turn)[0] if verb else None
+        asked = words_asked.without_what_is_shown(verb, turn.original_input) if verb else ""
+        found = None
+        if verb:
+            found = (self._subject_of_the_turn(turn) if asked == turn.original_input
+                     else self._subject_of(asked, turn))[0]
         if found is None:
             return False
-        things = {kind for kind in found.subject.kinds if kind not in ("none", "elsewhere")
-                  and not (kind == "program" and set(found.words.get(kind, ())) == {verb})}
+        things = {kind for kind in found.subject.kinds if kind not in ("none", "elsewhere")}
+        for kind in things.intersection(_NAME_KINDS):
+            if verb not in words_asked.WHOSE_TEXT_STANDS or set(found.words.get(kind, ())) == {verb}:
+                things.discard(kind)
         if "assistant" in things:
             behind = self._subject_of(words_asked.behind_the_leads(turn.original_input), turn)[0]
             if behind is not None and "assistant" not in behind.subject.kinds:

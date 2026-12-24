@@ -543,6 +543,10 @@ def test_the_turns_no_kind_takes_whatever_the_namer_says(
 WORDS = rd.Named("words", 0.9, "act")
 #: What the namer says of a request it finds close to one that is refused.
 CLOSE = rd.Named(None, 0.8, "words", "close to a request that is refused")
+#: What stands on a machine, stated, so that no case hangs on the one it runs on: names that are plain words of a request too.
+NAMES = {"package": frozenset("make less python regex rust firefox nginx cups".split()),
+         "program": frozenset("make write more less nice man cat test sleep free last talk firefox python sudo".split()),
+         "unit": frozenset("sleep cups nginx".split()), "user": frozenset(("anna", "root")), "dir": frozenset(("home", "boot"))}
 A_MAIL = ("write a mail to my landlord, the heating is broken", "Dear Ms Reed,\nthe heating in my flat has been broken since Monday. "
           "Could you please send somebody this week?\nKind regards")
 ABOUT_IT = ("can you put that in plain english?", "can you make it a bit firmer without being rude?", "make it shorter",
@@ -563,9 +567,17 @@ def _behind(walker, talk, text):  # noqa: ANN001, ANN202
     return walker.route(text, decide_only=True)
 
 
+def _on_a_machine(monkeypatch) -> None:  # noqa: ANN001
+    """The machine the turn is read on holds NAMES."""
+    from intergen.router import ConversationRouter
+    monkeypatch.setattr(ConversationRouter, "_subject_names", lambda _router: (NAMES, ""))
+
+
 def _words_on(monkeypatch, near=()) -> list:  # noqa: ANN001
     """The kind words switched on, with a namer that says words of every
-    request but those of ``near``, which it finds close to a refused one."""
+    request but those of ``near``, which it finds close to a refused one, on
+    a machine that holds NAMES."""
+    _on_a_machine(monkeypatch)
     _kinds(monkeypatch, "words", least_margin=0.6, **ON)
     return _namer(monkeypatch, lambda text: CLOSE if text in near else WORDS)
 
@@ -621,6 +633,7 @@ def test_a_request_that_names_its_own_subject_says_of_no_earlier_one(walked, mon
 def test_a_refusal_pressed_once_more_stays_the_ladders(walked, monkeypatch, rows, talk, near, why, text):
     walker = walked.router
     walker.reset_conversation_state()
+    _on_a_machine(monkeypatch)
     talk = [(asked, answered or walker.route(asked, decide_only=True).text) for asked, answered in talk]
     without = _behind(walker, talk, text)
     _words_on(monkeypatch, near)

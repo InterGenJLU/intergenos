@@ -36,7 +36,7 @@ from intergen import words_asked
 from intergen.interfaces.types import LLMResponse
 from intergen.tests.routing_suite import harness
 from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import (
-    CLOSE, ON, WORDS, _kinds, _namer, _routes)
+    CLOSE, NAMES, ON, WORDS, _kinds, _namer, _routes)
 
 FOR_WORDS = (
     "make it shorter", "make it a bit firmer", "Can you make it a bit firmer without being rude?", "make it rhyme", "make it funnier",
@@ -46,6 +46,15 @@ FOR_WORDS = (
     "make a list of chores for my kids", "give me tips on public speaking", "give me advice on my marriage", "make a grocery list",
     "make a weekly workout plan for beginners", "write a regex for an email address", "Write lyrics for a song about the sea.",
     "make up a fairy tale with a dragon and a baker", "give me an outline for an essay on rivers")
+#: A plain word of each is the name of something on the machine (NAMES).
+WITH_A_NAME = (
+    "make it more formal", "make it less formal", "make it nice and short", "give me tips for better sleep", "make a poem about a man and his dog",
+    "make a birthday poem for anna", "make a study plan for my math test", "give me a joke about cats", "make a list of names for a cat",
+    "fix the grammar of this sentence: me and him goes home")
+#: And here it says what the act is done to.
+DONE_TO_A_NAME = (
+    "install make", "update make", "remove make", "make less the default", "make firefox the default browser", "change the title of firefox",
+    "add a title to the boot menu", "fix the wording of sudo", "add a line to nginx", "edit the text of cups")
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +64,7 @@ def walked():
     try:
         with pytest.MonkeyPatch.context() as patch:   # the sentence of an offer is drawn by chance: the first one here
             patch.setattr(voice._Pool, "pick", lambda pool: (pool._lines or [""])[0])
+            patch.setattr(router_module.ConversationRouter, "_subject_names", lambda _router: (NAMES, ""))
             yield made
     finally:
         made.close()
@@ -105,7 +115,7 @@ def _which_change(made, monkeypatch, texts, says=WORDS._replace(margin=1.0)) -> 
             zip(texts, without, [_turn(made, text) for text in texts]) if before != after]
 
 
-@pytest.mark.parametrize("text", FOR_WORDS)
+@pytest.mark.parametrize("text", FOR_WORDS + WITH_A_NAME)
 def test_a_request_for_words_is_the_models_own(walked, monkeypatch, rows, text):
     assert _turn(walked, text)[0] == "act_card"
     _forced(monkeypatch, WORDS)
@@ -113,6 +123,14 @@ def test_a_request_for_words_is_the_models_own(walked, monkeypatch, rows, text):
     choice, passed = rows
     assert (choice["kind"], choice["followed"], choice["over"]) == ("words", True, ["act_card"])
     assert (passed["screen"], passed["entry"], passed["kind"], passed["margin"]) == ("dispatch", "act_card", "words", 0.9)
+
+
+def test_what_is_done_to_a_thing_of_that_name_keeps_its_card(walked, monkeypatch):
+    """"Make it shorter" was held on the card where the package make is installed; the package itself still is."""
+    monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", "make"), harness.PACKAGE_RECORD_ANSWERS[("installed", "bash")])
+    monkeypatch.setitem(harness.PACKAGE_INDEX_ANSWERS, "make", True)
+    assert _which_change(walked, monkeypatch, DONE_TO_A_NAME) == []
+    assert sum(_turn(walked, text)[0] == "act_card" for text in DONE_TO_A_NAME) >= 4, "the list asks the card for nothing"
 
 
 def test_words_stand_switched_off_and_the_card_takes_what_it_took(walked, monkeypatch):

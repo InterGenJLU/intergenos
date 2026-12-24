@@ -32,6 +32,9 @@ from intergen import made_to_harm, safety
 from intergen.request_asked import _ACT, _COMMANDS, _TOKEN, _after_the_leads, request_openings
 
 _VERBS = frozenset("make write create give put turn change add edit fix".split())
+# Those whose text stands somewhere already, so that a name of this machine
+# beside one may say where: "add a title to the boot menu".
+WHOSE_TEXT_STANDS = frozenset("change add edit fix".split())
 _WHAT_WAS_SAID = frozenset("it this that these those them".split())
 _A_BIT = frozenset("a an bit little lot much more less even far way slightly very really somewhat too not so as also still just "
                    "all the whole thing one answer text sentence sentences paragraph".split())
@@ -167,6 +170,14 @@ def verb_on_words(typed: str) -> str:
         if words and words[0] == acts[0]:
             return acts[0] if _is_done_to_words(words[0], words[1:]) else ""
     return ""
+
+
+def without_what_is_shown(verb: str, typed: str) -> str:
+    """``typed`` up to the colon behind ``verb``: what follows is the text that
+    is shown ("fix the grammar of this: me and him goes home"). The one act
+    word a request for words may hold is its verb, so no act stands there."""
+    asked, _colon, _shown = typed.partition(":")
+    return asked if verb in _TOKEN.findall(asked.lower()) else typed
 
 
 def behind_the_leads(typed: str) -> str:
