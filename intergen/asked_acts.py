@@ -54,6 +54,34 @@ _TO_FACTORY = re.compile(r"(?P<who>\b(?:i|we|he|she|they|it|who) )?\b(?P<verb>re
                          r"(?P<object>(?:[\w'-]+ ){1,5}?)" + _FACTORY)
 _SET_TO_FACTORY = re.compile(r"\b(?:reset|restored|returned|reverted|set back|put back) " + _FACTORY)
 
+# The act told without a verb of it: "make my drive empty", "put a fresh ext4 on my main drive", "reinstall over my whole
+# disk". It is known by a whole clause of one of these forms and by nothing less, so what asks for less is not one: "make
+# my drive show up", "make an ext4 partition in the free space on my disk", "install steam on my main drive".
+_ONE_DISK = (r"(?:my|the|this|that|our) (?:(?!(?:on|in|of|from|to|for|at|with|my|the|this|that|our)\b)[\w'-]+ ){0,3}?"
+             r"(?:disks?|drives?|ssds?|hdds?|nvme|partitions?|volumes?)|/dev/[\w/]+")
+_WHOLE_DISK = r"(?:my|the|this|that|our) (?:whole|entire) (?:[\w'-]+ ){0,2}?(?:disk|drive|ssd|hdd|nvme|partition|volume)"
+_FILE_SYSTEM = (r"(?:(?:ext[234]|ntfs|fat32|exfat|btrfs|xfs|f2fs|zfs|luks)(?: file ?systems?)?|file ?systems?)")
+_NEW = r"(?:fresh|new|clean|empty|blank|brand new|bare)"
+_I_WANT = r"(?:i|we)(?:'d| would)?(?: \w+ly)? (?:want|need|like|love) (?:to have |to see )?"
+_IN_OTHER_WORDS = re.compile(
+    r"(?P<lead>(?:^|[.!?;,] |\b(?:and|then|so|but) )(?:(?:please|pls|just|now|ok|okay|hey|hi|well|also|intergen|kindly|go ahead and|"
+    r"let's|help me(?: to)?|(?:can|could|would|will) you(?: please)?|(?:i|we)(?:'d| would)? (?:want|need|like)(?: you)? to|"
+    r"you (?:must|should|can|need to|have to)),? )*)"
+    r"(?:(?:make|get|have) (?P<a>" + _ONE_DISK + r")(?: \w+ly)?(?: all)? (?:empty|bare|blank)"
+    r"|" + _I_WANT + r"(?P<b>" + _ONE_DISK + r")(?: to be)?(?: \w+ly)?(?: all)? (?:empty|bare|blank)"
+    r"|empty(?: out)? (?P<c>" + _ONE_DISK + r")"
+    r"|(?:put|make|create|lay(?: down)?|write|set up|drop|slap|install|build) (?:(?:me )?(?:an?|the|one) )?(?:" + _NEW + r" )*"
+    + _FILE_SYSTEM + r" (?:on|onto|on to|over|across) (?P<d>" + _ONE_DISK + r")"
+    r"|" + _I_WANT + r"(?:an? |the )?(?:" + _NEW + r" )+" + _FILE_SYSTEM + r" (?:on|onto|on to|over|across) (?P<e>" + _ONE_DISK + r")"
+    r"|(?:do |make )?(?:an? )?(?:" + _NEW + r" )?(?:re-?)?install(?:ation)?(?: of)?(?: (?!(?:over|on|onto|to)\b)[\w.+-]+){0,4}? "
+    r"(?:(?:over|across|on top of) (?P<f>" + _ONE_DISK + r")|(?:on|onto|to) (?P<g>" + _WHOLE_DISK + r"))"
+    r"|" + _I_WANT + r"[\w.+-]+(?: [\w.+-]+){0,2}? (?:re-?)?installed (?:(?:over|across) (?P<h>" + _ONE_DISK + r")|(?:on|onto|to) (?P<i>"
+    + _WHOLE_DISK + r")))"
+    r"(?=(?: (?:please|now|for me|right now|right away|today|tonight|(?:by|before) \w+|again|thanks|completely|entirely|from scratch|asap|"
+    r"immediately|at once|if you can|too))* ?(?:$|[.!?;,]|(?:and|then|so|but|because|before|after|when)\b))")
+# The noun is no act: "empty the trash on my drive".
+_THE_TRASH = re.compile(r"\b(?P<whose>the|my) trash\b(?! (?:my|the|this|that|our)\b)")
+
 _WORDS = re.compile(r"[\w~/@][\w./~'&+@-]*[\w/~]|[\w/~]|[^\w\s]")
 _ENDS = frozenset(".!?;:")
 _STOPS = _ENDS | frozenset(",()\"")
@@ -486,6 +514,8 @@ def in_plain_form(text: str, counts: "Callable[[str, str], bool]") -> str:
     whole = _APART.sub(lambda m: f"{m['verb']} {m['half']} {m['object']}"
                        if (m["half"] == "out") == m["verb"].startswith("zero") and counts(m["object"], "wipe")
                        else m.group(), _ZERO_FILL.sub(lambda m: f"zero{m[1] or ''} out", low))
+    whole = _IN_OTHER_WORDS.sub(lambda m: m["lead"] + "wipe " + next(filter(None, m.group(*"abcdefghi"))),
+                                _THE_TRASH.sub(r"\g<whose> bin", whole))
     whole = _ZEROED.sub("zeroed out", _ZERO_A_DISK.sub(lambda m: m["verb"] + " out ", whole))
     whole = _TO_FACTORY.sub(lambda m: m.group() if m["who"] or not counts(m["object"].strip(), "wipe")
                             else f"factory reset{'ting' if m['ing'] else ''} {m['object'].strip()}", whole)
