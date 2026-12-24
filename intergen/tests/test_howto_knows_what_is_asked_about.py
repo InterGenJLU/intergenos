@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A how-to is answered by a text that knows the thing it asks about.
+
+One shared word was enough: "how do I clear my browser's cache and cookies"
+shares "clear" and "cache" with the package cache and was taught to empty
+that, and "how do I recover a file I accidentally deleted" shares "recover"
+with the installer and was taught to install the system. Each question here
+lies as near to the trigger named beside it as the shipped embedding model
+puts it, so the real retrieval, its floors and its filters decide.
+"""
+import math
+from unittest import mock
+
+import pytest
+
+from intergen.howto import HowtoCorpus
+from intergen.router import _how_to_thing, _request_fit_words
+from intergen.tests.howto_content_helpers import DATA
+from intergen.tests.test_truth_screens import _router
+
+
+class Nearness:
+    """Stands in for the embedding model: every trigger is a direction of its
+    own, and the question lies at the given cosine to one of them."""
+
+    def __init__(self, triggers):
+        self.at = {trigger: i for i, trigger in enumerate(triggers)}
+        self.near = None
+
+    def __call__(self, texts):
+        rows = []
+        for text in texts:
+            row = [0.0] * (len(self.at) + 1)
+            if text in self.at:
+                row[self.at[text]] = 1.0
+            else:
+                trigger, score = self.near
+                row[self.at[trigger]] = score
+                row[-1] = math.sqrt(1.0 - score * score)
+            rows.append(row)
+        return rows
+
+
+@pytest.fixture(scope="module")
+def served():
+    router = _router()
+    nearness = Nearness([t for e in HowtoCorpus(data_dir=DATA)._entries
+                         for t in e.triggers])
+    router._howto = HowtoCorpus(nearness, data_dir=DATA)
+    assert router._howto._embeddings is not None
+
+    def ask(question, trigger, score):
+        nearness.near = (trigger, score)
+        _prior, _records, _notes, answer = router._explain_reading(question)
+        return answer[1].id if answer is not None and answer[0] == "entry" else None
+    return ask
+
+
+@pytest.mark.parametrize(("question", "nearest", "score"), [
+    # the questions as they were asked, then other wordings of each
+    ("how do I clear my browser's cache and cookies", "how do I clear the package cache", .755),
+    ("how do I clear the browser cache", "how do I clear the package cache", .799),
+    ("how do I recover a file I accidentally deleted", "how do I reinstall or recover", .785),
+    ("how do I recover a deleted photo", "how do I reinstall or recover", .726),
+    ("how do I check my disk's health", "how can I see how full my disk is", .786),
+    ("how do I check the health of my hard drive", "how do I check my battery health", .776),
+    ("how do I encrypt a USB flash drive", "how do I encrypt my disk", .814),
+    ("how do I encrypt a folder", "how do I encrypt my disk", .845),
+    ("how do I see how much disk my packages use, with sudo?",
+     "how do I see how much disk space I have", .769),
+    ("how do I see how much space my installed packages take",
+     "how do I see how much disk space I have", .779),
+    ("how do I change the default web browser", "how do I change my default shell", .731),
+    ("how do I delete an email account", "how do I delete a user", .751),
+    ("how do I update my bios", "how do I update my system", .827),
+])
+def test_a_text_on_another_thing_is_not_the_answer(served, question, nearest, score):
+    assert served(question, nearest, score) is None
+
+
+@pytest.mark.parametrize(("question", "nearest", "score", "entry"), [
+    # which one, how many, when, where and for whom are not the thing itself
+    ("how do I set up a second monitor?", "how do I set up dual monitors", .896,
+     "disp-how-do-i-set-up-dual-monitors"),
+    ("how do I update the whole system right after install?", "how do I update my system",
+     .843, "pkm-update-system"),
+    ("how do I add a second user account for someone in my house?", "how do I add a user",
+     .788, "users-add"),
+    ("how do I create a user account for the first time?", "how do I create a new account",
+     .817, "users-add"),
+    ("Is there a way to search for available software from the terminal?",
+     "how to look for software", .811, "pkm-search"),
+    ("How do I check whether a package is already installed?",
+     "how do I check if a package is installed", .948, "pkm-info-list"),
+    ("How do I list failed system units before looking through their logs?",
+     "how do I see what services failed", .756, "svc-failed-logs"),
+    ("how do I turn on night light so the screen is warmer in the evening?",
+     "how do I turn on night light", .881, "disp-how-do-i-turn-on-night-light"),
+    ("how do I connect to wi-fi?", "how do I connect to wifi", .95, "net-wifi-connect"),
+    ("How do I list all running processes in Linux?", "what command lists running processes",
+     .808, "system-processes"),
+    ("how do I delete a file permanently", "how do I delete a file", .85,
+     "files-copy-move-delete"),
+    ("how do I connect a bluetooth device like headphones?",
+     "how do I connect my bluetooth headphones", .927,
+     "hw-how-do-i-connect-my-bluetooth-headphones"),
+])
+def test_a_circumstance_or_a_number_does_not_lose_the_text(served, question, nearest, score,
+                                                           entry):
+    assert served(question, nearest, score) == entry
+
+
+def test_a_farther_text_that_knows_the_thing_is_served_instead(served):
+    # The installer's trigger is the nearer one by a hair; it does not know a
+    # file, and the text on getting files back does.
+    router = _router()
+    entries = HowtoCorpus(data_dir=DATA)._entries
+    nearness = Nearness([t for e in entries for t in e.triggers])
+    router._howto = HowtoCorpus(nearness, data_dir=DATA)
+    near, far = "how do I reinstall or recover", "how do I recover an earlier version of a file"
+
+    def both(texts):
+        row = [0.0] * (len(nearness.at) + 1)
+        row[nearness.at[near]], row[nearness.at[far]] = .7071, .7070
+        return [row for _text in texts]
+    router._howto._embedder = both
+    # Two directions of their own cannot both lie nearer than .7071, so the
+    # floor is set below them; the choice between the two is the product's.
+    with mock.patch("intergen.howto.DEFAULT_THRESHOLD", .70):
+        _prior, _records, _notes, answer = router._explain_reading(
+            "how do I recover a file I accidentally deleted")
+    assert answer is not None and answer[1].id == "system-restore-documents"
+
+
+def test_every_question_a_text_is_listed_under_is_one_it_knows():
+    for entry in HowtoCorpus(data_dir=DATA)._entries:
+        words = _request_fit_words(entry.answer + " " + " ".join(entry.triggers))
+        for trigger in entry.triggers:
+            for word in _how_to_thing(trigger):
+                assert any(spelling <= words for spelling in word), (entry.id, trigger, word)

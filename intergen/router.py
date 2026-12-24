@@ -3248,6 +3248,52 @@ def _does_the_opposite(question: str, text: str) -> bool:
         for act, targets in served))
 
 
+# Where the thing a how-to asks about ends: at the words that say when, where,
+# for whom or with what it is done, or at a clause of its own ("a file I
+# accidentally deleted").
+_HOW_TO_CIRCUMSTANCE_RE = re.compile(
+    r"[?.!;]|\b(?:for|on|in|inside|at|to|into|from|after|before|during|with|without|"
+    r"using|by|via|like|than|so|when|while|if|because|here|now|right|just|"
+    r"i|you|that|which|who)\b", re.IGNORECASE)
+# Words that say which one or how many, and never what.
+_WHICH_ONE_WORDS = frozenset((
+    "additional", "all", "already", "another", "available", "both", "bunch",
+    "certain", "couple", "different", "each", "entire", "every", "everywhere",
+    "extra", "few", "first", "last", "lot", "many", "more", "most", "new", "next",
+    "old", "other", "own", "same", "second", "several", "single", "specific",
+    "third", "whole",
+))
+
+
+def _how_to_thing(question: str) -> "list[tuple[set[str], ...]]":
+    """The words that name what a how-to asks about: what follows its verb, up
+    to the first circumstance; an adverb ("permanently") says how. Each word is
+    given as the spellings it may have in a text ("wi-fi" is "wifi", or "wi" and
+    "fi"); a question without a how-to opening, or one that names nothing after
+    its verb, has none."""
+    # The corpus's own list of the words that ask or operate and name nothing.
+    from intergen.howto import _SUBJECT_STOPWORDS as asking
+    prior = _EXPLAIN_PRIOR_RE.search(question or "")
+    if prior is None:
+        return []
+    named = re.match(
+        r"\s*(?:how\s+)?(?:to\s+)?(?:go\s+about\s+)?[\w-]+\s+"
+        r"(?:(?:up|out|off|on|down|over|for|to|into|in|at|of|if|whether|that|what|"
+        r"which)\s+)*(.*)", question[prior.end():], re.IGNORECASE | re.DOTALL)
+    if named is None:
+        return []
+    thing = []
+    for word in re.findall(r"[^\W_]+(?:-[^\W_]+)*",
+                           _HOW_TO_CIRCUMSTANCE_RE.split(named.group(1))[0].casefold()):
+        parts = {part for part in word.split("-")
+                 if part not in asking and part not in _WHICH_ONE_WORDS
+                 and not (len(part) > 4 and part.endswith("ly"))}
+        if parts:
+            thing.append((_request_fit_words(" ".join(parts)),
+                          _request_fit_words(word.replace("-", ""))))
+    return thing
+
+
 def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
     """Keep the existing object reading while honoring an explicit procedure."""
     parts = _request_fit_parts_from_readers(question)
@@ -20072,9 +20118,18 @@ class ConversationRouter(RouterInterface):
                                action, (action,))] + [
                 group for group in operations
                 if group == _REQUEST_FIT_OPERATION_WORDS["interaction"]]
+        # A page is on the question's subject when it knows the thing the
+        # question asks about, not when it shares a word with it: "how do I
+        # clear my browser's cache and cookies" shares two with the package
+        # cache's page, and "how do I recover a file I accidentally deleted"
+        # one with the installer's. A package question's object is read above.
+        thing = (_how_to_thing(normalized)
+                 if prior and not orientation and package is None else [])
 
         def covers_operation(candidate):
             words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
+            if not all(any(spelling <= words for spelling in word) for word in thing):
+                return False
             if package is not None:
                 taught = set(re.findall(
                     r"\bpkm\s+(?:--?\w[\w-]*\s+)*(install|remove|uninstall|update|upgrade|reinstall)\b",
@@ -20099,7 +20154,7 @@ class ConversationRouter(RouterInterface):
                     return False
             return True
 
-        _accept = {"accept": covers_operation} if operations else {}
+        _accept = {"accept": covers_operation} if operations or thing else {}
         entry, score = self._howto.retrieve(asked, strong=strong, **_accept)
         # A how-to whose closing phrase names no machine but the program it is
         # asked inside ("in a shell script", "from the terminal";
