@@ -123,7 +123,7 @@ class TheSuccessLine(unittest.TestCase):
             with self.subTest(cls=name):
                 self.assertNotIn(ch, quiet)
                 self.assertTrue(quiet.startswith(f"/usr/bin/touch 'cmd{badge(ch)}CMD' finished successfully"))
-                self.assertTrue(loud.endswith(f"It printed:\nout{ch}OUT"), loud)
+                self.assertTrue(loud.endswith(f"It printed:\n\n```\nout{ch}OUT\n```"), loud)
 
     def test_a_writes_path_is_badged(self):
         for name, ch in CLASSES.items():

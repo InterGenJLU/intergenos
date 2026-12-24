@@ -142,7 +142,7 @@ class ProvenanceGatePrecisionTests(unittest.TestCase):
                 self.assertEqual(
                     R._template_synthesis("show me the raw output",
                                           PKG_SEARCH_OUTPUT, tool),
-                    PKG_SEARCH_OUTPUT.strip())
+                    "```\n" + PKG_SEARCH_OUTPUT.strip("\n") + "\n```")
 
     def test_service_status_is_tool_agnostic(self):
         """A single-line active/inactive verdict is a shape both the service

@@ -168,9 +168,9 @@ def _line():
 
 
 STEAM_TOLD = ("/usr/bin/pkm install --yes steam did not succeed. 40 of 40 packages were "
-              "installed before it stopped. It reported:\n✗ error: 'steam' downloads "
+              "installed before it stopped. It reported:\n\n```\n✗ error: 'steam' downloads "
               "proprietary software")
-DISCORD_TOLD = ("/usr/bin/pkm install --yes discord did not succeed. It reported:\n"
+DISCORD_TOLD = ("/usr/bin/pkm install --yes discord did not succeed. It reported:\n\n```\n"
                 "✗ error: 'discord' downloads proprietary software")
 CASES = [
     ("install steam", "manage_packages", lambda c: _privileged(c, _steam()), OF_STEAM,
@@ -189,13 +189,13 @@ CASES = [
         c, "[stderr] Job for bluetooth.service failed because the control process exited with "
            "error code.\nSee \"systemctl status bluetooth.service\" for details."),
      "Bluetooth has been restarted.",
-     "systemctl restart bluetooth did not succeed. It reported:\nJob for bluetooth.service "
+     "systemctl restart bluetooth did not succeed. It reported:\n\n```\nJob for bluetooth.service "
      "failed because", ""),
     ("run mkdir /srv/one/two", "run_command", lambda c: ToolResult(
         c.call_id, c.name, "[stderr]\nmkdir: cannot create directory ‘/srv/one/two’: No such file "
                            "or directory\n\n[exit code: 1]", success=False),
      "The folder was created.",
-     "/usr/bin/mkdir /srv/one/two did not succeed. It reported:\nmkdir: cannot create directory "
+     "/usr/bin/mkdir /srv/one/two did not succeed. It reported:\n\n```\nmkdir: cannot create directory "
      "‘/srv/one/two’: No such file or directory", ""),
 ]
 IDS = ["steam, whole and unfinished", "discord, a license", "a dismissed password",
@@ -204,7 +204,7 @@ IDS = ["steam, whole and unfinished", "discord, a license", "a dismissed passwor
 
 def _holds(text: str, told: str, to_type: str) -> None:
     assert text.startswith(told), text
-    assert ("in a terminal" in text and to_type in text) if to_type else "`" not in text, text
+    assert ("in a terminal" in text and to_type in text) if to_type else "in a terminal" not in text, text
     for noise in ("[stderr]", "[exit code", "intergen-privileged-runner", "systemd-run",
                   "exit code does not"):
         assert noise not in text, text
@@ -339,8 +339,8 @@ def test_an_update_whose_refresh_failed_names_what_was_not_run():
         call, "$ /usr/bin/pkm sync\n[stderr] error: the index could not be fetched\n\n"
               "[exit code: 1]\nNot run, because the command above failed: /usr/bin/pkm upgrade --all --yes"))
     assert told.endswith(
-        "did not succeed. /usr/bin/pkm sync reported:\nerror: the index could not be fetched\n\n"
-        "Not run, because the command above failed: /usr/bin/pkm upgrade --all --yes"), told
+        "did not succeed. /usr/bin/pkm sync reported:\n\n```\nerror: the index could not be fetched\n\n"
+        "Not run, because the command above failed: /usr/bin/pkm upgrade --all --yes\n```"), told
 
 
 def test_an_update_whose_upgrade_failed_names_the_upgrade():
@@ -349,22 +349,22 @@ def test_an_update_whose_upgrade_failed_names_the_upgrade():
         call, "$ /usr/bin/pkm sync\nPackage index updated.\n$ /usr/bin/pkm upgrade --all --yes\n"
               "$ a line the program printed\n[stderr] error: download failed\n[exit code: 1]"))
     assert told == ("/usr/bin/pkm sync && /usr/bin/pkm upgrade --all --yes did not succeed. "
-                    "/usr/bin/pkm upgrade --all --yes reported:\nerror: download failed"), told
+                    "/usr/bin/pkm upgrade --all --yes reported:\n\n```\nerror: download failed\n```"), told
 
 
 def test_the_long_words_of_an_updates_command_are_told_by_their_end_under_its_name():
     call = _call("manage_packages", action="update")
     told = _line()(call, _privileged(call, "$ /usr/bin/pkm sync\n" + "\n".join(
         f"line {n}" for n in range(1, 31)) + "\n[exit code: 1]"))
-    assert ("did not succeed. The end of what /usr/bin/pkm sync reported:\nline 19\n") in told, told
+    assert ("did not succeed. The end of what /usr/bin/pkm sync reported:\n\n```\nline 19\n") in told, told
 
 
 def test_words_on_the_ordinary_stream_alone_are_told_by_their_end():
     call = _call("manage_packages", **INSTALL)
     printed = "\n".join(f"line {n}" for n in range(1, 31))
     told = _line()(call, _privileged(call, printed + "\n[exit code: 1]"))
-    assert told == ("/usr/bin/pkm install --yes htop did not succeed. The end of what it reported:\n"
-                    + "\n".join(f"line {n}" for n in range(19, 31))), told
+    assert told == ("/usr/bin/pkm install --yes htop did not succeed. The end of what it reported:\n\n```\n"
+                    + "\n".join(f"line {n}" for n in range(19, 31)) + "\n```"), told
 
 
 @pytest.mark.parametrize("content", ["", "(no output)", "[exit code: 1]", "[stderr] \n[exit code: 1]"],
@@ -397,10 +397,10 @@ def test_a_wait_that_ran_out_is_told_as_not_known(tool, arguments, opens):
 @pytest.mark.parametrize("stdout,stderr,told", [
     ("", "", NOT_KNOWN + ": what ran it ended without saying what it had done."),
     ("", "Traceback (most recent call last):\nMemoryError",
-     NOT_KNOWN + ". It reported:\nTraceback (most recent call last):\nMemoryError"),
-    ("  Resolving 'htop'…", "", NOT_KNOWN + ". It reported:\nResolving 'htop'…"),
+     NOT_KNOWN + ". It reported:\n\n```\nTraceback (most recent call last):\nMemoryError\n```"),
+    ("  Resolving 'htop'…", "", NOT_KNOWN + ". It reported:\n\n```\nResolving 'htop'…\n```"),
     ("", "Error getting authority: the bus is gone",
-     NOT_KNOWN + ". It reported:\nError getting authority: the bus is gone"),
+     NOT_KNOWN + ". It reported:\n\n```\nError getting authority: the bus is gone\n```"),
 ], ids=["not a word", "a program that broke", "words without the dispatcher's line", "another of pkexec's words"])
 def test_a_dispatch_that_ended_without_its_account_is_told_as_not_known(stdout, stderr, told):
     """The dispatcher ends every failure with its own line; where none came, what
@@ -420,7 +420,7 @@ def test_a_tool_that_raised_is_told_as_not_known():
         result = registry.execute(call, review_callback=lambda *_a: "allow_once")
     assert result.content.startswith("Error executing run_command:"), result
     assert _line()(call, result).startswith(
-        "It is not known whether /usr/bin/mkdir /srv/one/two succeeded. It reported:\nError executing")
+        "It is not known whether /usr/bin/mkdir /srv/one/two succeeded. It reported:\n\n```\nError executing")
     dispatcher = (Path(tool_registry.__file__).parent / "privileged_dispatch.py").read_text(encoding="utf-8")
     raised = dispatcher[dispatcher.index("raised \""):][:200]
     assert "outcome=RUN_OUTCOME_NOT_KNOWN" in raised, raised
@@ -428,12 +428,12 @@ def test_a_tool_that_raised_is_told_as_not_known():
 
 @pytest.mark.parametrize("tool,arguments,told", [
     ("run_command", dict(command="mkdir /srv/one"),
-     "/usr/bin/mkdir /srv/one did not finish. It reported:\nCommand timed out after "),
+     "/usr/bin/mkdir /srv/one did not finish. It reported:\n\n```\nCommand timed out after "),
     ("manage_packages", INSTALL,
-     "/usr/bin/pkm install --yes htop did not finish. It reported:\npkm install timed out after "),
+     "/usr/bin/pkm install --yes htop did not finish. It reported:\n\n```\npkm install timed out after "),
     # systemctl's wait ended, not the service manager's job: that goes on.
     ("manage_services", dict(action="restart", service="cups"),
-     "It is not known whether systemctl restart cups succeeded. It reported:\n"
+     "It is not known whether systemctl restart cups succeeded. It reported:\n\n```\n"
      "systemctl restart timed out after "),
 ], ids=["a command", "a package install", "a service"])
 @pytest.mark.parametrize("carried", [False, True], ids=["here", "through the dispatcher"])
@@ -451,7 +451,7 @@ def test_a_command_a_signal_ended_did_not_finish(tmp_path):
     with _launch_path(tmp_path, _Manager(1, _record("signal", 2, 9))):
         result = RunCommandTool().execute(dict(call.arguments))
     assert _line()(call, result) == (
-        "/usr/bin/mkdir /srv/one did not finish. It reported:\n[ended by signal KILL]"), result
+        "/usr/bin/mkdir /srv/one did not finish. It reported:\n\n```\n[ended by signal KILL]\n```"), result
 
 
 def test_a_package_command_told_to_end_at_its_limit_did_not_finish(tmp_path):
@@ -472,7 +472,7 @@ def test_a_package_command_told_to_end_at_its_limit_did_not_finish(tmp_path):
             mock.patch("os.getuid", return_value=0), mock.patch("os.geteuid", return_value=0):
         result = RunCommandTool().execute(dict(call.arguments))
     assert _line()(call, result).startswith(
-        "/usr/bin/pkm install docker did not finish. It reported:\n[told to end at its limit of "), result
+        "/usr/bin/pkm install docker did not finish. It reported:\n\n```\n[told to end at its limit of "), result
 
 
 NOT_ATTEMPTED = "this changes the system and must run as root; it was not attempted"
@@ -520,8 +520,8 @@ def test_what_the_model_said_before_the_act_is_not_kept_beside_the_line():
             yield self._call
     call = _call("write_file", path="~/notes", content="hello")
     told, _llm = _browser(call, "Write failed: No space left on device", llm=_SaysFirst(call), success=False)
-    assert told == ("The write to ~/notes did not succeed. It reported:\n"
-                    "Write failed: No space left on device"), told
+    assert told == ("The write to ~/notes did not succeed. It reported:\n\n```\n"
+                    "Write failed: No space left on device\n```"), told
 
 
 def test_the_line_is_linked_to_the_act_it_tells():
@@ -566,7 +566,7 @@ def test_the_line_to_type_is_kept_back_for_a_call_that_is_not_the_persons():
     call = ToolCall(name="manage_packages", arguments=dict(action="install", package="discord"),
                     source_of_request=Provenance.INGRESS_DERIVED)
     told = _line()(call, _privileged(call, DISCORD))
-    assert told.startswith(DISCORD_TOLD) and "`" not in told, told
+    assert told.startswith(DISCORD_TOLD) and "in a terminal" not in told, told
 
 
 def test_the_count_of_packages_is_read_from_pkms_own_line():

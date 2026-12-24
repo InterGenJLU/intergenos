@@ -327,7 +327,7 @@ def test_a_command_tools_line_is_its_card_line(name, arguments, content, printed
     line = tool_registry.describe_call(call).command_line
     assert line, call
     want = (f"{line} finished successfully, with no output." if printed is None
-            else f"{line} finished successfully. It printed:\n{printed}")
+            else f"{line} finished successfully. It printed:\n\n```\n{printed}\n```")
     assert _line()(call, content) == want
 
 

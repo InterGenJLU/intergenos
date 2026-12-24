@@ -44,7 +44,7 @@ LISTING = (
     "        Interactive process viewer\n"
     "    pkm  0.9  [core]\n"
     "        InterGenOS package manager — install, remove, query, verify")
-FRAMED = "Here is what manage_packages returned:\n\n" + LISTING
+FRAMED = "Here is what manage_packages returned:\n\n```\n" + LISTING + "\n```"
 
 
 class TheGuardReadsTheModelsOwnWords(unittest.TestCase):

@@ -133,6 +133,7 @@ from intergen.dispatch_token import (
 from intergen.scan_reason import shown_reason, untrusted_reason
 from intergen.spotlighting import is_wrapped, wrap_ingress_content
 from intergen import glass
+from intergen import outside_words
 from intergen import privileged_request
 from intergen import tool_process
 from intergen import turn_work
@@ -1593,7 +1594,7 @@ def _the_write_told(args: dict[str, Any], content: str) -> str:
     else:
         # A shape this does not know is told in the tool's own words, never
         # handed to the model.
-        line = content.strip()
+        line = outside_words.shown(content.strip())
     return banner + line
 
 
@@ -1604,7 +1605,7 @@ def _the_launch_told(tool_call: "ToolCall", content: str) -> str:
     applications, a reading the model may phrase."""
     if isinstance(tool_call.arguments, dict) and tool_call.arguments.get("list_apps"):
         return ""
-    told = sanitize_for_display(str(content or "").strip())
+    told = outside_words.plain(sanitize_for_display(str(content or "").strip()))
     return told if not told or told.endswith((".", "!", "?")) else f"{told}."
 
 
@@ -1635,7 +1636,7 @@ def success_line(tool_call: "ToolCall", content: str,
     printed = content.strip()
     if not printed or printed == "(no output)":
         return f"{act} finished successfully, with no output."
-    return f"{act} finished successfully. It printed:\n{printed}"
+    return f"{act} finished successfully. It printed:\n\n{outside_words.block(printed.split(chr(10)))}"
 
 
 # ── A HELD ACT THAT FAILED, TOLD IN THE CODE'S WORDS (2026-12-23) ─────────────
@@ -1718,8 +1719,8 @@ def _the_capture_not_made(tool_call: "ToolCall", content: str) -> str:
     source = (tool_call.arguments.get("source")
               if isinstance(tool_call.arguments, dict) else None)
     what = "a picture with the webcam" if source == "webcam" else "the screenshot"
-    why = sanitize_for_display(
-        " ".join(content.strip().removeprefix("Capture failed:").split())).rstrip(".")
+    why = outside_words.plain(sanitize_for_display(
+        " ".join(content.strip().removeprefix("Capture failed:").split()))).rstrip(".")
     return (f"I couldn't take {what}: {why}." if why else
             f"I couldn't take {what}, and no reason was given.")
 
@@ -1778,8 +1779,8 @@ def failure_line(tool_call: "ToolCall", tool_result: "ToolResult",
         came = _INSTALLED_OF_RE.findall(content)
         so_far = (f" {came[-1][0]} of {came[-1][1]} packages were installed before it stopped."
                   if came else "")
-        told = (f"{what}.{so_far} {reported}\n"
-                + "\n".join(lines[-_FAILURE_LINES:]).strip())
+        told = (f"{what}.{so_far} {reported}\n\n"
+                + outside_words.block("\n".join(lines[-_FAILURE_LINES:]).strip().split("\n")))
     tool_obj = tool_obj if isinstance(tool_obj, BaseTool) else _builtin_tool(tool_call.name)
     if (not_started == _NO_PASSWORD_ASKED
             or "interactive terminal" in " ".join(words.split())):

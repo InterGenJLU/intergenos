@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from intergen import capability_registry
+from intergen import outside_words
 from intergen.interfaces.types import SafetyTier
 from intergen.reference import WRONG_PKG_MANAGERS
 from intergen.request_asked import request_openings
@@ -9620,7 +9621,7 @@ def _subject_part(row: tuple, reading: "tuple[str, str] | None", *,
             return shown
         lead = (words["reading_of"].format(ack=ack, command=source) if named
                 else words["reading"].format(command=source))
-        return f"{lead}\n\n```\n{shown.rstrip()}\n```"
+        return f"{lead}\n\n" + outside_words.block(shown.rstrip().split("\n"))
     if reading is not None:
         parts = [f"{ack[:1].upper() + ack[1:]}: {reading[1]}" if named else reading[1]]
     else:

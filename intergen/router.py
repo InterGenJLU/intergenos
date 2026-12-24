@@ -87,6 +87,7 @@ from intergen import package_wishes as _package_wishes
 from intergen import act_card
 from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
+from intergen import outside_words
 from intergen.interfaces.types import (
     AnswerLinkage, HandedOn,
     HardwareTierLevel, LLMResponse, Message, MessageRole, RouteResult,
@@ -6589,7 +6590,7 @@ def _reader_line(reading: dict) -> str:
          and not key.endswith("_path") and not (told and key == "status")
          and not (isinstance(value, (list, tuple)) and not value)]
         + ([shown(reading["message"])] if told else []))
-    return f"{title}: {fields}" if title and fields else title or fields
+    return outside_words.plain(f"{title}: {fields}" if title and fields else title or fields)
 
 
 def _product_subject_kinds(text: str, unit_names) -> "frozenset[str]":  # noqa: ANN001
@@ -8929,7 +8930,7 @@ def _decline_answer(reason: str,
         from intergen.tool_registry import failure_line
         told = failure_line(tool_call, tool_result, tool_obj)
     return RouteResult(
-        text=told or text,
+        text=told or outside_words.shown(text),
         source="keyword",
         handled=True,
         full_output=text,
@@ -8988,8 +8989,7 @@ def _told_as_printed(command: str, output: str) -> "str | None":
         return f"`{named}` finished and printed nothing."
     if printed.count("\n") >= _PRINTED_LINES or len(printed) > _PRINTED_CHARACTERS:
         return None
-    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", printed)), default=0))
-    return f"`{named}` printed:\n\n{fence}\n{printed}\n{fence}"
+    return f"`{named}` printed:\n\n" + outside_words.block(printed.split("\n"))
 
 
 # A STAGE THAT RAN A TOOL AND DID NOT ANSWER SAYS WHAT HAPPENED TO THE RUN. Its
@@ -17189,7 +17189,7 @@ class ConversationRouter(RouterInterface):
             if not rendered:
                 return None if deliver else _NO_READING
             return self._direct_answer_result(
-                user_input, rendered, intent, "local", t0,
+                user_input, outside_words.plain(rendered), intent, "local", t0,
                 # Composed from the fixed read-only command's live output
                 # (a real gated run_command dispatch; the helper carries no
                 # ToolResult, so the tool name is the join).
@@ -17376,7 +17376,8 @@ class ConversationRouter(RouterInterface):
             # The failed probe's line is the command and the tool's own words.
             lines = taken + [
                 f"{call.arguments.get('command', call.name)}: "
-                + " ".join(words.split()) for call, _tr, words in failed]
+                + outside_words.plain(" ".join((answered.full_output or answered.text).split()))
+                for call, _tr, answered in failed]
             if not_read:
                 lines.append(f"Not read, as {_NOT_AT_YOUR_WORD}: " + " and ".join(not_read) + ".")
             answer = ("Here is what I can read about this machine's protections:\n"
@@ -17440,9 +17441,9 @@ class ConversationRouter(RouterInterface):
         return stopped_state_reply([(row, failed)], request=question)
 
     def _failed_probe_runs(self, since: int
-                           ) -> "list[tuple[ToolCall, ToolResult, str]]":
+                           ) -> "list[tuple[ToolCall, ToolResult, RouteResult]]":
         """The probes on ``_probe_runs`` from ``since`` that RAN AND FAILED with
-        something to say, each with the tool's own words (_decline_answer, as
+        something to say, each with the answer they make (_decline_answer, as
         on a failed keyword dispatch). A probe that never ran (refused, blocked,
         raised) or printed nothing is not one of them."""
         failed = []
@@ -17453,7 +17454,7 @@ class ConversationRouter(RouterInterface):
                 continue
             answered = _decline_answer("dispatch_failed", tr, tool_call=call)
             if answered is not None:
-                failed.append((call, tr, answered.text))
+                failed.append((call, tr, answered))
         return failed
 
     def _failed_probe_answer(self, user_input: str, intent: str, t0: float,
@@ -17465,13 +17466,13 @@ class ConversationRouter(RouterInterface):
         failed = self._failed_probe_runs(since)
         if not failed:
             return None
-        call, tr, words = failed[-1]
+        call, tr, answered = failed[-1]
         return self._direct_answer_result(
-            user_input, words, intent, "local", t0,
+            user_input, answered.text, intent, "local", t0,
             linkage=AnswerLinkage(kind="dispatch", tool=call.name,
                                   call_id=getattr(tr, "call_id", "") or "",
                                   renderer="tool_refusal"),
-            full_output=words, tool_calls=[call], tool_results=[tr])
+            full_output=answered.full_output or answered.text, tool_calls=[call], tool_results=[tr])
 
     def _posture_encrypted_root(self) -> "str | None":
         """lsblk -J through the gated run_command path, rendered."""
@@ -26275,7 +26276,8 @@ class ConversationRouter(RouterInterface):
             logger.warning("System-map synthesis rejected (%s) — answering "
                            "from the live data", reason)
             if data and data.strip():
-                text = self._SYSTEM_MAP_DATA_FRAMING.format(data=data.strip())
+                text = self._SYSTEM_MAP_DATA_FRAMING.format(
+                    data=outside_words.block(data.strip("\n").split("\n")))
             else:
                 text = self._llm._EMPTY_RESPONSE_FALLBACK
             renderer = "system_map_data_verbatim"
@@ -28442,7 +28444,8 @@ class ConversationRouter(RouterInterface):
         if ConversationRouter._asks_about(
                 lower, "raw", "verbatim", "full output", "full table",
                 "exact output"):
-            return _search_output_as_plain_signs(out) if tool_name == "web_search" else out
+            return _search_output_as_plain_signs(out) if tool_name == "web_search" else outside_words.block(
+                output.strip("\n").split("\n"))
 
         if tool_name == "web_search":
             page = _web_page_details(output)
@@ -28463,8 +28466,22 @@ class ConversationRouter(RouterInterface):
                 # A person who looks for a kind of program is told what fits it
                 # by its own description (package_wishes), here or in the index.
                 fits = _package_wishes.told_for_search(unmatched.group(1), _indexed_packages())
-                return (f"There's no package named '{unmatched.group(1)}' in "
+                return (f"There's no package named '{outside_words.plain(unmatched.group(1))}' in "
                         f"the package index." + (f" {fits}" if fits else ""))
+
+        sentence = ConversationRouter._template_sentence(
+            user_input, lower, out, tool_name,
+            executed_command=executed_command, succeeded=succeeded)
+        return outside_words.plain(sentence) if sentence else None
+
+    @staticmethod
+    def _template_sentence(user_input: str, lower: str, out: str,
+                           tool_name: str | None, *,
+                           executed_command: str | None,
+                           succeeded: bool | None) -> str | None:
+        """_template_synthesis's sentence around what a run printed, with the values
+        as they were printed: its caller makes them plain, all in one place. None
+        where no template matches."""
         # This machine's value is not the answer to a question about another
         # place (intents.another_place_named), whatever read produced it: the
         # state cache's polled hostname answered "what's my hostname on that
@@ -29692,11 +29709,12 @@ class ConversationRouter(RouterInterface):
                 if not message:
                     return self._FAILED_RUN_SILENT.format(tool=tool_name)
                 return self._FAILED_RUN_FRAMING.format(
-                    tool=tool_name, message=message)
+                    tool=tool_name, message=outside_words.block(message.split("\n")))
             if tool_name == "web_search":
                 raw_output = _search_output_as_plain_signs(raw_output)
             return self._TOOL_OUTPUT_FRAMING.format(
-                tool=tool_name, output=raw_output.strip())
+                tool=tool_name, output=(raw_output.strip() if tool_name == "web_search" else
+                                        outside_words.block(raw_output.strip("\n").split("\n"))))
         return self._llm._EMPTY_RESPONSE_FALLBACK
 
     def _synth_renderer(self, used_llm: bool) -> str:

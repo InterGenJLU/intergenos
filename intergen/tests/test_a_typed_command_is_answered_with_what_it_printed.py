@@ -171,8 +171,8 @@ def test_a_long_output_is_still_told_by_the_model(home, printed):
 
 def test_an_act_that_was_typed_keeps_the_acts_line(home):
     told, _ran, asked = _asked("run mkdir -v /srv/one", "mkdir: created directory '/srv/one'", "Done.")
-    assert told == ("/usr/bin/mkdir -v /srv/one finished successfully. It printed:\n"
-                    "mkdir: created directory '/srv/one'"), told
+    assert told == ("/usr/bin/mkdir -v /srv/one finished successfully. It printed:\n\n```\n"
+                    "mkdir: created directory '/srv/one'\n```"), told
     assert asked == 0
 
 

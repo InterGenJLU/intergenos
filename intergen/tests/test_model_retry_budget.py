@@ -110,7 +110,7 @@ def test_routing_time_is_charged_before_a_synthesis_retry():
         'bus', first_seconds=100.0, routing_seconds=80.0)
     assert len(openings) == 1
     assert elapsed == 180.0
-    assert answer == 'Here is what read_status returned:\n\nconfiguration: active'
+    assert answer == 'Here is what read_status returned:\n\n```\nconfiguration: active\n```'
 
 
 @pytest.mark.parametrize('path', ['chat', 'agentic'])

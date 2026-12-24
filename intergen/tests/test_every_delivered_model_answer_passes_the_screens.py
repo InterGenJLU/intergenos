@@ -50,8 +50,8 @@ LS_FAILED = ("[stderr]\nls: cannot access '/srv/backups': No such file or "
              "directory\n\n[exit code: 2]")
 LS_MEANING = ("There is no /srv/backups directory on this machine, so there "
               "are no backups there to list.")
-LS_TOLD = ("run_command did not succeed. It reported:\n\n"
-           "ls: cannot access '/srv/backups': No such file or directory")
+LS_TOLD = ("run_command did not succeed. It reported:\n\n```\n"
+           "ls: cannot access '/srv/backups': No such file or directory\n```")
 SEARCH = ("1. Debian 13 release notes\n   https://example.org/notes\n"
           "   Debian 13 was released in August 2025.")
 

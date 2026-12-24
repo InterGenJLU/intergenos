@@ -75,8 +75,8 @@ INSTALLED = "I've installed htop for you."
 WRITE_FAILED = _result(
     "write_file", "Write failed: [Errno 13] Permission denied: '/home/u/notes.txt'",
     False)
-FAILED_WRITE_TOLD = ("The write to /home/u/notes.txt did not succeed. It reported:\n"
-                     + WRITE_FAILED.content)
+FAILED_WRITE_TOLD = ("The write to /home/u/notes.txt did not succeed. It reported:\n\n```\n"
+                     + WRITE_FAILED.content + "\n```")
 UNKNOWN_OUTCOME = (
     "the outcome of manage_packages is not known. The privileged dispatch did "
     "not report within 300 seconds, so it was abandoned here — but the unit "

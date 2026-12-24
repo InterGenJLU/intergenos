@@ -54,7 +54,7 @@ from intergen.tests.test_truth_screens import (
 from intergen.web_server import ConnectionContext, WebServer
 
 PRINTER_USER = "is my printer working?"
-PRINTER_OUTPUT = "Here is what run_command returned:\n\nprinter office is idle."
+PRINTER_OUTPUT = "Here is what run_command returned:\n\n```\nprinter office is idle.\n```"
 
 
 def _call(name, arguments):
