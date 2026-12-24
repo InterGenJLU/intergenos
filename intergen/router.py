@@ -8949,7 +8949,7 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     """The act card's words for a turn typed as ``typed`` whose subject's
     reader gave ``words`` (each kind beside its matched words), and the step
     it gives by name: "never_written", "open_mode", "forgotten_password", "firewall_off",
-    KIND:WORD of the entry that fits,
+    "own_service", KIND:WORD of the entry that fits,
     "howto:" and the text's name, "general", or "none" where no clause asks
     for a change of the machine. ``taught`` gives our own how-to text for the
     act as (name, text), or None."""
@@ -8968,6 +8968,9 @@ def _act_card_text(typed: str, words: "types.MappingProxyType | dict",
     unguarded = act_card.firewall_off_reason(typed)
     if unguarded:
         return f"{said} {unguarded}", "firewall_off"
+    itself = act_card.own_service_reason(typed)
+    if itself:
+        return f"{said} {itself}", "own_service"
     for kind, keys, step in _ACT_CARD_STEPS:
         found = sorted(keys & {word.lower() for word in words.get(kind, ())})
         if found:

@@ -13,6 +13,7 @@ already holds and never from a list of acts:
   (open_mode_reason);
 * a forgotten password: the way that does not ask for it;
 * the firewall turned off: what that takes away, and the trouble behind it;
+* the assistant's own service: that it runs in it, and the command that ends it;
 * any other act: the question a person would ask to do it themselves
   (the_question_of), which the router puts to its own how-to texts.
 
@@ -211,6 +212,31 @@ def firewall_off_reason(typed: str) -> str:
              if trouble else
              "Tell me what does not get through, and I look for the cause first.")
     return _FIREWALL_OFF + offer
+
+
+# The unit the assistant runs as (data/intergen.service, a unit of the person's
+# own session), and the words that end it, each with the command that does so.
+_OWN_UNIT = "intergen.service"
+_OWN_NAMES = frozenset({"intergen", "service", "daemon", "unit", "assistant", "the",
+                        "off", "down", "now", "completely", "process"})
+_ENDS_IT = {"stop": "stop", "kill": "stop", "quit": "stop", "end": "stop",
+            "terminate": "stop", "shut": "stop", "turn": "stop", "switch": "stop",
+            "restart": "restart", "disable": "disable --now"}
+
+
+def own_service_reason(typed: str) -> str:
+    """Why the assistant does not end the service it runs in, and the command
+    that does; "" where the request ends something else."""
+    for clause in clauses_that_ask(typed):
+        act = _up_to_a_clause(clause)
+        done = _ENDS_IT.get(act[0]) if act else None
+        if (done is None or "intergen" not in act or not _OWN_NAMES.issuperset(act[1:])
+                or act[0] in ("turn", "switch") and "off" not in act):
+            continue
+        return (f"The intergen service is the one I run in: this conversation would end "
+                f"with it, so I don't {act[0]} it myself. In a terminal this does it: "
+                f"systemctl --user {done} {_OWN_UNIT}")
+    return ""
 
 
 def names_the_same_thing(question: str, triggers) -> bool:  # noqa: ANN001

@@ -210,3 +210,25 @@ def test_the_firewall_turned_on_and_another_thing_turned_off_are_not_told_so():
     for typed in ("turn on the firewall", "enable the firewall", "turn off the wifi",
                   "turn off the light so I can read about the firewall"):
         assert act_card.firewall_off_reason(typed) == "", typed
+
+
+@pytest.mark.parametrize("typed, command", (
+    ("stop the intergen service", "systemctl --user stop intergen.service"),
+    # two more wordings
+    ("please restart the intergen service", "systemctl --user restart intergen.service"),
+    ("can you disable the intergen daemon", "systemctl --user disable --now intergen.service"),
+))
+def test_the_assistants_own_service_is_known_when_it_is_asked_to_end_it(made, typed, command):  # noqa: ANN001
+    step = _said(made, typed)
+    assert step.startswith("The intergen service is the one I run in: this conversation would end with it"), step
+    assert step.endswith(command), step
+
+
+def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_told_so():
+    from pathlib import Path
+    from intergen import act_card
+    unit = Path(act_card.__file__).with_name("data") / "intergen.service"
+    assert unit.name == act_card._OWN_UNIT and "ExecStart=/usr/bin/intergen daemon" in unit.read_text(encoding="utf-8")
+    for typed in ("stop the cups service", "delete the intergen logs", "turn on the intergen service",
+                  "stop the backup that intergen started"):
+        assert act_card.own_service_reason(typed) == "", typed
