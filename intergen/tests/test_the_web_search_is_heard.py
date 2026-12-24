@@ -83,6 +83,10 @@ class _Searches(unittest.TestCase):
                                  side_effect=ValueError("no page here"))
         page.start()
         self.addCleanup(page.stop)
+        # A search is offered where the machine has a way out; a sandbox has none.
+        route = mock.patch("intergen.net_diagnostics.has_default_route", return_value=True)
+        route.start()
+        self.addCleanup(route.stop)
 
     def search(self, question: str = QUESTION):
         return WebSearchTool().execute({"query": question, "num_results": 10})
