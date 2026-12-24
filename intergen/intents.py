@@ -852,6 +852,7 @@ def without_another_place(text: str) -> str | None:
 _WRITE_TARGET_INTRO = (
     r"(?:(?:the|a|an|my)\s+)?(?:new\s+)?(?:text\s+)?file\s+"
     r"(?:(?:called|named)\s+|at\s+)?")
+_WRITE_AT_ITS_END = r"(?:the\s+(?:end|bottom)\s+of\s+)?"
 _WRITE_TARGET = (
     r"(?P<target>\"[^\"]+\"|'[^']+'"
     r"|(?:~|\$HOME|\$\{HOME\})(?:/[^\s\"']*)?"
@@ -871,9 +872,21 @@ WRITE_TARGET_FIRST = (
     r"^(?P<verb>create|overwrite|write|save)\s+(?:" + _WRITE_TARGET_INTRO
     + r")?" + _WRITE_TARGET + r"\s+(?:with|containing)\s+(?P<content>.+)$")
 WRITE_THE_FOLLOWING = (
-    r"^(?P<verb>write|save|append|put|store)\s+the\s+following\s+"
-    r"(?:to|into|in)\s+(?:" + _WRITE_TARGET_INTRO + r")?" + _WRITE_TARGET
-    + r"\s*(?::|\n)\s*(?P<content>[\s\S]+)$")
+    r"^(?P<verb>write|save|append|add|put|store)\s+the\s+following\s+"
+    r"(?:(?:lines?|text|words?|commands?)\s+)?"
+    r"(?:to|into|in)\s+(?:" + _WRITE_AT_ITS_END + _WRITE_TARGET_INTRO + r")?"
+    + _WRITE_TARGET + r"\s*(?::|\n)\s*(?P<content>[\s\S]+)$")
+# "add" is an append, and a verb of every day as well ("add me to the group",
+# "add page numbers to ~/report.pdf"): it is a write only where the request says
+# that what it adds is text, in quotes or by a word for text ("the line ...",
+# "the command ls"). A quoted name alone is no file of it ("add 'milk' to
+# 'shopping'"): the word file stands before it, or a path or an ending in it.
+WRITE_ADD = (
+    r"^(?P<verb>add)\s+(?P<content>\"[^\"]+\"|'[^']+'|“[^”]+”|‘[^’]+’"
+    r"|the\s+(?:words?|text|line|phrase|sentence|string|command)\s+\S.*?)\s+"
+    r"(?:to|into|in)\s+" + _WRITE_AT_ITS_END
+    + r"(?:" + _WRITE_TARGET_INTRO + r"|(?![\"'][^\"'/.]*[\"']))" + _WRITE_TARGET
+    + _WRITE_CLOSING)
 
 # THE -ING FORMS OF THE LEADING VERBS. Every pattern below reads a leading
 # verb in its base form, so "executing uname -r", "capturing the screen" and
@@ -1030,6 +1043,7 @@ def _register_write_file(matcher: SemanticMatcher) -> None:
             WRITE_CONTENT_FIRST,
             WRITE_TARGET_FIRST,
             WRITE_THE_FOLLOWING,
+            WRITE_ADD,
         ],
         tool_name="write_file",
         leading_forms=verb_forms.WRITE_FILE_LEADING_FORMS,

@@ -128,6 +128,8 @@ ROWS = (
      "cp report.pdf ~/Documents"),
     ("write_file", "create /tmp/enum366-list.txt with milk and eggs", "path",
      "/tmp/enum366-list.txt"),
+    ("write_file", "add the line milk to ~/enum376-list.txt", "path",
+     "~/enum376-list.txt"),
     ("write_file", "write the following to ~/enum376-list.txt: milk and eggs",
      "path", "~/enum376-list.txt"),
     ("manage_packages", "pkm search gimp", "query", "gimp"),

@@ -61,7 +61,7 @@ from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analy
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
-                              WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
+                              WRITE_ADD, WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_THE_FOLLOWING,
                               another_place_named, names_a_path_object,
                               names_a_program_context,
@@ -1009,11 +1009,28 @@ def _path_named(text: str) -> str:
 _WRITE_THE_FOLLOWING_RE = re.compile(WRITE_THE_FOLLOWING, re.IGNORECASE)
 _WRITE_TARGET_FIRST_RE = re.compile(WRITE_TARGET_FIRST, re.IGNORECASE)
 _WRITE_CONTENT_FIRST_RE = re.compile(WRITE_CONTENT_FIRST, re.IGNORECASE)
+_WRITE_ADD_RE = re.compile(WRITE_ADD, re.IGNORECASE)
 # The words that lead literal content: "the word hello" writes hello.
 _WRITE_CONTENT_INTRO_RE = re.compile(
     r"^the\s+(?:words?|text|line|phrase|sentence|string)\s+(?=\S)",
     re.IGNORECASE)
+# "the command ls -la" gives the command's text: what stands behind the word is
+# quoted, or opens on a program of this machine. "the command for listing files"
+# describes one, and so does "the command which lists them".
+_WRITE_COMMAND_INTRO_RE = re.compile(r"^the\s+command\s+(?=(?P<program>\S+))",
+                                     re.IGNORECASE)
 _WRITE_QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’"}
+
+
+def _command_text_begins(content: str) -> int:
+    """Where the text of a command named by "the command" begins, or 0."""
+    found = _WRITE_COMMAND_INTRO_RE.match(content)
+    if found is None:
+        return 0
+    word = found.group("program")
+    named = word[0] in _WRITE_QUOTES or (
+        word.lower() != "which" and shutil.which(word, path=tool_process.TOOL_PATH))
+    return found.end() if named else 0
 
 
 def _unquoted(text: str) -> "str | None":
@@ -1068,8 +1085,9 @@ def _write_content(raw: str, *, given: bool = False) -> "str | None":
     if following:
         content, given = content[following.end():], True
     intro = _WRITE_CONTENT_INTRO_RE.match(content)
-    if intro:
-        content, given = content[intro.end():], True
+    begins = intro.end() if intro else _command_text_begins(content)
+    if begins:
+        content, given = content[begins:], True
     content = content.strip()
     quoted = _unquoted(content)
     if quoted is not None:
@@ -1090,8 +1108,8 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     write with no content would be an empty, truncating write to a file the
     person named: when the path or the content is indeterminate, None, the
     keyword stage dispatches nothing and the turn asks what to write. A
-    create carries create_only: a create never replaces a file. An append
-    carries append: its words land after what the file holds, and a file
+    create carries create_only: a create never replaces a file. An append, and an
+    add, carries append: its words land after what the file holds, and a file
     not there is created with them. An ask either destructive barrier
     declines (is_destructive_execution, is_destructive_intent) is not built
     here: the barrier, later in the ladder, keeps every ask it declines."""
@@ -1100,7 +1118,7 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
         return None
     following = _WRITE_THE_FOLLOWING_RE.match(text)
     match = (following or _WRITE_TARGET_FIRST_RE.match(text)
-             or _WRITE_CONTENT_FIRST_RE.match(text))
+             or _WRITE_CONTENT_FIRST_RE.match(text) or _WRITE_ADD_RE.match(text))
     if match is None:
         return None
     path = _write_target(match.group("target"))
@@ -1111,7 +1129,7 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     verb = match.group("verb").lower()
     if verb == "create":
         arguments["create_only"] = True
-    elif verb == "append":
+    elif verb in ("append", "add"):
         arguments["append"] = True
     return arguments
 
