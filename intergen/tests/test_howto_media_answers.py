@@ -19,3 +19,12 @@ def test_icon_and_cursor_themes_use_tweaks_or_the_welcomer():
     assert "Welcomer" in text
     assert "icons" in text and "cursor" in text
     assert "Settings → Appearance, to switch among" not in text
+
+
+def test_the_clock_text_covers_the_zone_the_clock_and_the_locale():
+    text = answer("media-how-do-i-change-the-timezone")
+    for setting in ("Automatic Time Zone", "Automatic Date & Time", "Region & Language"):
+        assert setting in text, setting
+    for word in ("time zone", "clock", "locale", "language", "formats"):
+        assert word in text.lower(), word
+    assert "set-timezone" in text
