@@ -18,6 +18,7 @@ a question, not watching a real-time dashboard.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -100,12 +101,46 @@ _DYNAMIC_COMMANDS: dict[str, list[list[str]]] = {
         ["systemctl", "--failed", "--no-legend", "--no-pager"],
         ["head", "-8"],
     ],
-    "recent_errors": [["journalctl", "-p", "err", "-n", "5", "--no-pager", "-o", "cat"]],
+    # As JSON, for one message can span hundreds of lines and no other form says where it
+    # ends (_a_line_a_message); --all, for without it a long message is left out as null.
+    "recent_errors": [["journalctl", "-p", "err", "-n", "5", "--no-pager", "-o", "json",
+                       "--output-fields=MESSAGE", "--all"]],
     "top_processes": [
         ["ps", "-eo", "pcpu,pmem,comm", "--sort=-pcpu", "--no-headers"],
         ["head", "-5"],
     ],
 }
+
+
+_COLOUR_RE = re.compile(r"\x1b\[[0-9;]*m")
+_MESSAGE_LETTERS = 300
+
+
+def _a_line_a_message(entries: str) -> str:
+    """The journal's JSON entries as text: of each message its first line that says something.
+
+    A core dump's message holds every module of the program and the stack of every thread.
+    Two of them were 33,000 letters: the 35B phrased none of the answers it was handed
+    those for, and the person got them raw (2026-12-22). The first line says what happened.
+    """
+    def text(field) -> str:
+        # journalctl writes a text with control bytes as the list of its bytes, and a
+        # field an entry holds twice as the list of its values.
+        if isinstance(field, list):
+            if all(isinstance(part, int) for part in field):
+                return bytes(field).decode("utf-8", errors="replace")
+            return text(field[0])
+        return field or ""
+
+    lines = []
+    for entry in entries.splitlines():
+        said = _COLOUR_RE.sub("", text(json.loads(entry).get("MESSAGE"))).splitlines()
+        lines += [line.strip()[:_MESSAGE_LETTERS] for line in said if line.strip()][:1]
+    return "\n".join(lines)
+
+
+#: The readings whose command prints something else than what is kept, each with its reader.
+_KEPT_AS = {"recent_errors": _a_line_a_message}
 
 
 # A live-state HEALTH/FAILURE ask — the class whose answer must be fresh or
@@ -810,6 +845,8 @@ class StateCache:
                 # timeout, exception — leaves the previous value in place, and
                 # that value then ages out through the freshness checks.
                 if result.returncode == 0:
+                    if key in _KEPT_AS:
+                        output = _KEPT_AS[key](output)
                     with self._lock:
                         self._cache[key] = CachedValue(
                             value=output,
