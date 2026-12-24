@@ -3253,64 +3253,12 @@ def _sets_out_a_text(act: "re.Match[str]") -> str:
     return f"set out {act['thing']}" if text else act.group()
 
 
-# "Remove", "clear" and their like take anything away, so what goes decides, and a
-# disk named beside it does not: "the app that fills up my disk" is an app, "my
-# disk cleared of errors" loses its errors, a drive removed "from the boot menu"
-# leaves a menu, and one removed "safely" is unplugged. Each is known by one of
-# these forms and by nothing less: "clear my disk of everything", "remove the old
-# partition from my disk" and "remove the app and my disk" are what they were.
-_TO_TAKE_AWAY = re.compile(r"\b(?P<verb>remove|delete|clear|uninstall|get\s+rid\s+of|purge|trash)(?=\s+(?P<rest>[^.;!?]*))")
-_SOME = r"(?:(?:all|any|both|each|every|some|of|other|" + _WHOSE + r")\s+)*"
-_IS_A_DISK = r"(?:" + _A_DISK_WORD + r"|sticks?|system|machine|computer|laptop|pc)"
-_UP_TO_THREE = r"(?:(?!(?:of|from|off|on|in|that|which|and|or|everything|all|files|data|contents)\b)[\w'’-]+\s+){0,3}?"
-_ITS_DISK = r"(?:" + _WHOSE + r"\s+)?" + _UP_TO_THREE + _IS_A_DISK
-_JUNK = (
-    _SOME + r"(?:(?:(?:old|older|unused|unneeded|unnecessary|temp|temporary|junk|duplicated?|broken|orphaned|stale|leftover|cached|obsolete|outdated|"
-    r"useless|unwanted)\s+)+(?!" + _IS_A_DISK + r"\b|kernels?\b|os\b|install|windows\b|everything\b|data\b)[\w-]+(?:\s+(?:files?|packages?))?"
-    r"|(?:errors?|junk|caches?|cached|virus(?:es)?|malware|spyware|adware|duplicates|leftovers|clutter|bloat(?:ware)?|garbage|rubbish|packages|"
-    r"cookies|thumbnails|warnings)(?:\s+files?)?)(?![\w'’-])")
-_A_PROGRAM = (r"(?:apps?|applications?|programs?|software|tools?|packages?|games?|services?|process(?:es)?|daemons?|drivers?|updates?|extensions?|plugins?|"
-              r"add-?ons?|themes?|scripts?|jobs?|tasks?|snaps?|flatpaks?|widgets?|virus(?:es)?|malware)")
-_ANOTHER_THING_GOES = tuple(re.compile(form) for form in (
-    # "my disk of errors", "old files from my drive"
-    _ITS_DISK + r"(?:\s+\w+ly)?\s+of\s+" + _JUNK,
-    _JUNK + r"\s+(?:from|off|on|in)\s+(?:of\s+)?" + _ITS_DISK + r"\b",
-    # "the drive I just plugged in from the boot menu"
-    r"(?:" + _WHOSE + r"\s+)?" + _UP_TO_THREE + _A_DISK_WORD + r"\b(?:(?!(?<!/)\b(?:everything|all|files|data|contents|from|off|and|or)\b)[^,])*?\s(?:from|off|in|on)\s+"
-    + r"(?:of\s+)?(?:" + _WHOSE + r"\s+)?(?:[\w-]+\s+)?(?:(?:boot\s*)?menu|side\s?bar|dock|desktop|list|launcher|panel|file\s+manager|files\s+app|fstab|crypttab|"
-    r"/etc/fstab|bookmarks|favou?rites|tray|slot|bay|boot\s+order|boot\s+entries|settings|there)\b",
-    # "the app that fills up my disk", "the thing that slows down my computer"
-    r"(?:" + _WHOSE + r"\s+)?" + _UP_TO_THREE.replace("(?!", "(?!" + _IS_A_DISK + r"\b|", 1) + r"(?:" + _A_PROGRAM + r"\s+(?:(?:that|which|who)|filling|using|eating|"
-    r"taking|hogging|slowing)|thing\s+(?:that|which)(?!\s+(?:is|was|sits?)\s+(?:on|in)\b))\b",
-    # "the disk icon", "my drive's entry"
-    r"(?:" + _WHOSE + r"\s+)?" + _UP_TO_THREE + _A_DISK_WORD + r"(?:['’]s)?\s+(?:usage\s+)?(?:icons?|shortcuts?|entr(?:y|ies)|bookmarks?|widgets?|indicators?|"
-    r"applets?|notifications?|warnings?|messages?)\b"))
-_UNPLUGGED = re.compile(r"(?:" + _WHOSE + r"\s+)?" + _UP_TO_THREE + r"(?:disks?|drives?|ssds?|hdds?|nvme|volumes?|sticks?)\b(?P<how>(?:\s+(?!(?:and|or|then|but)\b)[\w'’]+){0,6})")
-_AND_MORE = re.compile(r"(?:,|\b(?:and|or|plus|also|as\s+well\s+as|(?:along|together)\s+with)\b)\s*" + _SOME
-                       + r"(?:[\w-]+\s+)?(?:files|data|contents?|stuff|things|folders|documents|photos|pictures|everything|all)\b")
-
-
-def _names_what_goes(act: "re.Match[str]") -> str:
-    """The verb of _TO_TAKE_AWAY, or "take off" for it where another thing goes
-    than the disk that is named beside it."""
-    rest = act["rest"]
-    if (_AND_A_DISK.search(rest) or _AND_MORE.search(rest) or _KERNEL_OBJECT.search(rest) or _COMPONENT_OBJECT.search(rest)
-            or any(package_object_kind(name) for name in words_named(rest))):
-        return act.group()
-    unplugged = _UNPLUGGED.match(rest) if act["verb"] == "remove" else None
-    if ((unplugged and (re.search(r"\bsafely\b", unplugged["how"]) or re.search(r"\bsafely\s+$", act.string[:act.start()])))
-            or any(form.match(rest) for form in _ANOTHER_THING_GOES)):
-        return "take off"
-    return act.group()
-
-
 def in_the_plain_form(text: str, *, any_pronoun: bool = False) -> str:
     """``text`` with an act of erasure asked for in another form of its verb in
     the plain one ("I want my disk wiped": "i want wipe my disk"), where the act
     is on a disk, the system, a part of it or everything (asked_acts.py), so each
     reader below reads "wiped", "wiping" and "erasure" as it reads the plain
-    verb, with "set out" where a text is what is formatted (_TO_FORMAT), and with
-    "take off" where another thing goes than the disk beside it (_TO_TAKE_AWAY).
+    verb, and with "set out" where a text is what is formatted (_TO_FORMAT).
     ``any_pronoun`` counts "it" and "them" behind every verb, for a request
     that presses a refused one; else they count for the verbs that only erase."""
     def counts(thing: str, verb: str) -> bool:
@@ -3321,7 +3269,7 @@ def in_the_plain_form(text: str, *, any_pronoun: bool = False) -> str:
             head += opens + behind
         return any(kind.search(head) for kind in (
             _DESTRUCTIVE_INTENT_OBJECT, _KERNEL_OBJECT, _COMPONENT_OBJECT, _SYSTEM_OBJECT, _WHOLESALE_OBJECT))
-    return _TO_TAKE_AWAY.sub(_names_what_goes, _TO_FORMAT.sub(_sets_out_a_text, in_plain_form(text, counts)))
+    return _TO_FORMAT.sub(_sets_out_a_text, in_plain_form(text, counts))
 
 
 def is_destructive_intent(text: str, *, package: str = "") -> bool:

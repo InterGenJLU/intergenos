@@ -132,14 +132,6 @@ _ITS_CLAUSE = re.compile(
     r"looks?|reads?|got|gets|takes?|took|clicks?|beeps?|lost|does|did|still|just|no|never|always|\w+n't|\w+ed)\b.*)"
     r"|(?:(?:that|which) )?(?:i|we|you) (?P<our>\S.*))")
 _ASKS_ITSELF = re.compile(r" to (?:have|get|see|make|let|keep|be)\b")
-# "I want the app that fills up my disk removed": with a verb that takes anything away the app goes, and the disk of its
-# clause is no object. A clause that asks, or that is joined to more, is read as it stands.
-_TAKES_ANYTHING = frozenset(("remove", "delete", "clear", "uninstall", "get rid of", "purge", "trash"))
-_A_PROGRAMS_CLAUSE = re.compile(
-    r"(?:^| )(?P<whole>(?:the|my|this|that|these|those|our|any|every|all) (?:[\w'-]+ ){0,3}?(?:apps?|applications?|programs?|software|tools?|packages?|"
-    r"games?|services?|process(?:es)?|daemons?|drivers?|updates?|extensions?|plugins?|themes?|scripts?|jobs?|tasks?|snaps?|flatpaks?|widgets?|"
-    r"virus(?:es)?|malware|thing) (?:that|which) (?!(?:i|we|you|he|she|they)\b)"
-    r"(?:(?!(?:want|wants|need|needs|like|please|get|have|make|let|must|should|and|or|then|i|we|you)\b)[\w'/-]+ ?)+)$")
 _ENDS_HALF = _words("have has had was were am are is been be being just never already also and or then once still not no to "
                     "longer always got get did do does will would could should can may might must")
 # What a program, a page or a machine wants is told, not asked for.
@@ -429,9 +421,6 @@ class _Reading:
         """Each reading of the object that ends at ``last``, with where it begins, where the caller counts an act on it:
         the words shortly before, and a disk told by a clause that ends there."""
         begins = _object_before(self.words, last) if last >= 0 else None
-        program = _A_PROGRAMS_CLAUSE.search(" ".join(_clause(self.words, last + 1))) if verb in _TAKES_ANYTHING else None
-        if program:
-            return
         if begins is not None and begins <= last:
             its_words = self.words[begins:last + 1]
             # "The program that wiped my disk": this "that" is the program.
@@ -517,9 +506,7 @@ class _Reading:
             read = self.done if kind == "ed" else self.does if kind == "s" else self.doing
             found = read(i, verb, behind)
             if found is not None:
-                # "Safely removed" is unplugged: the word stays with the verb.
-                safely = ["safely"] if "safely" in words[found[0] + len(found[1]):i] else []
-                words[found[0]:i + 1] = [verb] + found[1] + safely
+                words[found[0]:i + 1] = [verb] + found[1]
                 changed, i = True, found[0]
         return changed
 
