@@ -2548,6 +2548,19 @@ _OPENS_WITH_A_VERB_RE = re.compile(
     r"then|now)\b[\s,!.]*)*(?P<verb>[a-z]+)\b", re.IGNORECASE)
 
 
+_ASKS_WHY_RE = re.compile(r"\s*(?:(?:but|and|so|ok(?:ay)?|no)[\s,]+)*why\b", re.IGNORECASE)
+_WHY_IT_WAS_OFFERED_WORDS = frozenset({"want", "wanted", "need", "offer", "offered", "not", "run"})
+
+
+def _asks_why_it_was_offered(text: str, command: str, args: "dict | None") -> bool:
+    """Whether a reply asks why the act just offered was offered: a "why" that
+    names nothing but the act and its object ("why would you install it?"), or
+    nothing at all ("why?"). It asks for the reason, never for the act."""
+    return (_ASKS_WHY_RE.match(text or "") is not None
+            and _content_words(text) - _WHY_IT_WAS_OFFERED_WORDS
+            <= {word.lower() for word in _staged_act_words(text, command, args)})
+
+
 def _is_the_staged_act_with_words_unread(text: str, command: str, tool: str,
                                          args: "dict | None") -> bool:
     """True for an imperative of the staged act itself that holds words the
@@ -9184,6 +9197,7 @@ LADDER_ACTS = (
     "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "look_taken_again",
     "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_ask_once",
+    "follow_up_why_told",
     "follow_up_question", "asked_act_changed",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
@@ -13515,6 +13529,14 @@ class ConversationRouter(RouterInterface):
         asked = without_the_result_clause(turn.user_input)
         carried = self._carries_an_earlier_subject(turn)
         refused = getattr(turn, "refused_offer", None)
+        if refused is not None and _asks_why_it_was_offered(
+                turn.user_input, refused[0], refused[3] if len(refused) > 3 else None):
+            # A "why" is answered: what the offer was for, and that nothing was
+            # run. The refused offer is not made again, and without its question
+            # mark the "why" is no request for the act ("why would you install it").
+            return Claim("follow_up_action", "firm", answerer="code",
+                         declining=(("turn:carried_subject", carried),),
+                         act=("follow_up_why_told", _s, refused, carried))
         if refused is not None and (
                 _NEGATION_WORDS & set(_reply_words(turn.user_input))
                 or self._asks_back_this_turn(turn.user_input)):
@@ -13740,6 +13762,26 @@ class ConversationRouter(RouterInterface):
         self._stage_single_offer(action=refused)
         result = self._ask_action_offer_once(refused[0], turn.user_input,
                                              turn.t0, "not-a-request")
+        self._stage("follow_up_action", "matched", since, result,
+                    carried_subject=carried)
+        return result
+
+    def _act_follow_up_why_told(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult":
+        """The follow_up_action entry's act on a "why" about the offer refused
+        the turn before: the question it answered and that nothing was run are
+        told, and no offer is made."""
+        _name, since, refused, carried = claim.act
+        turn.carried_subject = carried
+        asked = " ".join(str(refused[2] or "").split())
+        offered = f"I offered to run `{refused[0]}` for you"
+        result = RouteResult(
+            text=((f'You asked "{asked}", so {offered}. ' if asked else f"{offered}. ")
+                  + "You did not say yes to it, so I have not run it."),
+            source="refused_offer_explained", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="refused_offer_explained"))
+        self._append_history(turn.original_input, result.text)
+        self._record(result, turn.t0, "refused_offer_explained")
         self._stage("follow_up_action", "matched", since, result,
                     carried_subject=carried)
         return result
