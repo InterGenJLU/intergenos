@@ -67,7 +67,10 @@ _STATIC_COMMANDS: dict[str, list[list[str]]] = {
     # it already had, and `lspci` reads PCI configuration space to get it. It
     # is read ONCE, from sysfs, by read_display_adapters() below.
     "block_devices": [["lsblk"]],
-    "usb_devices": [["lsusb"]],
+    # usb_devices ("lsusb") DROPPED: libusb opens the socket described below before
+    # it lists anything, so in the daemon every poll failed; and a list of devices
+    # is many lines, which this cache never serves. A question about them is read
+    # when it is asked, from the kernel's own list (readings/usb.py).
     # network_interfaces ("ip -brief addr show") DROPPED: `ip` opens an
     # AF_NETLINK socket to talk to the kernel, which the daemon's hardened unit
     # denies via RestrictAddressFamilies (F-038). Each poll cycle the `ip` child
@@ -188,6 +191,8 @@ _QUERY_TO_CACHE = {
     "uptime": ["uptime", "how long"],
     "load_average": ["load", "load average"],
     "block_devices": ["block device", "lsblk", "drives", "partitions"],
+    # No value is held for it: the word still says that a clause asks about this
+    # machine (matches_state_keyword).
     "usb_devices": ["usb"],
     # network_interfaces mapping removed with its poll (see _STATIC_COMMANDS):
     # the `ip` netlink poll was dropped under F-038, so there is no grounded

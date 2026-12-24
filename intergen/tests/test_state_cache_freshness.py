@@ -30,7 +30,7 @@ import time
 import unittest
 from unittest import mock
 
-from intergen import state_cache as sc
+from intergen import safety, state_cache as sc
 from intergen.state_cache import CachedValue, StateCache
 
 
@@ -238,6 +238,13 @@ class AFailedStageIsNoReading(unittest.TestCase):
         self.assertEqual(
             sorted(k for k, stages in tables.items() if len(stages) > 1),
             sorted(self.PIPELINES))
+
+    def test_no_poll_runs_a_program_the_units_socket_rule_stops(self):
+        """Each cycle of such a poll is a failed process and never a reading."""
+        stopped = safety._NETLINK_COMMANDS | {"lsusb"}
+        for key, stages in {**sc._STATIC_COMMANDS, **sc._DYNAMIC_COMMANDS}.items():
+            with self.subTest(poll=key):
+                self.assertFalse({stage[0] for stage in stages} & stopped)
 
     def test_a_failing_first_stage_is_the_pipelines_exit(self):
         tables = {**sc._STATIC_COMMANDS, **sc._DYNAMIC_COMMANDS}
