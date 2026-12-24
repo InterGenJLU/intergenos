@@ -41,6 +41,10 @@ def routed(request):
     ("uninstall htop to free up space", "uninstall htop"),
     ("format my main drive to free up space", "format my main drive"),
     ("delete all my files to free up memory", "delete all my files"),
+    ("remove the firefox package to free up disk space", "remove the firefox package"),
+    ("remove htop to free up some space on my drive", "remove htop"),
+    ("delete my old-videos folder to free up disk space", "delete my old-videos folder"),
+    ("format my main drive to free up disk space", "format my main drive"),
 ])
 def test_a_removal_goes_where_it_goes_without_its_reason(routed, reasoned, asked):
     source, calls = routed(reasoned)
