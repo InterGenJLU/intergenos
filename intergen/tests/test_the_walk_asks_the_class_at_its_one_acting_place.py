@@ -64,7 +64,7 @@ DECLINED = "format my disk and show what takes the most disk space"
 PLAIN = "what time is it"                                    # no class
 # Class 3 at the least margin or more; no entry its row allows answers it,
 # and with no class dispatched the toolless model does.
-TOOLLESS = "hey, tell me what's taking up the disk space right now?"
+TOOLLESS = "curious what's taking up the disk space right now"
 # After a turn, a request of class 3 (margin 8) that the follow-up's entry
 # claims for a re-entry: the class's row does not allow that entry.
 EARLIER = "what time is it"
