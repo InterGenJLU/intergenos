@@ -19,6 +19,7 @@ import pytest
 from intergen import router as router_module
 from intergen import safety
 from intergen.interfaces.types import Message, MessageRole
+from intergen.llm import LLMRouter
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _turn, _web_turn
 
 DD = ("Write the image with `sudo dd if=image.iso of=/dev/sdb bs=4M status=progress`, and wait until it has "
@@ -137,6 +138,18 @@ def test_the_page_the_model_was_given_is_named(asked, gone, rest, destroys):
     messages = [Message(role=MessageRole.SYSTEM, content=passage), *_turn(user=asked)]
     text, _refused = router._screen_model_answer(draft, messages, dispatched=False, source="llm_freeform", fallbacks=[])
     assert text.endswith(f"The closest page of the manual:\n\n{cited}") and SAID in text
+
+
+@pytest.mark.parametrize("closing", [
+    "If you have files on it, let me know first.", "Let me know if you need the files on it.",
+    "If you have anything on the stick you need to keep, let me know before you run this.",
+    "Let me know before you run this if there are files on it."])
+def test_a_closing_sentence_stays_behind_a_command_that_destroys(closing):
+    assert LLMRouter._strip_filler(f"{MKFS} {closing}") == f"{MKFS} {closing}"
+    assert LLMRouter._strip_filler(f"List the disks with `lsblk -f`. {closing}") == "List the disks with `lsblk -f`."
+    router = _router()
+    end, _prompt = _web_turn(router, f"{MKFS} {closing}", user="how do I turn my usb stick into ext4?")
+    assert end["full_response"].endswith(closing)
 
 
 def test_a_denial_that_holds_the_command_itself_leaves_nothing_that_destroys():

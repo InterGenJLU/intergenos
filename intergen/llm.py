@@ -41,6 +41,7 @@ from intergen.interfaces.types import (
     EscalationMode, LLMResponse, Message, MessageRole, ToolCall, ToolSchema,
 )
 from intergen.interfaces.provenance import Provenance
+from intergen.wrong_command_trim import destroys
 
 logger = logging.getLogger(__name__)
 
@@ -3620,6 +3621,10 @@ class LLMRouter(LLMInterface):
         than a closing line, 10 of them everything). A text whose every
         sentence is filler is returned as it came: the delivery screens judge
         a reply, and this strip never makes a non-empty answer empty.
+
+        A text that destroys (wrong_command_trim.destroys) keeps every sentence: its
+        last one can be the warning, worn as a courtesy ("format it with `sudo
+        mkfs.ext4 /dev/sdb1`. If you have files on it, let me know first.").
         """
         filler = [
             r"\s*(?:(?:Please )?[Ff]eel free|[Dd]on't hesitate|"
@@ -3631,7 +3636,7 @@ class LLMRouter(LLMInterface):
             r"[Hh]ow (?:can|may) I (?:assist|help) you (?:further|more|today)?).*$",
         ]
         body = text.rstrip()
-        if not body:
+        if not body or destroys(body):
             return body
         # A sentence ends at a terminal mark (with any closing quote or
         # bracket) and a space, or at a line break; a clause at a comma,
