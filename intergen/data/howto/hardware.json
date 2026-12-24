@@ -105,7 +105,7 @@
     "triggers": [
       "how do I check my battery health"
     ],
-    "answer": "Read the battery information reported by UPower:\n```\nupower --dump\n```\nFor battery health, compare the reported full-charge capacity with the original design capacity when both are supplied. Current charge percentage tells you how full the battery is now, not how much capacity it has retained. Read cycle or capacity information only when the device reports it; a missing measurement is unavailable, not a healthy or failed battery.",
+    "answer": "Read the battery information reported by UPower:\n```\nupower --dump\n```\nFor battery health, compare the reported full-charge capacity with the original design capacity when both are supplied. Current charge percentage tells you how full the battery is now, not how much capacity it has retained. Read cycle or capacity information only when the device reports it; a missing measurement is unavailable, not a healthy or failed battery.\n\nThe charge is also shown in GNOME Settings → Power. Adjust the power settings in the same panel: \"Power Mode\" chooses between speed and a longer battery life, and \"Power Saving\" holds when the screen dims and blanks and when the laptop suspends by itself (\"Automatic Suspend\").",
     "doc_source": "intergen/data/readonly-state-map.json; packages/desktop/upower/package.yml",
     "requires": []
   },

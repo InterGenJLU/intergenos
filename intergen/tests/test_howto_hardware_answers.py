@@ -46,3 +46,10 @@ def test_cpu_explanation_does_not_rename_logical_processors_as_physical_cores(qu
     assert "CPU(s)" in item.answer
     assert "logical processors" in item.answer.lower()
     assert "not physical cores" in item.answer.lower()
+
+
+def test_battery_text_also_says_where_the_power_settings_are():
+    text = answer("hw-how-do-i-check-my-battery-health")
+    assert "Settings → Power" in text
+    for setting in ("Power Mode", "Power Saving", "Automatic Suspend"):
+        assert setting in text, setting
