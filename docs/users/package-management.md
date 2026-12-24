@@ -35,7 +35,9 @@ Downloads and installs the specified package. pkm automatically calculates and f
 ```bash
 sudo pkm upgrade --all
 ```
-Compares your installed packages against the synced index and installs newer versions for any packages that have them available. `pkm sync` (above) only refreshes the index; this is the command that actually changes what's on disk. A bare `pkm upgrade` with no package names and no `--all` refuses to run rather than silently mass-modifying the system — name specific packages instead if you only want to upgrade those (for example, `sudo pkm upgrade firefox`).
+Compares your installed packages against the synced index and installs newer versions for any packages that have them available. `pkm sync` (above) only refreshes the index; this is the command that actually changes what's on disk. A bare `pkm upgrade` with no package names and no `--all` refuses to run rather than silently mass-modifying the system — name specific packages instead if you only want to upgrade those (for example, `sudo pkm upgrade firefox`), or take the security fixes alone with `sudo pkm upgrade --security-only`.
+
+A new kernel comes with `--all` too, in the package `linux-kernel-pass2`, and starts at the next reboot. pkm says beside it that it is excluding `linux-kernel`: that is another package, the kernel's first build, and leaves nothing for you to do.
 
 When the package manager itself is among the packages with a newer version, `--all` upgrades pkm **first** and then re-runs itself under the new release for the rest of the queue (it says so before asking for your confirmation, which covers both halves). The remaining packages are therefore always installed by the code that ships with the new pkm, never by the code that is being replaced.
 
@@ -54,10 +56,13 @@ An upgraded service keeps running its old code until it is restarted. `--list` c
 
 ### Removing Software
 ```bash
-sudo pkm remove firefox
+sudo pkm remove audacity
 ```
 Uninstalls the named package. Unless you pass `--force`, pkm refuses when an
-installed package still depends on it. Orphaned packages are a separate,
+installed package still depends on it. That holds for the programs every
+installation carries, Firefox among them: the package `intergenos-basic-set`
+depends on them, and the Welcome app depends on it. Take those two out first, with
+`sudo pkm remove intergen-welcome intergenos-basic-set`, then the program. Orphaned packages are a separate,
 explicit operation: preview them with `pkm autoremove --dry-run`, then run
 `sudo pkm autoremove` and confirm the list if you want them removed.
 
