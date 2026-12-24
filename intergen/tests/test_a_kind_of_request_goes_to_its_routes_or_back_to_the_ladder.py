@@ -151,8 +151,10 @@ def test_the_contract_allows_a_class_the_entries_its_kind_stands_first():
 @pytest.mark.parametrize("name, fields, said", [
     ("read", {"first": frozenset({"elsewhere"})},
      "the kind 'read' names no stage of the ladder: elsewhere"),
-    ("read", {"routes": ("elsewhere",)},
+    ("read", {"routes": ("elsewhere",), "ahead": ()},
      "the kind 'read' names no route the walk holds: elsewhere"),
+    ("read", {"ahead": ("disks", "elsewhere")},
+     "the kind 'read' asks ahead what is no route of its own: elsewhere"),
     ("read", {"least_margin": 2},
      "the kind 'read' has a least margin that is none: 2"),
     ("read", {"least_margin": 0.0},
@@ -326,6 +328,26 @@ def test_the_persons_own_sudo_may_be_read_and_the_assistants_authority_not(
         ("read", ""), ("manual", facts), ("read", facts)]
 
 
+def test_the_disks_are_read_ahead_of_the_direct_answer_and_the_free_space_is_not(
+        walked, monkeypatch):
+    """What takes the space, and whether a program fits, have a lesser answer
+    of the direct answer's; the free space alone stays its own."""
+    from intergen.class_routes import disks
+    from intergen.tests.test_this_machines_disks_are_told_in_words import WHOLE, _report
+    monkeypatch.setattr(disks, "_walked", lambda: [_report("/", WHOLE)])
+    monkeypatch.setattr(router._disk_usage, "answer", lambda *_args, **_kwargs: "what takes the space")
+    texts = ("what is taking up space on my disk?", "Do I have enough free space to install a program that needs 10GB?",
+             "how much disk space is left?")
+    without = [_said(walked.router, text)[1] for text in texts]
+    assert without[0] == "what takes the space"
+    _kinds(monkeypatch, "read", **ON)
+    _namer(monkeypatch, rd.Named("read", 0.9))
+    takes, fits, left = [_said(walked.router, text)[1] for text in texts]
+    assert " is in use on the root filesystem (/). Its largest folders: `/home` 150.0 GiB" in takes
+    assert fits.startswith("10 GB ") and " on the root filesystem (/), where programs are installed" in fits
+    assert left == without[2]
+
+
 @pytest.mark.parametrize("text", [
     "how much snow is Millbrook, AL forecast to get this winter?",
     "What time does a pharmacy in Chicago, Illinois close today?"])
@@ -400,6 +422,38 @@ def test_an_entry_that_stands_first_answers_and_no_route_is_asked(
     walk = _Walk(walked, monkeypatch, ("direct_answer", "first"),
                  ("llm_freeform", "the floor"))
     assert (walk.answered(), walk.ran, asked) == ("first", ["direct_answer"], [])
+
+
+def test_a_route_asked_ahead_answers_before_an_entry_that_stands_first(
+        walked, monkeypatch, rows):
+    asked = _routes(monkeypatch, made_up=_answer("the route's"), other=None)
+    _the_row(monkeypatch, "other", "made_up")
+    _kinds(monkeypatch, "manual", ahead=("made_up",))
+    walk = _Walk(walked, monkeypatch, ("direct_answer", "first"),
+                 ("llm_freeform", "the floor"))
+    assert (walk.answered(), walk.ran, asked) == ("the route's", [], ["made_up"])
+    assert rows[1] == ("kind_route_answered", {
+        "kind": "manual", "route": "made_up", "passed_over": "direct_answer"})
+
+
+@pytest.mark.parametrize("given, answered, asked_in_all", [
+    ("first", "first", ["ahead"]), (None, "the floor", ["ahead", "silent"])])
+def test_a_route_asked_ahead_without_an_answer_leaves_the_turn_whole(
+        walked, monkeypatch, rows, given, answered, asked_in_all):
+    """The entry that stands first acts then as it does without the route,
+    and no route is asked twice."""
+    entries = (("direct_answer", given), ("identity", None), ("explain", None),
+               ("llm_freeform", "the floor"))
+    without = _Walk(walked, monkeypatch, *entries)
+    assert without.answered() == answered
+    asked = _routes(monkeypatch, silent=None, ahead=None)
+    _the_row(monkeypatch, "silent", "ahead")
+    _kinds(monkeypatch, "manual", ahead=("ahead",))
+    walk = _Walk(walked, monkeypatch, *entries)
+    assert (walk.answered(), walk.ran, walk.owed) == (answered, without.ran, without.owed)
+    assert asked == asked_in_all
+    assert [detail["routes"] for event, detail in rows if event == "kind_routes_declined"] == (
+        [] if given else [{"ahead": "it has no answer", "silent": "it has no answer"}])
 
 
 def test_where_no_route_answers_the_turn_is_given_back_whole(

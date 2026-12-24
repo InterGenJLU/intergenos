@@ -92,6 +92,10 @@ class DiskUsageReport:
     depth_limit: int = 0
     max_entries: int = 0
     root_readable: bool = True
+    # Every directory found by [bytes, files, dirs], and those that are not
+    # complete, where the caller asked for the tree.
+    tree: dict[str, list[int]] = field(default_factory=dict)
+    not_complete: set[str] = field(default_factory=set)
 
     @property
     def partial(self) -> bool:
@@ -144,8 +148,10 @@ def probe(root: str, *, budget_s: float = DEFAULT_BUDGET_S,
           depth_limit: int = DEFAULT_DEPTH_LIMIT,
           max_entries: int = DEFAULT_MAX_ENTRIES,
           size_kind: str = "allocated",
-          clock: Callable[[], float] = time.monotonic) -> DiskUsageReport:
-    """Measure what is under ``root`` within the bounds (see the module doc).
+          clock: Callable[[], float] = time.monotonic,
+          tree: bool = False) -> DiskUsageReport:
+    """Measure what is under ``root`` within the bounds (see the module doc);
+    with ``tree`` the report holds every directory, not the largest alone.
 
     Breadth-first over directories on the root's own filesystem, no symlink
     followed, a hard link counted once, every file's size added to each of its
@@ -278,6 +284,8 @@ def probe(root: str, *, budget_s: float = DEFAULT_BUDGET_S,
     # bounds left out, which the report's reasons say.
     report.largest_files = [UsageEntry(path=p, size=s, complete=True)
                             for s, p in sorted(largest, key=lambda t: (-t[0], t[1]))]
+    if tree:
+        report.tree, report.not_complete = sizes, incomplete
     report.elapsed_s = clock() - started
     return report
 

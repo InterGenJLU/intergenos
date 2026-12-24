@@ -61,12 +61,17 @@ def holds(words: str, phrases: tuple[str, ...]) -> bool:
                for phrase in phrases)
 
 
+def bare(words: str) -> str:
+    """The words of a request without its opening and what else stands aside."""
+    return _ASIDE.sub("", words)
+
+
 def asks_only(words: str, known: tuple[str, ...]) -> bool:
     """Whether every word of a request asks or is one of ``known``, alone or
     in the plural."""
     held = _ASKING.union(*(phrase.split() for phrase in known))
     return all(word in held or word.removesuffix("s") in held
-               for word in _ASIDE.sub("", words).split())
+               for word in bare(words).split())
 
 
 def subject(typed: str, rows: tuple[tuple[str, tuple[str, ...], str], ...],

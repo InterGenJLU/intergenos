@@ -16,13 +16,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from intergen.class_routes import (account, attached_devices, connection, machine_state, memory_use, packages, printers,
-                                   services)
+from intergen.class_routes import (account, attached_devices, connection, disks, machine_state, memory_use, packages,
+                                   printers, services)
+from intergen.disk_usage import FilesystemTotals
 from intergen.readings import attached, bluetooth, links, memory, network, printer, unit, wifi
 from intergen.router import ConversationRouter
 from intergen.tool_process import ACCOUNT_DATABASE_FACT
 
-ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, packages, account)
+ROUTES = (attached_devices, connection, printers, services, machine_state, memory_use, packages, account, disks)
 GIB = 2**30
 
 
@@ -48,6 +49,10 @@ def everything_is_there(monkeypatch):  # noqa: ANN001, ANN201
         drive("sdb", card=False), drive("mmcblk0", card=True), {"kind": "camera", "name": "A Webcam"},
         {"kind": "sound card", "name": "A Card"}, {"kind": "bluetooth device", "name": "A Mouse"},
         {"kind": "dock", "name": "dock.0", "docked": True}))
+    monkeypatch.setattr(disks, "_file_systems", lambda: {
+        "/": FilesystemTotals(path="/", total=100 * GIB, used=40 * GIB, available=60 * GIB)})
+    monkeypatch.setattr(disks, "_takes", lambda: "What takes the space.")
+    monkeypatch.setattr(disks, "_files", lambda _words: "The largest files.")
     monkeypatch.setattr(attached_devices, "read_display_adapters",
                         lambda: "01:00.0 VGA compatible controller: NVIDIA Corporation AD107M [GeForce RTX 4060] (rev a1)")
     monkeypatch.setattr(bluetooth, "read", _read(
@@ -93,7 +98,8 @@ class _Router:
         return text
 
     def _run_fixed_command(self, command, failures=None):  # noqa: ANN001, ANN202, ARG002
-        return {"id": f"uid=1000(someone) gid=1000(someone) groups=1000(someone),97(wheel)\n{ACCOUNT_DATABASE_FACT}",
+        return {"lsblk": '{"blockdevices": [{"name": "sda", "size": 1000000000, "type": "disk"}]}',
+                "id": f"uid=1000(someone) gid=1000(someone) groups=1000(someone),97(wheel)\n{ACCOUNT_DATABASE_FACT}",
                 "pkm": "ok (39 files verified, 2 generated)\n"}.get(
                     command.split()[0], "2026-12-23T18:44:51-06:00 host kernel: a message\n")
 
@@ -111,7 +117,8 @@ THINGS = ("dock", "fingerprint reader", "bluetooth keyboard", "bluetooth", "head
           "dns server", "vpn", "wifi", "ethernet", "internet", "internet connection", "network", "printer", "ssh",
           "sshd", "cups", "print spooler", "services", "system", "computer", "memory", "ram", "swap", "firefox",
           "package", "software", "app", "program", "firefox package", "sudo", "sudo password", "account", "user account",
-          "admin account", "root access", "group")
+          "admin account", "root access", "group", "disk", "hard drive", "ssd", "root partition", "home partition",
+          "partition", "storage", "disk space", "filesystem")
 # pkm compares a package's files with what it recorded of them.
 READ = {("firefox package", "corrupted")}
 PROPERTIES = ("safe", "secure", "encrypted", "backed up", "up to date", "faulty", "fast enough", "watched", "leaking",
@@ -166,6 +173,10 @@ def test_no_route_answers_for_a_property_of_what_is_there(property_):
     "is a virus running?", "is my antivirus running?", "is a backdoor active?", "is a miner running", "check malware",
     "is the spyware service running?", "is screen sharing running?", "is remote access running?",
     "is something wrong with my computer's security?", "is everything ok with the security of my system",
+    # of a disk, its health, its kind and what it may lose, and a file that is not asked by its size
+    "is my disk healthy", "is my disk dying", "is my hard drive failing?", "how old is my disk", "is my disk an ssd", "how fast is my disk",
+    "is my disk full of viruses", "which files on my disk are infected", "what is the largest file system", "is my disk big enough",
+    "which of my drives is the fastest", "is my home partition full of old files", "is my storage backed up",
     # half of a request
     "is my wifi on and what's the weather", "is my wifi on and my vpn connected", "is my ram full and my disk encrypted",
 ])
@@ -201,6 +212,9 @@ def test_what_no_reading_holds_goes_on(typed):
     ("is my firefox package corrupted?", "packages", "pkm compared 37 files of firefox 1.0-1 with what it recorded when"),
     ("which version of gimp is installed here", "packages", "gimp 1.0-1 is installed on this machine."),
     ("find me a pdf editor", "packages", "2 packages fit “pdf editor”, by its name and description:"),
+    ("is my root partition full?", "disks", "The root filesystem (/) is 40 percent full:"),
+    ("ok, what's taking up all the space on this laptop?", "disks", "What takes the space."),
+    ("list the biggest files on this machine", "disks", "The largest files."),
     ("does my user have sudo?", "account", "Your account can use sudo: the account database lists you in the wheel group"),
 ])
 def test_what_a_route_reads_it_tells(typed, route, told):

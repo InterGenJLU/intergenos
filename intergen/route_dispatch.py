@@ -325,6 +325,9 @@ TABLE = (
 #            place already
 #   routes   the kind's own routes (intergen/class_routes), asked in their
 #            order before any other entry acts
+#   ahead    those of its routes that are asked before the entries named
+#            first too: such an entry has an answer to what they read, and a
+#            lesser one
 #
 # Every other entry is passed over. Where none of these has an answer, the walk
 # goes on from the first entry it passed over, without the kind, and THE TURN
@@ -354,6 +357,7 @@ class Kind(NamedTuple):
     name: str
     first: frozenset[str] = frozenset()
     routes: tuple[str, ...] = ()
+    ahead: tuple[str, ...] = ()
     general: bool = True
     least_margin: float | None = None
     mark: str | None = NOT_DISPATCHING  # None: the kind is switched on
@@ -371,8 +375,8 @@ KINDS = (
     # a state of this machine, or a file on it
     _kind("read", "direct_answer ip",
           routes=("attached_devices", "connection", "printers", "services",
-                  "machine_state", "memory_use", "packages", "account", "files"),
-          general=False, least_margin=0.4),
+                  "machine_state", "memory_use", "packages", "account", "disks", "files"),
+          ahead=("disks",), general=False, least_margin=0.4),
     # how something is done here, or what it is
     _kind("manual", "explain", routes=("manual_page",), least_margin=0.5),
     # something live, or of the world outside
@@ -420,6 +424,9 @@ def kind_faults(stages, routes=()) -> tuple[str, ...]:  # noqa: ANN001
         if unheld:
             found.append(f"{said} names no route the walk holds: "
                          + ", ".join(unheld))
+        behind = [route for route in kind.ahead if route not in kind.routes]
+        if behind:
+            found.append(f"{said} asks ahead what is no route of its own: " + ", ".join(behind))
         least = kind.least_margin
         if least is not None and not (type(least) is float and 0 < least <= 1):
             found.append(f"{said} has a least margin that is none: {least!r}")

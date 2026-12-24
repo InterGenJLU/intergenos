@@ -9580,10 +9580,12 @@ class _DispatchTurn:
     kind_asked   whether the turn's kind has been asked.
     named        what the namer said, where its kind is followed.
     kind         the row of the kind that is followed on this turn, or None:
-                 none was named, or its own routes had no answer."""
+                 none was named, or its own routes had no answer.
+    routes_said  what each of its routes said that was asked and did not
+                 answer: none is asked twice."""
 
     __slots__ = ("rows", "text", "asked", "row", "margin", "kind_asked",
-                 "named", "kind")
+                 "named", "kind", "routes_said")
 
     def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
@@ -9594,6 +9596,7 @@ class _DispatchTurn:
         self.kind_asked = False
         self.named = None
         self.kind = None
+        self.routes_said = {}
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
 # for it. The table is closed and holds trace writers only: the route trail,
@@ -11051,7 +11054,8 @@ class ConversationRouter(RouterInterface):
         WHERE A KIND IS FOLLOWED (_ask_the_kind) its own routes are asked once,
         before the first entry that its row does not name first
         (route_dispatch.Kind) and that does not keep every turn it claims
-        (_keeps_its_turns). Where none has an answer THE TURN IS GIVEN BACK
+        (_keeps_its_turns); those its row names ahead, before an entry named
+        first too. Where none has an answer THE TURN IS GIVEN BACK
         WHOLE: no kind is followed from there on, nothing was passed over and
         nothing is owed, and every card, offer and refusal below stands as
         without a kind. So a kind changes a turn only where one of its own
@@ -11064,13 +11068,17 @@ class ConversationRouter(RouterInterface):
         entry that does not claim."""
         if dispatch is not None:
             self._ask_the_kind(turn, claim, dispatch)
-            if dispatch.kind is not None and not (
-                    self._keeps_its_turns(claim)
-                    or claim.stage in dispatch.kind.first):
-                yield Claim(None, "conditional", answerer="code",
-                            declining=claim.declining,
-                            act=("kind_route", claim.stage))
-                dispatch.kind = None
+            kind = dispatch.kind
+            if kind is not None and not self._keeps_its_turns(claim):
+                first = claim.stage in kind.first
+                routes = tuple(route for route in (kind.ahead if first else kind.routes)
+                               if route not in dispatch.routes_said)
+                if routes or not first:
+                    yield Claim(None, "conditional", answerer="code",
+                                declining=claim.declining,
+                                act=("kind_route", claim.stage, routes))
+                if not first:
+                    dispatch.kind = None
             if self._passes_over(turn, claim, dispatch):
                 self._commit_declining(turn, claim)
                 if at == len(LADDER_STEPS) - 1:
@@ -11654,7 +11662,8 @@ class ConversationRouter(RouterInterface):
     def _dispatch_act_kind_route(self, turn: "_LadderTurn", claim: "Claim"
                                  ) -> "RouteResult | None":
         """The dispatch's act before the first entry that the row of the
-        turn's kind does not name first: the kind's own routes, asked in
+        turn's kind does not name first, and before one it does for the routes
+        it names ahead: the kind's own routes, asked in
         their order until one answers. Where one does, what the entry owes
         where it does not win is committed, and the decision path and a row
         of the record say which route answered, and before which entry. A
@@ -11663,8 +11672,9 @@ class ConversationRouter(RouterInterface):
         stopped stays stopped. Where none answers, what each said is
         recorded."""
         dispatch = turn.dispatch
-        said = {}
-        for route in dispatch.kind.routes:
+        _act, before, routes = claim.act
+        said = dispatch.routes_said
+        for route in routes:
             try:
                 result = self._class_route(route, turn, dispatch.text)
             except TurnStopped:
@@ -11683,14 +11693,15 @@ class ConversationRouter(RouterInterface):
                                  verdict="kind_route", route=route,
                                  kind=dispatch.kind.name,
                                  margin=dispatch.named.margin,
-                                 before=claim.act[1])
+                                 before=before)
                 self._record_the_kind("kind_route_answered",
                                       kind=dispatch.kind.name, route=route,
-                                      passed_over=claim.act[1])
+                                      passed_over=before)
                 return result
             said[route] = "it has no answer"
-        self._record_the_kind("kind_routes_declined",
-                              kind=dispatch.kind.name, routes=said)
+        if before not in dispatch.kind.first:
+            self._record_the_kind("kind_routes_declined",
+                                  kind=dispatch.kind.name, routes=dict(said))
         return None
 
     def _ladder_opening(self, turn: "_LadderTurn") -> "RouteResult | None":
