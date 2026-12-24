@@ -55,7 +55,7 @@
     "triggers": [
       "where's the device manager on linux"
     ],
-    "answer": "There's no single \"Device Manager\" window, but the same information is easy to reach. GNOME **Settings → About** shows your core hardware, and **Disks** (gnome-disk-utility) covers storage. For a full device list, the terminal gives you exactly what Device Manager shows: PCI devices (`lspci`) and USB devices (`lsusb`). Tell me what device you're checking on and I'll run the right one.",
+    "answer": "There's no single \"Device Manager\" window, but the same information is easy to reach. GNOME **Settings → System → About** shows your core hardware, and **Disks** (gnome-disk-utility) covers storage. For a full device list, the terminal gives you exactly what Device Manager shows: PCI devices (`lspci`) and USB devices (`lsusb`). Tell me what device you're checking on and I'll run the right one.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   }

@@ -79,7 +79,7 @@
     "triggers": [
       "my microphone isn't working"
     ],
-    "answer": "Open GNOME Settings → Sound and check the \"Input\" section: pick the correct \"Input Device\" and speak — the input level bar should move. Also check Settings → Privacy → Microphone to be sure access isn't blocked. Mic input runs through PipeWire; `wpctl status` lists capture devices if you want to verify.",
+    "answer": "Open GNOME Settings → Sound and check the \"Input\" section: pick the correct \"Input Device\" and speak — the input level bar should move. Mic input runs through PipeWire; `wpctl status` lists capture devices if you want to verify.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },
@@ -89,7 +89,7 @@
     "triggers": [
       "my webcam isn't working"
     ],
-    "answer": "Most UVC webcams work out of the box on the built-in kernel driver. Check Settings → Privacy → Camera to confirm access isn't blocked, then test the camera in an app that uses it (video call, etc.). If you want to confirm the device is detected, I can list the video devices.",
+    "answer": "Most UVC webcams work out of the box on the built-in kernel driver. Test the camera in an app that uses it (video call, etc.). If a sandboxed app (a Flatpak) is the one that can't see it, check Settings → Privacy & Security → Cameras. If you want to confirm the device is detected, I can list the video devices.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

@@ -240,7 +240,7 @@
       "how do I set the machine name",
       "change my computer name"
     ],
-    "answer": "The computer's name (its hostname) is set with **`hostnamectl`**:\n```\nhostnamectl                              # show the current hostname\nsudo hostnamectl set-hostname <new-name>   # set a new one\n```\nUse a short name with letters, digits, and hyphens (no spaces). The change takes effect immediately — open a new terminal to see it in your prompt. You can also change it from **Settings → About → Device Name**.",
+    "answer": "The computer's name (its hostname) is set with **`hostnamectl`**:\n```\nhostnamectl                              # show the current hostname\nsudo hostnamectl set-hostname <new-name>   # set a new one\n```\nUse a short name with letters, digits, and hyphens (no spaces). The change takes effect immediately — open a new terminal to see it in your prompt. You can also change it from **Settings → System → About → Device Name**.",
     "action": {
       "command": "hostnamectl",
       "tool": "run_command"

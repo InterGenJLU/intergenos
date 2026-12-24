@@ -36,7 +36,7 @@
     "triggers": [
       "how do I adjust my screen brightness"
     ],
-    "answer": "Use the brightness slider in the top-right system menu, or your keyboard's brightness keys. You can also set it in GNOME Settings → Power. For automatic dimming on battery, that's also in Settings → Power.",
+    "answer": "Use the brightness slider in the top-right system menu, or your keyboard's brightness keys. Settings → Power holds the automatic side of it. Its switches are \"Automatic Screen Brightness\" and \"Dim Screen\".",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

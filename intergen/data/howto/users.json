@@ -10,7 +10,7 @@
       "what's the command to create a user",
       "how do I set up a new login"
     ],
-    "answer": "Create a user account (needs `sudo`):\n\n```\nsudo useradd -m <name>        # -m creates their home directory\nsudo passwd <name>            # set their password\n```\n\nTo let the new account use `sudo`, add them to the **wheel** group (that's the sudo-enabling group on InterGenOS):\n\n```\nsudo useradd -m -G wheel <name>     # create + grant sudo in one step\n# or for an existing user:\nsudo usermod -aG wheel <name>\n```\n\nYou can also manage accounts graphically in **Settings → Users**.",
+    "answer": "Create a user account (needs `sudo`):\n\n```\nsudo useradd -m <name>        # -m creates their home directory\nsudo passwd <name>            # set their password\n```\n\nTo let the new account use `sudo`, add them to the **wheel** group (that's the sudo-enabling group on InterGenOS):\n\n```\nsudo useradd -m -G wheel <name>     # create + grant sudo in one step\n# or for an existing user:\nsudo usermod -aG wheel <name>\n```\n\nYou can also manage accounts graphically in **Settings → System → Users**.",
     "doc_source": "wiki sysadmin/users-services.md",
     "requires": [
       "useradd"
