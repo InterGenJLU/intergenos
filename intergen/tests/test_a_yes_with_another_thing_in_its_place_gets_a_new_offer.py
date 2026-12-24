@@ -56,8 +56,10 @@ class AYesWithAnotherThingInItsPlaceGetsANewOffer(unittest.TestCase):
         self.assertIn('"diesel"', result.text)
 
     def test_a_yes_that_names_the_questions_own_place_changes_nothing(self):
-        _result, calls, _router = talk("what is the weather in Paris tomorrow?", "yes, in Paris")
-        self.assertEqual(calls, [("web_search", {"query": "weather in Paris tomorrow"})])
+        for reply in ("yes, in Paris", "yes in Paris"):
+            with self.subTest(reply):
+                _result, calls, _router = talk("what is the weather in Paris tomorrow?", reply)
+                self.assertEqual(calls, [("web_search", {"query": "weather in Paris tomorrow"})])
 
     def test_an_in_that_names_no_place_builds_no_search(self):
         for reply in ("yes, in a minute", "yes, in that case", "yes, at once", "yes, for sure"):

@@ -18,14 +18,15 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
                       "yes, how much does a whole house generator cost",
                       "yes please, search the web for how much a whole house generator costs",
                       "sure, look up how much a whole house generator costs",
-                      "ok, search online for how much a whole house generator costs"):
+                      "ok, search online for how much a whole house generator costs",
+                      "google how much a whole house generator costs, ok"):
             with self.subTest(reply):
                 _result, calls, _router = talk(QUESTION, reply)
                 self.assertEqual(calls, [("web_search", SENT)])
 
     def test_a_search_with_nothing_named_is_the_one_offered(self):
         for reply in ("search the web", "do a web search", "yes, do a web search", "please search the internet", "search", "ok, search",
-                      "go online", "search the web, thanks", "look it up; yes", "google it, please"):
+                      "go online", "search the web, thanks", "look it up; yes", "google it, please", "yes, and look it up"):
             with self.subTest(reply):
                 _result, calls, _router = talk(QUESTION, reply)
                 self.assertEqual(calls, [("web_search", SENT)])
@@ -40,14 +41,15 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
                 self.assertEqual(calls, [("web_search", SENT)])
 
     def test_beside_anything_else_the_search_is_shown_again_and_not_sent(self):
-        for reply in ("search the web! I live in Reno", "my knee hurts, look it up", "search the web, don't"):
+        for reply in ("search the web! I live in Reno", "my knee hurts, look it up", "search the web, don't", "do it go online"):
             with self.subTest(reply):
                 result, calls, router = talk(QUESTION, reply)
                 self.assertEqual((calls, str(router._conv.pending_search_offer)), ([], SENT["query"]))
                 self.assertIn(f'search for exactly "{SENT["query"]}"', result.text)
 
     def test_a_search_that_names_something_is_no_yes_to_the_offer(self):
-        for reply, sent in (("search the web for flights to rome", ["flights to rome"]), ("don't search the web", []), ("search my files for it", []),
+        for reply, sent in (("search the web for flights to rome", ["flights to rome"]), ("ok, google the price of gold", ["the price of gold"]),
+                            ("don't search the web", []), ("search my files for it", []),
                             ("how much does a whole house generator cost?", [])):
             with self.subTest(reply):
                 _result, calls, _router = talk(QUESTION, reply)
@@ -59,6 +61,12 @@ class AYesThatRepeatsTheQuestionSendsTheSearchShown(unittest.TestCase):
                 result, calls, router = talk(words)
                 self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
                 self.assertIn("What would you like me to look up?", result.text)
+
+    def test_a_no_behind_the_yes_sends_nothing_and_ends_the_offer(self):
+        for reply in ("ok, no", "ok no"):
+            with self.subTest(reply):
+                _result, calls, router = talk(QUESTION, reply)
+                self.assertEqual((calls, router._conv.pending_search_offer), ([], None))
 
     def test_a_yes_that_says_more_still_sends_nothing(self):
         for reply in ("yes, do a web search for how much a whole house generator costs in Ohio",
