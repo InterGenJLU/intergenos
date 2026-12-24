@@ -111,6 +111,7 @@ headerbar.igc-header, headerbar.igc-header:backdrop {{
 /* Plain-language action headline — the OBJECT of consent, the card's LARGEST
    element so the user reads WHAT is being asked before any classification. */
 .igc-headline {{ font-size: 18pt; font-weight: 700; color: {_TEXT}; }}
+.igc-headline-long {{ font-size: 11pt; }}
 /* Template-missing fallback: the verbatim tool: args in monospace — the exact
    form, visually marked as raw (not a friendly summary). */
 .igc-headline-mono {{ font-family: monospace; font-size: 13pt; font-weight: 700;
@@ -168,8 +169,9 @@ button.igc-ghost {{ color: {_TEXT_DIM}; background-image: none;
 # (_headline_view); measured, the window then fits a screen of 1366x768.
 LONG_HEADLINE_CHARS = 200
 LONG_HEADLINE_HEIGHT = 160
-# A file write's card gives its room to the text: its headline scrolls past two
-# lines, what was read from outside before it past three, and its rows for the
+# A file write's card gives its room to the text: a headline past two lines
+# stands in smaller letters, three lines at once, so that a long path shows its
+# file's name, and scrolls past those; what was read from outside before it past three, and its rows for the
 # technical reader stand in a view of this height.
 WRITE_HEADLINE_CHARS = 76
 WRITE_HEADLINE_HEIGHT = 66
@@ -377,10 +379,10 @@ class _DialogApp(Gtk.Application):
         brings, scrolls inside the window, with its scrollbar always drawn:
         the answer buttons stay on the screen and it is seen that more
         follows."""
-        label = _badge(text, ["igc-headline"])
         if len(text) <= chars:
-            return label
-        return self._scrolling(label, height)
+            return _badge(text, ["igc-headline"])
+        small = ["igc-headline-long"] if chars == WRITE_HEADLINE_CHARS else []
+        return self._scrolling(_badge(text, ["igc-headline", *small]), height)
 
     def _scrolling(self, child: Gtk.Widget, height: int) -> Gtk.ScrolledWindow:
         """``child`` in a view of this height that scrolls, its scrollbar always

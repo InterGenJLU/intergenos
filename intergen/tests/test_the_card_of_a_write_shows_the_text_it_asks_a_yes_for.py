@@ -177,12 +177,18 @@ shown.present()
 for _ in range(80):
     while GLib.MainContext.default().pending(): GLib.MainContext.default().iteration(False)
     GLib.usleep(1000)
-print(json.dumps([shown.get_height(), list(said(body))]))
+def hidden(widget):
+    if isinstance(widget, Gtk.ScrolledWindow):
+        upright = widget.get_vadjustment(); yield round(upright.get_upper() - upright.get_page_size())
+    child = widget.get_first_child()
+    while child: yield from hidden(child); child = child.get_next_sibling()
+print(json.dumps([shown.get_height(), list(said(body)), list(hidden(body))]))
 """
 
 
 def drawn_window(spec):
-    """(its height, every text in it) of the window itself, on a private display."""
+    """(its height, every text in it, how much each scrolling part hides) of the
+    window itself, on a private display."""
     with tempfile.TemporaryDirectory(prefix="w-") as run:
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": run, "XDG_RUNTIME_DIR": run,
                "PYTHONPATH": str(Path(web_server.__file__).parents[1]), "PYTHONDONTWRITEBYTECODE": "1",
@@ -248,9 +254,16 @@ class EverySurfaceShowsTheText(unittest.TestCase):
         card = the_card(LONG, [searched("w" * 90), read("~/" + "n" * 200), read("~/b"), read("~/c")],
                         source=Provenance.USER_IMPLIED,
                         path="~/" + "a-long-folder/" * 6 + "a-note.txt")
-        height, texts = drawn_window(for_the_window(card))
+        height, texts, _ = drawn_window(for_the_window(card))
         self.assertIn(LONG, texts)
         self.assertLessEqual(height, 768 - 32)
+
+    @unittest.skipUnless(shutil.which("gtk4-broadwayd"), "gtk4-broadwayd is not installed here, so no window is drawn")
+    def test_a_long_path_shows_its_files_name_at_once(self):
+        home = str(Path.home())
+        spec = for_the_window(the_card(path=f"{home}/{'f' * max(1, 84 - len(home))}/the-file-that-is-written.conf"))
+        self.assertGreater(len(spec["headline"]), 145)
+        self.assertEqual(drawn_window(spec)[2][0], 0, "part of the headline is out of sight")
 
     def test_the_text_is_cleaned_as_the_other_fields_are(self):
         text = "a‮b\x1b[2J​c\ud800"

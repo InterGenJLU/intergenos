@@ -513,6 +513,8 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 12px;
+  /* Each sign as it will stand in the file: the code font joins some (!=, ->). */
+  font-variant-ligatures: none;
   margin: 0 0 8px;
 }
 .gate-text:focus-visible { outline: 1px solid var(--accent); }
