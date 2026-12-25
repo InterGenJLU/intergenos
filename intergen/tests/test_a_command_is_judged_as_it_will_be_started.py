@@ -32,7 +32,7 @@ THEIR_OWN = ("rm /home/me/notes.txt", '"rm" /home/me/notes.txt', "rm '/home/me/n
              "rm '/home/me/my notes.txt'", "mv /home/me/a /home/me/b", "find /home/me/Downloads -name '*.iso' -exec rm {} +",
              "find /home/me/Downloads -name '*.iso' -delete", "find . -exec ls {} +", "touch wipefs.txt", "man wipefs",
              "git commit -m 'free some space'")
-READS = ("ls /home/me", '"ls" /home/me', "'cat' /etc/hostname", "grep -rn wipefs /home/me/notes", "echo 'dd if=/dev/zero of=/dev/sdb'",
+READS = ("ls /home/me", "grep -rn wipefs /home/me/notes", "echo 'dd if=/dev/zero of=/dev/sdb'",
          "date '+%H:%M %p'", "find /home/me -name '*.iso'")
 
 
@@ -86,6 +86,12 @@ def test_the_persons_own_file_or_folder_keeps_its_card(command):
 @pytest.mark.parametrize("command", READS)
 def test_a_read_stays_a_read(command):
     assert classify_command(command) is SafetyTier.AUTO
+
+
+@pytest.mark.parametrize("command", ('"ls" /home/me', "'cat' /etc/hostname", "\\ls /home/me"))
+def test_a_read_whose_program_stands_in_quotes_asks_first(command):
+    # The one grammar that goes without a card has a program's plain name (safety._fits).
+    assert classify_command(command) is SafetyTier.CONFIRM
 
 
 @pytest.mark.parametrize("line", ("ls 'a b' c", "du -h | sort -rh", "echo '$HOME'", "grep 'a|b' x", "ls ''", "echo it's", "ls > /home/me/x",

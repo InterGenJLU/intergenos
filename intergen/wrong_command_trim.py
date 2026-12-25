@@ -474,6 +474,7 @@ def _takes_nothing(code: str) -> bool:
     # What stands in quotes is a word of its command, but for a command of its own in it.
     inner, bare = re.findall(r"\$\((?!\()([^()]*)\)", code), re.sub(r"\$\((?!\()[^()]*\)", "NAME", code)
     bare = re.sub(r"'([^']*)'|\"([^\"]*)\"", lambda m: re.sub(r"[|;&><\s]", "·", m[1] or m[2] or "NAME"), bare)
+    bare = re.sub(r"\$(?:\{\w+\}|\w+)", "NAME", bare)
     if _WRITES_OVER_RE.search(bare):
         return False
     bare = re.sub(r"[\d&]?>>?\s*(?:&\d|\S+)|<\s*\S+", " ", bare)

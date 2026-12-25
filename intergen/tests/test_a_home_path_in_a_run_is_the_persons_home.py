@@ -64,17 +64,20 @@ class AHomePathInARunIsThePersonsHome(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_the_program_is_handed_the_path_in_the_home_folder(self):
-        for command, words in (
-                ("cat ~/notes.txt", ["cat", f"{HOME}/notes.txt"]),
-                ("ls -1 ~/judge-output-fixture", ["ls", "-1", f"{HOME}/judge-output-fixture"]),
-                ("wc -w ~/Documents/Draft.txt", ["wc", "-w", f"{HOME}/Documents/Draft.txt"]),
-                ("ls -lt ~", ["ls", "-lt", HOME]),
-                ("du -sh ~/", ["du", "-sh", f"{HOME}/"]),
-                ('cat ~/"My Files"/a ~/b', ["cat", f"{HOME}/My Files/a", f"{HOME}/b"])):
+        for command, words, cards in (
+                ("cat ~/notes.txt", ["cat", f"{HOME}/notes.txt"], []),
+                ("ls -1 ~/judge-output-fixture", ["ls", "-1", f"{HOME}/judge-output-fixture"], []),
+                ("wc -w ~/Documents/Draft.txt", ["wc", "-w", f"{HOME}/Documents/Draft.txt"], []),
+                ("ls -lt ~", ["ls", "-lt", HOME], []),
+                ("du -sh ~/", ["du", "-sh", f"{HOME}/"], []),
+                # A word that is quoted in part is outside the one grammar that goes
+                # without a card (safety._fits): it asks, and shows the path it starts with.
+                ('cat ~/"My Files"/a ~/b', ["cat", f"{HOME}/My Files/a", f"{HOME}/b"],
+                 [f"/usr/bin/cat '{HOME}/My Files/a' {HOME}/b"])):
             with self.subTest(command=command):
                 here = _Registry()
                 self.assertTrue(here.run(command).success)
-                self.assertEqual((here.ran, here.cards), ([words], []))
+                self.assertEqual((here.ran, here.cards), ([words], cards))
 
     def test_every_other_tilde_stays_as_typed(self):
         for command in ("ls ~someone", "ls '~/a'", 'ls "~/a"', "ls \\~/a", "ls a~/b", "ls ~*",

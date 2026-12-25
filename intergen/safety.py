@@ -2887,16 +2887,16 @@ def classify_command(command: str, _piped: bool = False,
                      _root: list[str] | None = None) -> SafetyTier:
     """The safety tier of a shell command, judged as it will be started.
 
-    The line is read without the quotes it does not need (_as_started) by the one
-    strong classifier (_tier_of_command), and a command it holds for the person's
-    consent is refused where the destructive barrier holds it
-    (is_destructive_execution): what is declined in the person's own words is not
-    offered on a card when the model proposes it, whatever program carries it. A
-    command that only reads or prints such words (grep, echo) keeps its tier. The
-    arguments and the tiers are _tier_of_command's."""
-    command = _as_started(command)
+    The line is read as it stands by the one strong classifier (_tier_of_command),
+    which takes the quotes a name does not need off by itself, and a command it holds
+    for the person's consent is refused where the destructive barrier, asked of the
+    line without those quotes (_as_started), holds it (is_destructive_execution): what
+    is declined in the person's own words is not offered on a card when the model
+    proposes it, whatever program carries it. A command that only reads or prints such
+    words (grep, echo) keeps its tier. The arguments and the tiers are
+    _tier_of_command's."""
     tier = _tier_of_command(command, _piped=_piped, _egress=_egress, _root=_root)
-    if tier is SafetyTier.CONFIRM and is_destructive_execution(command):
+    if tier is SafetyTier.CONFIRM and is_destructive_execution(_as_started(command)):
         logger.warning("Command blocked: it carries a destructive one: %s", glass.redact_secret_shapes(command)[:80])
         return SafetyTier.BLOCKED
     return tier
