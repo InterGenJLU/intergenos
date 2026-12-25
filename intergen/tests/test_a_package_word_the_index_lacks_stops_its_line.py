@@ -496,7 +496,9 @@ class TheActsObjectsAreTheOnesThePersonTyped(unittest.TestCase):
             _verdict, marker = safety.screen_capability_claim(draft)
             self.assertEqual(safety._no_package_claim(marker)[1], word)
             for locked in (True, False):
+                # The reply where the manual has no page to add to it.
                 with self.subTest(question=question, floor="locked" if locked else "native"), \
+                        mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None), \
                         mock.patch("intergen.safety.shutil.which", side_effect=_which):
                     _assert_route(self, draft, question, locked, reply)
             with self.subTest(question=question, path="browser"):
