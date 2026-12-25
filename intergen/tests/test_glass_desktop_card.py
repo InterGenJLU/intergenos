@@ -70,7 +70,7 @@ def _standin_zenity(tmp_path, monkeypatch, module, *, code, stderr=""):
         "#!/usr/bin/python3\nimport sys\nsys.stdin.read()\n"
         f"sys.stderr.write({stderr!r})\nsys.exit({code})\n")
     program.chmod(0o700)
-    monkeypatch.setattr(module.shutil, "which", lambda name: str(program))
+    monkeypatch.setattr(module.shutil, "which", lambda name, **_: str(program))
 
 
 @pytest.mark.parametrize("code,choice,outcome", [
@@ -338,7 +338,7 @@ def test_zenity_send_display_failure_records_not_shown(tmp_path, monkeypatch):
 
 def test_zenity_send_deadline_records_unknown_visibility(tmp_path, monkeypatch):
     path = _record(tmp_path, monkeypatch)
-    monkeypatch.setattr(consent_modal.shutil, "which", lambda name: "/usr/bin/zenity")
+    monkeypatch.setattr(consent_modal.shutil, "which", lambda name, **_: "/usr/bin/zenity")
 
     def deadline(*args, **kwargs):
         raise subprocess.TimeoutExpired(["/usr/bin/zenity"], 0.2)

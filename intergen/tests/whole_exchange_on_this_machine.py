@@ -167,7 +167,7 @@ def this_machine(router: ConversationRouter, *, route: bool):
             # The machine's readings: this router's read-only commands print PRINTS; every program is on the PATH.
             mock.patch.object(router, "_run_fixed_command", side_effect=prints),
             mock.patch("intergen.disk_usage.answer", return_value=DISK_USAGE),
-            mock.patch("intergen.safety.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch("intergen.safety.shutil.which", side_effect=lambda name, **_: f"/usr/bin/{name}"),
             mock.patch("intergen.safety._indexed_packages", return_value=INDEX),
             mock.patch("intergen.router._indexed_packages", return_value=INDEX),
             mock.patch("intergen.router._posture_secure_boot", return_value=SECURE_BOOT),

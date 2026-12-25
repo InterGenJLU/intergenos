@@ -137,7 +137,7 @@ class _Machine:
             mock.patch.object(self._router, "_da_disk_usage", types.MethodType(
                 router_module.ConversationRouter._da_disk_usage, self._router)),
             mock.patch("intergen.disk_usage.answer", side_effect=probe),
-            mock.patch("intergen.safety.shutil.which", side_effect=lambda n: f"/usr/bin/{n}"),
+            mock.patch("intergen.safety.shutil.which", side_effect=lambda n, **_: f"/usr/bin/{n}"),
             mock.patch("intergen.safety._indexed_packages", return_value=INDEX),
             mock.patch("intergen.router._indexed_packages", return_value=INDEX),
             mock.patch("intergen.router._posture_secure_boot", return_value=SECURE_BOOT),
@@ -427,7 +427,7 @@ class TheShapeBeyondTheThirtyTwo(unittest.TestCase):
         # command whose program is not on this machine is not named.
         swap, updates = SUBJECTS["swap"], SUBJECTS["updates"]
         shown = ("free -h", PRINTS["free -h"])
-        with mock.patch("intergen.safety.shutil.which", side_effect=lambda n: f"/usr/bin/{n}"):
+        with mock.patch("intergen.safety.shutil.which", side_effect=lambda n, **_: f"/usr/bin/{n}"):
             reply = safety.stopped_state_reply(
                 [(swap, shown), (updates, ("", UPDATES))],
                 request="why is the swap so full and why does the update not open", cause=True)
@@ -563,7 +563,7 @@ class TheWholeRoute(unittest.TestCase):
             with self.subTest(floor="locked" if locked else "native"), \
                     FixedMachine(names=False), \
                     mock.patch("intergen.safety.shutil.which",
-                               side_effect=lambda n: f"/usr/bin/{n}"):
+                               side_effect=lambda n, **_: f"/usr/bin/{n}"):
                 result, decisions, _regens, _streamed = _route_recorded(
                     draft, draft, question, locked=locked)
                 self.assertEqual(result.text, expected)

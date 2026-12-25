@@ -133,7 +133,7 @@ ASKED_FOR_NO_ACT = ("hey debug the browser",
 NAMED = ("install vlc", "To get VLC:\n\n```bash\nsudo pkm install vlc\n```", "vlc")
 
 
-def _which(name):
+def _which(name, **_):
     return f"/usr/bin/{name}"
 
 
