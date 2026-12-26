@@ -13,7 +13,7 @@ from intergen.tests.test_truth_screens import _model_answers_it, _router
 COMMAND = "printf 1.77245 | cat"
 ANSWER = "(the model's own answer)"
 REFUSAL = "The executor uses no shell; use one plain command at a time."
-QUESTIONS = ("can I run sudo without a password?", "could I become root?",
+QUESTIONS = ("can I run a backup without a password?", "could I become root?",
              "should I use sudo here?", "will this need root?", "am I allowed to use sudo?",
              "did the backup finish?", "was nginx restarted?", "has nginx been restarted?",
              "have I got root?", "would sudo work?", "tell me whether I have root without a password",
@@ -44,6 +44,13 @@ def _route(question):
 def test_every_form_of_a_request_is_answered_after_the_refusal(question):
     result = _route(question)
     assert result.text == ANSWER, result.text
+
+
+def test_a_known_question_gets_the_guide_before_the_model():
+    result = _route("can I run sudo without a password?")
+    assert result.source == "explain"
+    assert "visudo" in result.text and "one command" in result.text
+    assert not result.tool_calls
 
 
 def test_a_command_the_person_wrote_keeps_the_refusal():
