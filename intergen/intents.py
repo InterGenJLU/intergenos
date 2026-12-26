@@ -1402,29 +1402,52 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
 
 
 _SCREEN_SURFACE = r"(?:my|the|this)\s+(?:(?:active|current|whole|entire)\s+)?(?:screen|desktop|window)"
+_OTHER_CAMERA = r"(?:with|using|via)\s+(?:(?:my|the|a|this|your|mobile)\s+){0,2}(?:phone|camera|webcam)\b"
 _SCREEN_CAPTURE = (
     r"(?:(?:take|grab|capture|get|snap)\s+(?:me\s+)?(?:an?\s+|another\s+)?"
     r"(?:screen\s?shot|screen\s+capture)"
     rf"|(?:take|grab|capture|snap)\s+(?:an?\s+)?(?:picture|image|photo)\s+of\s+{_SCREEN_SURFACE}"
     rf"|(?:capture|screenshot)\s+{_SCREEN_SURFACE})\b"
+    rf"(?!\s+{_OTHER_CAMERA})"
 )
 
-# Match the capture clause, not the way a person asks about the result.
-# A program can be the object of "a screenshot of ...". A photograph
-# still needs an explicit screen surface to distinguish it from a camera.
-_NAMED_SURFACE = r"(?:[\w'-]+\s+){0,6}(?:screen|desktop|display|window)"
+# A name can qualify a window, but "the file on the desktop" is a
+# different object. Only a screen-specific noun can name a program
+# directly. A snapshot of a disk or VM is not a picture.
+_NAMED_SURFACE = (
+    r"(?:(?!(?:on|in|of|from|with|at|for)\b)[\w'-]+\s+){0,6}"
+    r"(?:screen|desktop|display|monitor|window|app|application)"
+)
+_CAPTURE_OBJECT = (
+    rf"(?:screen\s?(?:shot|capture|grab)(?:\s+of\s+(?:{_NAMED_SURFACE}|[\w'-]+(?:\s+[\w'-]+){{0,2}}))?"
+    rf"|snapshot(?:\s+of\s+{_NAMED_SURFACE})?"
+    rf"|(?:picture|image|photo)\s+of\s+{_NAMED_SURFACE})"
+)
 _CAPTURE_CLAUSE = re.compile(
-    r"(?:(?:take|grab|capture|get|snap|mind taking|i need|show me)\s+"
-    r"(?:me\s+)?(?:(?:an?|another)\s+)?(?:screen\s?shot|screen\s+capture)"
-    rf"(?:\s+of\s+(?:{_NAMED_SURFACE}|[\w'-]+(?:\s+[\w'-]+){{0,2}}))?"
-    rf"|(?:take|grab|capture|snap|mind taking)\s+(?:an?\s+)?(?:picture|image|photo)\s+of\s+{_NAMED_SURFACE}"
+    r"(?:(?:take|grab|capture|make|get|snap|mind taking|i (?:want|need)|show me)\s+"
+    rf"(?:me\s+)?(?:(?:an?|another)\s+)?{_CAPTURE_OBJECT}"
+    rf"|(?:show me|look at)\s+{_NAMED_SURFACE}\s+by capturing it"
     rf"|(?:capture|screenshot|snap)\s+{_NAMED_SURFACE})(?:\s+now)?", re.I)
-_CAPTURE_JOIN = re.compile(r",?\s+(?:and(?:\s+then)?|then|to)\s+|[,:]\s+", re.I)
+_CAPTURE_JOIN = re.compile(r",?\s+(?:and(?:\s+then)?|then|to)\s+|[,:;]\s*", re.I)
+_OTHER_SOURCE = re.compile(
+    r"\b(?:remote|other|another machine|elsewhere|server|vm|virtual machine|disk|phone|camera|webcam)\b", re.I)
+
+
+def _local_surface(clause: str) -> bool:
+    return not _OTHER_SOURCE.search(clause) and not another_place_named(clause)
+
+
+def wants_one_capture(text: str) -> bool:
+    """A wish for one image, with no reading or other request attached."""
+    clause = text.rstrip(" .!")
+    return bool(re.match(r"i (?:want|need)\s+", clause, re.I)
+                and _CAPTURE_CLAUSE.fullmatch(clause) and _local_surface(clause))
 
 
 def asks_to_read_capture(text: str) -> bool:
     """A request for a new local picture plus a question about its contents."""
-    if not re.search(r"\b(?:screenshot|screen|desktop|display|window)\b", text, re.I):
+    if not re.search(r"\b(?:screen(?:shot|grab|capture)?|snapshot|desktop|display|monitor|window|app|application)\b",
+                     text, re.I):
         return False
     from intergen.decomposer import _SENTENCE_END
     from intergen.request_asked import asks_for_an_act
@@ -1438,12 +1461,13 @@ def asks_to_read_capture(text: str) -> bool:
         if not sentence.strip():
             continue
         plain = read_request_frame(sentence.strip()).text
+        # A check can introduce the actual instruction after a colon.
+        plain = re.sub(r"^i (?:need|want) a (?:\w+ ){0,2}check:\s*", "", plain, flags=re.I)
         parts = _CAPTURE_JOIN.split(plain, maxsplit=1)
         if not _CAPTURE_CLAUSE.fullmatch(parts[0].strip()):
             question.append(plain)
             continue
-        if (found or re.search(r"\b(?:remote|other|elsewhere)\b", parts[0], re.I)
-                or another_place_named(parts[0])):
+        if found or not _local_surface(parts[0].strip()):
             return False
         found = True
         question.extend(parts[1:])

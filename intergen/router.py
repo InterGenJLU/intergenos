@@ -73,7 +73,7 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               names_a_program_context,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
-                              own_account_arm, without_another_place)
+                              own_account_arm, wants_one_capture, without_another_place)
 from intergen.memory import (MemoryManager, PointsAt, _FORGET_DECLINED, _RESET_RE,
                              _ForgetDeclined, _said_as_a_forget,
                              fact_cache_text, fact_key)
@@ -19148,6 +19148,10 @@ class ConversationRouter(RouterInterface):
         # shape: a recall question, a stated preference or a reported
         # complaint. Anything else is not the memory slot's.
         kind, key, value = MemoryManager.classify_declarative(user_input)
+        # "I want a screenshot" asks for an act now. A format preference
+        # such as "I like screenshots in PNG" stays with memory.
+        if kind and (wants_one_capture(user_input) or asks_to_read_capture(user_input)):
+            return lapses, None
         if kind == "recall":
             return lapses, ("recall",)
         if kind in ("preference", "complaint"):
@@ -22380,10 +22384,11 @@ class ConversationRouter(RouterInterface):
         pattern's, and the one the patterns cannot make: a request to open,
         launch, start or run an application that is here is a launch
         (_launch_claim), for only this machine's menu holds their names."""
-        if asks_to_read_capture(user_input):
+        picture_only = wants_one_capture(user_input)
+        if picture_only or asks_to_read_capture(user_input):
             return MatchResult(intent_id="take_screenshot", score=1.0,
                                layer="keyword", tool_name="take_screenshot",
-                               keyword_evidence={"rule": "capture_with_question",
+                               keyword_evidence={"rule": "capture_only" if picture_only else "capture_with_question",
                                                  "words": user_input,
                                                  "matched_input": user_input})
         typed, user_input = user_input, read_request_frame(user_input).text
