@@ -45,6 +45,9 @@ _ACCOUNT = re.compile(
     r"(?:add|create|make|set up) (?:me )?(?:an? |another )?(?:new )?(?:local |standard )?"
     r"(?:user(?: account)?|account)(?: (?:named|called) [\w.-]+)?"
     r"(?: for (?:my )?[\w-]+)?", re.I)
+_REMOVE_USER = re.compile(
+    r"(?:remove|delete) (?:the |my |a |an )?(?:local |standard )?"
+    r"(?:user(?: account)?|account)(?: (?:named |called )?(?!package$|app$|program$)[\w.-]+)?", re.I)
 _CLOSE_PORT = re.compile(
     r"(?:quick one[:,] )?(?:close (?:the )?(?:(?:tcp )?port ([0-9]{1,5})|ssh port)"
     r"|(?:tcp )?port ([0-9]{1,5}) is open[.,] (?:please )?close it)", re.I)
@@ -63,6 +66,10 @@ def change_step(typed: str) -> tuple[str, str] | None:
         return "account", (
             "In Settings → System → Users, unlock the panel and choose Add User. "
             "Leave Administrator off for a standard account.")
+    if _REMOVE_USER.fullmatch(text):
+        return "remove_user", (
+            "In Settings → System → Users, unlock the panel, select the account "
+            "and choose Remove User. Check which files you want to keep first.")
     folder = _UNPLACED.fullmatch(text)
     if folder:
         name = folder["before"] or folder["after"]

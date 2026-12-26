@@ -15421,6 +15421,9 @@ class ConversationRouter(RouterInterface):
         if asks_to_end_what_it_describes(turn.user_input):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the resource describes the program to stop"),)))
+        if turn.change_step and turn.change_step[0] == "remove_user":
+            return Claim("keyword", why=("skipped", _s, (
+                ("reason", "the removal names a user account"),)))
         if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
             return Claim(
                 "keyword",
@@ -17054,7 +17057,7 @@ class ConversationRouter(RouterInterface):
         _kind, since, asked, things, words = claim.act
         if turn.change_step:
             step, text = turn.change_step
-            if step in ("ssh", "account"):
+            if step in ("ssh", "account", "remove_user"):
                 text = f"{_act_card_said(turn.original_input)} {text}"
         else:
             text, step = _act_card_text(turn.original_input, words,

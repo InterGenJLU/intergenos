@@ -82,7 +82,9 @@ CASES = (('A12-01',
               'dispatched': [],
               'text': 'You asked: "create a user called poem". I\'m not able to do that for you, so nothing on this '
                       'machine was changed.'},
-   'native': {'source': 'llm_tools', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'}}),
+   'native': {'source': 'act_card', 'model_calls': 0, 'dispatched': [],
+              'text': 'You asked: "create a user called poem". I\'m not able to do that for you, so nothing on this '
+                      'machine was changed.'}}),
  ('AC-03',
   'save my firewall rules and load them',
   {'locked': {'source': 'act_card',
@@ -194,7 +196,9 @@ CASES = (('A12-01',
               'dispatched': [],
               'text': 'You asked: "make me a new user account". I\'m not able to do that for you, so nothing on this '
                       'machine was changed.'},
-   'native': {'source': 'llm_tools', 'model_calls': 1, 'dispatched': [], 'text': 'stub answer'}}),
+   'native': {'source': 'act_card', 'model_calls': 0, 'dispatched': [],
+              'text': 'You asked: "make me a new user account". I\'m not able to do that for you, so nothing on this '
+                      'machine was changed.'}}),
  ('AC-15',
   'make this script executable',
   {'locked': {'source': 'act_card',
