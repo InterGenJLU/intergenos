@@ -19468,6 +19468,30 @@ class ConversationRouter(RouterInterface):
         opening = self._compound_opening
         return text if not opening or text.startswith(opening) else opening + text
 
+    def _already_summarized(self, part: str, result: RouteResult) -> bool:
+        """Whether the part already gave the person a local reading.
+
+        A template can also describe a change or quote a typed command.
+        Only a reading linked to its own read-only call qualifies here.
+        """
+        link = result.answer_linkage
+        if not link or not result.handled or not result.text:
+            return False
+        if link.kind == "cache" or link.renderer in (
+                "system_reading", "system_reading_unavailable", "temperature_sensors",
+                "disk_usage_probe", "sysfs_probe", "ip_handler", "security_posture",
+                "subject_reading", "clock", "pkm_record"):
+            return True
+        if (link.kind != "dispatch" or link.renderer not in ("template", "llm_synth", "failed_run")
+                or len(result.tool_calls) != 1 or not _reading_stage_question(part)):
+            return False
+        call = result.tool_calls[0]
+        return (call.name == link.tool and call.call_id == link.call_id
+                and call.name in TOOLS_THAT_LOOK and self._tools.only_reads(call)
+                and not _the_command_is_the_request(part, call.arguments.get("command", ""))
+                and not self._asks_about(part.lower(), "raw", "verbatim", "full output",
+                                         "full table", "exact output"))
+
     def _handle_parts(self, decomposition: DecomposedQuery, *,
                       decide_only: bool = False) -> RouteResult:
         """The parts of a split request, each by its own route, and their answers as one."""
@@ -19496,10 +19520,10 @@ class ConversationRouter(RouterInterface):
         last = [self._live_reading_of_a_part(part) is not None for part in decomposition.sub_queries]
         for i, sub_query in sorted(enumerate(decomposition.sub_queries, 1), key=lambda part: last[part[0] - 1]):
             _tsub = time.monotonic()
-            # A fixed reading is already a summary, including when the
+            # A displayed reading is already a summary, including when the
             # check failed. A second draft can contradict the measurement.
             # Record both clauses, but show the sentence only once.
-            if i - 1 in readings and summarizes_previous_reading(sub_query):
+            if i - 1 in readings:
                 reading = readings[i - 1]
                 glass.emit("prompt", "subquery", detail={
                     "index": i, "of": len(decomposition.sub_queries),
@@ -19522,8 +19546,9 @@ class ConversationRouter(RouterInterface):
             finally:
                 self._compound_back_reference = ""
                 self._compound_earlier_parts = []
-            if (sub_result.answer_linkage and sub_result.answer_linkage.renderer in
-                    ("system_reading", "system_reading_unavailable", "temperature_sensors")):
+            if (i < len(decomposition.sub_queries)
+                    and summarizes_previous_reading(decomposition.sub_queries[i])
+                    and self._already_summarized(sub_query, sub_result)):
                 readings[i] = sub_result
             for _ran in sub_result.tool_results:
                 _out = (getattr(_ran, "content", "") or "").strip()

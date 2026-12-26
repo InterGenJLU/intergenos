@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 """A fixed reading already answers a request for its summary."""
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
+from intergen.interfaces.types import ToolResult
+from intergen.tests.test_router_dispatch_provenance import DF_OUTPUT, LSCPU_OUTPUT
 from intergen.tests.whole_exchange_on_this_machine import (
     PRINTS, router_without_a_model, the_model_drafts, this_machine)
 
@@ -74,3 +77,33 @@ def test_a_third_part_keeps_its_own_number(locked):
     assert result.text.endswith(f"**1.** {READING}\n\n**2.** Kernel version: 6.0-example.")
     assert result.text.count("93Gi") == 1
     assert not result.used_llm
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("wording", ["a summary", "a short summary", "a brief summary",
+                                    "a one line summary", "a one-line summary"])
+@pytest.mark.parametrize("first, command, output, expected", [
+    ("Check my disk space and ", "df -h", DF_OUTPUT, "Disk: 50 GB used of 100 GB"),
+    ("What is my CPU? Then ", "lscpu", LSCPU_OUTPUT, "CPU: Example X1"),
+    ("What is my hostname and ", "hostname", "maple", "Your hostname is maple."),
+])
+def test_a_template_answers_the_summary_once(locked, wording, first, command, output, expected):
+    router = router_without_a_model(locked=locked)
+
+    def read(call, **kwargs):
+        assert call.name == "run_command" and call.arguments["command"] == command
+        return ToolResult(call_id=call.call_id, name=call.name, content=output, executed=True)
+
+    router._tools.execute = Mock(side_effect=read)
+    usage = SimpleNamespace(total=100 * 10**9, used=50 * 10**9, free=50 * 10**9)
+    question = first + "write " + wording + "."
+    with this_machine(router, route=True), patch("shutil.disk_usage", return_value=usage):
+        result = router.route(question)
+    assert result.text.startswith(expected) and result.text.count(expected) == 1
+    assert result.text == router._conv.transcript[-1][1]
+    router._tools.execute.assert_called_once()
+    assert result.answer_linkage.call_id == result.tool_calls[0].call_id
+    assert result.answer_linkage.renderer == "template"
+    assert not result.used_llm
+    router._llm.chat.assert_not_called()
+    router._llm.stream_with_tools.assert_not_called()
