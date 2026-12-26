@@ -152,6 +152,7 @@ def test_each_regeneration_sends_one_system_message_first(
 #: assistant's messages.
 SITES = {
     ("intergen/router.py", "ConversationRouter._build_messages"): "request",
+    ("intergen/router.py", "ConversationRouter._read_screenshot"): "request",
     ("intergen/router.py",
      "ConversationRouter._build_system_map_messages"): "request",
     ("intergen/router.py", "ConversationRouter._try_llm_tools"): "request",

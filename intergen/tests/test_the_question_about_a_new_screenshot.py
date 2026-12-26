@@ -111,7 +111,9 @@ def test_capture_is_the_input_to_its_question(question, locked):
     result, calls, attempts = exchange(question, locked)
     assert calls == [("take_screenshot", {"source": "screenshot"})]
     assert len(attempts) == 1
+    from intergen.tests.test_every_model_request_sends_one_system_message_first import one_system_message_first
     messages = attempts[0]["messages"]
+    assert one_system_message_first(messages)
     assert any(m["content"] == question for m in messages if m["role"] == "user")
     image, text = messages[-1]["content"]
     assert image == {"type": "image_url", "image_url": {"url": PICTURE}}
