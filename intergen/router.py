@@ -21019,6 +21019,16 @@ class ConversationRouter(RouterInterface):
         # to save a refusal, however long it is.
         if not text or is_refusal(text):
             return None
+        # A refusal to compose the requested text can fall outside the
+        # general refusal screen. Keep ordinary greetings like "I can't wait".
+        if declines(text) and any(
+                declines(sentence) and _WRITING_ASKED_RE.search(sentence)
+                for sentence in re.split(r"(?<=[.!?])\s+|\n+", text)):
+            return None
+        if (named and _asks_back(text) and _REQUEST_FRAME_RE.match(text)
+                and not re.search(r"[.!?]\s|\n", text)
+                and not re.search(r"\bquestions?\b", named[0], re.I)):
+            return None
         if not named and "```" not in text and len(text) < 120:
             return None
         if text in (honest_action_fallback(), honest_no_selfoffer_fallback()):

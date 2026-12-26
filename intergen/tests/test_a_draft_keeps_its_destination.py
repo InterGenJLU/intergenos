@@ -165,3 +165,33 @@ def test_a_draft_about_the_system_keeps_the_manual(subject):
     router = _router_with_hit(BODY)
     _, kind, citation, _ = router._grounding_of(f"Write a short note about {subject} and save it to {PATH}")
     assert (kind, citation) == ("wiki", CITATION)
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("answer", [
+    "I cannot compose a note about the ferry, as I have not read any information about "
+    "the ferry from the machine. I cannot save a note to a file on the machine either, "
+    "as I have not been given permission to write to that file.",
+    "I won't compose the requested note.",
+    "Could you give me the details for the note?",
+    "   ",
+])
+def test_no_file_offer_for_a_decline_or_a_request_for_details(locked, answer):
+    router = router_without_a_model(locked=locked)
+    question = "Compose a note about the ferry and save the note to ~/Documents/Boat Times.md."
+    the_model_drafts(router, answer, locked=locked)
+    with this_machine(router, route=True), mock.patch.object(router._tools, "execute") as execute:
+        reply = router.route(question)
+        execute.assert_not_called()
+    assert router._conv.pending_action_offer is None
+    assert "I can save the draft" not in reply.text
+
+
+def test_a_draft_of_questions_is_still_a_draft():
+    router = router_without_a_model(locked=True)
+    body = "Could you change the ending? Which character would you keep?"
+    the_model_drafts(router, body, locked=True)
+    with this_machine(router, route=True), mock.patch.object(router._tools, "execute") as execute:
+        router.route("Write two questions for a book club. Save that to ~/book.md.")
+        execute.assert_not_called()
+    assert router._conv.pending_action_offer[3]["content"] == body
