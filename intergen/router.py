@@ -61,7 +61,7 @@ from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
                                  analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface, negated_spans,
                                  refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
-                                 writing_with_context, written_content_spans)
+                                 quoted_example, writing_with_context, written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
@@ -10133,7 +10133,7 @@ def _act_card_set_aside(typed: str, asks_for_an_act=None  # noqa: ANN001
     the reader the card hands); without a reader each such part is. A part
     that asks for text for the person is set aside only with a reader
     (_act_card_text_asked, or the decomposer's written-content scope)."""
-    if _act_card_described_text_asked(typed, asks_for_an_act):
+    if quoted_example(typed) or _act_card_described_text_asked(typed, asks_for_an_act):
         return [], [("text", typed.strip())]
     kept: "list[str]" = []
     aside: "list[tuple[str, str]]" = []
@@ -14671,13 +14671,13 @@ class ConversationRouter(RouterInterface):
                  "person's own how-to does not answer" if assistant_actor
             else None)
         if (not turn.decomposition.needs_decomposition and not _explain_skip
-                and writing_with_context(turn.original_input)):
+                and (writing_with_context(turn.original_input) or quoted_example(turn.original_input))):
             # The named inputs describe the requested text. Looking for
             # actual files here would answer a question nobody asked.
             return Claim("explain", "firm", answerer="model",
                          act=("model_explanation", _s,
-                              (("reason", "background for the requested writing"),),
-                              (("writing_with_context", True),), readings))
+                              (("reason", "a writing request or a quoted example"),),
+                              (("text_only", True),), readings))
         prior, records, notes, answer = (
             (False, (), (), None) if (turn.carried_subject or turn.forget_in_compound
                                       or compound or turn.live_beside

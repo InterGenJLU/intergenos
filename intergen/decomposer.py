@@ -685,8 +685,23 @@ _WRITTEN_CONTENT = re.compile(
     r"(?:says?|shows?|describes?))\b", re.IGNORECASE)
 
 
+_QUOTED_EXAMPLE = re.compile(
+    r"""^\s*(?:(?:in|from)\s+(?:[\w-]+\s+){0,5}[\w-]+,\s*)?"""
+    r"""(?:what\s+does\s+(?:(?:the|this)\s+[\w-]+\s+)?"""
+    r"""(?P<example>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|`[^`]+`)\s+mean(?:\s+here)?"""
+    r"""|(?:please\s+)?(?:write|draft|compose)\s+(?:a\s+)?(?:note|message|sentence)\s+saying\s+"""
+    r"""(?P<note>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’))\s*[.?!]*\s*$""", re.I)
+
+
+def quoted_example(query: str) -> bool:
+    """A quotation to explain or reproduce, with no act outside it."""
+    return _QUOTED_EXAMPLE.fullmatch(query) is not None
+
+
 def written_content_spans(query: str) -> list[tuple[int, int]]:
     """Words named as the requested writing, through their sentence's end."""
+    if quoted_example(query):
+        return [(0, len(query))]
     spans = []
     for found in _WRITTEN_CONTENT.finditer(query):
         end = _SENTENCE_END.search(query, found.end())
