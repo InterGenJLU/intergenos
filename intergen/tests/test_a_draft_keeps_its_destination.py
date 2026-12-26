@@ -97,3 +97,38 @@ def test_a_writer_never_picks_the_destination(question):
         assert router._conv.pending_action_offer[3] == {"path": os.path.expanduser(PATH), "content": BODY}
     else:
         assert router._conv.pending_action_offer is None
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("writing", ["Write a packing list for the lake",
+                                     "Write two lines of dialogue for an astronaut"])
+def test_saving_that_draft_never_tries_to_store_a_fact(tmp_path, locked, writing):
+    from intergen.memory import MemoryManager
+
+    router = router_without_a_model(locked=locked)
+    router._memory = MemoryManager(tmp_path / "memory.db")
+    the_model_drafts(router, BODY, locked=locked)
+    with (this_machine(router, route=True),
+          mock.patch.object(router._tools, "execute") as execute,
+          mock.patch.object(router._memory, "extract_and_store", wraps=router._memory.extract_and_store) as store):
+        result = router.route(f"{writing} and save that to {PATH}")
+        store.assert_not_called()
+        execute.assert_not_called()
+    assert result.source == "llm_freeform"
+    assert result.text.startswith(BODY)
+    assert router._conv.pending_action_offer[3] == {"path": os.path.expanduser(PATH), "content": BODY}
+
+
+@pytest.mark.parametrize("request_text", ["save that my car is blue", "remember that my car is blue",
+                                           "save that for later"])
+def test_memory_keeps_its_own_requests(tmp_path, request_text):
+    from intergen.memory import MemoryManager
+
+    router = router_without_a_model(locked=True)
+    router._memory = MemoryManager(tmp_path / "memory.db")
+    with this_machine(router, route=True):
+        result = router.route(request_text)
+    assert result.source == "memory"
+    assert router._conv.pending_action_offer is None
+    if "blue" in request_text:
+        assert "blue" in result.text

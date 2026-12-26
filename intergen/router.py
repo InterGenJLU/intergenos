@@ -19315,6 +19315,12 @@ class ConversationRouter(RouterInterface):
         beside = MemoryManager.remember_beside(user_input, self._carried_out)
         as_typed = (MemoryManager.remember_beside(typed, self._carried_out)
                     if typed else None)
+        # In "write ... and save that to a file", "that" names the draft.
+        # Only set aside the trailing file clause, never a separate fact.
+        clause = as_typed or beside
+        if (clause and clause[0].casefold().startswith("save that ")
+                and _named_draft_save(typed or user_input)):
+            return None
         if as_typed is None or "\n" in typed.strip():
             return as_typed or beside
         if beside is None:
