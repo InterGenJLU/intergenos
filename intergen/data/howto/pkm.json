@@ -403,7 +403,7 @@
       "how can I list pending upgrades",
       "how do I see if updates are available"
     ],
-    "answer": "Run `pkm list upgradable` in a terminal to compare installed packages with the cached package index. For a fresh check, run `sudo pkm sync` first. It contacts the configured repositories to refresh the index. If that fails, the cached list may be out of date.\n\nNeither step installs anything. Stop after the list. The separate `pkm upgrade` operation is for installing upgrades.",
+    "answer": "Run `pkm list upgradable` in a terminal to compare installed packages with the cached package index. For a fresh check, run `sudo pkm sync` first. It contacts the configured repositories to refresh the index. If that fails, the cached list may be out of date.\n\nNeither step installs anything. A full upgrade skips held packages and can leave the kernel unchanged. To install what the list shows, run `sudo pkm upgrade --all`.",
     "doc_source": "pkm/cli.py, cmd_update and cmd_list",
     "requires": [
       "pkm"

@@ -258,7 +258,8 @@ def test_specific_instructions_are_local_and_never_act(router, question, require
     for phrase in required:
         assert phrase in result.text
     if "check for updates" in question:
-        assert "sudo pkm upgrade" not in result.text
+        assert result.text.index("pkm list upgradable") < result.text.index("sudo pkm upgrade --all")
+        assert "Neither step installs anything" in result.text
 
 
 @pytest.mark.parametrize("object_name", ["the text", "a file"])
