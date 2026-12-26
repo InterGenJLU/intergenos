@@ -201,3 +201,27 @@ def test_package_message_after_updating(router, monkeypatch, followup, has_subje
         assert "pkm unhold <name>" in result.text and "security" in result.text
     else:
         assert result.source != "explain"
+
+
+@pytest.mark.parametrize("subject", ["my NAS", "the network share", "my computer"])
+def test_disk_capacity_follows_the_subject(router, monkeypatch, subject):
+    from intergen.tests.test_a_reading_that_ran_is_said_as_it_ran import _Registry
+    from intergen.tests.test_this_machines_disks_are_told_in_words import _filled
+
+    registry = _Registry({})
+    reads = []
+
+    def totals(path):
+        reads.append(path)
+        return _filled(500, 40)
+
+    monkeypatch.setattr("intergen.disk_usage.filesystem_totals", totals)
+    monkeypatch.setattr(router._tools, "execute", registry.execute)
+    router.reset_conversation_state()
+    result = router.route(f"Is {subject} running out of disk space?")
+    assert not registry.ran
+    if subject == "my computer":
+        assert reads and "40 percent full" in result.text
+    else:
+        assert not reads
+        assert "NAS storage" in result.text and "mount path" in result.text
