@@ -76,7 +76,7 @@
       "is there a package for something",
       "how do I find out the package name"
     ],
-    "answer": "Search the repositories with **pkm**:\n\n```\npkm search <term>\n```\n\nFor example `pkm search editor` lists matching packages with a short description. Once you know the name, `pkm info <name>` shows the full details, and `pkm install <name>` installs it.",
+    "answer": "Search the repositories with **pkm**:\n\n```\npkm search <term>\n```\n\nFor example `pkm search editor` lists matching packages with a short description. Once you know the name, `pkm info <name>` shows the full details.",
     "doc_source": "wiki packages/package-manager.md",
     "requires": [
       "pkm"
@@ -441,6 +441,32 @@
     ],
     "answer": "An installed program can have files in several folders. Run `pkm files firefox` for Firefox, or replace `firefox` with another installed package name. The list shows the paths tracked by the package manager. Firefox includes `/usr/bin/firefox` and `/usr/lib/firefox/firefox`. Your personal profile is separate.\n\nIf you want to install Firefox first, run `sudo pkm install firefox` and review the proposed changes before confirming.",
     "doc_source": "pkm/cli.py, cmd_files and packages/extra/firefox/package.yml",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
+    "id": "pkm-update-failure",
+    "domain": "pkm",
+    "triggers": [
+      "what if the system update fails",
+      "what if the upgrade does not work"
+    ],
+    "answer": "Stop and copy the exact error and the package name. If `sudo pkm sync` failed, the index may be stale. Check the connection and retry the sync before upgrading. If `sudo pkm upgrade --all` failed, some packages may already have changed. Keep the output and check which step failed before retrying. Paste the error here without private details so I can help narrow it down.",
+    "doc_source": "pkm/cli.py, cmd_update and cmd_upgrade",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
+    "id": "pkm-repeat-update",
+    "domain": "pkm",
+    "triggers": [
+      "how do I repeat the system update",
+      "how do I run the package upgrade again"
+    ],
+    "answer": "My previous reply offered an update. It did not start one. To run it yourself, open a terminal and run `sudo pkm sync`. If that succeeds, run `sudo pkm upgrade --all`. Read the proposed changes before you confirm.",
+    "doc_source": "pkm/cli.py, cmd_update and cmd_upgrade",
     "requires": [
       "pkm"
     ]

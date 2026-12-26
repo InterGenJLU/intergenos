@@ -186,7 +186,7 @@ def test_package_holds_are_separate_from_the_upgrade(router, question):
 def test_package_message_after_updating(router, monkeypatch, followup, has_subject):
     from intergen.tests.test_truth_screens import _model
 
-    first = reply(router, "how do I update my system")
+    first = reply(router, "how do I update my system" if has_subject else "how do I install software?")
     assert "pkm" in first
     answer = "The previous update was only explained."
     monkeypatch.setattr(router._llm, "chat", _model(answer, answer)[0])
@@ -275,3 +275,38 @@ def test_screen_text_keeps_the_capture_as_its_subject(router, object_name):
     else:
         assert result.source == "decomposed"
         assert "vision" not in result.text
+
+
+@pytest.mark.parametrize("question,phrase", [
+    ("How do I undo it?", "no command that undoes a whole update"),
+    ("What if it fails?", "exact error"),
+    ("How do I run that again?", "sudo pkm upgrade --all"),
+])
+def test_update_followups_teach_without_replaying(router, question, phrase):
+    assert "pkm sync" in reply(router, "how do I update my system")
+    result = router.route(question, decide_only=True)
+    assert result.source == "explain" and phrase in result.text
+    assert not router._pending_action_offer and not result.tool_calls
+    assert "--yes" not in result.text
+
+
+@pytest.mark.parametrize("question,phrases", [
+    ("How do I empty the trash?", ("Files", "Empty Trash", "permanent")),
+    ("How do I get a deleted file back?", ("Files", "Restore From Trash")),
+    ("How do I set an alarm?", ("Clocks", "Alarms", "Add")),
+    ("How do I find a package?", ("pkm search", "pkm info")),
+])
+def test_desktop_and_search_instructions(router, question, phrases):
+    router.reset_conversation_state()
+    result = router.route(question, decide_only=True)
+    assert result.source == "explain" and not result.tool_calls
+    assert all(phrase in result.text for phrase in phrases)
+    assert "pkm install" not in result.text
+
+
+@pytest.mark.parametrize("request_text", ["empty my trash", "is my trash empty"])
+def test_trash_action_and_reading_are_not_instructions(router, request_text):
+    router.reset_conversation_state()
+    result = router.route(request_text, decide_only=True)
+    assert result.source != "explain"
+    assert "Empty Trash" not in result.text

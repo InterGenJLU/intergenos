@@ -14875,6 +14875,20 @@ class ConversationRouter(RouterInterface):
                                       or compound or turn.live_beside
                                       or turn.web_clauses or assistant_actor)
             else self._explain_reading(turn.user_input))
+        # The offer that expired on this very turn identifies the update.
+        # A question about it neither accepts the offer nor stages it again.
+        if carried and not (turn.forget_in_compound or compound or turn.live_beside
+                            or turn.web_clauses or assistant_actor):
+            offer = self._conv.last_lapsed_offer
+            if (offer and len(offer) == 4 and offer[1] == "manage_packages"
+                    and offer[3] == {"action": "update"} and self._howto is not None):
+                entry = self._howto.update_followup(turn.user_input)
+                if entry is not None:
+                    prior, answer = True, ("entry", entry, 1.0, None)
+                    records = (("path_entry", ("retrieval",), (
+                        ("store", "howto"), ("query", turn.user_input),
+                        ("backend", "update_followup"), ("admitted", True),
+                        ("entry", entry.id), ("score", 1.0), ("prior", True))),)
         readings += (("explain_prior", prior),)
         span = (("span", ("explain_prior", prior), ()),)
         # What the entry owes the entries below it when it does not win.

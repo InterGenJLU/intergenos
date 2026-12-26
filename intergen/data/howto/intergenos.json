@@ -290,5 +290,22 @@
     "requires": [
       "gnome-clocks"
     ]
+  },
+  {
+    "id": "igos-set-alarm",
+    "domain": "intergenos",
+    "triggers": [
+      "how do I set an alarm",
+      "how do I set an alarm in Clocks",
+      "how can I add an alarm",
+      "how do I set an alarm for 7 am",
+      "how do I create a new alarm",
+      "how do I set a wake up alarm"
+    ],
+    "answer": "Open **Clocks** and choose **Alarms**. Click **+** to open **New Alarm**, set the hour and minutes, choose any repeat days and click **Add**. Check that the alarm is switched on. Leave the computer awake and stay logged in. I haven't set an alarm for you.",
+    "doc_source": "GNOME Clocks 50, alarm face and alarm setup dialog",
+    "requires": [
+      "gnome-clocks"
+    ]
   }
 ]

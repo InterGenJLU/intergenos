@@ -255,5 +255,22 @@
     "answer": "```\nCtrl+O  then Enter   -> write (save) the file\nCtrl+X               -> exit  (nano prompts to save if there are unsaved changes)\n```",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
+  },
+  {
+    "id": "files-empty-trash",
+    "domain": "files",
+    "triggers": [
+      "how do I empty the trash",
+      "how do I empty my trash",
+      "how do I clear the trash",
+      "how can I clear my trash",
+      "how do I empty the trash in Files",
+      "how do I permanently empty the trash"
+    ],
+    "answer": "Emptying the Trash permanently deletes everything still in it. Open **Files** and select **Trash** in the sidebar. Check the contents first. To get a file back, right-click it and choose **Restore From Trash** before emptying.\n\nWhen you are sure you no longer need the remaining items, choose **Empty Trash…** and confirm with **Empty Trash**. You cannot undo this in Files.",
+    "doc_source": "Nautilus 49.3, sidebar, location banner and file operations",
+    "requires": [
+      "nautilus"
+    ]
   }
 ]

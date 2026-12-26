@@ -285,11 +285,13 @@ _POWERS_THE_COMPUTER = re.compile(
 
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
-NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry"})
+NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
+                        "pkm-update-failure", "pkm-repeat-update"})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
-ASKED_HOW_ONLY = frozenset({"desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "net-open-a-port"})
+ASKED_HOW_ONLY = frozenset({"desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "net-open-a-port",
+                            "files-empty-trash", "igos-set-alarm"})
 # Its steps erase what is there. A word of those steps ("open", "check", "partition") is no
 # sign that they were asked for, so this text answers only what its own questions name.
 ERASES = frozenset({"disk-encrypt-a-usb-stick"})
@@ -315,6 +317,8 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "pkm-hold-kernel": (r"kernel(?=.*\b(?:held|hold|pin|upgraded)\b)|(?:hold|pin|keep)\b.*\bkernel", r"boot|rollback|downgrade|remove|uninstall"),
     "pkm-package-files": (r"(?:files?|folder|contents|where)\b.*\b(?:package|firefox|program)|(?:package|firefox|program)\b.*\b(?:files?|folder|stored|installed)", r"remove|delete|profile|download|cache|history"),
     "igos-clocks-countdown": (r"timer|countdown", r"systemd|service|update|boot|script|python|disable|remove|stop"),
+    "igos-set-alarm": (r"alarm", r"systemd|service|script|python|disable|remove|stop|home|security"),
+    "files-empty-trash": (r"(?:empty|clear)\b.*\btrash", r"restore|recover|undo|automatically|without|script"),
     "desktop-read-screenshot": (r"(?:screenshot|screen capture|capture my screen)\b.*\b(?:text|says|describe|read)|(?:read|describe|text)\b.*\b(?:screenshot|screen capture)", r"save|folder|delete|upload|email"),
     "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
     "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
@@ -662,6 +666,20 @@ class HowtoCorpus:
         if not entry.requires or self._reference is None:
             return True
         return all(self._reference.is_installed(t) for t in entry.requires)
+
+    def update_followup(self, query: str) -> "HowtoEntry | None":
+        """Resolve a reference to the update just offered, never a new action."""
+        said = " ".join(query.casefold().replace("’", "'").split()).rstrip(".?!")
+        if re.fullmatch(r"how (?:do|can) i (?:undo (?:it|that)|roll (?:it|that) back)", said):
+            target = "pkm-roll-back-an-update"
+        elif re.fullmatch(r"what if (?:it|that) (?:fails|doesn't work|does not work)", said):
+            target = "pkm-update-failure"
+        elif re.fullmatch(r"how (?:do|can) i (?:run (?:it|that) again|repeat (?:it|that))", said):
+            target = "pkm-repeat-update"
+        else:
+            return None
+        return next((e for e in self._entries if e.id == target
+                     and e.action is None and self._eligible(e)), None)
 
     def retrieve(self, query: str, *, threshold: float | None = None,
                  strong: bool = False,
