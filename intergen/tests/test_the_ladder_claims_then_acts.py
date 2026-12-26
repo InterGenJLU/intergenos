@@ -3322,6 +3322,9 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._STATUS_IS_RE", "match"), ("self._STATUS_OF_RE", "match"),
     ("self._SYSMAP_OVERVIEW_RE", "search"),
     ("self._howto", "retrieve"),                                           # the how-to corpus: a search
+    # Selects an action-free guide for an earlier package update. The same
+    # executable lookup cache as retrieve is used. No offer is made or run.
+    ("self._howto", "update_followup"),
     ("self._semantic", "_match_embeddings"), ("self._semantic", "_match_keywords"),
     ("self._semantic", "_normalize_input"),
     ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
