@@ -22636,7 +22636,9 @@ class ConversationRouter(RouterInterface):
                 answer = f"{answer}\n\n{offer}"
         else:
             self._stage_single_offer()
-        if entry.id == "net-nfs-sharing" and not self._turn_forbids_tools:
+        if (entry.id == "net-nfs-sharing" and not self._turn_forbids_tools
+                and not re.search(r"\bwithout\s+(?:a\s+)?(?:(?:web|online|internet)\s+)?search\b",
+                                  user_input, re.I)):
             # A compound turn has no single "yes". Keep the search request
             # separate so the other clause never becomes part of the query.
             query = "NFS file sharing between InterGenOS machines"

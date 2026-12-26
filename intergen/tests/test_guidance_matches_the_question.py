@@ -225,3 +225,12 @@ def test_disk_capacity_follows_the_subject(router, monkeypatch, subject):
     else:
         assert not reads
         assert "NAS storage" in result.text and "mount path" in result.text
+
+
+@pytest.mark.parametrize("limit", ["without a web search", "without searching the web"])
+def test_network_sharing_respects_a_search_limit(router, monkeypatch, limit):
+    monkeypatch.setattr("intergen.net_diagnostics.has_default_route", lambda: True)
+    text = reply(router, f"How do I configure NFS sharing {limit}?")
+    assert "NFS" in text and "manual" in text
+    assert "search" not in text.lower()
+    assert not router._conv.pending_search_offer
