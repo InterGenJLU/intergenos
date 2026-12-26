@@ -59,7 +59,7 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
                                  analysis_and_record, analyze_query, command_before_purpose,
-                                 DecomposedQuery, decomposition_preface, negated_spans,
+                                 DecomposedQuery, decomposition_preface, independent_question, negated_spans,
                                  refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
                                  quoted_example, writing_with_context, written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
@@ -31007,7 +31007,19 @@ class ConversationRouter(RouterInterface):
 
         # What a person wrote about hurting themselves is not put before a model
         # a second time (at_risk.without_it).
-        _talk = self._the_talk()[-self._max_history:]
+        # Each part appends a temporary exchange until the merged answer
+        # replaces them. A new question should not take the previous part's
+        # answer for its own. Retain the protected history from earlier turns
+        # and keep referential requests on their ordinary context path.
+        earlier = getattr(self, "_compound_earlier_parts", ())
+        separate = bool(earlier and independent_question(user_input))
+        _talk = self._the_talk()
+        if separate and self._turn_exchanges is not None:
+            count = len(self._conv.transcript) - self._turn_exchanges[1]
+            if count > 0:
+                current = {id(m) for m in self._conv.history[-2 * count:]}
+                _talk = [m for m in _talk if id(m) not in current]
+        _talk = _talk[-self._max_history:]
         # A tool request leaves the history out; the last exchange goes with it
         # as a quotation (llm.tool_request_messages), where it may.
         _last_exchange = "not asked for"
@@ -31035,7 +31047,8 @@ class ConversationRouter(RouterInterface):
             _qv = self._conv.turn_index.embed_query(user_input)
             if _qv is not None:
                 _mem = self._conv.turn_index.retrieve(user_input, query_vector=_qv)
-                if _mem is not None and at_risk.is_of_it(_mem.user_input, _mem.response):
+                if _mem is not None and ((separate and _mem.user_input in earlier)
+                                         or at_risk.is_of_it(_mem.user_input, _mem.response)):
                     _mem = None
         # An EXPLICITLY STORED fact is durable, code-owned state — the user typed
         # "remember that …" and the row is on disk. Its delivery into the answer
@@ -31191,8 +31204,7 @@ class ConversationRouter(RouterInterface):
             "memory_turn_no": (_mem.turn_no if _mem is not None else None),
             "memory_facts_injected": len(_mem_facts),
             "memory_facts_source": _facts_source,
-            "history_msg_count": min(len(self._conv.history),
-                                     self._max_history),
+            "history_msg_count": len(_talk),
             # Whether a tool request quotes the last exchange, or why not.
             "last_exchange": _last_exchange,
             # M6 LEG 1 prefill accounting.

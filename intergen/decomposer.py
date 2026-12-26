@@ -1169,6 +1169,13 @@ def _question_pair(query: str) -> bool:
     return bool(_ASKS.match(query) and not re.search(r'["“”‘’`]|(?<!\w)\'', query))
 
 
+def independent_question(part: str) -> bool:
+    """A question with its own subject, not a request for a previous result."""
+    return bool(re.match(rf"^(?:{_INTERROGATIVES}|{PREPOSITIONAL_QUESTION})\b", part, re.I)
+                and not _POINTS_BACK.search(part) and not refers_back(part)
+                and not re.search(r"\b(?:they|their|that|this|these|those)\b", part, re.I))
+
+
 def _stays_with(before: str, part: str, first: bool) -> bool:
     """Whether ``part`` belongs to the request ``before`` it. Two requests of
     which each stands alone, and a reading of this machine beside a question
