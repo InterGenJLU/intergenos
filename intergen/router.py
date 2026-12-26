@@ -22601,6 +22601,14 @@ class ConversationRouter(RouterInterface):
                 answer = f"{answer}\n\n{offer}"
         else:
             self._stage_single_offer()
+        if entry.id == "net-nfs-sharing" and not self._turn_forbids_tools:
+            # A compound turn has no single "yes". Keep the search request
+            # separate so the other clause never becomes part of the query.
+            query = "NFS file sharing between InterGenOS machines"
+            if offer_action:
+                answer += "\n\n" + self._offer_a_held_search(user_input, query)
+            else:
+                answer += f'\n\nFor setup instructions, ask me to "search the web for {query}".'
         # Cite the source page — a link to the LOCAL installed wiki page (+ the
         # canonical URL), but ONLY after the page verifies against the signed
         # per-page manifest. A tampered/unsigned page yields no citation (loud in

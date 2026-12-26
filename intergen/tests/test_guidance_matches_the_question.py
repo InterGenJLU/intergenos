@@ -105,3 +105,28 @@ def test_software_history_is_distinct_from_binary_distribution(router, question)
 def test_the_assistant_explains_its_sources_and_limits(router, question):
     text = reply(router, question)
     assert "local" in text and "manual" in text and "approval" in text
+
+
+@pytest.mark.parametrize("question", [
+    "How do I set up NFS file sharing between two InterGenOS machines?",
+    "How do I configure NFS sharing?",
+    "How can I share files over NFS?",
+])
+def test_missing_nfs_instructions_offer_help_without_searching(router, question, monkeypatch):
+    monkeypatch.setattr("intergen.net_diagnostics.has_default_route", lambda: True)
+    text = reply(router, question)
+    assert "NFS" in text and "manual" in text and "search" in text
+    assert "pkm install" not in text and "Start Here" not in text
+    assert router._conv.pending_search_offer
+
+
+def test_offline_nfs_help_does_not_promise_a_search(router, monkeypatch):
+    monkeypatch.setattr("intergen.net_diagnostics.has_default_route", lambda: False)
+    text = reply(router, "How do I set up NFS sharing?")
+    assert "NFS" in text and "no default network route" in text
+    assert not router._conv.pending_search_offer
+
+
+def test_request_for_local_help_does_not_stage_a_search(router):
+    reply(router, "No web search, how do I configure NFS sharing?")
+    assert not router._conv.pending_search_offer

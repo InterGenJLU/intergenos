@@ -270,5 +270,20 @@
     "answer": "Open **Settings → Wi-Fi** and click the small QR code beside the network you are connected to (**Share Network**). The window that opens shows the password, and a phone that scans the code joins the network without typing it.\n\nIn a terminal, this shows the network you are connected to and its password:\n\n```\nnmcli device wifi show-password\n```\n\nYou may be asked for an administrator's password first. If this computer never joined the network, it doesn't have the password: look at the router, where it is often printed on a label.",
     "doc_source": "GNOME Settings 49, Wi-Fi; nmcli(1)",
     "requires": []
+  },
+  {
+    "id": "net-nfs-sharing",
+    "domain": "networking",
+    "triggers": [
+      "how do I set up NFS sharing between two machines",
+      "how do I configure NFS file sharing",
+      "how do I share files over NFS",
+      "how do I set up an NFS server",
+      "how do I share a folder using NFS",
+      "how do I export a directory over NFS"
+    ],
+    "answer": "For NFS sharing, one computer exports a folder and the other mounts that share. I don't have verified setup steps for both sides in the local manual. The `libnfs` client library alone does not provide an NFS server. Share only the folder you intend to expose, and limit access to the other computer.",
+    "doc_source": "packages/desktop/libnfs/package.yml",
+    "requires": []
   }
 ]
