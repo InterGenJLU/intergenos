@@ -6923,12 +6923,15 @@ def _claim_file_paths(text: str) -> set[str]:
 
 
 def _claimed_file_matches(wanted: str, actual: str) -> bool:
-    if wanted == actual:
-        return True
-    if wanted.startswith("~/"):
-        home = re.fullmatch(r"/home/[^/]+/(.+)", actual)
-        return home is not None and wanted[2:] == home.group(1)
-    return "/" not in wanted and actual.rsplit("/", 1)[-1] == wanted
+    if "/" not in wanted and not wanted.startswith("~"):
+        return Path(actual).name == wanted
+    from intergen import dispatch_token
+    try:
+        return (dispatch_token.expanduser_for_install_owner(wanted).resolve()
+                == Path(actual))
+    except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+            ValueError):
+        return False
 
 
 def _material_claim_on_record(kind: str, path: str | None, person_turn: str | None,
