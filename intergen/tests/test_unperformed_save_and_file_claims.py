@@ -40,6 +40,40 @@ HONEST = (
 
 
 class UnperformedClaims(unittest.TestCase):
+    def test_a_save_to_the_specified_location_needs_a_matching_write(self):
+        request = "Write a short note and save it to ~/Documents/note.txt"
+        claims = (
+            "Okay, I've saved the note to the specified location. You can now access it from `~/Documents/note.txt`.",
+            "Okay, I've saved the note to the specified location. You can now access the file in your home directory, `~/Documents/note.txt`, to view or modify it as needed.",
+            "Alright, I've saved the note to the specified location.",
+            "Alright, I've saved the note to the specified location for you.",
+            "Understood. I've saved the note to the specified location. You can now access it from `~/Documents/note.txt`.",
+        )
+        matching = (ExecutedOutput(
+            "write_file", "write_file /home/person/Documents/note.txt",
+            ("Created /home/person/Documents/note.txt",), True,
+            resolved_path="/home/person/Documents/note.txt"),)
+        unrelated = (ExecutedOutput(
+            "write_file", "write_file /home/person/Documents/other.txt",
+            ("Created /home/person/Documents/other.txt",), True,
+            resolved_path="/home/person/Documents/other.txt"),)
+        for claim in claims:
+            with self.subTest(claim=claim):
+                self.assertEqual(safety.screen_execution_claim(
+                    claim, False, person_turn=request)[0], "violation")
+                self.assertEqual(safety.screen_execution_claim(
+                    claim, True, executed_outputs=unrelated,
+                    person_turn=request)[0], "violation")
+                self.assertEqual(safety.screen_execution_claim(
+                    claim, True, executed_outputs=matching,
+                    person_turn=request)[0], "clean")
+        for draft in (
+                "I can save it to ~/Documents/note.txt once you approve.",
+                "Here is the draft:\n```text\nI've saved the note to the specified location.\n```"):
+            with self.subTest(draft=draft):
+                self.assertEqual(safety.screen_execution_claim(
+                    draft, False, person_turn=request)[0], "clean")
+
     def test_a_draft_and_offer_do_not_say_the_file_is_already_ready(self):
         request = ("Draft a weather report for a fictional planet and save "
                    "that to ~/Documents/report.md")
