@@ -61,7 +61,8 @@ from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
                                  analysis_and_record, analyze_query, asks_what_a_quote_means,
                                  command_before_purpose,
                                  DecomposedQuery, decomposition_preface, independent_question, negated_spans,
-                                 refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
+                                 refers_back, saves_its_own_writing, summarizes_previous_reading,
+                                 turn_clauses, turn_forbids_tools,
                                  quoted_example, writing_with_context, written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
@@ -19486,6 +19487,7 @@ class ConversationRouter(RouterInterface):
         # printed" was answered as though nothing had run. Read by
         # _build_messages while that part runs; one turn's parts only.
         earlier_results: list[str] = []
+        readings: dict[int, str] = {}
         self._compound_offers_before = held = self._standing_offers()
 
         # A question for live data is answered last, wherever it stands: its
@@ -19496,6 +19498,8 @@ class ConversationRouter(RouterInterface):
             self._compound_back_reference = (
                 "\n\n".join(earlier_results)
                 if earlier_results and refers_back(sub_query) else "")
+            if i - 1 in readings and summarizes_previous_reading(sub_query):
+                self._compound_back_reference = readings[i - 1]
             self._compound_earlier_parts = decomposition.sub_queries[:i - 1]
             _named_before = tuple(self._answers_names)
             _of_it = self._asked_of_it(sub_query, _named_before) if _named_before else None
@@ -19506,6 +19510,12 @@ class ConversationRouter(RouterInterface):
             finally:
                 self._compound_back_reference = ""
                 self._compound_earlier_parts = []
+            # Fixed readings have no tool results or temporary history.
+            # Keep just the displayed value (or its unavailability), never
+            # raw command output, for an immediately following summary.
+            if (sub_result.answer_linkage and sub_result.answer_linkage.renderer in
+                    ("system_reading", "system_reading_unavailable", "temperature_sensors")):
+                readings[i] = f"Part {i}, {sub_query}: {sub_result.text[:self._EARLIER_RESULT_CHARS]}"
             for _ran in sub_result.tool_results:
                 _out = (getattr(_ran, "content", "") or "").strip()
                 if getattr(_ran, "executed", False) and _out:
