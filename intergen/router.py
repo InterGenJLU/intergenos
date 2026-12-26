@@ -3158,7 +3158,12 @@ def _plain_writing(question: str) -> bool:
     if (set(words) & (_ACT_CARD_TEXT_PLACES | _ACT_CARD_TEXT_TARGETS)
             or "/" in text or _SAVE_DRAFT_RE.search(text) or _read_write_ask(text)[0]):
         return False
-    return (len(words) > 2 and words[0] == "write" and not asks_for_an_act(" ".join(words[1:]))
+    # Only set aside an ordinary request for a new text. A request the
+    # act card declines without a next step must keep that response.
+    return (len(words) > 2 and words[0] == "write"
+            and (words[1] in {"a", "an"} or "of" in words[2:4])
+            and bool(act_card.clauses_that_ask(text))
+            and not asks_for_an_act(" ".join(words[1:]))
             and not _ACT_CARD_TEXT_JOINS.intersection(words))
 
 
