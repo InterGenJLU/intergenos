@@ -3110,20 +3110,56 @@ _SAVE_TARGET_RE = re.compile(
     re.IGNORECASE)
 
 
-def _writing_before_named_save(question: str) -> str | None:
-    """Return only the writing part of a request ending in a named save.
+_NAMED_DRAFT = re.compile(
+    r"(?:[,;]\s*|\s+)(?:(?:and\s+)?then\s+|and\s+)?"
+    r"save\s+(?:it|that|this|them|the\s+(?:draft|result))\s+"
+    r"(?:to|as|in|into|at|under)\s+(?:(?:the|a|my)\s+)?"
+    r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)$", re.IGNORECASE)
 
-    The splitter distinguishes a writing and its save from two separate
-    actions. A period inside the topic (for instance .jpg) ends neither.
-    Keep the person's wording, including any conjunction inside the topic.
+
+def _named_draft_save(question: str) -> tuple[str, str] | None:
+    """Read a final save of the new writing, preserving the whole filename.
+
+    Ask the splitter about the writing before the join, in its singular
+    form. An intervening independent action still has its own route.
     """
-    target = _SAVE_TARGET_RE.search(question)
-    if not target or question[target.end():].strip(" .!?"):
+    if "save" not in question.lower():
         return None
-    if not saves_its_own_writing(question):
+    match = _NAMED_DRAFT.search(question)
+    if not match:
         return None
-    return re.sub(r"(?:,?\s+and(?:\s+then)?|,?\s+then|,)\s*$", "",
-                  question[:target.start()], flags=re.IGNORECASE).rstrip()
+    writing = question[:match.start()].rstrip()
+    if not saves_its_own_writing(writing + " and save it"):
+        return None
+    raw = match["target"].strip()
+    name = _unquoted(raw) or raw.rstrip(".!?")
+    # A directory or extension distinguishes a filename from "my notes".
+    # An unquoted name with spaces must end in an extension. Do not split
+    # such a name at the first space and offer a different file.
+    if (not re.fullmatch(r"(?:~/)?[\w./ -]+", name)
+            or "/" not in name and not re.search(r"\.\w+$", name)
+            or " " in name and not _unquoted(raw) and not re.search(r"\.\w+$", name)
+            or re.search(r"\s+(?:and|then)\s+", name, re.IGNORECASE) and not _unquoted(raw)):
+        return None
+    path = _write_target(raw)
+    return (writing, path) if path else None
+
+
+def _plain_writing(question: str) -> bool:
+    """A request to write text without a file, place or second action."""
+    request = read_request_frame(question)
+    text = request.asked or request.text
+    if not _WRITING_ASKED_RE.match(text):
+        return False
+    from intergen.request_asked import asks_for_an_act
+    if _act_card_described_text_asked(text, asks_for_an_act):
+        return True
+    words = _ACT_CARD_WORD.findall(text.lower())
+    if (set(words) & (_ACT_CARD_TEXT_PLACES | _ACT_CARD_TEXT_TARGETS)
+            or "/" in text or _SAVE_DRAFT_RE.search(text) or _read_write_ask(text)[0]):
+        return False
+    return (len(words) > 2 and words[0] == "write" and not asks_for_an_act(" ".join(words[1:]))
+            and not _ACT_CARD_TEXT_JOINS.intersection(words))
 
 
 # M8-3: a capability QUESTION about web search — "can/could/are you able to/do you
@@ -6617,12 +6653,15 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
         else:
             parent, default_applied = _dir_parent_from_tail(user_input, home)
             path = os.path.join(parent, _default_saved_name(low))
-        return {"tool": "write_file",
-                "args": {"path": path, "content": prior_draft},
-                "display": path, "label": f"Save the draft to {path}",
-                "default_applied": default_applied}
+        return _draft_offer(path, prior_draft, default_applied)
 
     return None
+
+
+def _draft_offer(path: str, content: str, default_applied: str | None) -> dict:
+    return {"tool": "write_file", "args": {"path": path, "content": content},
+            "display": path, "label": f"Save the draft to {path}",
+            "default_applied": default_applied}
 
 
 # Fix #2 (defense in depth): a deterministic decline BEFORE the LLM tool path for
@@ -14925,7 +14964,8 @@ class ConversationRouter(RouterInterface):
         owed, notes = (), ()
         if whole:
             # A text and its save are one request: whole, it reaches the offer to save it.
-            whole = turn.forget_in_compound or saves_its_own_writing(turn.user_input)
+            whole = (turn.forget_in_compound or saves_its_own_writing(turn.user_input)
+                     or _named_draft_save(turn.user_input) is not None)
             if not whole:
                 # The fast-path question asks the router's own predicates, one
                 # of which keeps a working note of the turn: asked as a
@@ -16144,6 +16184,11 @@ class ConversationRouter(RouterInterface):
         elif _forbidden:
             eligible_for_tools = False
             eligibility_reason = "turn_text_forbids_tools"
+        elif _named_draft_save(turn.user_input):
+            # Only the router needs the destination. A model with a write
+            # tool could substitute another home for the one requested.
+            eligible_for_tools = False
+            eligibility_reason = "draft_before_save"
         else:
             eligible_for_tools = True
             eligibility_reason = "native_freeform_schema_exposure"
@@ -16714,6 +16759,9 @@ class ConversationRouter(RouterInterface):
         this machine ("it just came back from repair") asks nothing of it.
         The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
+        if (_named_draft_save(turn.user_input) or _plain_writing(turn.user_input)):
+            return Claim("act_card", why=("skipped", _s, (
+                ("reason", "the person asked for text"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -20805,7 +20853,8 @@ class ConversationRouter(RouterInterface):
         except ImportError:     # absent: no described text is read, as in _subject_of_the_turn
             asks_for_an_act = None
         # The text to save is not written yet: no empty file and no earlier reply in its place.
-        if saves_its_own_writing(user_input) or _act_card_described_text_asked(user_input, asks_for_an_act):
+        if (saves_its_own_writing(user_input) or _named_draft_save(user_input)
+                or _act_card_described_text_asked(user_input, asks_for_an_act)):
             return None
         prior_draft = None
         hist = self._conv.history
@@ -20928,7 +20977,8 @@ class ConversationRouter(RouterInterface):
         the offer line."""
         if fallbacks or not user_input or self._turn_forbids_tools:
             return None
-        named = _writing_before_named_save(user_input)
+        typed = self._text_as_typed(user_input) or user_input
+        named = _named_draft_save(typed)
         if not named and (named_only or not _GENERATE_AND_SAVE_RE.search(user_input)):
             return None
         text = (generated_text or "").strip()
@@ -20942,8 +20992,13 @@ class ConversationRouter(RouterInterface):
             return None
         if self._conv.pending_action_offer is not None:
             return None  # an offer is already armed this turn — do not double-stage
-        typed = self._text_as_typed(user_input) or user_input
-        spec = detect_file_lifecycle_intent(typed, prior_draft=generated_text)
+        if named:
+            path = os.path.normpath(os.path.expanduser(named[1]))
+            if os.path.isdir(path):
+                return "That is a directory. Which file should I save the draft to?"
+            spec = _draft_offer(path, generated_text, None)
+        else:
+            spec = detect_file_lifecycle_intent(typed, prior_draft=generated_text)
         if spec is None or spec.get("tool") != "write_file":
             return None
         refused = self._staged_offer_refused(spec["display"], spec["tool"],
@@ -23922,6 +23977,15 @@ class ConversationRouter(RouterInterface):
                 messages, tools=tool_schema_objs
             )):
                 if isinstance(chunk, ToolCall):
+                    # A writer can return the requested text inside a file
+                    # call even when nobody asked for a file. Feed the body
+                    # through the same screens as any other streamed draft.
+                    if (chunk.name == "write_file" and not tool_calls
+                            and _plain_writing(asked or user_input)):
+                        body = chunk.arguments.get("content") if isinstance(chunk.arguments, dict) else None
+                        if isinstance(body, str) and body.strip():
+                            collected_text = [body]
+                        break
                     grounded = self.ground_model_call(chunk, user_input)
                     if isinstance(grounded, str):
                         package_ask = grounded
@@ -24870,13 +24934,13 @@ class ConversationRouter(RouterInterface):
         messages = self._build_messages(user_input, with_tools=False,
                                         grounding=grounding)
         self._append_guards(messages, guards, caller="llm_freeform")
-        writing = _writing_before_named_save(user_input)
+        writing = _named_draft_save(user_input)
         generation = messages
         if writing and not self._turn_forbids_tools:
             at = self._the_persons_message_at(messages)
             if at < len(messages) and messages[at].content == user_input:
                 generation = list(messages)
-                generation[at] = Message(role=MessageRole.USER, content=writing)
+                generation[at] = Message(role=MessageRole.USER, content=writing[0])
 
         # Synthesis INPUTS for the freeform (no-tool) path (06-11 harness plan
         # "synthesize" seam): WHAT shaped the final answer — whether grounding

@@ -709,7 +709,7 @@ def test_clause_places_whole_exchange(walked, tag, utterance, expected):
         offer = (f"I can save the draft to {os.path.expanduser(destination)} for you. "
                  "Say yes and I'll go ahead — you'll get the usual confirmation first. "
                  "It runs on this machine.")
-        expected = {floor: dict(row, text=row["text"] + "\n\n" + offer)
+        expected = {floor: dict(row, source="llm_freeform", text=row["text"] + "\n\n" + offer)
                     for floor, row in expected.items()}
     result = walked.router.route(utterance)
     walked._stop_where_an_ask_was_not_stated()

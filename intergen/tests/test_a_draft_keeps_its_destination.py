@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 
 from intergen.interfaces.provenance import Provenance
-from intergen.interfaces.types import MessageRole, ToolCall, ToolResult
+from intergen.interfaces.types import MessageRole, ToolCall
 from intergen.tests.whole_exchange_on_this_machine import (
     router_without_a_model, the_model_drafts, this_machine)
 
@@ -65,14 +65,35 @@ def test_no_save_for_an_unrequested_file_or_a_refusal(locked, question, draft):
     assert router._conv.pending_action_offer is None
 
 
-def test_a_model_write_never_gets_a_second_offer():
+@pytest.mark.parametrize("save", [
+    " and save them to ", " and save the draft as ",
+    " and save the result to ", "; then save it under ",
+])
+@pytest.mark.parametrize("name", ["~/Documents/Harbor Notes.md", "'~/Documents/Harbor Notes.md'"])
+def test_the_save_refers_to_the_new_draft_and_the_whole_name(save, name):
+    router = router_without_a_model(locked=True)
+    the_model_drafts(router, BODY, locked=True)
+    with this_machine(router, route=True), mock.patch.object(router._tools, "execute") as execute:
+        result = router.route(WRITE + save + name)
+        execute.assert_not_called()
+    path = os.path.expanduser(name.strip("'"))
+    assert path in result.text
+    assert router._conv.pending_action_offer[3] == {"path": path, "content": BODY}
+
+
+@pytest.mark.parametrize("question", [QUESTION, "Write a script that counts words in .md files",
+                                      "Write a changelog for version 1.2"])
+def test_a_writer_never_picks_the_destination(question):
     router = router_without_a_model(locked=False)
-    call = ToolCall(name="write_file", arguments={"path": os.path.expanduser(PATH), "content": BODY},
+    the_model_drafts(router, BODY, locked=True)
+    call = ToolCall(name="write_file", arguments={"path": "~/somewhere-else.txt", "content": BODY},
                     call_id="save", source_of_request=Provenance.USER_DIRECT)
     router._llm.stream_with_tools.side_effect = lambda *a, **kw: iter([call])
-    denied = ToolResult(name=call.name, call_id=call.call_id, content="Declined", success=False,
-                        executed=False)
-    with this_machine(router, route=True), mock.patch.object(router._tools, "execute", return_value=denied) as execute:
-        router.route(QUESTION)
-        execute.assert_called_once()
-    assert router._conv.pending_action_offer is None
+    with this_machine(router, route=True), mock.patch.object(router._tools, "execute") as execute:
+        result = router.route(question)
+        execute.assert_not_called()
+    assert BODY in result.text
+    if question == QUESTION:
+        assert router._conv.pending_action_offer[3] == {"path": os.path.expanduser(PATH), "content": BODY}
+    else:
+        assert router._conv.pending_action_offer is None
