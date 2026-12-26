@@ -5905,10 +5905,12 @@ def _script_output_at(text: str, at: int, request: str | None) -> bool:
 def _drafted_blocks(text: str, request: str | None) -> "list[tuple[int, int]]":
     """The closed blocks of a reply to a request to write a text: a sentence in the
     first person that stands in one is that text's voice, not the assistant's. A
-    block of commands, one with a prompt in it and one shown as an output are none,
-    and a request that asks for a run as well has none."""
+    block of commands, one with a prompt in it and one shown as an output are none.
+    A request that asks for a run as well, or for a script or a command, has none:
+    what a script prints is read by its own rule (_script_output_at)."""
     if (not re.search(r"\b(?:write|draft|compose)\b", request or "", re.I)
-            or re.search(r"\b(?:run|execute|test|try)\b", request, re.I)):
+            or re.search(r"\b(?:run|execute|test|try|scripts?|commands?|programs?|functions?|one-liners?)\b",
+                         request, re.I)):
         return []
     blocks = []
     for block in _UNREAD_FENCE_RE.finditer(text):
