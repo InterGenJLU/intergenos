@@ -17,7 +17,8 @@ and a part whose act makes none of the list's three forms.
   (the model a stand-in): no request for text is given the card on either
   floor; on the locked floor each request to change the machine keeps it, its
   reply naming the request and saying nothing was changed; on the native
-  floor the model's tool stage answers each one, as before.
+  floor account creation gets the same card and the other requests retain
+  the model's tool stage.
 """
 
 from __future__ import annotations
@@ -152,7 +153,10 @@ def test_a_request_for_text_is_not_given_the_act_card(walked, text):  # noqa: AN
 def test_a_request_to_change_the_machine_beside_a_word_of_the_list_keeps_the_act_card(walked, text):  # noqa: ANN001
     made, floor = walked
     result = _routed(made, text)
-    if floor == "native":
+    if text in ("create a user called poem", "make me a new user account"):
+        assert "Add User" in result.text and "Administrator off" in result.text
+        assert not result.tool_calls and not made.model_calls["n"]
+    elif floor == "native":
         assert (text, result.source) == (text, "llm_tools")
         return
     said = " ".join(text.split()).rstrip(".?!")

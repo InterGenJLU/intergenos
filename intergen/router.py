@@ -16724,12 +16724,12 @@ class ConversationRouter(RouterInterface):
         it: a remark beside a question asks nothing of the machine. The
         claim reads the turn, the readers and the map, and writes nothing."""
         _s = time.monotonic()
-        if turn.change_step:
-            return Claim("subject_reading", why=("skipped", _s, (
-                ("reason", "the request asks for a change"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
+        if turn.change_step:
+            return Claim("subject_reading", why=("skipped", _s, (
+                ("reason", "the request asks for a change"),)))
         own = self._the_models_own_turn(turn)
         if own:
             return Claim("subject_reading", why=("declined", _s, (
@@ -17051,7 +17051,7 @@ class ConversationRouter(RouterInterface):
         _kind, since, asked, things, words = claim.act
         if turn.change_step:
             step, text = turn.change_step
-            if step == "ssh":
+            if step in ("ssh", "account"):
                 text = f"{_act_card_said(turn.original_input)} {text}"
         else:
             text, step = _act_card_text(turn.original_input, words,

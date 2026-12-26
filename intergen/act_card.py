@@ -42,7 +42,7 @@ _UNPLACED = re.compile(
     rf"|(?:folder|directory) (?:named |called )?(?P<after>{_FOLDER_NAME}))"
     r"(?: and (?:everything inside it|all its contents)| to (?:free up|make) space)?", re.I)
 _ACCOUNT = re.compile(
-    r"(?:add|create|make|set up) (?:an? |another )?(?:new )?(?:local |standard )?"
+    r"(?:add|create|make|set up) (?:me )?(?:an? |another )?(?:new )?(?:local |standard )?"
     r"(?:user(?: account)?|account)(?: (?:named|called) [\w.-]+)?"
     r"(?: for (?:my )?[\w-]+)?", re.I)
 _CLOSE_PORT = re.compile(
@@ -61,7 +61,6 @@ def change_step(typed: str) -> tuple[str, str] | None:
             "Confirm only if you want to delete those items permanently.")
     if _ACCOUNT.fullmatch(text):
         return "account", (
-            "I can't add sign-in accounts here. No account was created. "
             "In Settings → System → Users, unlock the panel and choose Add User. "
             "Leave Administrator off for a standard account.")
     folder = _UNPLACED.fullmatch(text)
