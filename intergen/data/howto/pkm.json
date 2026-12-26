@@ -359,5 +359,21 @@
     "requires": [
       "pkm"
     ]
+  },
+  {
+    "id": "pkm-automatic-checks",
+    "domain": "pkm",
+    "triggers": [
+      "how do I get automatic updates",
+      "how do I enable automatic software updates",
+      "how do I make sure updates keep arriving automatically",
+      "does the update timer install updates automatically",
+      "how do I turn on automatic system updates",
+      "are system updates installed automatically",
+      "does pkm update automatically"
+    ],
+    "answer": "The daily `pkm-check-updates.timer` checks for updates against the **cached** package index. It does not install updates or fetch a fresh index. Check its schedule with `systemctl list-timers pkm-check-updates.timer`. If you want the checks and the timer is off, run `sudo systemctl enable --now pkm-check-updates.timer`.\n\nTo get current updates, refresh the index yourself and review the upgrades before confirming:\n```\nsudo pkm sync\nsudo pkm upgrade --all\n```",
+    "doc_source": "packages/core/pkm/pkm-check-updates.timer and packages/core/pkm/pkm-check-updates.service",
+    "requires": []
   }
 ]

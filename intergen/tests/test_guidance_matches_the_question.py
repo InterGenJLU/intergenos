@@ -73,3 +73,15 @@ def test_other_password_questions_get_no_sudoers_rule(router, question):
 def test_desktop_text_has_a_setting_of_its_own(router, question):
     text = reply(router, question)
     assert "Large Text" in text and "Accessibility" in text
+
+
+@pytest.mark.parametrize("question", [
+    "How do I make sure updates keep arriving automatically from now on?",
+    "How can I get automatic updates?",
+    "Does the update timer install updates automatically?",
+])
+def test_checking_the_cached_index_does_not_install_updates(router, question):
+    text = reply(router, question)
+    assert "pkm-check-updates.timer" in text and "cached" in text
+    assert "does not install" in text
+    assert text.index("pkm sync") < text.index("pkm upgrade --all")
