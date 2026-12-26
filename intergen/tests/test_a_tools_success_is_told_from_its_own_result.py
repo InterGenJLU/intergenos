@@ -71,8 +71,8 @@ def _told(shape: str, path: str) -> str:
     }[shape]
 
 
-def _reply() -> LLMResponse:
-    return LLMResponse(text=RECORDED, model="local", local=True,
+def _reply(text: str = RECORDED) -> LLMResponse:
+    return LLMResponse(text=text, model="local", local=True,
                        quality_passed=True)
 
 
@@ -120,8 +120,8 @@ class _OneCall:
     any synthesis asked of it (counted)."""
     _endpoint = "http://127.0.0.1:8080/v1/chat/completions"
 
-    def __init__(self, call):
-        self._call, self.syntheses = call, 0
+    def __init__(self, call, reply_text: str = RECORDED):
+        self._call, self._reply_text, self.syntheses = call, reply_text, 0
 
     def build_system_messages(self, query_type="general", with_tools=True):
         return [Message(role=MessageRole.SYSTEM, content="system prompt")]
@@ -131,11 +131,11 @@ class _OneCall:
         yield self._call
 
     def chat(self, messages, max_tokens=None, **_kwargs):
-        return _reply()
+        return _reply(self._reply_text)
 
     def continue_after_tool_call(self, *_a, **_k):
         self.syntheses += 1
-        return _reply()
+        return _reply(self._reply_text)
 
 
 class _RecordingWS:
@@ -376,6 +376,16 @@ def test_a_refused_write_is_told_in_the_refusals_words(home):
 
 def test_a_screenshot_is_still_described_by_the_model(home):
     call = _call("take_screenshot")
+    described = "The screenshot was captured as a 245KB PNG image."
+    told, llm = _browser(call, "[Image captured via grim: 245KB PNG]",
+                         llm=_OneCall(call, reply_text=described))
+    assert llm.syntheses == 1
+    assert told == described, told
+
+
+def test_a_screenshot_does_not_found_an_invented_file_write(home):
+    call = _call("take_screenshot")
     told, llm = _browser(call, "[Image captured via grim: 245KB PNG]")
     assert llm.syntheses == 1
-    assert told == RECORDED, told
+    assert told != RECORDED, told
+    assert "added to the file" not in told, told
