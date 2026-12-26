@@ -104,14 +104,16 @@ class AWritingAndItsSave(unittest.TestCase):
                     self.assertNotIn("THE EARLIER REPLY", offer[3]["content"])
 
     def test_the_model_that_holds_the_tools_gets_the_request_whole(self):
-        for question, _ in SAVED:
+        for question, path in SAVED:
             for earlier in (None, EARLIER):
                 with self.subTest(question=question, earlier=bool(earlier)):
                     result, offer, asked = self.exchange(question, locked=False, earlier=earlier)
                     self.assertEqual(result.source, "llm_tools")
                     self.assertEqual(len(set(asked)), 1)
                     self.assertIn("save", asked[0])
-                    self.assertIsNone(offer)
+                    self.assertIsNotNone(offer)
+                    self.assertEqual(offer[1], "write_file")
+                    self.assertEqual(offer[3], {"path": os.path.expanduser(path), "content": DRAFT})
 
     def test_an_act_between_the_two_keeps_its_own_route_and_its_caution(self):
         for question, act, told in AN_ACT_BETWEEN:
