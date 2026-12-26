@@ -62,7 +62,22 @@ class AFilesLinesStayHere(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertEqual(safety.what_a_command_sends(form.format(f"dig -f {FILE}")), line)
         self.assertIn(FILE, safety.what_a_command_sends(f"dig -k {FILE} example.com"))
-        for command in (f"dig -f /etc/hosts -f {FILE}", f"env -S 'dig -f' {FILE}",
+        # dig reads ONE batch file, by its own reading of the line: the last -f, but not one
+        # that another option takes as its value, and not one behind a % sign (each shown at
+        # the installed dig 9.20.19, on the loopback). The card names every file behind a -f,
+        # so it never names a harmless file while another one leaves.
+        both = f"Every line of /etc/hosts or {FILE} is sent to a name server as a question."
+        for command in (f"dig -f /etc/hosts -f {FILE}", f"dig -f /etc/hosts % -f {FILE}",
+                        f"dig -f /etc/hosts -q -f {FILE}", f"dig -f /etc/hosts -t -f {FILE}",
+                        f"dig -f /etc/hosts -c -f {FILE}", f"dig -f /etc/hosts -x -f {FILE}",
+                        f"dig -f/etc/hosts % -f{FILE}", f"timeout 5 dig -f /etc/hosts % -f {FILE}",
+                        f"sh -c 'dig -f /etc/hosts -q -f {FILE}'", f"env -S 'dig -f /etc/hosts % -f {FILE}'"):
+            with self.subTest(command=command):
+                self.assertEqual(safety.what_a_command_sends(command), both)
+        self.assertEqual(safety.what_a_command_sends(f"dig -f {FILE} % -f /etc/hosts"),
+                         f"Every line of {FILE} or /etc/hosts is sent to a name server as a question.")
+        self.assertEqual(safety.what_a_command_sends(f"dig -f {FILE} -f {FILE}"), line)
+        for command in (f"env -S 'dig -f' {FILE}",
                         f"env --split-string='dig -f {FILE}'", f"xargs dig -f {FILE}",
                         f"script -qc 'dig -f {FILE}' /dev/null"):
             with self.subTest(command=command):

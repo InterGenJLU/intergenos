@@ -1412,7 +1412,10 @@ def _dig_files(args: "list[str]") -> "list[tuple[str, str]]":
     """Each option by which dig is told to read a file, with the file.
 
     -f FILE asks a name server one question for each line of the file, so the
-    lines leave the machine; where it stands twice, dig reads the last one. -k
+    lines leave the machine. Where it stands twice dig reads one of the files, by
+    its own reading of the line: the last, but not one that another option takes
+    as its value (-q -f B) and not one behind a % sign, where dig stops reading;
+    so every one is returned, and the card names every one. -k
     FILE signs the questions with the key in it, and +tls-ca, +tls-certfile and
     +tls-keyfile name a file of the encrypted connection. dig takes its
     single-letter options that have no value in one word in front of one that has
@@ -1456,9 +1459,11 @@ def what_a_command_sends(command: str) -> str:
         program = os.path.basename(words[0]) if words else ""
         if program == "dig":
             files = [(option, name) for option, name in _dig_files(words[1:]) if name]
-            batch = [name for option, name in files if option == "-f"][-1:]
+            # Every file behind a -f is named: which one dig reads is its own reading
+            # of the line (_dig_files), and the card never names less than may leave.
+            batch = list(dict.fromkeys(name for option, name in files if option == "-f"))
             others = list(dict.fromkeys(name for option, name in files if option != "-f"))
-            said = [f"Every line of {name} is sent to a name server as a question." for name in batch]
+            said = [f"Every line of {' or '.join(batch)} is sent to a name server as a question."] if batch else []
             if others:
                 said.append(f"It reads {' and '.join(others)} for its connection to a name server.")
             if said:
