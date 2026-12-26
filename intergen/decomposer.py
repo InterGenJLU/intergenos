@@ -698,6 +698,12 @@ def quoted_example(query: str) -> bool:
     return _QUOTED_EXAMPLE.fullmatch(query) is not None
 
 
+def asks_what_a_quote_means(query: str) -> bool:
+    """The person supplies the text to explain in the question itself."""
+    match = _QUOTED_EXAMPLE.fullmatch(query)
+    return match is not None and match["example"] is not None
+
+
 def written_content_spans(query: str) -> list[tuple[int, int]]:
     """Words named as the requested writing, through their sentence's end."""
     if quoted_example(query):

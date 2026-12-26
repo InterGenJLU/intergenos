@@ -58,7 +58,8 @@ from intergen.conversation_state import (
 )
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
-                                 analysis_and_record, analyze_query, command_before_purpose,
+                                 analysis_and_record, analyze_query, asks_what_a_quote_means,
+                                 command_before_purpose,
                                  DecomposedQuery, decomposition_preface, independent_question, negated_spans,
                                  refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
                                  quoted_example, writing_with_context, written_content_spans)
@@ -24707,9 +24708,12 @@ class ConversationRouter(RouterInterface):
         # below-threshold or unverifiable page grounds nothing and cites nothing
         # (honest no-answer), so with neither the model answers as it would
         # otherwise.
+        # The quoted text is the source for a question about its meaning.
+        # A missing page says nothing about whether the text can be explained.
+        supplied = asks_what_a_quote_means(user_input)
         grounding, grounding_kind, wiki_citation, wiki_passage = (
-            self._grounding_of(user_input, page=page))
-        if grounding is None:
+            (None, None, None, None) if supplied else self._grounding_of(user_input, page=page))
+        if grounding is None and not supplied:
             pointer = (None if _asks_what_the_assistant_does(user_input)
                        else self._system_documentation_pointer(user_input))
             if pointer:
