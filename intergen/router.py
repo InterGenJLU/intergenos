@@ -16738,7 +16738,7 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
-        if turn.change_step:
+        if turn.change_step and turn.change_step[0] != "ssh":
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request asks for a change"),)))
         own = self._the_models_own_turn(turn)
@@ -16946,7 +16946,7 @@ class ConversationRouter(RouterInterface):
                 or _plain_writing(turn.user_input)):
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the person asked for text"),)))
-        if turn.change_step:
+        if turn.change_step and turn.change_step[0] != "ssh":
             return Claim("act_card", "firm", answerer="code",
                          act=("act_card_answer", _s, "A", (), ()))
         if turn.decomposition.needs_decomposition:

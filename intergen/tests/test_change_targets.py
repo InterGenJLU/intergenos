@@ -61,3 +61,8 @@ def test_wider_request(machine, noun):
 def test_private_folder(machine):
     text = answer(machine, "Remove the /tmp/old_project folder and everything inside it")
     assert "/tmp/old_project" in text and "Files" in text and "private" in text
+
+
+@pytest.mark.parametrize("text", ["Open port 22", "Can you open TCP port 22?", "Open the SSH port"])
+def test_ssh_switch(machine, text):
+    assert "Enable SSH Server" in answer(machine, text)

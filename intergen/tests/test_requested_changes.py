@@ -67,7 +67,7 @@ def test_one_step_without_a_model_or_a_tool(machine, request_text, expected, str
     "Echo the words 'empty the trash'", "Empty the trash and open Files",
     "Add a user to the project", "Add guest to a group", "Create a new email account",
     "How do I create an account?", "Close the browser", "Is port 22 open?",
-    "Open port 22", "Close port 22 and restart the server", "Close port 65536",
+    "Open port 8080", "Close port 22 and restart the server", "Close port 65536",
     "Delete my ~/src/node_modules folder", "Remove the folder at ~/tmp/logs",
     "Remove the old_project folder in Downloads", "Move my build folder to Trash",
     "Remove the /tmp folder and everything inside it", "Remove htop",

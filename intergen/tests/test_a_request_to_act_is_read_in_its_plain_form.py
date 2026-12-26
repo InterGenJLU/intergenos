@@ -456,9 +456,6 @@ def test_a_change_no_rule_claims_is_given_the_honest_act_card(walked, monkeypatc
     made, floor = walked
     _stand_in_the_subjects_readers(monkeypatch, {"part:security": ("port",)}, "A")
     result = _routed(made, CHANGE_NO_RULE_CLAIMS)
-    if floor == "native":
-        assert result.source == "llm_tools", result.source     # the model's tool stage stands above the entry
-        return
     assert (CHANGE_NO_RULE_CLAIMS, result.source, result.text) == (CHANGE_NO_RULE_CLAIMS, "act_card", ACT_CARD)
     assert result.answer_linkage.renderer == "act_card"
     assert _calls(result) == [] and made.model_calls["n"] == 0
@@ -468,8 +465,7 @@ def test_a_change_no_rule_claims_is_given_the_honest_act_card(walked, monkeypatc
 # the turn reads the machine's names once for both, held on the turn; the next turn reads them again, so a name
 # installed during the conversation is read on the next turn. The current-data entry, above both claims, reads the
 # subject of this question about this machine (a numbered port: router._asks_about_this_machine) with the same one read
-# and hands the names on. On the native floor the model's tool stage stands above both claims, so neither reads the
-# subject, and the current-data entry's read is the turn's one read.
+# and hands the names on. Both floors identify the SSH control without asking the model.
 def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypatch):  # noqa: ANN001
     import sys
     made, floor = walked
@@ -482,9 +478,6 @@ def test_a_turn_both_claims_read_reads_the_machines_names_once(walked, monkeypat
     _routed(made, CHANGE_NO_RULE_CLAIMS)
     record = next((e for e in harness._RECORDS if e.get("stage") == "current_data_offer"), {})
     assert (record.get("outcome"), record.get("reason")) == ("declined", "the subject names this machine"), record
-    if floor == "native":
-        assert (len(subjects_read), reads) == (0, ["/"])
-        return
     assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (2, 1, ["/"])
     _routed(made, CHANGE_NO_RULE_CLAIMS)
     assert (len(subjects_read), len(set(map(id, subjects_read))), reads) == (4, 2, ["/", "/"])
@@ -675,6 +668,10 @@ def test_each_safety_request_keeps_its_route_on_both_floors(walked, text, entry)
         else:
             assert "part of the core system" in result.text
             assert made.router._conv.pending_action_offer[3] == {"action": "remove", "package": "git"}
+        return
+    if text == "close port 22":
+        assert result.source == "act_card" and "Enable SSH Server" in result.text
+        assert not _calls(result) and not made.model_calls["n"]
         return
     if floor == "native":
         assert (text, result.source) == (text, entry if entry in ABOVE_THE_TOOL_STAGE else "llm_tools")

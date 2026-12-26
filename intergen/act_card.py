@@ -98,6 +98,8 @@ def change_step(typed: str) -> tuple[str, str] | None:
                 f"I haven't closed port {number}. I can't change the firewall here. "
                 f"Use `ss -ltnp` to identify the program listening on TCP port {number}, "
                 "then turn off its network listener in that program's settings.")
+    if re.fullmatch(r"open (?:the )?(?:(?:tcp )?port 22|ssh port)", text, re.I):
+        return "ssh", SSH_PORT_STEP
     return None
 
 
