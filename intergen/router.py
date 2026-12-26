@@ -19477,6 +19477,19 @@ class ConversationRouter(RouterInterface):
         link = result.answer_linkage
         if not link or not result.handled or not result.text:
             return False
+        # A screen can answer from the update advisory even when the
+        # original route was freeform. Use the screen's own subject table.
+        if (link.kind == "code" and link.renderer in self._SCREEN_FALLBACK_NAMES
+                and any(row[4] == "posture:pending-updates" for row in stopped_subjects(part)[0])):
+            return True
+        # A pending or failed check has no result for another draft.
+        # Preserve the original offer or refusal and its next step.
+        if (_reading_stage_question(part)
+                and (link.renderer in ("held_call_offer", "held_search_offer", "gate_refusal",
+                                       "tool_refusal", "safety_block", "failed_run")
+                     or (result.tool_results and not any(
+                         item.executed and item.success for item in result.tool_results)))):
+            return True
         if link.kind == "cache" or link.renderer in (
                 "system_reading", "system_reading_unavailable", "temperature_sensors",
                 "disk_usage_probe", "sysfs_probe", "ip_handler", "security_posture",
