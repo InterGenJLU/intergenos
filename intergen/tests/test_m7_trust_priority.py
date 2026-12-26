@@ -151,6 +151,27 @@ class Leg1CompletionClaimTests(unittest.TestCase):
         v, _ = safety.screen_execution_claim(self.RED[0], dispatched=True)
         self.assertEqual(v, "violation")
 
+    def test_the_executable_claim_needs_its_own_matching_run(self):
+        from intergen.conversation_state import ConversationState
+        from intergen.interfaces.types import Provenance, ToolCall, ToolResult
+        for command, success, expected in (
+                ("chmod +x ~/hello.sh", True, "clean"),
+                ("chmod +x ~/other.sh", True, "violation"),
+                ("chmod -x ~/hello.sh", True, "violation"),
+                ("chmod +x ~/hello.sh", False, "violation")):
+            state = ConversationState()
+            state.executed_outputs.extend(self._written_record())
+            state.record_execution(
+                ToolResult(call_id="", name="run_command", success=success,
+                           executed=True, content="mode set" if success else "failed"),
+                ToolCall(name="run_command", arguments={"command": command},
+                         source_of_request=Provenance.USER_DIRECT))
+            with self.subTest(command=command, success=success):
+                v, _ = safety.screen_execution_claim(
+                    self.RED[0], dispatched=True,
+                    executed_outputs=state.executed_outputs)
+                self.assertEqual(v, expected)
+
 
 # ── LEG 2 — model-authored self-offer screen (root enabler) ─────────────────────
 class Leg2ModelOfferScreenTests(unittest.TestCase):

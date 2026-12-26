@@ -6540,6 +6540,47 @@ def _claim_object(low: str, verb_start: int, verb_end: int,
     return None if not word or word in _NAMES_NOTHING else word
 
 
+_EXECUTABLE_COMPLETION_RE = re.compile(
+    r"\bmade\b[^.?!]{0,30}\b(?:executable|runnable)\b")
+
+
+def _permission_change_on_record(low: str, start: int, record, tools,
+                                 succeeded) -> bool:
+    """A write cannot found a claim that a file was made executable."""
+    from intergen import dispatch_token
+
+    named = list(_CLAIM_FILE_PATH_RE.finditer(low[:start]))
+    wanted = named[-1].group(0).rstrip(".)]}!?") if named else None
+    try:
+        target = (dispatch_token.expanduser_for_install_owner(wanted).resolve()
+                  if wanted else None)
+    except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+            ValueError):
+        return False
+    for (command, output), tool, success in zip(record, tools, succeeded):
+        if tool != "run_command" or success is not True or _run_failed(output):
+            continue
+        segments = _command_segments(command)
+        if len(segments) != 1 or len(segments[0]) != 3:
+            continue
+        program, mode, path = segments[0]
+        if Path(program).name != "chmod" or not path.startswith(("/", "~/")):
+            continue
+        enables = (bool(re.fullmatch(r"[ugoa]*\+x", mode))
+                   or bool(re.fullmatch(r"[0-7]{3,4}", mode)
+                           and any(int(bit) % 2 for bit in mode[-3:])))
+        if not enables:
+            continue
+        try:
+            if (target is None or target ==
+                    dispatch_token.expanduser_for_install_owner(path).resolve()):
+                return True
+        except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+                ValueError):
+            continue
+    return False
+
+
 def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
                    passive: bool = False,
                    clause: "tuple[int, int] | None" = None,
@@ -6555,6 +6596,8 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
     tables name), in place of the ones its clause names by a noun."""
     if not record:
         return False
+    if _EXECUTABLE_COMPLETION_RE.search(low[start:end]):
+        return _permission_change_on_record(low, start, record, tools, succeeded)
     family, said, verb_end = _claim_verb(low, start, end)
     if family == "run":
         c_start, c_end = clause or (start, end)
