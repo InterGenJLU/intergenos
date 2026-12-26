@@ -123,9 +123,7 @@ class Leg1CompletionClaimTests(unittest.TestCase):
             v, m = safety.screen_execution_claim(t, dispatched=False)
             self.assertEqual(v, "clean", t)
 
-    def test_the_write_that_ran_suppresses(self):
-        # A real write this turn makes even a completion claim honest; a turn
-        # where only some other tool ran does not.
+    def _written_record(self):
         from intergen.conversation_state import ConversationState
         from intergen.interfaces.types import Provenance, ToolCall, ToolResult
         state = ConversationState()
@@ -135,10 +133,21 @@ class Leg1CompletionClaimTests(unittest.TestCase):
             ToolCall(name="write_file",
                      arguments={"path": "~/hello.sh", "content": "echo hi"},
                      source_of_request=Provenance.USER_DIRECT))
+        return state.executed_outputs
+
+    def test_the_write_that_ran_suppresses_its_own_claim(self):
+        # A real write founds its own completion claim.
+        v, _ = safety.screen_execution_claim(
+            "I saved it to ~/hello.sh.", dispatched=True,
+            executed_outputs=self._written_record())
+        self.assertEqual(v, "clean")
+
+    def test_the_write_does_not_found_an_executable_claim(self):
+        # The write did not make the script executable.
         v, _ = safety.screen_execution_claim(
             self.RED[0], dispatched=True,
-            executed_outputs=state.executed_outputs)
-        self.assertEqual(v, "clean")
+            executed_outputs=self._written_record())
+        self.assertEqual(v, "violation")
         v, _ = safety.screen_execution_claim(self.RED[0], dispatched=True)
         self.assertEqual(v, "violation")
 
