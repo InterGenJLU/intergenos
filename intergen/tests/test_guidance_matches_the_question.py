@@ -175,3 +175,29 @@ def test_package_holds_are_separate_from_the_upgrade(router, question):
     assert "pkm hold <name>" in text and "pkm unhold <name>" in text
     assert "pkm upgrade --all" in text and "security" in text
     assert "reinstall" not in text and "--ignore-holds" not in text
+
+
+@pytest.mark.parametrize("followup,has_subject", [
+    ("what do I do if it says some packages are held back?", True),
+    ("how do I undo it?", False),
+    ("what if it fails?", False),
+    ("how do I run that again?", False),
+])
+def test_package_message_after_updating(router, monkeypatch, followup, has_subject):
+    from intergen.tests.test_truth_screens import _model
+
+    first = reply(router, "how do I update my system")
+    assert "pkm" in first
+    answer = "The previous update was only explained."
+    monkeypatch.setattr(router._llm, "chat", _model(answer, answer)[0])
+    monkeypatch.setattr(router._llm, "stream_with_tools", lambda *a, **kw: iter([answer]))
+    if not has_subject:
+        def unexpected_lookup(*args):
+            pytest.fail("a reference to the previous answer reached a new guide")
+        monkeypatch.setattr(router, "_explain_reading", unexpected_lookup)
+    result = router.route(followup)
+    assert not result.tool_calls
+    if has_subject:
+        assert "pkm unhold <name>" in result.text and "security" in result.text
+    else:
+        assert result.source != "explain"

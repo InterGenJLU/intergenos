@@ -14841,8 +14841,16 @@ class ConversationRouter(RouterInterface):
         assistant_actor = (getattr(self, "_turn_asks_what_the_assistant_does",
                                    False)
                            or _asks_what_the_assistant_does(turn.user_input))
+        # In "it says some packages are held back", the pronoun names
+        # the source of the message. The message supplies its own subject.
+        carried = turn.carried_subject
+        if carried and re.search(
+                r"\bit\s+(?:says?|said|reports?)\s+(?:that\s+)?(?:(?:some|a|the)\s+)?"
+                r"packages?\s+(?:is|are|was|were)\s+(?:being\s+)?(?:held|kept)\s+back\b",
+                turn.user_input, re.I):
+            carried = False
         _explain_skip = (
-            "the message carries an earlier subject" if turn.carried_subject
+            "the message carries an earlier subject" if carried
             else "the request carries a forget" if turn.forget_in_compound
             else "an instructional compound goes to the clause router"
             if compound
@@ -14855,7 +14863,7 @@ class ConversationRouter(RouterInterface):
         text_only = (not turn.decomposition.needs_decomposition and not _explain_skip
                      and (writing_with_context(turn.original_input) or quoted_example(turn.original_input)))
         prior, records, notes, answer = (
-            (False, (), (), None) if (text_only or turn.carried_subject or turn.forget_in_compound
+            (False, (), (), None) if (text_only or carried or turn.forget_in_compound
                                       or compound or turn.live_beside
                                       or turn.web_clauses or assistant_actor)
             else self._explain_reading(turn.user_input))
