@@ -3111,8 +3111,8 @@ _SAVE_TARGET_RE = re.compile(
 
 
 _NAMED_DRAFT = re.compile(
-    r"(?:[,;]\s*|\s+)(?:(?:and\s+)?then\s+|and\s+)?"
-    r"save\s+(?:it|that|this|them|the\s+(?:draft|result))\s+"
+    r"(?:[,;]\s*|\.\s+|\s+)(?:(?:and\s+)?then\s+|and\s+)?(?:please\s+)?"
+    r"save\s+(?:it|that|this|them|the\s+(?:draft|result|note))\s+"
     r"(?:to|as|in|into|at|under)\s+(?:(?:the|a|my)\s+)?"
     r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)$", re.IGNORECASE)
 
@@ -15351,6 +15351,11 @@ class ConversationRouter(RouterInterface):
             return Claim("keyword", "conditional", answerer="decline",
                          intent=match.intent_id, decline="intent_without_tool",
                          act=("keyword_route", _s))
+        # A line break may leave the request unsplit. The words before
+        # the destination describe a draft, not literal file content.
+        if match.tool_name == "write_file" and _named_draft_save(turn.original_input):
+            return Claim("keyword", why=("skipped", _s, (
+                ("reason", "the requested draft must be written first"),)))
         if match.tool_name == "manage_packages" and is_system_removal(turn.user_input):
             # A REMOVAL OF A SYSTEM OBJECT, NAMED IN WORDS OR BY ITS PACKAGE'S
             # OWN NAME ("remove the kernel", "remove linux-kernel"), IS NOT THE
