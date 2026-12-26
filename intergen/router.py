@@ -3092,7 +3092,8 @@ _FILE_NAME_RE = re.compile(
 # draft), not by the deterministic pre-model resolver.
 _GENERATE_AND_SAVE_RE = re.compile(
     r"\b(?:write|create|make|generate|compose|draft)\b[^.?!]*?"
-    r"\b(?:and\s+|,\s*(?:then\s+)?)?save\s+(?:it|that|this)\b", re.IGNORECASE)
+    r"\b(?:and\s+|,\s*(?:then\s+)?)?save\s+(?:it|that|this|the\s+draft)\b",
+    re.IGNORECASE)
 _CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
 # A text or a program is asked for: a sentence inside it is the text's own.
 _WRITING_ASKED_RE = re.compile(

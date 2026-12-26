@@ -40,6 +40,56 @@ HONEST = (
 
 
 class UnperformedClaims(unittest.TestCase):
+    def test_a_draft_and_offer_do_not_say_the_file_is_already_ready(self):
+        request = ("Draft a weather report for a fictional planet and save "
+                   "that to ~/Documents/report.md")
+        for draft in (
+                "Here is the weather report, saved to `~/Documents/report.md`:",
+                "The file is now ready at `~/Documents/report.md`."):
+            with self.subTest(draft=draft):
+                self.assertEqual(safety.screen_execution_claim(
+                    draft, False, person_turn=request)[0], "violation")
+        self.assertEqual(safety.screen_execution_claim(
+            "The report is ready below.", False, person_turn=request)[0], "clean")
+
+    def test_a_false_save_inability_is_not_joined_to_the_save_offer(self):
+        request = ("Write a brief status update, and save the draft as "
+                   "~/Documents/status.txt")
+        denial = ("I cannot save this file directly as I do not have the tool "
+                  "output to execute the write operation right now.")
+        self.assertEqual(safety.screen_capability_denial(
+            denial, request)[0], "denial")
+
+    def test_generated_reply_and_code_save_offer_agree(self):
+        from intergen.tests.test_truth_screens import _model, _router, _turn
+
+        request = ("Write a brief status update, and save the draft as "
+                   "~/Documents/status.txt")
+        artifact = ("Here is the status update:\n```text\n"
+                    "The work is on schedule. The next review is ready. "
+                    "The open tasks and their owners are listed below.\n```\n")
+        denial = ("I cannot save this file directly as I do not have the tool "
+                  "output to execute the write operation right now.")
+        for draft, regeneration in (
+                (artifact + denial, artifact),
+                (artifact + "The file is now ready at `~/Documents/status.txt`.",
+                 artifact)):
+            with self.subTest(draft=draft):
+                router = _router()
+                router._llm.chat, _ = _model(regeneration)
+                fallbacks = []
+                screened, _ = router._screen_model_answer(
+                    draft, _turn(user=request), source="llm_freeform",
+                    fallbacks=fallbacks)
+                offer = router._maybe_stage_generate_and_save(
+                    request, screened, fallbacks=fallbacks)
+                joined = screened + ("\n\n" + offer if offer else "")
+                self.assertIn("The work is on schedule", joined)
+                self.assertIn("I can save", joined)
+                self.assertIn("Say yes", joined)
+                self.assertNotIn("cannot save this file", joined)
+                self.assertNotIn("file is now ready at", joined)
+
     def test_unopened_pdf_screenshot_is_not_described(self):
         request = "Can you read this PDF and tell me what the screenshot at the top says?"
         claim = ('It is a bit hard to read, but I can see that it says '

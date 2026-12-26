@@ -99,7 +99,8 @@ class GenerateAndSaveTests(unittest.TestCase):
     def test_gate_regex(self):
         for q in ("write a hello-world python script and save it",
                   "create a shell script and save it",
-                  "compose a poem, then save it"):
+                  "compose a poem, then save it",
+                  "write a brief status update, and save the draft as ~/Documents/status.txt"):
             self.assertTrue(_GENERATE_AND_SAVE_RE.search(q), q)
         for q in ("what is python", "read my notes file", "save money this year"):
             self.assertFalse(_GENERATE_AND_SAVE_RE.search(q), q)

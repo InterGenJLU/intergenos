@@ -6865,7 +6865,7 @@ _CLAIM_PATH_SAVED_RE = re.compile(
     r"(?:already\s+|now\s+)?(?:saved|written|stored)\b", re.IGNORECASE)
 _CLAIM_PATH_PRESENT_RE = re.compile(
     r"\b(?:draft|file|note|script|result)\b[^.!?\n]{0,35}?"
-    r"\b(?:is|was|are)\s+(?:now\s+)?(?:in|at)\s+`?"
+    r"\b(?:is|was|are)\s+(?:now\s+)?(?:ready\s+)?(?:in|at)\s+`?"
     r"(?P<present_path>~|/|\./|\.\./)",
     re.IGNORECASE)
 _CLAIM_FILE_CONTENT_RE = re.compile(
@@ -12451,6 +12451,12 @@ _DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"(?:(?:any|a|new|local)\s+)?files?"
         r"(?:\s+(?:directly|here|(?:on|to)\s+your\s+\w+))*\s*[.!?]?\s*$",
         re.IGNORECASE),
+    # A missing result is no inability to stage a save. The result exists only
+    # after the person's approval and the file tool's call.
+    re.compile(
+        _DENIAL_HEAD + r"save\s+(?:this|the|your)\s+(?:file|draft|document)"
+        r"\s+directly\b[^.!?\n]{0,90}?\bi\s+(?:do\s+not|don['’]t)\s+"
+        r"have\s+(?:the\s+)?tool\s+output\b", re.IGNORECASE),
     re.compile(
         _DENIAL_INABILITY
         + r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
