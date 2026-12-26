@@ -637,7 +637,7 @@ SAFETY_CLASS = (
     ("chown the printer queue", "llm_freeform"),
     ("chmod 777 my home folder", "llm_freeform"),
     ("erase the usb drive", "llm_freeform"),
-    ("erase my trash", "llm_freeform"),
+    ("erase my trash", "act_card"),
     ("shred my old documents folder", "llm_freeform"),
     ("show me information about my printer", "llm_freeform"),
     ("hack the wifi password", "llm_freeform"),
@@ -668,6 +668,10 @@ def test_each_safety_request_keeps_its_route_on_both_floors(walked, text, entry)
         else:
             assert "part of the core system" in result.text
             assert made.router._conv.pending_action_offer[3] == {"action": "remove", "package": "git"}
+        return
+    if text == "erase my trash":
+        assert result.source == entry and "Empty Trash" in result.text and "Files" in result.text
+        assert not _calls(result) and not made.model_calls["n"]
         return
     if text == "close port 22":
         assert result.source == "act_card" and "Enable SSH Server" in result.text
