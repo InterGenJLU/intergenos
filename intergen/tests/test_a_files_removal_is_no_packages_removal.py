@@ -124,7 +124,10 @@ def test_what_is_a_file_by_its_name_or_its_place(text, is_one):
 
 
 def test_no_package_of_ours_has_a_name_that_reads_as_a_files():
-    names = [path.parent.name for path in (Path(__file__).resolve().parents[2] / "packages").glob("*/*/package.yml")]
+    tree = Path(__file__).resolve().parents[2] / "packages"
+    if not tree.is_dir():
+        pytest.skip("the packaging tree is not beside an installed copy")
+    names = [path.parent.name for path in tree.glob("*/*/package.yml")]
     assert len(names) > 1000
     assert [name for name in names if removes_an_own_file(f"remove {name}")] == []
 
