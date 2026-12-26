@@ -49,6 +49,10 @@ def routed(request, monkeypatch):
     "remove file README",
 ])
 def test_a_file_or_folder_goes_the_deletes_way(routed, text):
+    if text in ("Remove the old_project folder and everything inside it",
+                "remove the steam folder", "remove the folder old-project"):
+        assert routed(text) == ("act_card", [])  # Ask for its location before any tool.
+        return
     assert routed(text) == ({"locked": "act_card", "native": "llm_tools"}[routed.floor], [])
 
 

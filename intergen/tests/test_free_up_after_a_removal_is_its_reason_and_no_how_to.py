@@ -53,8 +53,7 @@ def test_a_removal_goes_where_it_goes_without_its_reason(routed, reasoned, asked
 
 
 def test_one_folder_is_never_answered_with_the_refusal(routed):
-    source, _calls = routed("Delete my node_modules folder to free up space")
-    assert source == {"locked": "act_card", "native": "llm_tools"}[routed.floor]
+    assert routed("Delete my node_modules folder to free up space") == ("act_card", [])
 
 
 @pytest.mark.parametrize("text", [

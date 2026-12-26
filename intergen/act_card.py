@@ -37,10 +37,12 @@ from intergen.request_frames import request_phrase
 # Never turn a path into a basename.
 _FOLDER_NAME = r"""(?:[\w-][\w.-]*|"[\w-][\w .-]*"|'[\w-][\w .-]*')"""
 _UNPLACED = re.compile(
+    r"(?:i (?:want|need) to free up (?:some )?(?:disk )?space, (?:please )?)?"
     r"(?:remove|delete) (?:my |the )?"
     rf"(?:(?P<before>{_FOLDER_NAME}) (?:folder|directory)"
     rf"|(?:folder|directory) (?:named |called )?(?P<after>{_FOLDER_NAME}))"
-    r"(?: and (?:everything inside it|all its contents)| to (?:free up|make) space)?", re.I)
+    r"(?: and (?:everything inside it|all its contents)"
+    r"|(?: to|, i (?:want|need) to) (?:free up|make) (?:some )?(?:disk )?space)?", re.I)
 _ACCOUNT = re.compile(
     r"(?:add|create|make|set up) (?:me )?(?:an? |another )?(?:new )?(?:local |standard )?"
     r"(?:user(?: account)?|account)(?: (?:named|called) [\w.-]+)?"
@@ -61,10 +63,20 @@ _CLOSE_PORT = re.compile(
     r"|(?:tcp )?port ([0-9]{1,5}) is open[.,] (?:please )?close it)", re.I)
 
 
+def _change_words(typed: str) -> str:
+    raw = " ".join(typed.split()).rstrip(".!?")
+    return re.sub(r"(?:,? (?:now|please|for me)){1,2}$", "", request_phrase(raw), flags=re.I)
+
+
+def unplaced_name(typed: str) -> str | None:
+    """The folder the question asks about, without quote marks."""
+    folder = _UNPLACED.fullmatch(_change_words(typed))
+    return (folder["before"] or folder["after"]).strip("'\"") if folder else None
+
+
 def change_step(typed: str) -> tuple[str, str] | None:
     """A specific next step for a single change. No action is staged."""
-    raw = " ".join(typed.split()).rstrip(".!?")
-    text = re.sub(r"(?:,? (?:now|please|for me)){1,2}$", "", request_phrase(raw), flags=re.I)
+    text = _change_words(typed)
     if _TRASH.fullmatch(text):
         return "trash", (
             "I can't empty your desktop Trash from here. Nothing was deleted. "
@@ -87,6 +99,9 @@ def change_step(typed: str) -> tuple[str, str] | None:
     folder = _UNPLACED.fullmatch(text)
     if folder:
         name = folder["before"] or folder["after"]
+        if re.fullmatch(r"(?:delete|remove) my (?:desktop|documents|downloads|pictures|music|videos) "
+                        r"(?:folder|directory)", text, re.I):
+            return None
         return "location", f"Nothing was deleted. What is the full path to the {name} folder?"
     port = _CLOSE_PORT.fullmatch(text)
     if port:

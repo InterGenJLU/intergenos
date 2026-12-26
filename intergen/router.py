@@ -88,6 +88,7 @@ from intergen import tool_process
 from intergen import package_questions as _package_questions
 from intergen import package_wishes as _package_wishes
 from intergen import act_card
+from intergen import folder_removal
 from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
 from intergen import outside_words
@@ -10667,6 +10668,7 @@ class _LadderTurn:
         "lower_input_raw", "original_input", "pending_referent_gap",
         "refused_offer", "route_compound_whole", "span", "subject_names",
         "system_noun_teach", "t0", "web_clauses", "asked_act", "offer_stood", "live_beside",
+        "located_removal",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -10681,6 +10683,7 @@ class _LadderTurn:
         self.dispatch = None
         self.subject_names = None
         self.change_step = None
+        self.located_removal = None
         self.asked_act = None
         # Whether an offer, a question or an act of the turn before stood open
         # as this one came.
@@ -13755,7 +13758,39 @@ class ConversationRouter(RouterInterface):
                 turn.live_beside = self._a_live_part_beside_another(turn.decomposition.sub_queries)
         if not turn.decomposition.needs_decomposition:
             turn.change_step = act_card.change_step(turn.original_input)
+            if not turn.change_step and not turn.offer_stood and not turn.asked_act:
+                self._read_folder_location(turn)
         return None
+
+    def _read_folder_location(self, turn: "_LadderTurn") -> None:
+        """Only an immediate reply to our own question can complete a removal."""
+        typed = turn.original_input
+        if self._turn_forbids_tools or self._turn_typed_text != typed:
+            return
+        locked = getattr(self, "_lock_dispatch", True)
+        path = folder_removal.requested(typed) if locked else None
+        if not path:
+            last = self._the_talk()[-2:]
+            if (last != self._conv.history[-2:]
+                    or [m.role for m in last] != [MessageRole.USER, MessageRole.ASSISTANT]):
+                return
+            question = act_card.change_step(last[0].content or "")
+            if not question or question[0] != "location" or question[1] != last[1].content:
+                return
+            name = act_card.unplaced_name(last[0].content)
+            path = folder_removal.located(name, typed) if name else None
+        if not path or self._own_ask_provenance() is not Provenance.USER_DIRECT:
+            return
+        command = folder_removal.plain(path)
+        if not command or classify_command(command) is not SafetyTier.CONFIRM:
+            return
+        if locked:
+            turn.change_step = ("located", (
+                f"I can't delete {path} from here. Nothing was deleted. "
+                f"To permanently delete that folder and its contents, check the path "
+                f"and run `{command}` in a terminal."))
+        else:
+            turn.located_removal = command
 
     def _live_reading_of_a_part(self, part: str) -> "tuple | None":
         """What the live-data entry offers for ``part`` of a split request, read
@@ -14238,6 +14273,10 @@ class ConversationRouter(RouterInterface):
         that does not claim, and the entry's act sets it otherwise. The claim
         reads the turn and the conversation and writes nothing."""
         _s = time.monotonic()
+        if turn.change_step and turn.change_step[0] == "located":
+            # This is a folder location, not a new question about its name.
+            return Claim("follow_up_action", declining=(("turn:carried_subject", True),),
+                         why=("declined", _s, (("reason", "the folder is located on the locked floor"),)))
         changed = self._the_asked_act_changed(turn)
         if changed is not None:
             spec, how = changed
@@ -14385,6 +14424,8 @@ class ConversationRouter(RouterInterface):
         a folder's act is given as the create offers give theirs (tool, args,
         display, label, or a refusal); another package or service as the ask
         to make again ("again")."""
+        if turn.located_removal:
+            return {"tool": "run_command", "args": None, "display": turn.located_removal}, "located"
         asked = getattr(turn, "asked_act", None)
         if asked is None or self._asks_back_this_turn(turn.user_input):
             return None
@@ -22958,6 +22999,15 @@ class ConversationRouter(RouterInterface):
         (ground_package_call). A list of what an install brings that the model
         wrote is dropped (tool_registry.without_install_plan)."""
         call = without_install_plan(call)
+        if call.name == "run_command" and isinstance(call.arguments, dict):
+            line = call.arguments.get("command")
+            if (isinstance(line, str) and line.startswith("rm ")
+                    and call.source_of_request is Provenance.USER_DIRECT
+                    and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                plain = folder_removal.proposal(line, self._turn_typed_text or user_input)
+                if (plain and classify_command(line) is SafetyTier.BLOCKED
+                        and classify_command(plain) is SafetyTier.CONFIRM):
+                    return dataclasses.replace(call, arguments={**call.arguments, "command": plain})
         made = reading_alone(call)
         if made is not call:
             line = call.arguments["command"]
