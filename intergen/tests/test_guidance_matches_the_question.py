@@ -159,3 +159,7 @@ def test_other_topics_do_not_trigger_a_network_space_answer(router, question):
     router.reset_conversation_state()
     result = router._try_direct_answer(question, question, 0)
     assert result is None or "NAS storage" not in result.text
+
+
+def test_changing_brightness_uses_the_existing_control(router):
+    assert "brightness slider" in reply(router, "How do I change my screen brightness?")
