@@ -15675,6 +15675,11 @@ class ConversationRouter(RouterInterface):
                 "reason", "no state cache" if self._state_cache is None
                 else "a teaching question about a system noun "
                      "(system_noun_teach)"),)))
+        # The resource identifies no particular program. Leave the choice
+        # to the person, as the next entry does when no cache is present.
+        if asks_to_end_what_it_describes(turn.user_input):
+            return Claim("system_map", why=("declined", _s, (
+                ("reason", "a request to end an unspecified program"),)))
         if not self._is_system_map_query(turn.user_input):
             if self._names_no_reading_in_a_using_frame(turn):
                 # The map's own plain line, by code: what it reads, and that
