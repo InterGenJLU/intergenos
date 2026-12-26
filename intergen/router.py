@@ -14672,16 +14672,10 @@ class ConversationRouter(RouterInterface):
             else "the question asks what the assistant itself does, which the "
                  "person's own how-to does not answer" if assistant_actor
             else None)
-        if (not turn.decomposition.needs_decomposition and not _explain_skip
-                and (writing_with_context(turn.original_input) or quoted_example(turn.original_input))):
-            # The named inputs describe the requested text. Looking for
-            # actual files here would answer a question nobody asked.
-            return Claim("explain", "firm", answerer="model",
-                         act=("model_explanation", _s,
-                              (("reason", "a writing request or a quoted example"),),
-                              (("text_only", True),), readings))
+        text_only = (not turn.decomposition.needs_decomposition and not _explain_skip
+                     and (writing_with_context(turn.original_input) or quoted_example(turn.original_input)))
         prior, records, notes, answer = (
-            (False, (), (), None) if (turn.carried_subject or turn.forget_in_compound
+            (False, (), (), None) if (text_only or turn.carried_subject or turn.forget_in_compound
                                       or compound or turn.live_beside
                                       or turn.web_clauses or assistant_actor)
             else self._explain_reading(turn.user_input))
@@ -14690,6 +14684,13 @@ class ConversationRouter(RouterInterface):
         # What the entry owes the entries below it when it does not win.
         owed = tuple(("turn:" + name, value) for name, value in readings) + tuple(
             ("note:" + name, value) for name, value in notes)
+        if text_only:
+            # The named inputs describe the requested text. Looking for
+            # actual files here would answer a question nobody asked.
+            return Claim("explain", "firm", answerer="model", declining=owed,
+                         act=("model_explanation", _s,
+                              (("reason", "a writing request or a quoted example"),),
+                              (("text_only", True),), readings))
         if answer is not None:
             return Claim("explain", "firm", answerer="code", notes=records,
                          declining=owed,
