@@ -307,6 +307,7 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "users-docker-access": (r"docker(?=.*\b(?:without (?:typing |using )?sudo|(?:regular|non-root) user|needing sudo)\b)|without sudo.*\bdocker", r"install|remove|uninstall|update|delete|stop docker|start docker"),
     "users-passwordless-command": (r"passwordless sudo|sudo(?=.*\b(?:passwordless|without (?:typing |entering |using )?(?:(?:a|my|the) )?password|stop asking for (?:a |my )?password)\b)", r"docker|install|remove|ssh|forgot|reset|change|wrong|lost|recover|group"),
     "pkm-automatic-checks": (r"(?:updates?|upgrades?)\b(?=.*\b(?:automatic(?:ally)?|timer)\b)|automatic(?:ally)?\b.*\b(?:updates?|upgrades?)", r"disable|stop|off|remove|uninstall|browser|firmware"),
+    "igos-source-repository": (r"(?:repo|repository)\b.*\b(?:software development|version control|source control|programming)|(?:git|code|source) (?:repo|repository)", r"package|pkm|mirror|install|delete|remove|clone"),
     "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
     "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
     "users-is-my-password-strong": (r"passwords?|passphrases?", r"generate|for\s+me|change|reset|forgot"),

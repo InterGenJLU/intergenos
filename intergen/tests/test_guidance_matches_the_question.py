@@ -85,3 +85,13 @@ def test_checking_the_cached_index_does_not_install_updates(router, question):
     assert "pkm-check-updates.timer" in text and "cached" in text
     assert "does not install" in text
     assert text.index("pkm sync") < text.index("pkm upgrade --all")
+
+
+@pytest.mark.parametrize("question", [
+    "What is a repository in software development?",
+    "What is a Git repository?",
+    "What does repository mean in source control?",
+])
+def test_software_history_is_distinct_from_binary_distribution(router, question):
+    text = reply(router, question)
+    assert "commit" in text and "version" in text and "Git" in text

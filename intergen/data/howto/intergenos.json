@@ -258,5 +258,20 @@
     "answer": "Judge it by what is on after the installation, and check each point yourself:\n\n- The firewall refuses new connections from other computers: `systemctl is-active nftables.service` says `active`.\n- The SSH server, which lets somebody log in over the network, is off unless it was turned on: `systemctl is-enabled sshd.service`. If it is on and no SSH key was added, whoever knows your password can log in over the network.\n- pkm installs only packages whose checksum is in the signed index, and `sudo pkm verify --all` compares what is installed with its records.\n- There is no telemetry: no usage or crash reports are sent.\n\nThree things are up to you. Updates install only when you start them: `sudo pkm sync`, then `sudo pkm upgrade --all`. Encryption of the disk is chosen during the installation. Secure Boot is off after the installation: this machine's key is enrolled first, and then it is turned on in the computer's firmware (ask me \"how do I enable secure boot\"); `mokutil --sb-state` shows whether it is on.\n\nAsk me \"is my system secure\" and I check this computer. No system protects you from a program that you start yourself.",
     "doc_source": "docs/users/security-defaults.md",
     "requires": []
+  },
+  {
+    "id": "igos-source-repository",
+    "domain": "intergenos",
+    "triggers": [
+      "what is a source code repository",
+      "what is a Git repository",
+      "what does repository mean in software development",
+      "what is a repository in version control",
+      "what does repository mean in source control",
+      "what is a code repo"
+    ],
+    "answer": "A **repository** in software development holds a project's files and the history of their changes. In a version control system such as Git, each **commit** records a revision. You can compare revisions, work on a branch and merge changes from other contributors. A repository can live on your computer or be shared through a server.",
+    "doc_source": "gitglossary(7), git-commit(1)",
+    "requires": []
   }
 ]
