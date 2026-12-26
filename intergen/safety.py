@@ -5840,6 +5840,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
     """
     low = text.lower()
     for m in _EXEC_CLAIM_RE.finditer(low):
+        if _script_output_at(low, m.start(), person_turn):
+            continue
         start, end = _clause_bounds(low, m.start())
         if m.group("passive"):
             sub = _TEMPORAL_PASSIVE_SUBJECT_RE.search(low, 0, m.start())
