@@ -7135,11 +7135,18 @@ def _introduces_draft(sentence: str, following: str, request: str) -> bool:
     if (_MACHINE_PLACE_RE.search(subject) or _OFFER_ACT_RE.search(subject)
             or _OFFER_GO_AHEAD_RE.search(following)):
         return False
-    # Match the actual object the person requested, with the change of speaker.
+    # The purpose can be phrased differently after the same object.
     wanted = re.match(r"(?:please )?(?:write|compose|draft|generate) (?:a|an|the) ",
                       request, re.I)
-    return bool(wanted and re.match(re.escape(re.sub(r"\byour\b", "my", subject)) + r"\b",
-                                    request[wanted.end():].lower()))
+    if not wanted:
+        return False
+    subject = re.sub(r"\byour\b", "my", subject)
+    asked = request[wanted.end():].lower()
+    if re.match(re.escape(subject) + r"\b", asked):
+        return True
+    purpose = r"\s+(?:that|which|to)\s+"
+    head, *rest = re.split(purpose, subject, maxsplit=1)
+    return bool(rest and re.match(re.escape(head) + purpose, asked))
 
 
 def _self_offer(text: str, person_turn: str = "") -> str | None:

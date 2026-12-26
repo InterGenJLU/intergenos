@@ -57,3 +57,17 @@ def test_a_file_offer_still_needs_a_real_action():
         "I can help you create a file. Here is the proposed file.", dispatched=False,
         code_offer_staged=False, person_turn="Write a file in my home directory")
     assert verdict == "violation"
+
+
+@pytest.mark.parametrize("join", ["that validates", "which validates", "to validate"])
+def test_a_supplied_pattern_can_describe_its_purpose_differently(join):
+    request = f"Write a regex pattern {join} email addresses and save it to ~/Documents/email_regex.txt"
+    text = "I can help you create a regex pattern to validate email addresses.\n```regex\n[a-z]+\n```"
+
+    def verdict(answer):
+        return screen_model_text_offer(answer, dispatched=False, code_offer_staged=False,
+                                       person_turn=request)[0]
+
+    assert verdict(text + "\nI can save the file for you.") == "violation"
+    assert verdict(text.replace("regex pattern", "file")) == "violation"
+    assert verdict(text) == "clean"
