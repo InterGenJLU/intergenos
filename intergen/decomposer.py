@@ -1406,7 +1406,7 @@ def summarizes_previous_reading(clause: str) -> bool:
     """A summary with no subject of its own refers to the preceding part."""
     return bool(re.fullmatch(
         rf"{_POLITE}(?:(?:write|give|show|make)(?:\s+me)?\s+(?:a\s+)?"
-        r"(?:[\w-]+\s+){0,2}summary(?:\s+of\s+(?:it|that|this))?"
+        r"(?:(?:short|brief)\s+)?summary(?:\s+of\s+(?:it|that|this))?"
         r"|summari[sz]e(?:\s+(?:it|that|this))?)\s*[.!?]*", clause, re.I))
 
 

@@ -19488,7 +19488,7 @@ class ConversationRouter(RouterInterface):
         # printed" was answered as though nothing had run. Read by
         # _build_messages while that part runs; one turn's parts only.
         earlier_results: list[str] = []
-        readings: dict[int, str] = {}
+        readings: dict[int, RouteResult] = {}
         self._compound_offers_before = held = self._standing_offers()
 
         # A question for live data is answered last, wherever it stands: its
@@ -19496,11 +19496,22 @@ class ConversationRouter(RouterInterface):
         last = [self._live_reading_of_a_part(part) is not None for part in decomposition.sub_queries]
         for i, sub_query in sorted(enumerate(decomposition.sub_queries, 1), key=lambda part: last[part[0] - 1]):
             _tsub = time.monotonic()
+            # A fixed reading is already a summary, including when the
+            # check failed. A second draft can contradict the measurement.
+            # Record both clauses, but show the sentence only once.
+            if i - 1 in readings and summarizes_previous_reading(sub_query):
+                reading = readings[i - 1]
+                glass.emit("prompt", "subquery", detail={
+                    "index": i, "of": len(decomposition.sub_queries),
+                    "sub_query": sub_query, "source": reading.source,
+                    "tools": [], "text": reading.text, "summary_of": i - 1},
+                    dur_ms=(time.monotonic() - _tsub) * 1000)
+                if len(decomposition.sub_queries) == 2:
+                    return dataclasses.replace(reading, source="decomposed", full_output="")
+                continue
             self._compound_back_reference = (
                 "\n\n".join(earlier_results)
                 if earlier_results and refers_back(sub_query) else "")
-            if i - 1 in readings and summarizes_previous_reading(sub_query):
-                self._compound_back_reference = readings[i - 1]
             self._compound_earlier_parts = decomposition.sub_queries[:i - 1]
             _named_before = tuple(self._answers_names)
             _of_it = self._asked_of_it(sub_query, _named_before) if _named_before else None
@@ -19511,12 +19522,9 @@ class ConversationRouter(RouterInterface):
             finally:
                 self._compound_back_reference = ""
                 self._compound_earlier_parts = []
-            # Fixed readings have no tool results or temporary history.
-            # Keep just the displayed value (or its unavailability), never
-            # raw command output, for an immediately following summary.
             if (sub_result.answer_linkage and sub_result.answer_linkage.renderer in
                     ("system_reading", "system_reading_unavailable", "temperature_sensors")):
-                readings[i] = f"Part {i}, {sub_query}: {sub_result.text[:self._EARLIER_RESULT_CHARS]}"
+                readings[i] = sub_result
             for _ran in sub_result.tool_results:
                 _out = (getattr(_ran, "content", "") or "").strip()
                 if getattr(_ran, "executed", False) and _out:
@@ -19562,20 +19570,21 @@ class ConversationRouter(RouterInterface):
                 "tools": [getattr(c, "name", "") for c in sub_result.tool_calls],
                 "text": sub_result.text},
                 dur_ms=(time.monotonic() - _tsub) * 1000)
-            answers[i] = f"**{i}.** {sub_result.text}"
+            answers[i] = sub_result.text
             all_tool_calls.extend(sub_result.tool_calls)
             all_tool_results.extend(sub_result.tool_results)
             if sub_result.used_llm:
                 used_llm = True
 
+        shown = sorted(answers)
         return RouteResult(
             # The preface counts the parts answered here: the sub-queries a route
             # replaced after the decomposer wrote its preface are the parts, and
             # the decomposer's own count was of action signals. The first answer
             # follows it on the next line; only successive answers have a blank
             # line between them.
-            text=(decomposition_preface(decomposition.sub_queries) + "\n"
-                  + "\n\n".join(answers[i] for i in sorted(answers))),
+            text=(decomposition_preface([decomposition.sub_queries[i - 1] for i in shown]) + "\n"
+                  + "\n\n".join(f"**{n}.** {answers[i]}" for n, i in enumerate(shown, 1))),
             source="decomposed",
             handled=True,
             tool_calls=all_tool_calls,
