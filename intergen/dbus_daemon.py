@@ -74,6 +74,7 @@ INTERFACE_NAME = "com.intergenos.InterGen"
 WEB_BIND_RETRY_INTERVAL = 5     # seconds between rebind attempts
 WEB_BIND_MAX_ATTEMPTS = 60      # ~5 min total
 WEB_STOP_TIMEOUT = 5.0          # seconds a daemon stop waits on the web server's stop
+SCANNER_IDLE_CHECK_S = 10
 
 # Largest game identifier accepted by PauseForGame / ResumeAfterGame. The value
 # is a window class (steam_app_620, gamescope, …), so 256 bytes is far more than
@@ -184,6 +185,8 @@ class InterGenDaemon(InterGenDBusInterface):
 
     Currently a skeleton — subsystem wiring happens after merge.
     """
+
+    _scanner_stop: threading.Event | None = None
 
     def __init__(self, eval_consent_marker: str | None = None) -> None:
         # EVAL-CONSENT DENY-AND-RECORD (unattended baseline runs). Armed ONLY
@@ -2869,6 +2872,20 @@ class InterGenDaemon(InterGenDBusInterface):
             scanner = LocalQwenScanner(model_path=str(model_path))
             if self._tools.attach_deep_scanner(scanner):
                 log.info("Sentinel deep scanner attached (model=%s)", model_name)
+                # Stopping an engine may wait on the GPU. Keep it off the
+                # bus loop and independent of the chat watchdog's health.
+                if self._scanner_stop is not None:
+                    self._scanner_stop.set()
+                self._scanner_stop = stop = threading.Event()
+
+                def housekeeping() -> None:
+                    while not stop.wait(SCANNER_IDLE_CHECK_S):
+                        try:
+                            scanner.unload_if_idle()
+                        except Exception:
+                            log.exception("Deep scanner idle check failed")
+
+                threading.Thread(target=housekeeping, name="scanner-idle", daemon=True).start()
         except Exception as e:
             log.warning("Sentinel deep-scanner attach failed (%s); rules floor "
                         "remains active", e)
@@ -2877,6 +2894,8 @@ class InterGenDaemon(InterGenDBusInterface):
         """Graceful shutdown — stop all subsystems in reverse order."""
         log.info("InterGen daemon stopping...")
         self._running = False
+        if self._scanner_stop is not None:
+            self._scanner_stop.set()
 
         browser_stopped = self._stop_web()
         if browser_stopped:

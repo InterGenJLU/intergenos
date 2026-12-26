@@ -129,6 +129,8 @@ class LocalQwenScanner(Scanner):
         self._last_used: float | None = None
         self._start_lock = threading.Lock()
         self._start: _Start | None = None
+        self._active = 0
+        self._unloading: threading.Event | None = None
 
     @property
     def name(self) -> str:
@@ -167,12 +169,16 @@ class LocalQwenScanner(Scanner):
                 except BaseException:
                     self._start = None
                     raise
+        self._wait_for_engine(start.done)
+        return start.ok
+
+    @staticmethod
+    def _wait_for_engine(done: threading.Event) -> None:
         from intergen import turn_wait
         if turn_wait.configured():
-            turn_wait.wait_event(start.done, float("inf"), label=_START_LABEL)
+            turn_wait.wait_event(done, float("inf"), label=_START_LABEL)
         else:
-            start.done.wait()
-        return start.ok
+            done.wait()
 
     def _run_start(self, start: _Start) -> None:
         """The start itself, on the scanner's thread; every waiter reads its end."""
@@ -186,6 +192,9 @@ class LocalQwenScanner(Scanner):
                 logger.error("LocalQwenScanner could not start the Qwen llama-server")
             start.ok = ok
             with self._start_lock:
+                # Even the last waiter may have left before startup finished.
+                if ok:
+                    self._last_used = self._clock()
                 if self._start is start:
                     self._start = None
             start.done.set()
@@ -194,14 +203,23 @@ class LocalQwenScanner(Scanner):
         """Stop the instance if it has been idle past idle_timeout. The caller
         ticks this (e.g. chokepoint housekeeping); returns True if it unloaded.
         """
-        if not self._manager.is_running() or self._last_used is None:
-            return False
-        now = self._clock() if now is None else now
-        if (now - self._last_used) >= self._idle_timeout:
+        with self._start_lock:
+            if (self._active or self._start or self._unloading
+                    or self._last_used is None or not self._manager.is_running()):
+                return False
+            now = self._clock() if now is None else now
+            if now - self._last_used < self._idle_timeout:
+                return False
+            self._unloading = done = threading.Event()
+        try:
             self._manager.stop()
-            self._last_used = None
+            with self._start_lock:
+                self._last_used = None
             return True
-        return False
+        finally:
+            with self._start_lock:
+                self._unloading = None
+            done.set()
 
     def stop(self) -> None:
         """Unload the Qwen instance now."""
@@ -216,30 +234,41 @@ class LocalQwenScanner(Scanner):
             return ScanVerdict.allow(scanner=self.name)
         if self._model_path is None:
             return fail_closed("local-qwen model not configured", _UNAVAILABLE_CATEGORY, _NAME)
-        if not self._ensure_running():
-            return fail_closed("local-qwen server unavailable", _UNAVAILABLE_CATEGORY, _NAME)
-
-        self._last_used = self._clock()
-        payload = json.dumps({
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_user_prompt(content, ctx)},
-            ],
-            "temperature": 0.0,
-            "stream": False,
-        }).encode()
-
+        # Reserve the engine before checking it. A scan arriving during
+        # teardown keeps its own turn deadline while it waits for the port.
+        with self._start_lock:
+            self._active += 1
+            unloading = self._unloading
         try:
-            body = self._http_post(
-                self._manager.get_endpoint(), payload, self._request_timeout
-            )
-        except Exception as exc:  # noqa: BLE001 — fail closed, never silently allow
-            logger.warning("LocalQwenScanner request failed (%s); failing closed to FLAG",
-                           type(exc).__name__)
-            return fail_closed(f"local-qwen request error: {type(exc).__name__}",
-                               _ERROR_CATEGORY, _NAME)
+            if unloading:
+                self._wait_for_engine(unloading)
+            if not self._ensure_running():
+                return fail_closed("local-qwen server unavailable", _UNAVAILABLE_CATEGORY, _NAME)
 
-        return self._parse_verdict(body)
+            payload = json.dumps({
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": build_user_prompt(content, ctx)},
+                ],
+                "temperature": 0.0,
+                "stream": False,
+            }).encode()
+
+            try:
+                body = self._http_post(
+                    self._manager.get_endpoint(), payload, self._request_timeout
+                )
+            except Exception as exc:  # noqa: BLE001 — fail closed, never silently allow
+                logger.warning("LocalQwenScanner request failed (%s); failing closed to FLAG",
+                               type(exc).__name__)
+                return fail_closed(f"local-qwen request error: {type(exc).__name__}",
+                                   _ERROR_CATEGORY, _NAME)
+
+            return self._parse_verdict(body)
+        finally:
+            with self._start_lock:
+                self._active -= 1
+                self._last_used = self._clock()
 
     def _parse_verdict(self, body: dict) -> ScanVerdict:
         """Extract the reply text from the chat-completion envelope, then hand

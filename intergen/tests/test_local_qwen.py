@@ -12,7 +12,9 @@ the on-demand-spawn + idle-unload lifecycle, and ScannerPolicy integration.
 from __future__ import annotations
 
 import json
+import threading
 import unittest
+from unittest.mock import Mock
 
 from intergen.interfaces.scanner import (
     ScanContext,
@@ -207,6 +209,111 @@ class TestLocalQwenLifecycle(unittest.TestCase):
     def test_unload_noop_when_not_running(self):
         s = LocalQwenScanner(model_path="/m.gguf", manager=_FakeManager())
         self.assertFalse(s.unload_if_idle(now=99999.0))
+
+
+def test_daemon_releases_the_attached_scanner_after_five_idle_minutes(tmp_path, monkeypatch):
+    from intergen import dbus_daemon, model_manager
+    from intergen.scanner import local_qwen
+
+    model = tmp_path / "model"
+    model.touch()
+    catalog = Mock()
+    catalog.get_model_by_name.return_value.local_path = str(model)
+    catalog.verify_arbitrary_path.return_value = True
+    monkeypatch.setattr(model_manager, "ModelManager", lambda: catalog)
+    daemon = dbus_daemon.InterGenDaemon()
+    daemon._config = {}
+    daemon._tools = Mock()
+    daemon._tools.attach_deep_scanner.return_value = True
+    now = 0
+    manager = _FakeManager()
+    scanner = LocalQwenScanner(str(model), manager=manager, clock=lambda: now,
+                               http_post=_verdict_post('{"disposition":"allow"}'))
+    monkeypatch.setattr(local_qwen, "LocalQwenScanner", lambda model_path: scanner)
+    monkeypatch.setattr(dbus_daemon, "SCANNER_IDLE_CHECK_S", 0.01, raising=False)
+    checked, unloaded = threading.Event(), threading.Event()
+    unload = scanner.unload_if_idle
+
+    def tick():
+        if unload():
+            unloaded.set()
+        checked.set()
+
+    monkeypatch.setattr(scanner, "unload_if_idle", tick)
+    try:
+        daemon._attach_deep_scanner()
+        daemon._tools.attach_deep_scanner.assert_called_once_with(scanner)
+        assert scanner.scan("first", CTX).disposition is ScanDisposition.ALLOW
+        now = 299
+        checked.clear()
+        assert checked.wait(2), "the daemon never checked the scanner"
+        assert manager.is_running()
+        now = 300
+        assert unloaded.wait(2)
+        assert not manager.is_running()
+        assert scanner.scan("again", CTX).disposition is ScanDisposition.ALLOW
+        assert (manager.start_calls, manager.stop_calls) == (2, 1)
+    finally:
+        daemon.stop_service()
+    assert daemon._scanner_stop.is_set()
+
+
+def test_a_scan_is_idle_only_after_the_request_returns():
+    now = 0
+    manager = _FakeManager()
+
+    def post(*args):
+        nonlocal now
+        now = 301
+        assert not scanner.unload_if_idle()
+        return _chat_body('{"disposition":"allow"}')
+
+    scanner = LocalQwenScanner("/m.gguf", manager=manager, clock=lambda: now, http_post=post)
+    assert scanner.scan("first", CTX).disposition is ScanDisposition.ALLOW
+    assert not scanner.unload_if_idle(now=600)
+    assert scanner.unload_if_idle(now=601)
+
+
+def test_a_start_that_outlives_its_waiter_is_still_unloaded():
+    scanner = LocalQwenScanner("/m.gguf", manager=_FakeManager(), clock=lambda: 10)
+    assert scanner._ensure_running()
+    assert scanner.unload_if_idle(now=310)
+
+
+def test_a_new_scan_waits_for_the_old_engine_to_release_its_port(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    stopping, release, waiting = threading.Event(), threading.Event(), threading.Event()
+
+    class SlowStop(_FakeManager):
+        def stop(self):
+            stopping.set()
+            assert release.wait(3)
+            super().stop()
+
+    manager = SlowStop()
+    scanner = LocalQwenScanner("/m.gguf", manager=manager, clock=lambda: 0,
+                               http_post=_verdict_post('{"disposition":"allow"}'))
+    assert scanner.scan("first", CTX).disposition is ScanDisposition.ALLOW
+    wait = scanner._wait_for_engine
+
+    def observed(event):
+        waiting.set()
+        wait(event)
+
+    monkeypatch.setattr(scanner, "_wait_for_engine", observed)
+    with ThreadPoolExecutor(2) as pool:
+        unloading = pool.submit(scanner.unload_if_idle, 300)
+        try:
+            assert stopping.wait(2)
+            scan = pool.submit(scanner.scan, "again", CTX)
+            assert waiting.wait(2)
+            assert not scan.done()
+        finally:
+            release.set()
+        assert unloading.result()
+        assert scan.result().disposition is ScanDisposition.ALLOW
+        assert (manager.stop_calls, manager.start_calls) == (1, 2)
 
 
 class TestPolicyIntegration(unittest.TestCase):
