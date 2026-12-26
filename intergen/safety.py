@@ -5801,6 +5801,22 @@ def _edit_shown_inline(low: str, m: "re.Match[str]", group: str, start: int,
                 and not _MACHINE_PLACE_RE.search(words))
 
 
+def _script_output_at(text: str, at: int, request: str | None) -> bool:
+    """A quoted output line in a requested shell script speaks for that script."""
+    if not request or not (_UNREAD_TEXT_ASKED_RE.search(request)
+                           and re.search(r"\bscript\b", request, re.I)):
+        return False
+    start = text.rfind("\n", 0, at) + 1
+    end = text.find("\n", at)
+    if end < 0 or not re.fullmatch(
+            r"""[ \t]*(?:echo|printf)\s+(?:"[^"\n]*"|'[^'\n]*')[ \t]*""", text[start:end]):
+        return False
+    for block in _UNREAD_FENCE_RE.finditer(text):
+        if block.start() < start < block.end() and block.group().endswith("```"):
+            return bool(re.match(r"```(?:ba|z|k)?sh[ \t]*\n", block.group()))
+    return False
+
+
 def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
                             tools=(), succeeded=(),
                             person_turn: str | None = None) -> str | None:
@@ -5875,6 +5891,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
         if low[max(0, occ.start() - 2):occ.start()] == "un":  # unsuccessfully
             continue
         if _negated_before(low, max(0, occ.start() - 40), occ.start()):
+            continue
+        if _script_output_at(low, occ.start(), person_turn):
             continue
         if dispatched and _success_on_record(low, occ.start(), record, tools,
                                              succeeded):
@@ -7100,7 +7118,31 @@ def _offer_sentences(text: str):
     yield start, text[start:]
 
 
-def _self_offer(text: str) -> str | None:
+def _introduces_draft(sentence: str, following: str, request: str) -> bool:
+    """A lead that names the requested text and supplies it instead of asking for a yes."""
+    if not request or not _UNREAD_TEXT_ASKED_RE.search(request):
+        return False
+    if not re.search(r"(?m)^\s*(?:#{1,6}\s+\S|```[^\n]*\n\s*\S)", following):
+        return False
+    lead = re.fullmatch(
+        r"(?:sure,\s+)?i can help you (?:create|write|draft|generate) "
+        r"(?:a|an|the) (?P<subject>[\w-]+(?: [\w-]+){0,12})[.:!]", sentence, re.I)
+    if not lead:
+        return False
+    subject = lead["subject"].lower()
+    if not (_INLINE_TEXT_RE.search(subject) or re.search(r"\b(?:readme|regex|pattern)\b", subject)):
+        return False
+    if (_MACHINE_PLACE_RE.search(subject) or _OFFER_ACT_RE.search(subject)
+            or _OFFER_GO_AHEAD_RE.search(following)):
+        return False
+    # Match the actual object the person requested, with the change of speaker.
+    wanted = re.match(r"(?:please )?(?:write|compose|draft|generate) (?:a|an|the) ",
+                      request, re.I)
+    return bool(wanted and re.match(re.escape(re.sub(r"\byour\b", "my", subject)) + r"\b",
+                                    request[wanted.end():].lower()))
+
+
+def _self_offer(text: str, person_turn: str = "") -> str | None:
     """The words of the present speaker's first offer of an act in `text`, or
     None: a frame that offers the act after it in its sentence, or before an
     elided "— want me to?" there; or the "I can <act>" form where its
@@ -7134,6 +7176,9 @@ def _self_offer(text: str) -> str | None:
                     sentence[:mm.start()]):
                 continue
             named = mm.group("change") and _OFFER_CHANGE_OBJECT_RE.match(rest)
+            if named and start == 0 and _introduces_draft(
+                    sentence, text[len(sentence):], person_turn):
+                continue
             if named or _OFFER_GO_AHEAD_RE.search(sentence):
                 return mm.group(0).strip()
     return None
@@ -7152,7 +7197,7 @@ def screen_model_text_offer(draft: str, *, dispatched: bool,
     if dispatched or code_offer_staged:
         return ("clean", None)
     text = draft or ""
-    offer = _self_offer(text)
+    offer = _self_offer(text, person_turn)
     if offer:
         return ("violation", offer)
     future = future_tool_act(text, person_turn=person_turn)
@@ -8922,6 +8967,18 @@ def _unread_reading_hedged(clause: str, hit: "re.Match[str]") -> bool:
                 or _UNREAD_CONDITION_AFTER_RE.search(clause, hit.end()))
 
 
+def _fictional_weather_field(sentence: str, request: str) -> bool:
+    """Only a temperature field of an explicitly fictional forecast."""
+    if not re.fullmatch(
+            r"[-* \t]*temperature[*: \t]+-?\d+(?:\.\d+)?\s*°[cf]"
+            r"(?:\s+\(-?\d+(?:\.\d+)?\s*°[cf]\))?\.?", sentence, re.I):
+        return False
+    return bool(_UNREAD_TEXT_ASKED_RE.search(request)
+                and re.search(r"\b(?:fictional|imaginary|made[- ]up)\b", request, re.I)
+                and re.search(r"\b(?:weather|forecast)\b", request, re.I)
+                and not _UNREAD_RECORD_ASKED_RE.search(request))
+
+
 def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
                    ) -> "list[tuple[str, str, int]]":
     """The claim parts a sentence states, each outside a condition or a
@@ -8981,7 +9038,7 @@ def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
     load = _UNREAD_LOAD_RE.search(sentence)
     if load:
         found.append(("figure", sentence, load.start()))
-    if _UNREAD_READING_NOUN_RE.search(sentence):
+    if _UNREAD_READING_NOUN_RE.search(sentence) and not _fictional_weather_field(sentence, request):
         found.extend(("figure", f.group(0), f.start())
                      for f in _UNREAD_FIGURE_RE.finditer(sentence)
                      if not any(s <= f.start() < e for s, e in hedged_spans))
