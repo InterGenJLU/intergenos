@@ -175,6 +175,27 @@ class AnActIsReadAgainstWhatRanTests(unittest.TestCase):
             "The file `/home/u/note.txt` contains a note.", missing,
             person_turn="What is in /home/u/note.txt?"))
 
+    def test_capture_records_its_source_and_saved_target(self):
+        webcam = _record(_ran(
+            "take_screenshot", {"source": "webcam"},
+            "[Image captured via fswebcam: 24KB PNG]"))
+        self.assertEqual(webcam[0].capture_source, "webcam")
+        self.assertIsNone(webcam[0].resolved_path)
+        self.assertIsNotNone(_claim(
+            "The camera2 capture completed.", webcam,
+            person_turn="Take a capture using source camera2"))
+        screen = _record(_ran(
+            "take_screenshot", {"source": "screenshot"},
+            "[Image captured via portal: 24KB PNG, kept at /home/u/Pictures/cap.png]"))
+        self.assertEqual(screen[0].capture_source, "screenshot")
+        self.assertEqual(screen[0].resolved_path, "/home/u/Pictures/cap.png")
+        self.assertIsNone(_claim(
+            "Capture completed and stored at ~/Pictures/cap.png.", screen,
+            person_turn="Take a screenshot"))
+        self.assertIsNotNone(_claim(
+            "Capture completed and stored at ~/Pictures/other.png.", screen,
+            person_turn="Take a screenshot"))
+
     def test_an_act_no_run_performed_is_a_claim(self):
         for draft in ACTS_NOTHING_PERFORMED:
             with self.subTest(draft=draft):

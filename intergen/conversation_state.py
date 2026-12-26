@@ -53,13 +53,15 @@ class ExecutedOutput:
     False, or None when its result cannot say (_run_success). It is never True
     by default: a run recorded without it is one whose success is not known.
     `resolved_path` is the file target a successful file tool opened; None
-    says the record cannot name one and cannot back a claim about a file."""
+    says the record cannot name one and cannot back a claim about a file.
+    `capture_source` is the source a successful capture tool was asked to use."""
 
     tool: str
     command: str
     texts: tuple[str, ...]
     success: bool | None = None
     resolved_path: str | None = None
+    capture_source: str | None = None
 
 
 #: The tools whose every result says whether its act succeeded: each sets
@@ -125,7 +127,8 @@ def _successful_file_path(call: Any, tool: str, output: Any) -> str | None:
     the opened path when it can; analysis may return only the analysis, so its
     resolved call argument is the remaining evidence.
     """
-    if tool not in ("read_file", "write_file", "analyze_file"):
+    if tool not in ("read_file", "write_file", "analyze_file",
+                    "take_screenshot"):
         return None
     said = output if isinstance(output, str) else ""
     first = said.splitlines()[0] if said else ""
@@ -141,8 +144,13 @@ def _successful_file_path(call: Any, tool: str, output: Any) -> str | None:
             written = re.match(r"Wrote\s+\d+\s+\w+\s+to\s+(.+)$", first)
             if written:
                 path = written.group(1)
+    elif tool == "take_screenshot":
+        captured = re.search(r", kept at ([^\]\n]+)\]$", said)
+        path = captured.group(1) if captured else None
     if path and Path(path).is_absolute():
         return path
+    if tool == "take_screenshot":
+        return None
     args = call.arguments if call is not None and isinstance(
         call.arguments, dict) else {}
     requested = args.get("path")
@@ -477,7 +485,12 @@ class ConversationState:
                     tool=tool, command=command, texts=texts,
                     success=succeeded,
                     resolved_path=(_successful_file_path(call, tool, output)
-                                   if succeeded is True else None)))
+                                   if succeeded is True else None),
+                    capture_source=(str((call.arguments or {}).get(
+                        "source", "screenshot"))
+                        if succeeded is True and tool == "take_screenshot"
+                        and call is not None
+                        and isinstance(call.arguments, dict) else None)))
 
     def _keep_the_act_not_run(self, result: Any, call: Any) -> None:
         """Keep an act whose card nobody answered, or that the person declined

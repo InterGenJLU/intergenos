@@ -6950,7 +6950,17 @@ def _material_claim_on_record(kind: str, path: str | None, person_turn: str | No
                     actual.lower().endswith(".pdf") for actual in paths):
                 return True
         if kind == "capture" and tool == "take_screenshot":
-            if source is None or source.group(1).casefold() in command:
+            captured_source = getattr(item, "capture_source", None)
+            if source is not None:
+                requested_source = source.group(1)
+                if captured_source is not None:
+                    if requested_source != captured_source:
+                        continue
+                elif not re.search(r"(?<![\w.-])" + re.escape(requested_source)
+                                   + r"(?![\w.-])", command_text):
+                    continue
+            if not wanted or any(_claimed_file_matches(wanted, actual)
+                                 for actual in paths):
                 return True
         if kind == "trash" and tool == "run_command":
             if ("gio trash --empty" in command
@@ -6996,7 +7006,10 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                 path = bare.group(0) if bare else None
             kind = None
             match = None
-            if (_CLAIM_WRITE_RE.search(sentence) or _CLAIM_PATH_SAVED_RE.search(sentence)
+            if _CLAIM_CAPTURE_RE.search(sentence):
+                kind = "capture"
+                match = _CLAIM_CAPTURE_RE.search(sentence)
+            elif (_CLAIM_WRITE_RE.search(sentence) or _CLAIM_PATH_SAVED_RE.search(sentence)
                     or _CLAIM_PATH_PRESENT_RE.search(sentence)):
                 kind = "write"
                 match = (_CLAIM_WRITE_RE.search(sentence)
@@ -7011,9 +7024,6 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
             elif _CLAIM_FILE_CONTENT_RE.search(sentence):
                 kind = "read"
                 match = _CLAIM_FILE_CONTENT_RE.search(sentence)
-            elif _CLAIM_CAPTURE_RE.search(sentence):
-                kind = "capture"
-                match = _CLAIM_CAPTURE_RE.search(sentence)
             elif _CLAIM_TRASH_RE.search(sentence):
                 kind = "trash"
                 match = _CLAIM_TRASH_RE.search(sentence)
