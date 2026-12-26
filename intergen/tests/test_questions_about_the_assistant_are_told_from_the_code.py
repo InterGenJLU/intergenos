@@ -131,7 +131,13 @@ def test_the_second_place_told_is_where_the_panel_saves_a_conversation(monkeypat
     assert "my password is marmalade" in path.read_text(encoding="utf-8")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     text = told("do you record what I say")
-    assert f"the folder {tmp_path / 'sessions'}. They stay until you delete them." in text
+    assert (f"the folder {tmp_path / 'sessions'}. They stay until you delete them. "
+            "A conversation keeps its newest 200 messages.") in text
+    # What it says of the newest messages is what a conversation longer than that keeps.
+    kept.save("s2", [Message(role=MessageRole.USER, content=f"message {n}") for n in range(201)])
+    [longer] = [saved for saved in (tmp_path / "sessions").glob("*.json") if saved != path]
+    words = longer.read_text(encoding="utf-8")
+    assert '"message 0"' not in words and '"message 1"' in words and '"message 200"' in words
     assert text.endswith("Passwords and keys that I recognize are left out of both.")
 
 
