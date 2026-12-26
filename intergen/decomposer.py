@@ -147,7 +147,16 @@ _ACTION_VERB_ALT = (
 # Kept as the name the signals and split points read, now sourced from the one
 # alternation above so it cannot drift from the counting list again.
 _IMPERATIVE_VERBS = _ACTION_VERB_ALT
+# A fronted question phrase needs a predicate and a subject of its own.
+# "and at what temperature does water boil" starts a second question.
+# "and at what time?" and "and in which folder is it stored?" do not.
+PREPOSITIONAL_QUESTION = (
+    r"(?:at|in|on|by|for|from|to|with|under|during)\s+(?:what|which)\b"
+    r"(?=(?:\s+[\w-]+){1,3}\s+(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have)"
+    r"\s+(?!(?:it|they|that|this|these|those|one)\b)\w)"
+)
 _INTERROGATIVES = r"what|how|is|are|which|when|where|who|why|does|do|can"
+_JOINED_QUESTION = rf"\band\s+(?={PREPOSITIONAL_QUESTION})"
 # A conditional may sit between the conjunction and its verb — "check if docker
 # is installed AND IF NOT, INSTALL it" is two actions, and matching only a verb
 # immediately after "and" missed it. Kept narrow: the interposed form is the
@@ -711,6 +720,7 @@ def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
             for a, b in merged]
 
 _COMPOUND_SIGNALS = [
+    _JOINED_QUESTION,
     r"\band\s+then\b",
     r"\bafter\s+that\b",
     r"\bfirst\b.*\bthen\b",
@@ -852,6 +862,8 @@ def detect_compound(query: str) -> bool:
     spans = negated_spans(query) + written_content_spans(query)
     quotes = command_quote_spans(query)
     for pattern in _COMPOUND_PATTERNS:
+        if pattern.pattern == _JOINED_QUESTION and not _question_pair(query):
+            continue
         if pattern.pattern == _RUN_CLAUSE_RE.pattern:
             if _run_clause_ends(query) and not _governed(0, spans):
                 return True
@@ -1113,12 +1125,19 @@ def _opening(before: str, part: str) -> str:
     return "" if inside or _POINTS_BACK.search(part) else "dropped"
 
 
+def _question_pair(query: str) -> bool:
+    """The extra boundary belongs to questions, never to a command or quoted text."""
+    return bool(_ASKS.match(query) and not re.search(r'["“”‘’`]|(?<!\w)\'', query))
+
+
 def _stays_with(before: str, part: str, first: bool) -> bool:
     """Whether ``part`` belongs to the request ``before`` it. Two requests of
     which each stands alone, and a reading of this machine beside a question
     about it ("what's my kernel version and how do I update it"), stay two.
     ``first``: ``before`` is the first part, with nothing joined to it yet."""
     if _NO_WHOLE_REQUEST_YET.match(before) or _ONLY_A_QUESTION_WORD.match(part.rstrip(" ?.!")):
+        return True
+    if _ONLY_A_QUESTION_WORD.match(before) and re.match(PREPOSITIONAL_QUESTION, part, re.I):
         return True
     if _ONLY_SAYS_WHERE.match(before):
         return _ASKS.match(part) is not None
@@ -1180,7 +1199,8 @@ def split_compound(query: str) -> list[str]:
         return [clause for part in reading for clause in split_compound(part)]
     # Split on the M5 conjunctive signals: sequencing + imperative-joining +
     # interrogative-joining. No "plus" (arithmetic) — that stays one query.
-    split_pattern = re.compile(rf"\s*(?:{'|'.join(_SPLIT_POINTS)})\s*", re.IGNORECASE)
+    points = _SPLIT_POINTS + ((_JOINED_QUESTION,) if _question_pair(query) else ())
+    split_pattern = re.compile(rf"\s*(?:{'|'.join(points)})\s*", re.IGNORECASE)
 
     def split(pattern, text):
         parts, end = [], 0
@@ -1281,7 +1301,7 @@ def _build_decomposition_message(count: int,
     # This describes the question forms in the parts; it does not decide how
     # they route, whether they need a tool, or whether any action may run.
     questions = sum(bool(re.match(
-        rf"^\s*(?:please[,\s]+)*(?:{_INTERROGATIVES}|am|was|were|"
+        rf"^\s*(?:please[,\s]+)*(?:{_INTERROGATIVES}|{PREPOSITIONAL_QUESTION}|am|was|were|"
         r"have|has|had|could|would|should|will|may)\b", part, re.IGNORECASE))
         for part in sub_queries)
     if questions:

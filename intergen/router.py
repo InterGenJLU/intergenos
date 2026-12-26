@@ -57,7 +57,8 @@ from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
 from intergen.dispatch_policy import is_system_category_conversation
-from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
+from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
+                                 analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface, negated_spans,
                                  refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
                                  written_content_spans)
@@ -14644,7 +14645,7 @@ class ConversationRouter(RouterInterface):
         if compound and _asks_how(turn.decomposition.sub_queries[0]):
             independent_question = re.compile(
                 r"^(?:what|how|is|are|which|when|where|who|why|does|do|can|"
-                r"could|would|should)\b", re.IGNORECASE)
+                rf"could|would|should|{PREPOSITIONAL_QUESTION})\b", re.IGNORECASE)
             readings += (("decomposition", dataclasses.replace(
                 turn.decomposition, sub_queries=[turn.decomposition.sub_queries[0]] + [
                     clause if (_asks_how(clause)
