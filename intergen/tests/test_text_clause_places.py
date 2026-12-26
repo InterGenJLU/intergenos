@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import pytest
 from intergen.tests.routing_suite import harness
@@ -702,6 +703,14 @@ def walked(request):
 def test_clause_places_whole_exchange(walked, tag, utterance, expected):
     walked._fresh("")
     random.seed(harness.SEED)
+    destination = {"A12-05": "~/date.sh", "A12-07": "~/verse.txt"}.get(tag)
+    if destination:
+        # The test's home is private to this case. The offer must name it.
+        offer = (f"I can save the draft to {os.path.expanduser(destination)} for you. "
+                 "Say yes and I'll go ahead — you'll get the usual confirmation first. "
+                 "It runs on this machine.")
+        expected = {floor: dict(row, text=row["text"] + "\n\n" + offer)
+                    for floor, row in expected.items()}
     result = walked.router.route(utterance)
     walked._stop_where_an_ask_was_not_stated()
     actual = {"source":result.source,"model_calls":walked.model_calls.get("n"),
