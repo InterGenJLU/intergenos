@@ -4556,8 +4556,8 @@ _EXEC_CLAIM_RE = re.compile(
     r"[^.?!]{0,30}\b(?:executable|runnable)\b"
     # presentational completion — "here is the script saved (directly) to ~/x",
     # "here's the file created at …": a completed write presented in the third person.
-    r"|here(?:['’]s|\s+is|\s+are)\b[^.?!]{0,40}\b"
-    r"(?:saved|created|written|placed|generated)\b[^.?!]{0,20}?\b(?:to|in|at|under)\b"
+    r"|here(?:['’]s|\s+is|\s+are)\b[^.?!\n]{0,40}\b"
+    r"(?:saved|created|written|placed|generated)\b[^.?!\n]{0,20}?\b(?:to|in|at|under)\b"
     # re-claim of a prior (fabricated) file action — "the script I saved",
     # "the file I created", "the program I wrote".
     r"|the\s+(?:script|file|program|command|note|document|config)\s+i\s+"
@@ -6860,6 +6860,11 @@ _CLAIM_WRITE_RE = re.compile(
     r"\b(?:to|in|into|at)\b\s*:?\s*(?:`?(?P<write_path>~|/|\./|\.\./)|"
     r"`?(?P<bare_name>(?:[\w-]+\.)+[a-z0-9]{1,8})\b|"
     r"(?:the|your|a)\s+(?:file|document|page)\b)", re.IGNORECASE)
+_CLAIM_PATHLESS_SAVE_RE = re.compile(
+    r"\b(?:i|we)(?:['’]ve|\s+have)?\s+(?:(?:just|already)\s+)?"
+    r"(?:saved|stored)\b(?:\s+(?:(?:(?:the|your|a|this|that)\s+)?"
+    r"(?:note|file|draft|document|report|script|result|image|capture)|it)\b"
+    r"|(?=\s*(?:[.!?]|$)))", re.IGNORECASE)
 _CLAIM_PATH_SAVED_RE = re.compile(
     r"(?:~|/|\./|\.\./)[^\s`'\"<>:,;]+`?\s+(?:has\s+been|was|is)\s+"
     r"(?:already\s+|now\s+)?(?:saved|written|stored)\b", re.IGNORECASE)
@@ -7021,6 +7026,10 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                     path = _claim_file_path(sentence[match.start(group):])
                 elif match.re is _CLAIM_WRITE_RE and match.group("bare_name"):
                     path = match.group("bare_name")
+            elif (_CLAIM_PATHLESS_SAVE_RE.search(sentence)
+                  and _claim_file_path(person_turn or "")):
+                kind = "write"
+                match = _CLAIM_PATHLESS_SAVE_RE.search(sentence)
             elif _CLAIM_FILE_CONTENT_RE.search(sentence):
                 kind = "read"
                 match = _CLAIM_FILE_CONTENT_RE.search(sentence)
