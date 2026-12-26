@@ -35,6 +35,8 @@ QUESTIONS = (
     "Can you see if there are updates", "Can you check if there are any updates",
     "Can you tell me whether there are new updates", "Could you see whether anything needs updating",
     "Please check whether there are updates", "Tell me if there are updates",
+    "Check for updates", "Check for available updates", "Please check for new updates",
+    "Can you check whether my packages are up to date", "Tell me whether this machine is up to date",
 )
 ENDS = ("", "?", " right now?", " on this machine?", " for my computer?")
 
@@ -43,6 +45,7 @@ OTHERS = (
     "How do I check for updates", "How can I update my system", "How often should I update",
     "How do I update everything", "How do I know if something needs updating",
     "How do I see which packages have updates",
+    "How often does it check for updates", "What command checks for updates",
     # an act
     "Update my system", "Upgrade everything", "Install the updates", "Update anything that is out of date",
     "Upgrade what needs upgrading",
@@ -59,6 +62,10 @@ OTHERS = (
     "Is everything up to date in the report", "Which firmware needs updating",
     "Are there updates about the strike", "Have you got an update on the weather",
     "Do I have an update on my case", "What updates are there on the flood",
+    "Check for updates to my order", "Check whether my passport is up to date",
+    # another machine
+    "Are there updates on my server", "On the NAS, how many updates are pending",
+    "Log into that server and check for updates", "Check for updates on my server",
     # a statement
     "I need to update my system later", "Everything is up to date now", "My packages are up to date",
     "I have updates to install tomorrow", "There are updates waiting, I know",

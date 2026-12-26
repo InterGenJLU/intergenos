@@ -7774,6 +7774,8 @@ _DA_UPDATES_HERE_RE = re.compile(
         rf"\b(?:is|are)\s+(?:there\s+)?(?:{_UPDATED_THINGS}|(?:all\s+)?(?:of\s+)?(?:my|the)\s+{_PACKAGE_WORDS})\s+(?:still\s+)?(?:outdated|out\s*-?\s*of\s*-?\s*date|up\s*-?\s*to\s*-?\s*date)",
         rf"\b(?:(?:is|are)\s+there\s+)?(?:anything|something|nothing|any\s+{_PACKAGE_WORDS}|{_PACKAGE_WORDS})\s+(?:(?:left|new|waiting|ready)\s+)?(?:to|i\s+(?:need|have)\s+to|i\s+should)\s+(?:update|upgrade)",
         rf"\b(?:do|should)\s+i\s+(?:need|have)\s+to\s+(?:update|upgrade)\s+(?:{_UPDATED_THINGS}|any\s+{_PACKAGE_WORDS}|{_THIS_MACHINE})",
+        rf"\bcheck(?:ing)?\s+for\s+(?:any\s+|some\s+)?(?:(?:new|available|pending)\s+)?{_UPDATES_OF}updates?",
+        rf"\b(?:if|whether)\s+(?:{_UPDATED_THINGS}|{_THIS_MACHINE}|(?:all\s+)?(?:of\s+)?(?:my|the)\s+{_PACKAGE_WORDS})\s+(?:is|are)\s+(?:still\s+|all\s+)?(?:outdated|out\s*-?\s*of\s*-?\s*date|up\s*-?\s*to\s*-?\s*date)",
     )) + rf")(?={_OF_THIS_MACHINE})",
     re.IGNORECASE)
 _DA_UPDATES_RE = re.compile(
@@ -18230,8 +18232,12 @@ class ConversationRouter(RouterInterface):
                     _state_question(text, _DA_UPDATES_HERE_RE))):
                 return None
             text = local
-        place = another_place_named(text)
-        if place is None:
+        # The place readers take the "for updates" of "check for updates" for
+        # a place. A sentence that is the update question from its first word
+        # and ends at this machine names no other one.
+        asks_here = _DA_UPDATES_HERE_RE.match(text.strip()) is not None
+        place = None if asks_here else another_place_named(text)
+        if place is None and not asks_here:
             # The means of reaching another machine is its place too ("create
             # a file called a.txt using ssh"), and so is an action's leading
             # place ("log into that server and take a screenshot").
