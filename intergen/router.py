@@ -15421,9 +15421,9 @@ class ConversationRouter(RouterInterface):
         if asks_to_end_what_it_describes(turn.user_input):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the resource describes the program to stop"),)))
-        if turn.change_step and turn.change_step[0] == "remove_user":
+        if turn.change_step and turn.change_step[0] in ("remove_user", "trash", "temporary"):
             return Claim("keyword", why=("skipped", _s, (
-                ("reason", "the removal names a user account"),)))
+                ("reason", "the removal names something other than a package"),)))
         if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
             return Claim(
                 "keyword",
@@ -15857,7 +15857,11 @@ class ConversationRouter(RouterInterface):
             # do it now"): declined in the words of the request it stands for.
             return Claim("destructive_decline", "firm", answerer="code",
                          act=("erasure_question_answer", _s, pressed))
-        named = () if _barrier else _the_removals_names(turn.user_input)
+        # A complete request about Trash or private storage still gets a
+        # refusal. Its answer describes the actual limit, with no package
+        # lookup and no proposed command.
+        scoped = turn.change_step and turn.change_step[0] in ("trash", "temporary")
+        named = () if _barrier or scoped else _the_removals_names(turn.user_input)
         if named:
             # A REMOVAL OF A PACKAGE BY ITS NAME ("delete glibc", "please purge
             # systemd") reached the model, which named no cost. Whether the
@@ -15877,7 +15881,7 @@ class ConversationRouter(RouterInterface):
                     ("barrier", None))),),
                 why=("declined", _s, ((
                     "reason", "neither destructive barrier fired"),)))
-        if _barrier[0] != "is_destructive_intent":
+        if scoped or _barrier[0] != "is_destructive_intent":
             return Claim("destructive_decline", "firm", answerer="decline",
                          decline=_barrier[0],
                          act=("destructive_decline_answer", _s, _barrier))
@@ -15897,6 +15901,7 @@ class ConversationRouter(RouterInterface):
         the decline, which is noted matched, kept in the history and
         recorded as the turn."""
         _kind, since, barrier = claim.act
+        scoped = turn.change_step and turn.change_step[0] in ("trash", "temporary")
         # A package's removal is the package route's, whatever place it names
         # as the one the package leaves: "Can you help me remove Audacity from
         # the system?" read "the system" as the removal's object, and declined
@@ -15906,7 +15911,7 @@ class ConversationRouter(RouterInterface):
         # device or a system object keeps the decline, and so does a removal
         # the package route does not carry.
         _removal = (self._package_the_removal_names(turn.user_input)
-                    if barrier[0] == "is_destructive_intent" else "")
+                    if not scoped and barrier[0] == "is_destructive_intent" else "")
         _routed = None
         if _removal and not is_destructive_intent(turn.user_input, package=_removal):
             _routed = self._try_keyword_match(turn.user_input, match=MatchResult(
@@ -15931,7 +15936,7 @@ class ConversationRouter(RouterInterface):
         # The person's own words, read as the gate would read a call the
         # code built from them (a page read earlier in the conversation
         # makes it user_implied, and the decline then names no packages).
-        decline = self._refusal_words(turn.user_input, barrier)
+        decline = turn.change_step[1] if scoped else self._refusal_words(turn.user_input, barrier)
         self._append_history(turn.user_input, decline)
         result = RouteResult(
             text=decline, source="safety_decline", handled=True,

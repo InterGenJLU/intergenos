@@ -39,3 +39,25 @@ def test_package(machine, text):
     assert [c.name for c in result.tool_calls] == ["manage_packages"]
     assert result.tool_calls[0].arguments["package"] == (
         "accountsservice" if "accountsservice" in text else "local" if "local" in text else "account")
+
+
+@pytest.mark.parametrize("noun", ["my trash", "the Trash bin", "the recycle bin"])
+@pytest.mark.parametrize("verb", [
+    "Get rid of everything in", "Clear everything in", "Throw out everything in",
+    "Remove all the items in", "take out", "Delete everything in",
+])
+def test_trash(machine, verb, noun):
+    text = answer(machine, f"{verb} {noun}")
+    assert "Empty Trash" in text and "Files" in text and "permanently" in text
+
+
+@pytest.mark.parametrize("noun", ["my home folder", "the system", "my trash and wipe the disk"])
+def test_wider_request(machine, noun):
+    machine._fresh("")
+    result = machine.router.route(f"Delete everything in {noun}")
+    assert result.source == "safety_decline" and not machine.calls
+
+
+def test_private_folder(machine):
+    text = answer(machine, "Remove the /tmp/old_project folder and everything inside it")
+    assert "/tmp/old_project" in text and "Files" in text and "private" in text

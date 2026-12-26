@@ -48,6 +48,14 @@ _ACCOUNT = re.compile(
 _REMOVE_USER = re.compile(
     r"(?:remove|delete) (?:the |my |a |an )?(?:local |standard )?"
     r"(?:user(?: account)?|account)(?: (?:named |called )?(?!package$|app$|program$)[\w.-]+)?", re.I)
+_TRASH = re.compile(
+    r"(?:empty|clear(?: out)?|take out|get rid of|throw (?:away|out)|delete|remove|erase|clean out|purge) "
+    r"(?:(?:everything|all (?:the )?(?:items|files)) (?:in|from|inside) |all of )?"
+    r"(?:my |the )?(?:trash(?: bin| folder| can)?|recycle bin|rubbish bin)", re.I)
+_TEMP_FOLDER = re.compile(
+    r"(?:remove|delete) (?:the |my )?(?:folder at )?"
+    r"(?P<path>/(?:var/)?tmp/(?:[\w-][\w.-]*/)*[\w-][\w.-]*/?)"
+    r"(?: folder| directory)?(?: and (?:everything inside it|all its contents))?", re.I)
 _CLOSE_PORT = re.compile(
     r"(?:quick one[:,] )?(?:close (?:the )?(?:(?:tcp )?port ([0-9]{1,5})|ssh port)"
     r"|(?:tcp )?port ([0-9]{1,5}) is open[.,] (?:please )?close it)", re.I)
@@ -57,11 +65,17 @@ def change_step(typed: str) -> tuple[str, str] | None:
     """A specific next step for a single change. No action is staged."""
     raw = " ".join(typed.split()).rstrip(".!?")
     text = re.sub(r"(?:,? (?:now|please|for me)){1,2}$", "", request_phrase(raw), flags=re.I)
-    if re.fullmatch(r"(?:empty|clear(?: out)?) (?:my |the )?(?:trash(?: bin| folder)?|recycle bin)", text, re.I):
+    if _TRASH.fullmatch(text):
         return "trash", (
             "I can't empty your desktop Trash from here. Nothing was deleted. "
             "Open Trash in Files, check the contents and choose Empty Trash. "
             "Confirm only if you want to delete those items permanently.")
+    temporary = _TEMP_FOLDER.fullmatch(text)
+    if temporary and temporary["path"].startswith(("/tmp/", "/var/tmp/")):
+        return "temporary", (
+            f"I can't remove {temporary['path']} from here. My temporary directory is private. "
+            "Nothing was deleted. In Files, press Ctrl+L, enter the path and check the folder "
+            "before moving it to Trash.")
     if _ACCOUNT.fullmatch(text):
         return "account", (
             "In Settings → System → Users, unlock the panel and choose Add User. "

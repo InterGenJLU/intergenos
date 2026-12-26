@@ -70,7 +70,7 @@ def test_one_step_without_a_model_or_a_tool(machine, request_text, expected, str
     "Open port 22", "Close port 22 and restart the server", "Close port 65536",
     "Delete my ~/src/node_modules folder", "Remove the folder at ~/tmp/logs",
     "Remove the old_project folder in Downloads", "Move my build folder to Trash",
-    "Remove the /tmp/old_project folder and everything inside it", "Remove htop",
+    "Remove the /tmp folder and everything inside it", "Remove htop",
 ])
 def test_a_different_request_keeps_its_own_route(text):
     from intergen.act_card import change_step
