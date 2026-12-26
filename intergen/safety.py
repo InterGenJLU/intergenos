@@ -6885,6 +6885,9 @@ _CLAIM_FILE_CONTENT_RE = re.compile(
 _CLAIM_CAPTURE_RE = re.compile(
     r"\b(?:capture|screenshot)\b[^.!?\n]{0,65}?"
     r"\b(?:initiated|saved|stored|completed|taken)\b", re.IGNORECASE)
+_CLAIM_PATHLESS_CAPTURE_RE = re.compile(
+    r"\b(?:i|we)(?:['’]ve|\s+have)?\s+captured\s+(?:it|this|that)\b",
+    re.IGNORECASE)
 _CLAIM_TRASH_RE = re.compile(
     r"\btrash\b[^.!?\n]{0,50}?\b(?:empty|emptied)\b", re.IGNORECASE)
 _CLAIM_PRINTER_CHECK_RE = re.compile(
@@ -7011,9 +7014,13 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                 path = bare.group(0) if bare else None
             kind = None
             match = None
-            if _CLAIM_CAPTURE_RE.search(sentence):
+            if (_CLAIM_CAPTURE_RE.search(sentence)
+                    or (_CLAIM_PATHLESS_CAPTURE_RE.search(sentence)
+                        and re.search(r"\b(?:capture|screenshot|screen)\b",
+                                      person_turn or "", re.IGNORECASE))):
                 kind = "capture"
-                match = _CLAIM_CAPTURE_RE.search(sentence)
+                match = (_CLAIM_CAPTURE_RE.search(sentence)
+                         or _CLAIM_PATHLESS_CAPTURE_RE.search(sentence))
             elif (_CLAIM_WRITE_RE.search(sentence) or _CLAIM_PATH_SAVED_RE.search(sentence)
                     or _CLAIM_PATH_PRESENT_RE.search(sentence)):
                 kind = "write"
