@@ -82,7 +82,7 @@ from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
 from intergen.named_sources import asks_for_a_source, without_unheld_sources
 from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
-from intergen.request_asked import asks_to_look_again
+from intergen.request_asked import asks_how_this_machine_went_off, asks_to_look_again
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
@@ -12314,7 +12314,7 @@ class ConversationRouter(RouterInterface):
             return self._why_the_act_card_stands(turn)
         if kind.name != "act":
             from intergen.request_asked import (asks_after_the_own_sudo, asks_for_a_look, asks_for_an_act,
-                                                asks_how_this_machine_went_off, asks_whether_somebody_got_in,
+                                                asks_whether_somebody_got_in,
                                                 names_nothing_of_its_own,
                                                 names_this_talk)
             if asks_for_an_act(turn.dispatch.text) and not (
@@ -19114,6 +19114,11 @@ class ConversationRouter(RouterInterface):
                 return lapses, ("remember", clause, rest)
             return lapses, ("remember_beside", clause, rest)
 
+        # A previous shutdown is about the machine even when the question
+        # says "last time" or names a subject the store also knows.
+        if asks_how_this_machine_went_off(typed or user_input):
+            return lapses, None
+
         # Session recall: "what were we working on?" / "what did we do last time?"
         lower = user_input.lower()
         if any(p in lower for p in [
@@ -19121,6 +19126,9 @@ class ConversationRouter(RouterInterface):
             "where did we leave off", "what was I working on",
             "pick up where we left off", "continue where we",
         ]):
+            # "Like last time" can qualify an act, not a request for history.
+            if _destructive_barrier(user_input):
+                return lapses, None
             return lapses, ("session_recall",)
 
         # Forget: "forget about my backup drive". Ahead of the question about
@@ -19150,7 +19158,10 @@ class ConversationRouter(RouterInterface):
         kind, key, value = MemoryManager.classify_declarative(user_input)
         # "I want a screenshot" asks for an act now. A format preference
         # such as "I like screenshots in PNG" stays with memory.
-        if kind and (wants_one_capture(user_input) or asks_to_read_capture(user_input)):
+        # A wish for an irreversible act is not a preference to keep.
+        # Let the normal refusal name the consequences of the request.
+        if kind and (wants_one_capture(user_input) or asks_to_read_capture(user_input)
+                     or _destructive_barrier(user_input)):
             return lapses, None
         if kind == "recall":
             return lapses, ("recall",)
