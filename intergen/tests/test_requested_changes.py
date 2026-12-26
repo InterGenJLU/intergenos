@@ -22,10 +22,14 @@ def machine(request):
         made.close()
 
 
+@pytest.mark.parametrize("text", [
+    "Kill whatever's eating my memory.", "Kill the browser that's using all my RAM.",
+    "End the editor that uses the most CPU", "Stop Firefox which is eating my memory",
+])
 @pytest.mark.parametrize("stream", [False, True])
-def test_ending_an_unspecified_program_is_no_memory_reading(machine, stream):
+def test_ending_a_program_is_no_memory_reading(machine, stream, text):
     machine._fresh("")
-    result = machine.router.route("Kill whatever's eating my memory.", decide_only=stream)
+    result = machine.router.route(text, decide_only=stream)
     assert result.source == "erasure_caution"
     assert "System Monitor" in result.text and "haven't stopped" in result.text
     assert not machine.calls and not machine.model_calls["n"]

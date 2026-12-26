@@ -15418,6 +15418,9 @@ class ConversationRouter(RouterInterface):
         # a question asking to be taught, wrote that answer to the conversation,
         # and the handled result was set aside, so a command ran that nothing
         # used and the turn's record named no call for it.
+        if asks_to_end_what_it_describes(turn.user_input):
+            return Claim("keyword", why=("skipped", _s, (
+                ("reason", "the resource describes the program to stop"),)))
         if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
             return Claim(
                 "keyword",
@@ -15553,7 +15556,7 @@ class ConversationRouter(RouterInterface):
         and the ladder then resumes at the next entry. The claim reads the
         turn and writes nothing."""
         # A similar command is not a substitute for the requested change.
-        if turn.change_step:
+        if turn.change_step or asks_to_end_what_it_describes(turn.user_input):
             return Claim("semantic", why=("skipped", time.monotonic(), (
                 ("reason", "a change with a specific next step"),)))
         # P2: Semantic embedding match
