@@ -13765,7 +13765,7 @@ class ConversationRouter(RouterInterface):
     def _read_folder_location(self, turn: "_LadderTurn") -> None:
         """Only an immediate reply to our own question can complete a removal."""
         typed = turn.original_input
-        if self._turn_forbids_tools or self._turn_typed_text != typed:
+        if self._turn_forbids_tools or self._text_as_typed(typed) != typed:
             return
         locked = getattr(self, "_lock_dispatch", True)
         path = folder_removal.requested(typed) if locked else None
@@ -22990,7 +22990,7 @@ class ConversationRouter(RouterInterface):
             return ""
 
     def ground_model_call(self, call: ToolCall,
-                          user_input: str) -> "ToolCall | str":
+                          user_input: str, *, typed: str | None = None) -> "ToolCall | str":
         """A call the model built, as it is dispatched: the bus and the panel
         both take it from here, before any gate reads it. A reading with filters
         behind it is made alone (tool_registry.reading_alone), unless the person
@@ -23004,7 +23004,9 @@ class ConversationRouter(RouterInterface):
             if (isinstance(line, str) and line.startswith("rm ")
                     and call.source_of_request is Provenance.USER_DIRECT
                     and self._own_ask_provenance() is Provenance.USER_DIRECT):
-                plain = folder_removal.proposal(line, self._turn_typed_text or user_input)
+                # The panel passes the original message. The model route
+                # supplies its typed question separately, or "" if ambiguous.
+                plain = folder_removal.proposal(line, user_input if typed is None else typed)
                 if (plain and classify_command(line) is SafetyTier.BLOCKED
                         and classify_command(plain) is SafetyTier.CONFIRM):
                     return dataclasses.replace(call, arguments={**call.arguments, "command": plain})
@@ -24288,7 +24290,7 @@ class ConversationRouter(RouterInterface):
                         if isinstance(body, str) and body.strip():
                             collected_text = [body]
                         break
-                    grounded = self.ground_model_call(chunk, user_input)
+                    grounded = self.ground_model_call(chunk, user_input, typed=asked or "")
                     if isinstance(grounded, str):
                         package_ask = grounded
                         break
@@ -24429,7 +24431,7 @@ class ConversationRouter(RouterInterface):
                 # (ground_package_call): a package call that names no package
                 # takes the one the person named, or the turn asks the one
                 # question that names what is missing and runs nothing.
-                grounded = self.ground_model_call(handed.call, user_input)
+                grounded = self.ground_model_call(handed.call, user_input, typed=asked or "")
                 if isinstance(grounded, str):
                     return self._package_call_ask(user_input, grounded,
                                                   tool_calls, tool_results)

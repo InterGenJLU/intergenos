@@ -76,6 +76,8 @@ def test_outside_content_and_missing_consent(router):
         proposal = call("rm -rf ~/a", source)
         assert router.ground_model_call(proposal, text) is proposal
     proposal = call("rm -rf ~/a")
+    assert router.ground_model_call(proposal, text, typed="") is proposal
+    assert router.ground_model_call(proposal, text, typed="Delete the ~/A folder") is proposal
     for other in ("How do I delete ~/a?", "Do not delete ~/a", "run rm -rf ~/a", "Delete ~/a and ~/b"):
         assert router.ground_model_call(proposal, other) is proposal
     router._conv.ingress_tracker.record_tool_call("read_file")
