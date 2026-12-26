@@ -63,3 +63,13 @@ def test_a_password_exception_names_one_operation(router, question):
 def test_other_password_questions_get_no_sudoers_rule(router, question):
     entry, _ = router._howto.retrieve(question)
     assert entry is None or "NOPASSWD" not in entry.answer
+
+
+@pytest.mark.parametrize("question", [
+    "How do I make the text bigger and easier to read?",
+    "How do I make desktop text larger?",
+    "Where is Large Text in Settings?",
+])
+def test_desktop_text_has_a_setting_of_its_own(router, question):
+    text = reply(router, question)
+    assert "Large Text" in text and "Accessibility" in text
