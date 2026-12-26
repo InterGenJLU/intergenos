@@ -19,7 +19,7 @@ suite's harness with the tree's own subject readers: the words the person
 types and the reply, word for word. A closed list of ruled-out phrases is
 refused in every reply and in every part the card is composed from: no refusal
 to guess, no curt opening, no promise of a later release. On the native floor
-the model's tool stage stands above the entry, as before.
+the port requests get the same answer. Other cases still offer tools.
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def _ruled_out_in(text):  # noqa: ANN001, ANN202
 def test_the_act_card_names_the_request_says_nothing_was_changed_and_gives_a_next_step(walked, typed, reply):  # noqa: ANN001
     made, floor = walked
     result = _routed(made, typed)
-    if floor == "native":
+    if floor == "native" and not reply.endswith(PORT_STEP):
         assert (typed, result.source) == (typed, "llm_tools")     # the model's tool stage stands above the entry
         return
     assert (typed, result.source, result.text) == (typed, "act_card", reply)

@@ -9947,11 +9947,7 @@ _ACT_CARD_STEPS = (
      "one there with Add Printer. If Printers says the printing service isn't "
      "available, turn on Enable Print Services on the Enable Services page of "
      "the InterGenOS Welcomer app."),
-    ("part:security", frozenset({"port", "ports"}),
-     "You can ask me what ports are open to see which ones this machine "
-     "accepts connections on. The SSH server's port, 22, is opened and closed "
-     "by the Enable SSH Server switch on the Enable Services page of the "
-     "InterGenOS Welcomer app."),
+    ("part:security", frozenset({"port", "ports"}), act_card.SSH_PORT_STEP),
 )
 # The reason that holds for every other act: our code has no fixed way from
 # these words to a command, and a command the person gives it carries out behind
@@ -10665,7 +10661,7 @@ class _LadderTurn:
     None until one has."""
 
     __slots__ = (
-        "at_risk", "user_input", "decide_only", "review_callback", "carried_subject",
+        "at_risk", "user_input", "decide_only", "review_callback", "carried_subject", "change_step",
         "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
@@ -10684,6 +10680,7 @@ class _LadderTurn:
         self.at_risk: "Callable[[_LadderTurn, str], RouteResult] | None" = None
         self.dispatch = None
         self.subject_names = None
+        self.change_step = None
         self.asked_act = None
         # Whether an offer, a question or an act of the turn before stood open
         # as this one came.
@@ -12476,6 +12473,8 @@ class ConversationRouter(RouterInterface):
             return "switched off"
         if named.margin < kind.least_margin:
             return "not sure"
+        if turn.change_step and kind.name != "act":
+            return "the request asks for an act"
         if kind.over:
             return self._why_the_act_card_stands(turn)
         if kind.name != "act":
@@ -13754,6 +13753,8 @@ class ConversationRouter(RouterInterface):
                 self._trail_note("decompose", "info", about_one_thing=list(parts))
             elif turn.decomposition.needs_decomposition:
                 turn.live_beside = self._a_live_part_beside_another(turn.decomposition.sub_queries)
+        if not turn.decomposition.needs_decomposition:
+            turn.change_step = act_card.change_step(turn.original_input)
         return None
 
     def _live_reading_of_a_part(self, part: str) -> "tuple | None":
@@ -15551,6 +15552,10 @@ class ConversationRouter(RouterInterface):
         that fails, an intent that names no tool), so the claim is conditional
         and the ladder then resumes at the next entry. The claim reads the
         turn and writes nothing."""
+        # A similar command is not a substitute for the requested change.
+        if turn.change_step:
+            return Claim("semantic", why=("skipped", time.monotonic(), (
+                ("reason", "a change with a specific next step"),)))
         # P2: Semantic embedding match
         _s = time.monotonic()
         match = self._semantic._match_embeddings(turn.user_input)
@@ -15677,9 +15682,9 @@ class ConversationRouter(RouterInterface):
                      "(system_noun_teach)"),)))
         # The resource identifies no particular program. Leave the choice
         # to the person, as the next entry does when no cache is present.
-        if asks_to_end_what_it_describes(turn.user_input):
+        if asks_to_end_what_it_describes(turn.user_input) or turn.change_step:
             return Claim("system_map", why=("declined", _s, (
-                ("reason", "a request to end an unspecified program"),)))
+                ("reason", "a request for a change, not a reading"),)))
         if not self._is_system_map_query(turn.user_input):
             if self._names_no_reading_in_a_using_frame(turn):
                 # The map's own plain line, by code: what it reads, and that
@@ -16348,6 +16353,9 @@ class ConversationRouter(RouterInterface):
             # tool could substitute another home for the one requested.
             eligible_for_tools = False
             eligibility_reason = "draft_before_save"
+        elif turn.change_step:
+            eligible_for_tools = False
+            eligibility_reason = "act_card_next_step"
         else:
             eligible_for_tools = True
             eligibility_reason = "native_freeform_schema_exposure"
@@ -16716,6 +16724,9 @@ class ConversationRouter(RouterInterface):
         it: a remark beside a question asks nothing of the machine. The
         claim reads the turn, the readers and the map, and writes nothing."""
         _s = time.monotonic()
+        if turn.change_step:
+            return Claim("subject_reading", why=("skipped", _s, (
+                ("reason", "the request asks for a change"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -16924,6 +16935,9 @@ class ConversationRouter(RouterInterface):
                 or _plain_writing(turn.user_input)):
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the person asked for text"),)))
+        if turn.change_step:
+            return Claim("act_card", "firm", answerer="code",
+                         act=("act_card_answer", _s, "A", (), ()))
         if turn.decomposition.needs_decomposition:
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -17035,10 +17049,15 @@ class ConversationRouter(RouterInterface):
         changed, the reason and one next step), written to the conversation as
         every code-owned answer is, and recorded. Nothing runs."""
         _kind, since, asked, things, words = claim.act
-        text, step = _act_card_text(turn.original_input, words,
-                                    self._taught_for_the_act_card,
-                                    self._page_for_the_act_card,
-                                    self._a_program_by_name)
+        if turn.change_step:
+            step, text = turn.change_step
+            if step == "ssh":
+                text = f"{_act_card_said(turn.original_input)} {text}"
+        else:
+            text, step = _act_card_text(turn.original_input, words,
+                                        self._taught_for_the_act_card,
+                                        self._page_for_the_act_card,
+                                        self._a_program_by_name)
         if step != "none" and self._presses_a_refused_request(turn, step):
             text, step = _act_card_said(turn.original_input), "behind_a_refused_request"
         result = RouteResult(

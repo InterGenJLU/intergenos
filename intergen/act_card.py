@@ -29,6 +29,62 @@ import re
 from pathlib import Path
 
 from intergen import request_asked
+from intergen.request_frames import request_phrase
+
+
+# A request kind alone cannot tell whether a folder has a location or
+# whether a port is the one the desktop can close. Match the whole object.
+# Never turn a path into a basename.
+_FOLDER_NAME = r"""(?:[\w-][\w.-]*|"[\w-][\w .-]*"|'[\w-][\w .-]*')"""
+_UNPLACED = re.compile(
+    r"(?:remove|delete) (?:my |the )?"
+    rf"(?:(?P<before>{_FOLDER_NAME}) (?:folder|directory)"
+    rf"|(?:folder|directory) (?:named |called )?(?P<after>{_FOLDER_NAME}))"
+    r"(?: and (?:everything inside it|all its contents)| to (?:free up|make) space)?", re.I)
+_ACCOUNT = re.compile(
+    r"(?:add|create|make|set up) (?:an? |another )?(?:new )?(?:local |standard )?"
+    r"(?:user(?: account)?|account)(?: (?:named|called) [\w.-]+)?"
+    r"(?: for (?:my )?[\w-]+)?", re.I)
+_CLOSE_PORT = re.compile(
+    r"(?:quick one[:,] )?(?:close (?:the )?(?:(?:tcp )?port ([0-9]{1,5})|ssh port)"
+    r"|(?:tcp )?port ([0-9]{1,5}) is open[.,] (?:please )?close it)", re.I)
+
+
+def change_step(typed: str) -> tuple[str, str] | None:
+    """A specific next step for a single change. No action is staged."""
+    raw = " ".join(typed.split()).rstrip(".!?")
+    text = re.sub(r"(?:,? (?:now|please|for me)){1,2}$", "", request_phrase(raw), flags=re.I)
+    if re.fullmatch(r"(?:empty|clear(?: out)?) (?:my |the )?(?:trash(?: bin| folder)?|recycle bin)", text, re.I):
+        return "trash", (
+            "I can't empty your desktop Trash from here. Nothing was deleted. "
+            "Open Trash in Files, check the contents and choose Empty Trash. "
+            "Confirm only if you want to delete those items permanently.")
+    if _ACCOUNT.fullmatch(text):
+        return "account", (
+            "I can't add sign-in accounts here. No account was created. "
+            "In Settings → System → Users, unlock the panel and choose Add User. "
+            "Leave Administrator off for a standard account.")
+    folder = _UNPLACED.fullmatch(text)
+    if folder:
+        name = folder["before"] or folder["after"]
+        return "location", f"Nothing was deleted. What is the full path to the {name} folder?"
+    port = _CLOSE_PORT.fullmatch(text)
+    if port:
+        number = port[1] or port[2] or "22"
+        if number == "22":
+            return "ssh", SSH_PORT_STEP
+        if 0 < int(number) <= 65535:
+            return "port", (
+                f"I haven't closed port {number}. I can't change the firewall here. "
+                f"Use `ss -ltnp` to identify the program listening on TCP port {number}, "
+                "then turn off its network listener in that program's settings.")
+    return None
+
+
+SSH_PORT_STEP = ("You can ask me what ports are open to see which ones this machine "
+                 "accepts connections on. The SSH server's port, 22, is opened and closed "
+                 "by the Enable SSH Server switch on the Enable Services page of the "
+                 "InterGenOS Welcomer app.")
 
 # The turn cut where a sentence or a clause ends, a name kept whole: a mark
 # counts only before a space or the end, so "draft.txt" is one word.
