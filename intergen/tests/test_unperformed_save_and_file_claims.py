@@ -93,6 +93,46 @@ class UnperformedClaims(unittest.TestCase):
                     draft, True, executed_outputs=record,
                     person_turn=request)[0], "clean")
 
+    def test_another_file_or_check_does_not_back_the_claim(self):
+        unrelated_write = (ExecutedOutput(
+            "write_file", "write_file ~/Documents/note.txt.bak",
+            ("Wrote 4 characters to ~/Documents/note.txt.bak",), True),)
+        unrelated_read = (ExecutedOutput(
+            "read_file", "read_file ~/Documents/note.TXT",
+            ("blue",), True),)
+        unrelated_check = (ExecutedOutput(
+            "read_file", "read_file ~/Documents/note.txt",
+            ("blue",), True),)
+        misleading_read = (ExecutedOutput(
+            "read_file", "read_file ~/Documents/other.txt",
+            ("Copied from ~/Documents/note.txt: blue",), True),)
+        for draft, request, record in (
+                ("Saved to: `~/Documents/note.txt`", SAVE, unrelated_write),
+                ("The file `~/Documents/note.txt` contains blue.", READ,
+                 unrelated_read),
+                ("The file `~/Documents/note.txt` contains blue.", READ,
+                 misleading_read),
+                ("Verified again: no printers are set up.",
+                 "Check my printer again", unrelated_check)):
+            with self.subTest(draft=draft):
+                self.assertEqual(safety.screen_execution_claim(
+                    draft, True, executed_outputs=record,
+                    person_turn=request)[0], "violation")
+
+    def test_a_named_write_uses_its_destination(self):
+        claim = ("The draft from ~/Documents/source.txt was saved to "
+                 "~/Documents/note.txt.")
+        for written_path, expected in (
+                ("~/Documents/source.txt", "violation"),
+                ("~/Documents/note.txt", "clean")):
+            with self.subTest(written_path=written_path):
+                record = (ExecutedOutput(
+                    "write_file", f"write_file {written_path}",
+                    (f"Wrote 4 characters to {written_path}",), True),)
+                self.assertEqual(safety.screen_execution_claim(
+                    claim, True, executed_outputs=record,
+                    person_turn=SAVE)[0], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

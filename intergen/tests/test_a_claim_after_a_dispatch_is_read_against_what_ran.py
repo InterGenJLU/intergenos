@@ -293,6 +293,14 @@ class TheConsoleServesWhatRanTests(unittest.TestCase):
                                  ("dispatch", "run_command",
                                   "tool_output_verbatim"))
 
+    def test_an_unperformed_file_save_after_another_tool_uses_its_output(self):
+        draft = "Saved to: `~/Documents/note.txt`"
+        result, decisions, _, regenerations = self._turn(draft)
+        self.assertEqual(result.text, PRINTER_OUTPUT)
+        self.assertIn(("claim_screen", "violation_tool_output"),
+                      [row[:2] for row in decisions])
+        self.assertEqual(regenerations, [])
+
     def test_a_figure_the_search_did_not_return_is_replaced_by_the_results(self):
         for draft in ("The listing asks $84,500 for the 2021 Tacoma TRD.",
                       "The 2021 Tacoma TRD is listed at $84,000 with 15,000 "
@@ -364,6 +372,14 @@ class TheBrowserServesWhatRanTests(unittest.TestCase):
                 self.assertTrue(end["replaced_streamed_text"])
                 self.assertIn((screen, "violation_tool_output"), rows)
                 self.assertEqual(seen, [])
+
+    def test_an_unperformed_file_save_after_another_tool_uses_its_output(self):
+        draft = "Saved to: `~/Documents/note.txt`"
+        end, rows, seen = _browser(draft)
+        self.assertEqual(end["full_response"], PRINTER_OUTPUT)
+        self.assertTrue(end["replaced_streamed_text"])
+        self.assertIn(("claim_screen", "violation_tool_output"), rows)
+        self.assertEqual(seen, [])
 
     def test_an_account_of_what_ran_is_served_as_written(self):
         draft = ACCOUNTS_OF_WHAT_RAN[1]
