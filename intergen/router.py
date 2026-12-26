@@ -61,7 +61,7 @@ from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
                                  analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface, negated_spans,
                                  refers_back, saves_its_own_writing, turn_clauses, turn_forbids_tools,
-                                 written_content_spans)
+                                 writing_with_context, written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
@@ -14670,6 +14670,14 @@ class ConversationRouter(RouterInterface):
             else "the question asks what the assistant itself does, which the "
                  "person's own how-to does not answer" if assistant_actor
             else None)
+        if (not turn.decomposition.needs_decomposition and not _explain_skip
+                and writing_with_context(turn.original_input)):
+            # The named inputs describe the requested text. Looking for
+            # actual files here would answer a question nobody asked.
+            return Claim("explain", "firm", answerer="model",
+                         act=("model_explanation", _s,
+                              (("reason", "background for the requested writing"),),
+                              (("writing_with_context", True),), readings))
         prior, records, notes, answer = (
             (False, (), (), None) if (turn.carried_subject or turn.forget_in_compound
                                       or compound or turn.live_beside

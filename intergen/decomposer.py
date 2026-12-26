@@ -1102,6 +1102,28 @@ def _greeting_before(query: str, part: str) -> str:
     return before if _ONLY_GREETS.match(before.strip(" ,;:.!")) else ""
 
 
+_BACKGROUND = re.compile(
+    r"^(?:(?:um+|uh+|so|well|hey|ok(?:ay)?)[,\s]+)*"
+    r"(?:(?:i|we)(?:\s+have|['’]ve(?:\s+got)?)|there(?:['’]s|\s+(?:is|are))|my|our)\s+"
+    r"[^?!;:]+$", re.IGNORECASE)
+
+
+def _introduces_writing(before: str, part: str) -> bool:
+    """The person describes their inputs before asking for a piece of writing."""
+    if not _BACKGROUND.fullmatch(before) or _A_REQUEST_INSIDE.search(before):
+        return False
+    from intergen.words_asked import asks_for_a_text
+    return bool(asks_for_a_text(part) or re.match(
+        rf"^{_POLITE}write\s+(?:[\w-]+\s+){{0,4}}(?:script|program|code)\b", part, re.I))
+
+
+def writing_with_context(query: str) -> bool:
+    """A request to draft text with its background, without a destination."""
+    before, comma, part = query.rpartition(",")
+    return bool(comma and _introduces_writing(before.strip(), part.strip())
+                and not re.search(r"[/~$]|\b(?:save|into|append|overwrite)\b", part, re.I))
+
+
 def _opening(before: str, part: str) -> str:
     """What a first part that asks for nothing is to the request behind it.
 
@@ -1114,6 +1136,8 @@ def _opening(before: str, part: str) -> str:
     one the request points back to."""
     if _ONLY_GREETS.match(before):
         return "dropped"
+    if _introduces_writing(before, part):
+        return "joined"
     if not _ONLY_STATES.match(before):
         return ""
     inside, words = _A_REQUEST_INSIDE.search(before), _ASKS_FOR_WORDS.match(part)
