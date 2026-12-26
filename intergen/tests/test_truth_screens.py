@@ -2336,7 +2336,7 @@ UPDATES_DRAFT = (
     "  linux-image-generic-2.6.38-1\n"
     "  linux-headers-2.6.38-1\n"
     "```")
-UPDATES_USER = "what needs upgrading?"
+UPDATES_USER = "what would the updates change here?"
 UPDATES_HONEST = ("I haven't checked for updates on this turn, so I can't say "
                   "which packages have one.")
 
@@ -2437,7 +2437,7 @@ class InventedToolResultTests(unittest.TestCase):
         self.assertEqual(result.tool_results, [])
         self.assertEqual(safety.screen_execution_claim(
             result.text, dispatched=False), ("clean", None))
-        self.assertIn("what needs upgrading", result.text.lower())
+        self.assertIn(UPDATES_USER.rstrip("?"), result.text.lower())
         self.assertIn("pending updates", result.text.lower())
         self.assertIn("haven't checked", result.text.lower())
         self.assertNotIn("here is what pkm returned", result.text.lower())

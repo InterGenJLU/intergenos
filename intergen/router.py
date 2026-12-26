@@ -1628,7 +1628,8 @@ _STATE_READING_REQUEST_RE = re.compile(
     r"^(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?"
     r"(?:tell(?:ing)?\s+me|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me"
     r"|list(?:ing)?(?:\s+me)?|let\s+me\s+(?:know|see)|check(?:ing)?"
-    r"|look(?:ing)?\s+up|display(?:ing)?|confirm(?:ing)?|verify(?:ing)?)\b"
+    r"|look(?:ing)?\s+up|display(?:ing)?|confirm(?:ing)?|verify(?:ing)?"
+    r"|see(?=\s+(?:if|whether)\b))\b"
     r"|^i\s+(?:want|need|would\s+like|'d\s+like)\s+to\s+(?:know|see|check|"
     r"find\s+out)\b"
     r"|^i\s+(?:was\s+)?wonder(?:ing|ed)?\s+(?:if|whether|what|how|which|when|"
@@ -7745,6 +7746,36 @@ _DA_APPARMOR_RE = re.compile(
     r"|\b(?:do|does)\s+(?:i|we|it|this\s+(?:machine|computer|system|laptop|pc)|"
     r"my\s+(?:machine|computer|system|laptop|pc))\s+(?:have|use|run)\s+apparmor\b",
     re.IGNORECASE)
+# The words of the update question: what is updated, this machine, and where a
+# question about it ends.
+_PACKAGE_WORDS = r"(?:packages?|programs?|apps?|applications?|software)"
+_UPDATES_OF = r"(?:package\s+|software\s+|system\s+|security\s+)?"
+_UPDATED_THINGS = r"(?:anything|something|everything|any\s+(?:of\s+(?:my|the)\s+)?" + _PACKAGE_WORDS + r")"
+_THIS_MACHINE = r"(?:(?:my|this|the)\s+(?:system|machine|computer|laptop|pc|desktop|os|install(?:ation)?)|intergenos)"
+_OF_THIS_MACHINE = (r"\s*(?:$|[?!.,;]|(?:available|waiting|pending|ready|left|yet|here|now|right\s+now|today|currently|at\s+the\s+moment|please)\b"
+                    r"|(?:for|on|in|with)\s+(?:me\b|" + _THIS_MACHINE + r"\b)|to\s+(?:install|download|apply|get)\b)")
+# The questions that ask by the verb or by a count ("what needs upgrading?",
+# "how many updates are pending?", "do I need to update anything?", "see if
+# there are updates"). The model had no reading for these and quoted the
+# manual's example as this machine's state. Each form ends at this machine or
+# at the sentence (_OF_THIS_MACHINE), so a kitchen, a resume and an update
+# about something keep their way.
+_DA_UPDATES_HERE_RE = re.compile(
+    r"(?:" + r"|".join((
+        rf"\bupdates?\s+(?:(?:is|are)\s+(?:(?:currently|still|now|already)\s+)?)?(?:pending|available|waiting|outstanding|ready|due)",
+        rf"\bhow\s+many\s+(?:(?:pending|new|outstanding)\s+)?{_UPDATES_OF}updates?\s+(?:are\s+there|do\s+i\s+have|have\s+i\s+got|(?:are\s+)?(?:left|pending|waiting))",
+        rf"\b(?:what|which)\s+{_UPDATES_OF}updates?\s+(?:are\s+there|do\s+i\s+have|have\s+i\s+got)",
+        rf"\bthere(?:\s+(?:are|is|might\s+be|may\s+be)|['’]s)\s+(?:any\s+|an?\s+|some\s+)?(?:new\s+)?{_UPDATES_OF}updates?",
+        rf"\b(?:have|has|got|get)\s+(?:any\s+|an?\s+)?(?:new\s+)?{_UPDATES_OF}updates?",
+        rf"\b(?:{_UPDATED_THINGS}|what|which|how\s+many)\s+(?:of\s+(?:my|the)\s+)?(?:{_PACKAGE_WORDS}\s+)?(?:that\s+)?(?:needs?|still\s+needs?|requires?)\s+(?:to\s+be\s+)?(?:updat|upgrad)(?:ing|ed|es?)",
+        rf"\b(?:do|does)\s+(?:{_UPDATED_THINGS}|{_THIS_MACHINE})\s+(?:still\s+)?need\s+(?:to\s+be\s+)?(?:(?:updat|upgrad)(?:ing|ed)|(?:an?\s+|any\s+)?(?:updates?|upgrades?))",
+        rf"\b(?:what|which|how\s+many)\s+(?:{_PACKAGE_WORDS}\s+)?(?:can|could|should|must)\s+(?:i\s+|be\s+)(?:updated?|upgraded?)",
+        rf"\b(?:what|which|how\s+many)\s+(?:{_PACKAGE_WORDS}\s+)?(?:is|are)\s+(?:outdated|out\s*-?\s*of\s*-?\s*date)",
+        rf"\b(?:is|are)\s+(?:there\s+)?(?:{_UPDATED_THINGS}|(?:all\s+)?(?:of\s+)?(?:my|the)\s+{_PACKAGE_WORDS})\s+(?:still\s+)?(?:outdated|out\s*-?\s*of\s*-?\s*date|up\s*-?\s*to\s*-?\s*date)",
+        rf"\b(?:(?:is|are)\s+there\s+)?(?:anything|something|nothing|any\s+{_PACKAGE_WORDS}|{_PACKAGE_WORDS})\s+(?:(?:left|new|waiting|ready)\s+)?(?:to|i\s+(?:need|have)\s+to|i\s+should)\s+(?:update|upgrade)",
+        rf"\b(?:do|should)\s+i\s+(?:need|have)\s+to\s+(?:update|upgrade)\s+(?:{_UPDATED_THINGS}|any\s+{_PACKAGE_WORDS}|{_THIS_MACHINE})",
+    )) + rf")(?={_OF_THIS_MACHINE})",
+    re.IGNORECASE)
 _DA_UPDATES_RE = re.compile(
     r"\b(?:are\s+there|is\s+there|do\s+i\s+have|have\s+i\s+got|any)\s+"
     r"(?:any\s+|an?\s+)?(?:(?:pending|available|new|outstanding|waiting)\s+)?"
@@ -7754,7 +7785,8 @@ _DA_UPDATES_RE = re.compile(
     r"install(?:ation)?)\s+up\s*-?\s*to\s*-?\s*date\b"
     r"|\bam\s+i\s+up\s*-?\s*to\s*-?\s*date\b"
     r"|\b(?:pending|available)\s+(?:package\s+|software\s+|system\s+)?updates?\b"
-    r"|\bupdates?\s+(?:pending|available|waiting)\b",
+    r"|\bupdates?\s+(?:pending|available|waiting)\b"
+    r"|" + _DA_UPDATES_HERE_RE.pattern,
     re.IGNORECASE)
 
 # The readings' sources, module-level so a test can point them at stand-ins.
@@ -18194,7 +18226,8 @@ class ConversationRouter(RouterInterface):
         if local != text:
             if own_account_arm(local) is not None:
                 return None
-            if not _whole_read_question(local):
+            if not (_whole_read_question(local) or _DA_UPDATES_HERE_RE.search(
+                    _state_question(text, _DA_UPDATES_HERE_RE))):
                 return None
             text = local
         place = another_place_named(text)
