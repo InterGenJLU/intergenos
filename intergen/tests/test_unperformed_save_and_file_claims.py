@@ -40,6 +40,24 @@ HONEST = (
 
 
 class UnperformedClaims(unittest.TestCase):
+    def test_a_pathless_capture_needs_the_capture_record(self):
+        request = "Capture the screen."
+        captured = (ExecutedOutput(
+            "take_screenshot", "take_screenshot",
+            ("Image captured",), True,
+            resolved_path="/home/person/Pictures/capture.png",
+            capture_source="screenshot"),)
+        for claim in ("I've captured it.", "I captured the screen."):
+            with self.subTest(claim=claim):
+                self.assertEqual(safety.screen_execution_claim(
+                    claim, False, person_turn=request)[0], "violation")
+                self.assertEqual(safety.screen_execution_claim(
+                    claim, True, executed_outputs=captured,
+                    person_turn=request)[0], "clean")
+        self.assertEqual(safety.screen_execution_claim(
+            "I can capture it once you approve.", False,
+            person_turn=request)[0], "clean")
+
     def test_a_save_to_the_specified_location_needs_a_matching_write(self):
         request = "Write a short note and save it to ~/Documents/note.txt"
         claims = (
