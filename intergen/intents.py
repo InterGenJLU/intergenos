@@ -1401,30 +1401,46 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
     )
 
 
+_SCREEN_SURFACE = r"(?:my|the|this)\s+(?:(?:active|current|whole|entire)\s+)?(?:screen|desktop|window)"
 _SCREEN_CAPTURE = (
-    r"(?:(?:take|grab|capture|get)\s+(?:me\s+)?(?:an?\s+|another\s+)?"
+    r"(?:(?:take|grab|capture|get|snap)\s+(?:me\s+)?(?:an?\s+|another\s+)?"
     r"(?:screen\s?shot|screen\s+capture)"
-    r"|(?:take|grab|capture)\s+(?:an?\s+)?(?:picture|image|photo)\s+of\s+(?:my|the)\s+screen"
-    r"|(?:capture|screenshot)\s+(?:my|the)\s+screen)\b"
+    rf"|(?:take|grab|capture|snap)\s+(?:an?\s+)?(?:picture|image|photo)\s+of\s+{_SCREEN_SURFACE}"
+    rf"|(?:capture|screenshot)\s+{_SCREEN_SURFACE})\b"
 )
 
-# The direct request names the screen. The following question is about
-# that image, even if the text or an icon it asks about mentions a camera.
-_READ_SCREEN_CAPTURE = re.compile(
-    rf"^\s*(?:please[,\s]+)?{_SCREEN_CAPTURE}"
-    r"(?:\s+of\s+(?:my|the|this)\s+(?:screen|desktop|window))?"
-    r"(?:,?\s+(?:and(?:\s+then)?|then|to)\s+|[,;:.]\s+)(?:please\s+)?"
+# Resolve the two clauses separately. Only a direct capture can supply a
+# picture. The question can name any detail and need not end in "says".
+_CAPTURE_THEN = re.compile(
+    rf"^\s*(?:please[,\s]+)?{_SCREEN_CAPTURE}(?:\s+of\s+{_SCREEN_SURFACE})?"
+    r"(?:,?\s+(?:and(?:\s+then)?|then|to)\s+|[,;:.]\s+)(?:please\s+)?", re.I)
+_PICTURE_READING = re.compile(
     r"(?:(?:tell|show)\s+me\s+)?(?:"
-    r"(?:read|describe|transcribe|summarize)\s+(?:it|this|that|(?:the|this|that)\s+"
-    r"(?!file\b|PDF\b)(?:[\w-]+\s+){0,6}[\w-]+)"
-    r"|what(?:'s|’s|\s+is)?\s+(?:on\s+(?:it|the screen)|visible|you\s+see)"
-    r"|what\s+(?:does\s+)?(?:it|(?:the|this|that)(?:\s+[\w-]+){1,7})"
-    r"\s+(?:says?|shows?|reads?))"
-    r"\s*[.?!]*\s*$", re.IGNORECASE)
+    r"(?:read|describe|transcribe|summarize)\s+(?:out\s+)?(?!the\s+(?:file|PDF)\b)"
+    r"(?:it|its|this|that|the|everything|what)\b"
+    r"|(?:what|which|where|how|whether|if)\b(?!\s+(?:time|day|date)\s+it\s+is\b)"
+    r"|(?:the|this|that)\s+[\w-]+\s+(?!of\b)[\w-]+)", re.I)
 
 
 def asks_to_read_capture(text: str) -> bool:
-    return _READ_SCREEN_CAPTURE.fullmatch(text) is not None
+    """Keep a reading of this capture with it, never a separate file or act."""
+    capture = _CAPTURE_THEN.match(text)
+    if not capture:
+        return False
+    question = text[capture.end():].strip().rstrip("?.!")
+    if (not _PICTURE_READING.match(question)
+            or re.search(r"[/\\;]|\w\.\w|\b(?:my|I|and|then)\b", question, re.I)):
+        return False
+    # "In the corner" locates a detail, not the computer that should
+    # perform the capture. Keep a different host or service out of scope.
+    place = another_place_named(question)
+    if not place:
+        return True
+    if re.search(_ELSEWHERE_PLACE + r"\b", " " + place, re.I):
+        return False
+    return bool(re.match(r"(?:in|on|at)\s+(?:the|this|that|it|its|a|an)\b", place)
+                or re.search(r"\b(?:says?|reads?)\s+in\s+\w+$", question, re.I)
+                or re.search(r"\bin\s+front$", question, re.I))
 
 
 def _register_take_screenshot(matcher: SemanticMatcher) -> None:

@@ -28227,10 +28227,9 @@ class ConversationRouter(RouterInterface):
             place, user_input = leading[0], user_input[leading[1]:]
         else:
             place = another_place_named(user_input)
-        # In a question about a new screenshot, "on it says" belongs to
-        # the text in the picture. A named destination still wins.
-        if (tool_name == "take_screenshot" and place
-                and re.fullmatch(r"(?:on|in) it(?: (?:says?|shows?|reads?))?", place)
+        # A position in the new picture belongs to its reading. The
+        # capture clause itself must name only a local surface.
+        if (tool_name == "take_screenshot" and place and leading is None
                 and asks_to_read_capture(user_input)):
             place = None
         if place is not None and place.split()[0] == "of":
