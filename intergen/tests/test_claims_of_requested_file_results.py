@@ -17,10 +17,11 @@ NOTE_CLAIM = "The note has been saved to the specified location: `~/Documents/no
 
 def _record(tool, path=None):
     state = ConversationState()
-    arguments = ({"path": path, "content": "text"} if path else {"command": "date"})
+    actual = "/home/tester/" + path[2:] if path else None
+    arguments = ({"path": actual, "content": "text"} if path else {"command": "date"})
     state.record_execution(
         ToolResult(call_id="", name=tool, executed=True, success=True,
-                   content=f"Wrote 4 bytes to {path}" if path else "Sat Dec 26"),
+                   content=f"Wrote 4 bytes to {actual}" if path else "Sat Dec 26"),
         ToolCall(name=tool, arguments=arguments,
                  source_of_request=Provenance.USER_DIRECT),
     )

@@ -4543,7 +4543,8 @@ _EXEC_CLAIM_RE = re.compile(
     r"(?:saved|placed|put|created|wrote|written|generated|dropped|stored)\b"
     r"[^.?!]{0,40}?\b(?:to|in|into|at|under|on)\b[^.?!]{0,30}?"
     r"(?:~|/|home\s+director|desktop|documents?|downloads?|disk|"
-    r"the\s+file|a\s+file|your\s+\w+\s+(?:director|folder)|path)"
+    r"the\s+file|a\s+file|your\s+\w+\s+(?:director|folder)|"
+    r"specified\s+(?:director|location|folder)|path)"
     # first-person completion naming a FILE with an extension ("I've created
     # report.md", "I've saved notes.txt to your home folder"). The filename itself is
     # the filesystem claim (no location anchor needed) — and the '.' in the name would
@@ -6866,7 +6867,8 @@ _CLAIM_WRITE_RE = re.compile(
     r"\b(?:saved|saving|written|writing|stored|storing)\b[^.!?\n]{0,110}?"
     r"\b(?:to|in|into|at)\b\s*:?\s*(?:`?(?P<write_path>~|/|\./|\.\./)|"
     r"`?(?P<bare_name>(?:[\w-]+\.)+[a-z0-9]{1,8})\b|"
-    r"(?:the|your|a)\s+(?:file|document|page)\b)", re.IGNORECASE)
+    r"(?:the|your|a)\s+(?:file|document|page)\b|"
+    r"the\s+specified\s+(?:location|directory|folder)\b)", re.IGNORECASE)
 _CLAIM_PATHLESS_SAVE_RE = re.compile(
     r"\b(?:i|we)(?:['’]ve|\s+have)?\s+(?:(?:just|already)\s+)?"
     r"(?:saved|stored)\b(?:\s+(?:(?:(?:the|your|a|this|that)\s+)?"
