@@ -14823,6 +14823,14 @@ class ConversationRouter(RouterInterface):
             turn.decomposition.needs_decomposition and not turn.forget_in_compound
             and any(_asks_how(clause)
                     for clause in turn.decomposition.sub_queries))
+        # Reading the text of the capture is the second step of the
+        # same instruction. A separately named file keeps both clauses.
+        if compound and len(turn.decomposition.sub_queries) == 2:
+            first, second = turn.decomposition.sub_queries
+            if (_asks_how(first)
+                    and re.search(r"\b(?:capture (?:my|the) screen|take a screenshot)\s*$", first, re.I)
+                    and re.fullmatch(r"read (?:the |its )?text(?: on it)?[?!.]*", second.strip(), re.I)):
+                compound = False
         readings: tuple = (("instructional_compound", compound),)
         if compound and _asks_how(turn.decomposition.sub_queries[0]):
             independent_question = re.compile(

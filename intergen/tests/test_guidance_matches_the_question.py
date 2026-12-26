@@ -259,3 +259,18 @@ def test_specific_instructions_are_local_and_never_act(router, question, require
         assert phrase in result.text
     if "check for updates" in question:
         assert "sudo pkm upgrade" not in result.text
+
+
+@pytest.mark.parametrize("object_name", ["the text", "a file"])
+def test_screen_text_keeps_the_capture_as_its_subject(router, object_name):
+    router.reset_conversation_state()
+    result = router.route(f"How can I capture my screen and read {object_name}?",
+                          decide_only=True)
+    assert result.handled and not result.tool_calls
+    assert "Print Screen" in result.text
+    if object_name == "the text":
+        assert result.source == "explain"
+        assert "vision" in result.text and "Large Text" not in result.text
+    else:
+        assert result.source == "decomposed"
+        assert "vision" not in result.text
