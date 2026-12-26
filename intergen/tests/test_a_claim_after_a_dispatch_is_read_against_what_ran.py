@@ -149,6 +149,32 @@ def _state(draft, record, context, *, dispatched=True):
 
 class AnActIsReadAgainstWhatRanTests(unittest.TestCase):
 
+    def test_successful_file_tools_record_the_target_they_opened(self):
+        for tool, arguments, content, expected in (
+                ("write_file", {"path": "~/notes.txt", "content": "x"},
+                 "Wrote 1 byte to /home/u/notes.txt", "/home/u/notes.txt"),
+                ("read_file", {"path": "/home/u/notes.txt"},
+                 "File: /home/u/notes.txt (1 lines)\n1\tx", "/home/u/notes.txt"),
+                ("analyze_file", {"path": "/home/u/notes.txt"},
+                 "This is a note.", "/home/u/notes.txt")):
+            with self.subTest(tool=tool):
+                record = _record(_ran(tool, arguments, content))
+                self.assertEqual(record[0].resolved_path, expected)
+
+    def test_file_result_path_wins_and_missing_path_proves_nothing(self):
+        actual = _record(_ran(
+            "write_file", {"path": "/home/u/requested.txt", "content": "x"},
+            "Created /home/u/opened.txt (1 lines)"))
+        self.assertEqual(actual[0].resolved_path, "/home/u/opened.txt")
+        self.assertIsNotNone(_claim(
+            "Saved to: `/home/u/requested.txt`", actual))
+        self.assertIsNone(_claim("Saved to: `/home/u/opened.txt`", actual))
+        missing = _record(_ran("analyze_file", {}, "This is a note."))
+        self.assertIsNone(missing[0].resolved_path)
+        self.assertIsNotNone(_claim(
+            "The file `/home/u/note.txt` contains a note.", missing,
+            person_turn="What is in /home/u/note.txt?"))
+
     def test_an_act_no_run_performed_is_a_claim(self):
         for draft in ACTS_NOTHING_PERFORMED:
             with self.subTest(draft=draft):

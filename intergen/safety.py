@@ -6854,9 +6854,11 @@ def search_clause_reading(clause: str, person_turn: str | None = None
 
 
 _CLAIM_FILE_PATH_RE = re.compile(r"(?<!\w)(?:~|\.{1,2})?/[^\s`'\"<>:,;]+")
+_CLAIM_BARE_FILE_RE = re.compile(r"(?<![/\w])(?:[\w-]+\.)+[a-z0-9]{1,8}\b")
 _CLAIM_WRITE_RE = re.compile(
     r"\b(?:saved|saving|written|writing|stored|storing)\b[^.!?\n]{0,110}?"
     r"\b(?:to|in|into|at)\b\s*:?\s*(?:`?(?P<write_path>~|/|\./|\.\./)|"
+    r"`?(?P<bare_name>(?:[\w-]+\.)+[a-z0-9]{1,8})\b|"
     r"(?:the|your|a)\s+(?:file|document|page)\b)", re.IGNORECASE)
 _CLAIM_PATH_SAVED_RE = re.compile(
     r"(?:~|/|\./|\.\./)[^\s`'\"<>:,;]+`?\s+(?:has\s+been|was|is)\s+"
@@ -6886,6 +6888,10 @@ _CLAIM_PRINTER_CHECK_RE = re.compile(
 _CLAIM_PAGE_RE = re.compile(
     r"\byou\s+can\s+find\b[^.!?\n]{0,80}?\bin\s+"
     r"(?:your|the)\s+(?:public\s+)?(?:notes\s+)?page\b", re.IGNORECASE)
+_CLAIM_VISUAL_CONTENT_RE = re.compile(
+    r"\bi\s+can\s+see\b[^.!?\n]{0,85}?\b(?:it|the\s+(?:image|screenshot|pdf))\s+says?\b"
+    r"|\bit\s+(?:also\s+)?looks?\s+like\s+there\s+is\s+[^.!?\n]{0,40}?\btext\b"
+    r"|\bit(?:['’]s|\s+is)\s+too\s+blurry\s+to\s+read\b", re.IGNORECASE)
 
 
 def _claim_file_path(text: str) -> str | None:
@@ -6896,6 +6902,15 @@ def _claim_file_path(text: str) -> str | None:
 def _claim_file_paths(text: str) -> set[str]:
     return {m.group(0).rstrip(".)]}!?") for m in
             _CLAIM_FILE_PATH_RE.finditer(text or "")}
+
+
+def _claimed_file_matches(wanted: str, actual: str) -> bool:
+    if wanted == actual:
+        return True
+    if wanted.startswith("~/"):
+        home = re.fullmatch(r"/home/[^/]+/(.+)", actual)
+        return home is not None and wanted[2:] == home.group(1)
+    return "/" not in wanted and actual.rsplit("/", 1)[-1] == wanted
 
 
 def _material_claim_on_record(kind: str, path: str | None, person_turn: str | None,
@@ -6912,17 +6927,27 @@ def _material_claim_on_record(kind: str, path: str | None, person_turn: str | No
         output_text = "\n".join(str(t) for t in getattr(item, "texts", ()))
         command = command_text.casefold()
         output = output_text.casefold()
-        paths = _claim_file_paths(command_text)
+        reported = getattr(item, "resolved_path", None)
+        paths = ({reported} if isinstance(reported, str) and reported else
+                 _claim_file_paths(command_text))
         if _run_failed(output):
             continue
         if kind in ("write", "page"):
-            if tool != "write_file" or (wanted and wanted not in paths):
+            if tool != "write_file" or (wanted and not any(
+                    _claimed_file_matches(wanted, actual) for actual in paths)):
                 continue
-            if kind == "page" and not ("page" in command or "page" in output):
+            if kind == "page" and not ("page" in command or "page" in output
+                                       or any("page" in actual.casefold()
+                                              for actual in paths)):
                 continue
             return True
         if kind == "read" and tool in ("read_file", "analyze_file"):
-            if not wanted or wanted in paths:
+            if not wanted or any(_claimed_file_matches(wanted, actual)
+                                 for actual in paths):
+                return True
+        if kind == "visual" and tool == "analyze_file" and paths:
+            if not re.search(r"\bpdf\b", person_turn or "", re.IGNORECASE) or any(
+                    actual.lower().endswith(".pdf") for actual in paths):
                 return True
         if kind == "capture" and tool == "take_screenshot":
             if source is None or source.group(1).casefold() in command:
@@ -6966,6 +6991,9 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                     or "in this example" in low):
                 continue
             path = _claim_file_path(sentence)
+            if path is None:
+                bare = _CLAIM_BARE_FILE_RE.search(sentence)
+                path = bare.group(0) if bare else None
             kind = None
             match = None
             if (_CLAIM_WRITE_RE.search(sentence) or _CLAIM_PATH_SAVED_RE.search(sentence)
@@ -6978,6 +7006,8 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                          "present_path" if match.re is _CLAIM_PATH_PRESENT_RE else None)
                 if group and match.group(group):
                     path = _claim_file_path(sentence[match.start(group):])
+                elif match.re is _CLAIM_WRITE_RE and match.group("bare_name"):
+                    path = match.group("bare_name")
             elif _CLAIM_FILE_CONTENT_RE.search(sentence):
                 kind = "read"
                 match = _CLAIM_FILE_CONTENT_RE.search(sentence)
@@ -6995,6 +7025,11 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
             elif _CLAIM_PAGE_RE.search(sentence):
                 kind = "page"
                 match = _CLAIM_PAGE_RE.search(sentence)
+            elif (_CLAIM_VISUAL_CONTENT_RE.search(sentence)
+                  and re.search(r"\b(?:pdf|file|screenshot|image|document|attachment)\b",
+                                person_turn or "", re.IGNORECASE)):
+                kind = "visual"
+                match = _CLAIM_VISUAL_CONTENT_RE.search(sentence)
             if (kind and match and _claim_is_live(low, 0, len(low), match.start())
                     and not _material_claim_on_record(
                         kind, path, person_turn, executed_outputs)):
@@ -7027,12 +7062,12 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
     every other, on a turn where the memory entry kept nothing: `memory_kept`
     is True where it kept a fact beside another request, and then a keeping
     the draft claims is not read."""
-    marker = _unperformed_material_claim(draft, person_turn, executed_outputs)
+    marker = _execution_claim_marker(
+        draft or "", _record_runs(executed_outputs), dispatched=dispatched,
+        tools=_record_tools(executed_outputs),
+        succeeded=_record_success(executed_outputs), person_turn=person_turn)
     if marker is None:
-        marker = _execution_claim_marker(
-            draft or "", _record_runs(executed_outputs), dispatched=dispatched,
-            tools=_record_tools(executed_outputs),
-            succeeded=_record_success(executed_outputs), person_turn=person_turn)
+        marker = _unperformed_material_claim(draft, person_turn, executed_outputs)
     if marker is None and not dispatched:
         # A sentence can present a completed file act without naming its
         # actor. Keep the completion words closed and require a machine path;

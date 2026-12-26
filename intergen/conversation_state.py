@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from intergen.interfaces.types import Message
@@ -50,12 +51,15 @@ class ExecutedOutput:
 
     `success` is whether the run succeeded, by its tool's own word: True,
     False, or None when its result cannot say (_run_success). It is never True
-    by default: a run recorded without it is one whose success is not known."""
+    by default: a run recorded without it is one whose success is not known.
+    `resolved_path` is the file target a successful file tool opened; None
+    says the record cannot name one and cannot back a claim about a file."""
 
     tool: str
     command: str
     texts: tuple[str, ...]
     success: bool | None = None
+    resolved_path: str | None = None
 
 
 #: The tools whose every result says whether its act succeeded: each sets
@@ -112,6 +116,50 @@ def command_line(call: Any) -> str:
         argv = ManageServicesTool().build_command(args)
         return " ".join(argv) if argv else ""
     return ""
+
+
+def _successful_file_path(call: Any, tool: str, output: Any) -> str | None:
+    """The file a successful registered tool reports or resolved to open.
+
+    File tools have no shell command line. Their deterministic result names
+    the opened path when it can; analysis may return only the analysis, so its
+    resolved call argument is the remaining evidence.
+    """
+    if tool not in ("read_file", "write_file", "analyze_file"):
+        return None
+    said = output if isinstance(output, str) else ""
+    first = said.splitlines()[0] if said else ""
+    path = None
+    if tool == "read_file" and first.startswith("File: "):
+        path = first[6:].rsplit(" (", 1)[0]
+    elif tool == "write_file":
+        if first.startswith("Created "):
+            path = first[8:].rsplit(" (", 1)[0]
+        elif first.startswith("Updated "):
+            path = first[8:].removesuffix(":")
+        else:
+            written = re.match(r"Wrote\s+\d+\s+\w+\s+to\s+(.+)$", first)
+            if written:
+                path = written.group(1)
+    if path and Path(path).is_absolute():
+        return path
+    args = call.arguments if call is not None and isinstance(
+        call.arguments, dict) else {}
+    requested = args.get("path")
+    if not isinstance(requested, str) or not requested:
+        return None
+    if tool == "write_file":
+        from intergen import dispatch_token
+        try:
+            return str(dispatch_token.expanduser_for_install_owner(
+                requested).resolve())
+        except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+                ValueError):
+            return None
+    try:
+        return str(Path(requested).expanduser().resolve())
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _pkm_words(text: str) -> list[str] | None:
@@ -427,7 +475,9 @@ class ConversationState:
             if texts or (split and command):
                 self.executed_outputs.append(ExecutedOutput(
                     tool=tool, command=command, texts=texts,
-                    success=succeeded))
+                    success=succeeded,
+                    resolved_path=(_successful_file_path(call, tool, output)
+                                   if succeeded is True else None)))
 
     def _keep_the_act_not_run(self, result: Any, call: Any) -> None:
         """Keep an act whose card nobody answered, or that the person declined
