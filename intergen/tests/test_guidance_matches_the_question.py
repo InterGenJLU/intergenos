@@ -234,3 +234,28 @@ def test_network_sharing_respects_a_search_limit(router, monkeypatch, limit):
     assert "NFS" in text and "manual" in text
     assert "search" not in text.lower()
     assert not router._conv.pending_search_offer
+
+
+@pytest.mark.parametrize("question,required", [
+    ("How do I check for updates?", ("pkm list upgradable", "cached")),
+    ("How do I check for updates without installing anything?", ("pkm list upgradable",)),
+    ("How do I pin a kernel version and stop it from being upgraded?",
+     ("pkm hold linux-kernel", "pkm unhold linux-kernel", "security")),
+    ("How do I choose which screen is on the left and which is the main one?",
+     ("Primary Display", "Drag", "Apply")),
+    ("How do I set a timer and at what time?", ("Clocks", "Timer", "Start", "duration")),
+    ("How do I install Firefox and in which folder is it stored?",
+     ("pkm files firefox", "/usr/bin/firefox")),
+    ("How do I list the files in an installed package?", ("pkm files",)),
+    ("How do I take a screenshot and read the text on it?", ("Print Screen", "text")),
+    ("Tell me how to take a screenshot and describe it", ("Print Screen", "text")),
+])
+def test_specific_instructions_are_local_and_never_act(router, question, required):
+    router.reset_conversation_state()
+    result = router.route(question, decide_only=True)
+    assert result.handled and not result.tool_calls
+    assert not router._pending_action_offer and not router._conv.pending_search_offer
+    for phrase in required:
+        assert phrase in result.text
+    if "check for updates" in question:
+        assert "sudo pkm upgrade" not in result.text

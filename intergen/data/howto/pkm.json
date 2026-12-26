@@ -390,5 +390,59 @@
     "answer": "A held package is not necessarily broken. If pkm says it is held, `sudo pkm upgrade --all` skips it. Check why it was held before deciding to release it. A hold can also delay security fixes.\n\nReplace `<name>` with the installed package's name. Choose only the action you want:\n\n- Keep the current version during upgrades with `sudo pkm hold <name>`.\n- Allow upgrades again with `sudo pkm unhold <name>`. This only releases the hold. It does not install an update.\n\nIf the message names a different problem, check its exact wording before changing anything.",
     "doc_source": "pkm/cli.py, cmd_hold, cmd_unhold and _repository_upgrade_candidates",
     "requires": []
+  },
+  {
+    "id": "pkm-preview-updates",
+    "domain": "pkm",
+    "triggers": [
+      "how do I check for updates",
+      "how can I check for system updates without installing them",
+      "how do I check for updates without installing anything",
+      "how do I see which packages can be upgraded",
+      "how do I preview available updates",
+      "how can I list pending upgrades",
+      "how do I see if updates are available"
+    ],
+    "answer": "Run `pkm list upgradable` in a terminal to compare installed packages with the cached package index. For a fresh check, run `sudo pkm sync` first. It contacts the configured repositories to refresh the index. If that fails, the cached list may be out of date.\n\nNeither step installs anything. Stop after the list. The separate `pkm upgrade` operation is for installing upgrades.",
+    "doc_source": "pkm/cli.py, cmd_update and cmd_list",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
+    "id": "pkm-hold-kernel",
+    "domain": "pkm",
+    "triggers": [
+      "how do I hold the kernel back",
+      "how do I pin the kernel version",
+      "how do I pin a kernel version and stop it from being upgraded",
+      "how can I stop the kernel from being upgraded",
+      "how can I keep the current kernel during upgrades",
+      "how do I put the kernel packages on hold"
+    ],
+    "answer": "A kernel hold can delay security fixes. Use it only while you need the current version. Check `pkm list installed` for the kernel packages. If both are installed, run `sudo pkm hold linux-kernel linux-kernel-pass2`. If only one is installed, give just its name.\n\nThis keeps the installed packages out of routine upgrades. It does not select a different kernel at boot. When the reason for the hold is gone, run `sudo pkm unhold linux-kernel linux-kernel-pass2` with the same names. Releasing the hold does not install anything.",
+    "doc_source": "pkm/cli.py, cmd_hold, cmd_unhold and _repository_upgrade_candidates",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
+    "id": "pkm-package-files",
+    "domain": "pkm",
+    "triggers": [
+      "how do I list the files in an installed package",
+      "how do I see which files a package installed",
+      "how do I find where Firefox is installed",
+      "how do I install Firefox and in which folder is it stored",
+      "where are the files for a program installed",
+      "how do I show the contents of a package",
+      "how do I list the files installed by Firefox",
+      "how do I find the folder where a package is stored"
+    ],
+    "answer": "An installed program can have files in several folders. Run `pkm files firefox` for Firefox, or replace `firefox` with another installed package name. The list shows the paths tracked by the package manager. Firefox includes `/usr/bin/firefox` and `/usr/lib/firefox/firefox`. Your personal profile is separate.\n\nIf you want to install Firefox first, run `sudo pkm install firefox` and review the proposed changes before confirming.",
+    "doc_source": "pkm/cli.py, cmd_files and packages/extra/firefox/package.yml",
+    "requires": [
+      "pkm"
+    ]
   }
 ]

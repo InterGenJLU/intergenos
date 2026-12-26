@@ -78,5 +78,22 @@
     "answer": "Open **Settings → Apps → Default Apps** and choose the browser beside **Web**. The list holds the browsers that are installed, Firefox and, if you added them, others such as Brave or Google Chrome. In a terminal, the first line shows the browser that is set and the second sets another, here Firefox (Google Chrome is `google-chrome.desktop`):\n\n```\nxdg-settings get default-web-browser\nxdg-settings set default-web-browser firefox.desktop\n```",
     "doc_source": "GNOME Settings 49, Default Apps; xdg-settings(1)",
     "requires": []
+  },
+  {
+    "id": "desktop-read-screenshot",
+    "domain": "desktop",
+    "triggers": [
+      "how do I take a screenshot and read the text on it",
+      "tell me how to take a screenshot and describe it",
+      "how do I read the text in a screenshot",
+      "how can I capture my screen and read the text",
+      "how do I get you to read a screenshot",
+      "how do I take a screenshot and tell what it says",
+      "how do I read text from a screen capture",
+      "how do I take a screenshot and have its text read"
+    ],
+    "answer": "Hide anything private. With the text visible, ask me to “take a screenshot and read the text on it” or to describe the screen. In the screenshot dialog, select only the area you want me to see and confirm the capture. A model with vision can read the image. Check important numbers against the original.\n\nFor a picture you keep yourself, press **Print Screen** and select the area. That shortcut alone does not send me the picture. I haven't captured your screen.",
+    "doc_source": "GNOME Shell 49 and intergen/tools/take_screenshot.py",
+    "requires": []
   }
 ]

@@ -273,5 +273,22 @@
     "answer": "A **repository** in software development holds a project's files and the history of their changes. In a version control system such as Git, each **commit** records a revision. You can compare revisions, work on a branch and merge changes from other contributors. A repository can live on your computer or be shared through a server.",
     "doc_source": "gitglossary(7), git-commit(1)",
     "requires": []
+  },
+  {
+    "id": "igos-clocks-countdown",
+    "domain": "intergenos",
+    "triggers": [
+      "how do I set a timer",
+      "how do I set a timer and at what time",
+      "how do I set a timer for ten minutes",
+      "how do I start a countdown in Clocks",
+      "how can I set a countdown timer",
+      "how do I set a timer for 5 minutes"
+    ],
+    "answer": "Open **Clocks** and choose **Timer**. Enter a duration in hours, minutes and seconds, then click **Start**. For example, set the minutes to 10 and the other fields to zero for ten minutes from now. For a specific time of day, use **Alarms** instead. No timer has been started here.",
+    "doc_source": "GNOME Clocks 50, Timer setup and window",
+    "requires": [
+      "gnome-clocks"
+    ]
   }
 ]

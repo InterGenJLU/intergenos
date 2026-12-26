@@ -19,7 +19,13 @@
       "how do I connect a second monitor",
       "how do I use an external monitor",
       "how do I connect my laptop to a tv",
-      "how do I mirror my screen"
+      "how do I mirror my screen",
+      "how do I choose which screen is on the left and which is the main one",
+      "how do I make my second monitor the primary display",
+      "how do I put the second screen on the left",
+      "how do I change the main display",
+      "how do I arrange my monitors left and right",
+      "how do I choose my primary monitor"
     ],
     "answer": "Connect the monitor and switch it on, then open **Settings → Displays**, where each monitor the system found is shown:\n\n- **Join** spreads the desktop over both monitors, and **Mirror** shows the same picture on both.\n- Drag the monitors in the picture to where they stand on your desk.\n- **Primary Display** is the one that holds the top bar.\n\nClick **Apply** and then **Keep Changes**, or the old layout comes back by itself. `Super+P` switches between the layouts without Settings, and `Super+Shift+Left` or `Super+Shift+Right` moves a window to the next monitor.\n\nWhat a monitor can show depends on the hardware. If the monitor isn't shown at all, unplug its cable, plug it in again, and check that the monitor is set to that input.",
     "doc_source": "GNOME Settings 49, Displays; GNOME Shell 49; docs/users/desktop-experience.md",
