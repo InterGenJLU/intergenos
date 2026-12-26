@@ -130,3 +130,32 @@ def test_offline_nfs_help_does_not_promise_a_search(router, monkeypatch):
 def test_request_for_local_help_does_not_stage_a_search(router):
     reply(router, "No web search, how do I configure NFS sharing?")
     assert not router._conv.pending_search_offer
+
+
+@pytest.mark.parametrize("question", [
+    "on my nas, how much space do I have?",
+    "locally what is using the space on my NAS",
+    "How much disk space is free on my NAS?",
+    "What is taking up space on the NAS?",
+    "On my NAS, how much room is left?",
+])
+def test_network_storage_never_substitutes_this_machines_disks(router, question, monkeypatch):
+    def wrong_machine(*args, **kwargs):
+        pytest.fail("tried to measure local disks for remote storage")
+
+    monkeypatch.setattr(router, "_run_fixed_command", wrong_machine)
+    monkeypatch.setattr(router, "_da_disk_usage", wrong_machine)
+    text = reply(router, question)
+    assert "NAS" in text and "share" in text and "df -h" in text
+
+
+@pytest.mark.parametrize("question", [
+    "How much disk space does a NAS backup need?",
+    "What is a NAS?",
+    "How do I free up disk space on my NAS?",
+    "How much memory is on my NAS?",
+])
+def test_other_topics_do_not_trigger_a_network_space_answer(router, question):
+    router.reset_conversation_state()
+    result = router._try_direct_answer(question, question, 0)
+    assert result is None or "NAS storage" not in result.text

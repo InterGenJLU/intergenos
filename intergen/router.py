@@ -18051,6 +18051,27 @@ class ConversationRouter(RouterInterface):
             return None
         if own_account_arm(text) is not None:
             return None
+        # A NAS can be mounted here, but the local disk totals cannot
+        # establish which share the person means. Keep its scope even
+        # when the question starts with "locally" or names the NAS first.
+        storage = another_place_named(text) if re.search(r"\b(?:nas|network)\b", text, re.I) else None
+        if storage and re.search(r"\b(?:nas|network[- ]attached storage|network share)\b", storage, re.I):
+            question = without_another_place(text) or ""
+            space = re.fullmatch(
+                r"(?:locally\s+)?(?:how much (?:free |available )?(?:disk space|space|storage|room)"
+                r"(?: (?:do (?:I|we) have(?: left)?|is (?:there|free|left|available|remaining|used)))?"
+                r"|(?:what['’]s|what is) (?:using|taking up|occupying) (?:the |my |all the )?(?:disk )?(?:space|room|storage))",
+                " ".join(question.split()).strip(" ,?!."), re.I)
+            if (space or _DA_DISK_RE.search(_state_question(question, _DA_DISK_RE))
+                    or _DA_DISK_USAGE_RE.search(_disk_usage_question(question))):
+                answer = ("I can't measure NAS storage from this computer's local disks. "
+                          "Open the NAS storage dashboard to check free space and usage by folder. "
+                          "For a share already mounted here, run `df -h -- /path/to/share` in a terminal, "
+                          "using its actual mount path. Check the filesystem and mount point in the result "
+                          "to make sure it shows the share.")
+                return self._direct_answer_result(
+                    user_input, answer, "another_place", "local", t0, deliver=deliver,
+                    linkage=AnswerLinkage(kind="code", renderer="network_storage"))
         from intergen.intents import without_a_local_place
         local = without_a_local_place(text, preserve_scope=True)
         if local != text and (_DA_DISK_USAGE_RE.search(text)
