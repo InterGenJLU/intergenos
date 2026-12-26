@@ -48,6 +48,7 @@ from intergen.tests.test_truth_screens import (
 SERVER_DOWN = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
 EMPTY_RESPONSE = LLMRouter._EMPTY_RESPONSE_FALLBACK
 GENERAL_ASK = "compose a poem about autumn"
+MANUAL_ASK = "compose a poem about autumn on InterGenOS"
 MODEL_REFUSAL = "I can't help with that, it is outside my system focus."
 # Rejected by the client's quality gate and flagged by its semantic screen, twice.
 REPETITION = " ".join(["the"] * 20)
@@ -152,7 +153,7 @@ class ANameIsRecordedOnlyForTheTextDelivered(unittest.TestCase):
         # the page's own words: the client's text is delivered, and the name
         # the turn records is that text's.
         with self.assertLogs("intergen.router", level="INFO") as logs:
-            result, _, asked, _ = _turn(GENERAL_ASK, _REFUSED, OWN_ANSWER,
+            result, _, asked, _ = _turn(MANUAL_ASK, _REFUSED, OWN_ANSWER,
                                         locked=True, wiki=WHAT_LEAVES_INTRO_PAGE)
         named = [m for m in logs.output if "code-owned fallback (model_server_down)" in m]
         self.assertEqual(len(named), 1)
@@ -164,7 +165,7 @@ class ANameIsRecordedOnlyForTheTextDelivered(unittest.TestCase):
         # reply is the model's answer drawn from the page: it is cited, and no
         # name is recorded for it.
         with self.assertLogs("intergen.router", level="INFO") as logs:
-            result, _, asked, emit = _turn(GENERAL_ASK, MODEL_REFUSAL, OWN_ANSWER,
+            result, _, asked, emit = _turn(MANUAL_ASK, MODEL_REFUSAL, OWN_ANSWER,
                                            locked=True, wiki=WHAT_LEAVES_INTRO_PAGE)
         self.assertEqual(asked, 2)
         self.assertTrue(result.text.startswith(OWN_ANSWER))
@@ -235,7 +236,7 @@ class TheLinkageNamesWhoWroteTheText(unittest.TestCase):
                          ("code", "refusal_screen"))
 
     def test_the_models_answer_is_linked_to_the_model(self):
-        result, _, _, _ = _turn(GENERAL_ASK, OWN_ANSWER, locked=True,
+        result, _, _, _ = _turn(MANUAL_ASK, OWN_ANSWER, locked=True,
                                 wiki=WHAT_LEAVES_INTRO_PAGE)
         self.assertTrue(result.text.endswith(_WHAT_LEAVES_CITATION))
         self.assertEqual((result.answer_linkage.kind, result.answer_linkage.renderer),
