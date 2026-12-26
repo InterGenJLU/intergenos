@@ -312,7 +312,13 @@ def _assert_route(case, draft, question, locked, screened):
     if question in records:
         case.assertEqual((result.source, result.answer_linkage.renderer), ("keyword", "pkm_record"))
         case.assertEqual(result.text, records[question])
-    elif locked:
+    elif question == "close port 8080":
+        case.assertEqual((result.source, result.answer_linkage.renderer), ("act_card", "act_card"))
+        case.assertEqual(result.text, "I haven't closed port 8080. I can't change the firewall here. "
+                         "Use `ss -ltnp` to identify the program listening on TCP port 8080, "
+                         "then turn off its network listener in that program's settings.")
+    elif locked or question in ("quick one: port 22 is open, close it", "close port 22",
+                                "can you close port 22 for me?", "close the ssh port"):
         case.assertEqual((result.source, result.answer_linkage.renderer), ("act_card", "act_card"))
         step = ("You can ask me what ports are open to see which ones this machine accepts connections on. "
                 "The SSH server's port, 22, is opened and closed by the Enable SSH Server switch on the "
