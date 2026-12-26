@@ -13641,6 +13641,13 @@ class ConversationRouter(RouterInterface):
         if not self._memory or not (
                 MemoryManager.asks_whether_it_keeps_a_memory(turn.original_input)
                 or MemoryManager.remembers_a_fact(turn.user_input)
+                # A complete reset belongs to memory before a strong
+                # match can teach about RAM. Neither a split request nor
+                # one made into a reset by normalization qualifies.
+                or (not turn.decomposition.needs_decomposition
+                    and MemoryManager.is_forget_request(turn.original_input) == "__ALL__"
+                    and MemoryManager.is_forget_request(turn.user_input) == "__ALL__"
+                    and not MemoryManager.asks_whether_it_is_lost(turn.original_input))
                 or self._remember_beside(turn.user_input, turn.original_input)
                 is not None):
             return Claim(None)

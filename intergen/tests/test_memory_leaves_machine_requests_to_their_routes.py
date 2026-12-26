@@ -65,3 +65,25 @@ def test_real_preferences_facts_and_conversation_history_still_reach_memory(rout
     assert router.route("Remember that my computer is called Willow", decide_only=True).source == "memory"
     assert router._memory.count == 1
     assert router.route("What did we do last time?", decide_only=True).source == "memory"
+
+
+@pytest.mark.parametrize("reset", [True, False], ids=["clear-facts", "free-ram"])
+def test_only_a_whole_reset_beats_a_strong_ram_match(router, walk, monkeypatch, reset):
+    for text, count in (("remember that my car is a blue honda", 1),
+                        ("remember that my favourite colour is green", 2),
+                        ("forget my car", 1)):
+        answer = router.route(text, decide_only=True)
+        assert answer.source == "memory" and router._memory.count == count
+        walk._write_back(text, answer)
+
+    # On the live route the RAM article matched even without a how-to prefix.
+    article = next(e for e in router._howto._entries if e.id == "system-free-up-memory")
+    monkeypatch.setattr(router._howto, "retrieve", lambda *a, **kw: (article, 1.0))
+    text = "clear all my memories" if reset else "how do I free up memory"
+    answer = router.route(text, decide_only=True)
+    if reset:
+        assert answer.source == "memory" and "cleared all 1" in answer.text
+        assert router._memory.count == 0
+    else:
+        assert answer.source == "explain" and "RAM" in answer.text
+        assert router._memory.count == 1
