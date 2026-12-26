@@ -42,13 +42,15 @@ from intergen.tests.routing_suite import harness
 from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import (
     CLOSE, NAMES, ON, WORDS, _kinds, _namer, _routes)
 
+# These requests already reach the writer with the namer switched off.
+WITHOUT_A_NAMER = ("write a regex for an email address", "write a formula for the average of a column")
 FOR_WORDS = (
     "make it shorter", "make it a bit firmer", "Can you make it a bit firmer without being rude?", "make it rhyme", "make it funnier",
     "put that in simple words", "can you put that in plain english?", "make me laugh", "make it a poem",
     "give me some tips for writing a wedding toast speech", "make a shopping list for pancakes for four",
     "make a list of 10 baby names", "make a list of healthy snacks", "make a to-do list for moving house", "make a table of the planets",
     "make a list of chores for my kids", "give me tips on public speaking", "give me advice on my marriage", "make a grocery list",
-    "make a weekly workout plan for beginners", "write a regex for an email address", "Write lyrics for a song about the sea.",
+    "make a weekly workout plan for beginners", "Write lyrics for a song about the sea.",
     "make up a fairy tale with a dragon and a baker", "give me an outline for an essay on rivers")
 #: A plain word of each is the name of something on the machine (NAMES).
 WITH_A_NAME = (
@@ -59,7 +61,7 @@ WITH_A_NAME = (
 HOW_IT_SOUNDS = (
     "make it sound friendlier", "could you make it sound more polite", "make that sound less angry", "make it sound natural",
     "make this sound like a native speaker wrote it", "make it two sentences", "make it 100 words", "put this in one sentence",
-    "make it less wordy", "write a formula for the average of a column")
+    "make it less wordy")
 #: And here it is this machine's, or no text is counted.
 THE_SOUND_OF_HERE = (
     "make it sound louder", "make the sound better", "make sound work", "make it sound through the hdmi", "make it sound on my headphones",
@@ -175,10 +177,22 @@ def test_words_stand_switched_on_and_with_the_switch_closed_the_card_takes_what_
     rd.Named("act", 0.02, "words"), rd.Named(None, 0.0, None, "no embedding model")],
     ids=["refused", "refused, not sure", "close to one that is refused, an act the nearest", "an act", "an act, not sure", "no namer"])
 def test_what_is_named_another_kind_keeps_its_card(walked, monkeypatch, says):
-    assert _which_change(walked, monkeypatch, FOR_WORDS + HOW_IT_SOUNDS, says) == []
+    assert _which_change(walked, monkeypatch, FOR_WORDS + HOW_IT_SOUNDS + WITHOUT_A_NAMER, says) == []
 
 
 NOT_SURE = {"at a small margin": WORDS._replace(margin=0.05), "close to one that is refused": CLOSE}
+
+
+@pytest.mark.parametrize("says", [WORDS, *NOT_SURE.values()], ids=["words", *NOT_SURE])
+@pytest.mark.parametrize("text", WITHOUT_A_NAMER)
+def test_plain_writing_needs_no_card_pass(walked, monkeypatch, rows, text, says):
+    before = _turn(walked, text)
+    assert before[0] == "llm_freeform" and before[2] == []
+    _forced(monkeypatch, says)
+    assert _turn(walked, text) == before
+    # Only the choice is recorded. The walk never needed to pass over a card.
+    choice, = rows
+    assert (choice["kind"], choice["margin"]) == (says.kind, says.margin)
 
 
 @pytest.mark.parametrize("says", NOT_SURE.values(), ids=NOT_SURE)
