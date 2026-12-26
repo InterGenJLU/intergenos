@@ -297,7 +297,9 @@ def test_the_card_says_what_the_form_does_and_where_it_runs(row):
     words = shlex.split(command)
     program = (os.path.abspath(words[0]) if "/" in words[0]
                else shutil.which(words[0], path=tool_process.TOOL_PATH) or words[0])
-    assert act.what == f"Run {shlex.join((program, *words[1:]))} as its own short-lived process."
+    sends = safety.what_a_command_sends(shlex.join(words))      # what leaves the machine, where something does
+    assert act.what == f"Run {shlex.join((program, *words[1:]))} as its own short-lived process." + (sends and f" {sends}")
+    assert ("https://" in sends) == (words[0] == "pip" and "https://" in shlex.join(words))
     tier = _classify_risk_tier(tool, {"command": command}, "run_command")
     sentence = classification_sentence(tier, "run_command")
     if row["class"] == "held":

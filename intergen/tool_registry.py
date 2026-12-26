@@ -1135,8 +1135,11 @@ def describe_call(tool_call: "ToolCall",
         else:
             resolved = shutil.which(program, path=tool_process.TOOL_PATH)
         argv = (resolved or program, *words[1:])
+        from intergen.safety import what_a_command_sends
+        sends = what_a_command_sends(command)
         return ActDescription(
-            f"Run {shlex.join(argv)} as its own short-lived process.",
+            f"Run {shlex.join(argv)} as its own short-lived process."
+            + (f" {sends}" if sends else ""),
             (argv,), root)
     if name == "write_file":
         from intergen import dispatch_token

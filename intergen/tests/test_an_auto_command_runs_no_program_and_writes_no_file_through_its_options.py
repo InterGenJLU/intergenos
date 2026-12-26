@@ -136,7 +136,7 @@ READS = [
     "ionice -c 3 ls", "journalctl --no-pager -n 5",
     "journalctl --no-pager --since=today",
     "journalctl --no-pager --system -n 1", "journalctl --no-pager --cursor=s=1", "flock 3", "pip list",
-    "pip list --outdated", "pip show pip", "pip freeze", "npm list", "npm list --depth=0 --json", "ls | less",
+    "pip list", "pip show pip", "pip freeze", "npm list", "npm list --depth=0 --json", "ls | less",
     "ls | less -R", "nice -n 5 ls", "timeout 5 ls", "stdbuf -oL ls", "nohup ls", "setsid ls",
 ]
 

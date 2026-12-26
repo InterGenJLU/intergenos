@@ -1299,8 +1299,9 @@ _GIT_LIST_VALUES = _GIT_LIST_FILTERS | {"--sort", "--format"}
 #: index options, any npm configuration key such as --logs-dir) confirms.
 _PIP_COMMON_READS = frozenset({"-v", "--verbose", "-q", "--quiet", "--no-input", "--no-color",
                                "--disable-pip-version-check", "--isolated", "-h", "--help"})
+# -o and -u ask the package index about every installed package, by its name.
 _PIP_READS = {
-    "list": frozenset({"-o", "--outdated", "-u", "--uptodate", "-e", "--editable", "-l",
+    "list": frozenset({"-e", "--editable", "-l",
                        "--local", "--user", "--pre", "--not-required", "--exclude-editable",
                        "--include-editable"}),
     "show": frozenset({"-f", "--files"}),
@@ -1405,10 +1406,60 @@ def _ifconfig_sets(argv: list[str]) -> bool:
     return words + (1 if named else 0) > 1
 
 
+def _dig_reads(args: "list[str]") -> "tuple[str, str] | None":
+    """The option by which dig is told to read a file, and the file, or None.
+
+    -f FILE asks a name server one question for each line of the file, so the
+    lines leave the machine. -k FILE signs the questions with the key in it, and
+    +tls-ca, +tls-certfile and +tls-keyfile name a file of the encrypted
+    connection. dig takes its single-letter options that have no value in one
+    word in front of one that has (-4f FILE, -rfFILE), and any unmistakable
+    beginning of a + option."""
+    for i, arg in enumerate(args):
+        given = re.match(r"-[46dhimnruv]*([fk])(.*)$", arg, re.DOTALL)
+        if given:
+            return "-" + given.group(1), given.group(2) or "".join(args[i + 1:i + 2])
+        given = re.match(r"(\+tls-(?!h)[a-z-]*)=(.*)$", arg, re.DOTALL | re.IGNORECASE)
+        if given:
+            return given.group(1).lower(), given.group(2)
+    return None
+
+
+def what_a_command_sends(command: str) -> str:
+    """What a held command sends off this machine that its words do not say, in
+    one sentence for the card, or "". Read inside every wrapper that
+    classify_command sees through."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return ""
+    for i, word in enumerate(words):
+        if os.path.basename(word) == "dig":
+            read = _dig_reads(words[i + 1:])
+            if read is None or not read[1]:
+                return ""
+            if read[0] == "-f":
+                return f"Every line of {read[1]} is sent to a name server as a question."
+            return f"It reads {read[1]} for its connection to a name server."
+        if os.path.basename(word) in ("pip", "pip3") and "list" in words[i + 1:]:
+            rest = words[i + 1:]
+            if any(re.match(r"--(?:outd|upto)|-[A-Za-z]*[ou]", w) for w in rest):
+                named = [w.partition("=")[2] or "".join(rest[n + 1:n + 2]) for n, w in enumerate(rest)
+                         if re.match(r"(?:-i|--index-url|--extra-index-url)(?:=|$)", w)]
+                return ("The names of the installed Python packages are sent to "
+                        + (" and ".join(named) if named else "the package index") + ".")
+            return ""
+        if " " in word:
+            inner = what_a_command_sends(word)
+            if inner:
+                return inner
+    return ""
+
+
 def _acts_through_options(base_cmd: str, two_word: str, parts: list[str]) -> bool:
     """True when an AUTO program's own options run a program, write a path or set
     a state (the table in the comment above _long_given)."""
-    if base_cmd not in ("rg", "file", "tree", "ifconfig", "journalctl", "less", "git") \
+    if base_cmd not in ("rg", "file", "tree", "ifconfig", "journalctl", "less", "git", "dig") \
             and two_word not in ("pip list", "pip show", "pip freeze", "npm list"):
         return False
     argv = _argv(parts)
@@ -1417,6 +1468,8 @@ def _acts_through_options(base_cmd: str, two_word: str, parts: list[str]) -> boo
     args = argv[1:]
     if base_cmd == "rg":
         return _long_given(args, ("pre", "pre-glob", "hostname-bin"))
+    if base_cmd == "dig":
+        return _dig_reads(args) is not None
     if base_cmd == "file":
         return _long_given(args, ("compile",)) or _short_given(args, "C", "eFfmP")
     if base_cmd == "tree":
