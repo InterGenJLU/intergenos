@@ -70,5 +70,19 @@
     "requires": [
       "nvidia-smi"
     ]
+  },
+  {
+    "id": "self-how-it-works",
+    "domain": "self-knowledge",
+    "triggers": [
+      "how do you work",
+      "how does InterGen work",
+      "how does the local assistant work",
+      "how do you answer my questions",
+      "how do you process my requests"
+    ],
+    "answer": "I'm InterGen. A local language model runs on this computer. For a question about the system, I can look up the installed manual or use a tool to read this machine. For example, ask how to check disk space for instructions, or ask how much is free for a reading. A change such as installing a package needs your approval. A web search uses the network, and I ask before sending a question to Phone-A-Friend.",
+    "doc_source": "intergen/router.py and intergen/class_routes/the_assistant.py",
+    "requires": []
   }
 ]

@@ -95,3 +95,13 @@ def test_checking_the_cached_index_does_not_install_updates(router, question):
 def test_software_history_is_distinct_from_binary_distribution(router, question):
     text = reply(router, question)
     assert "commit" in text and "version" in text and "Git" in text
+
+
+@pytest.mark.parametrize("question", [
+    "How do you work?",
+    "How does InterGen work?",
+    "How do you answer my questions?",
+])
+def test_the_assistant_explains_its_sources_and_limits(router, question):
+    text = reply(router, question)
+    assert "local" in text and "manual" in text and "approval" in text
