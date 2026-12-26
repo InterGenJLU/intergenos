@@ -3118,25 +3118,68 @@ _SAVE_TARGET_RE = re.compile(
     re.IGNORECASE)
 
 
-_NAMED_DRAFT = re.compile(
-    r"(?:[,;]\s*|\.\s+|\s+)(?:(?:and\s+)?then\s+|and\s+)?(?:please\s+)?"
-    r"save\s+(?:it|that|this|them|the\s+(?:draft|result|note))\s+"
+_DRAFT_ACTION = re.compile(
+    r"\b(?:save|store|put|write|keep)\s+(?=it\b|them\b|this\b|that\b|these\b|those\b|the\b)",
+    re.IGNORECASE)
+_DRAFT_JOIN = re.compile(
+    r"(?:[,;]\s*|[.!?]\s+|\s+)(?:(?:and\s+)?then\s+|and\s+)?"
+    r"(?:(?:when|once)\s+(?:it(?:\s+is|['’]s)|they(?:\s+are|['’]re))\s+"
+    r"(?:ready|done|finished),?\s+)?(?:please\s+)?"
+    r"(?P<negative>(?:do\s+not|don['’]t|never)\s+)?$", re.IGNORECASE)
+_DRAFT_DESTINATION = re.compile(
+    r"(?P<item>it|them|this|that|these|those|"
+    r"(?:the|this|that|these|those)\s+[\w-]+(?:\s+[\w-]+)*?)\s+"
     r"(?:to|as|in|into|at|under)\s+(?:(?:the|a|my)\s+)?"
-    r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)$", re.IGNORECASE)
+    r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)", re.IGNORECASE)
 
 
-def _named_draft_save(question: str) -> tuple[str, str] | None:
-    """Read a final save of the new writing, preserving the whole filename.
+def _draft_plural(word: str) -> str:
+    if re.search(r"[^aeiou]y$", word):
+        return word[:-1] + "ies"
+    return word + ("es" if word.endswith(("s", "x", "z", "ch", "sh")) else "s")
 
-    Ask the splitter about the writing before the join, in its singular
-    form. An intervening independent action still has its own route.
-    """
-    if "save" not in question.lower():
+
+def _names_the_draft(writing: str, item: str) -> bool:
+    """The requested object supplies the noun, not its topic or recipient."""
+    noun = item.casefold().split()[1:]
+    if not noun or (len(noun) == 1 and noun[0] in ("draft", "result", "text", "file")):
+        return True
+    # "A title and summary for a photo album" names a title and a summary.
+    subject = re.split(r"\s+(?:about|for|of|to|on|in|with|from|that|which|who)\s+",
+                       writing.casefold(), maxsplit=1)[0]
+    for part in re.split(r",|\band\b", subject):
+        words = part.split()
+        for end in range(len(noun), len(words) + 1):
+            # A description can follow the noun, as in "a note thanking Sam".
+            if end < len(words) and not words[end].endswith("ing"):
+                continue
+            if words[end - len(noun):end - 1] != noun[:-1]:
+                continue
+            head = words[end - 1]
+            if head in (noun[-1], _draft_plural(noun[-1])) or _draft_plural(head) == noun[-1]:
+                return True
+    return False
+
+
+@dataclasses.dataclass(frozen=True)
+class _DraftFile:
+    writing: str
+    item: str
+    path: str
+    negative: bool
+
+
+def _draft_file_parts(question: str) -> _DraftFile | None:
+    """Read the last file action and its join before asking about the writing."""
+    actions = list(_DRAFT_ACTION.finditer(question))
+    if not actions:
         return None
-    match = _NAMED_DRAFT.search(question)
-    if not match:
+    action = actions[-1]
+    join = _DRAFT_JOIN.search(question, 0, action.start())
+    match = _DRAFT_DESTINATION.fullmatch(question, action.end())
+    if not join or not match:
         return None
-    writing = question[:match.start()].rstrip()
+    writing = question[:join.start()].rstrip()
     if not saves_its_own_writing(writing + " and save it"):
         return None
     raw = match["target"].strip()
@@ -3150,15 +3193,28 @@ def _named_draft_save(question: str) -> tuple[str, str] | None:
             or re.search(r"\s+(?:and|then)\s+", name, re.IGNORECASE) and not _unquoted(raw)):
         return None
     path = _write_target(raw)
-    return (writing, path) if path else None
+    return _DraftFile(writing, match["item"], path, bool(join["negative"])) if path else None
+
+
+def _named_draft_save(question: str) -> tuple[str, str] | None:
+    """Read a final save only when its object refers to the requested text."""
+    parts = _draft_file_parts(question)
+    if parts and not parts.negative and _names_the_draft(parts.writing, parts.item):
+        return parts.writing, parts.path
+    return None
 
 
 def _separate_save(question: str) -> tuple[str, str] | None:
     """A second request can name a different item, with no text supplied for it."""
+    parts = _draft_file_parts(question)
+    if parts:
+        if not parts.negative and not _names_the_draft(parts.writing, parts.item):
+            return parts.writing, parts.item
+        return None
     if "save" not in question.lower():
         return None
     join = re.search(r"(?:[.!?;]\s+|\n+)(?:please\s+)?(?=save\s)", question, re.I)
-    if not join or _named_draft_save(question):
+    if not join:
         return None
     writing = question[:join.start()].strip()
     save = _WRITE_CONTENT_FIRST_RE.fullmatch(question[join.end():].strip())
@@ -13004,6 +13060,13 @@ class ConversationRouter(RouterInterface):
         turn.lower_input_raw = turn.user_input.lower()
         turn.has_safety_trigger = any(t in turn.lower_input_raw for t in _SAFETY_TRIGGERS)
         turn.span.set_attribute("has_safety_trigger", turn.has_safety_trigger)
+
+        # Keep the whole request for the safety and provenance readings.
+        # Only the writing belongs to generation when its save is declined.
+        draft = _draft_file_parts(turn.original_input)
+        if draft and draft.negative:
+            self._turn_forbids_tools = True
+            turn.user_input = self._semantic._normalize_input(draft.writing)
 
         self._conv.last_lapsed_offer = None
         return None
