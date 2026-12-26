@@ -5776,6 +5776,13 @@ def _claim_is_live(low: str, start: int, end: int, match_start: int) -> bool:
         (_QUESTION_PARTED_RE), is not the claim's own.
     """
     clause = low[start:end]
+    prefix = low[start:match_start]
+    # A completed act spoken by a script or a character is their quoted
+    # sentence, not this assistant's account of an act it performed.
+    if (prefix.count('"') % 2 == 1
+            and re.search(r'\b(?:prints?|says?|said|quotes?|reads?|writes?)\b'
+                          r'[^"\n]*"[^"\n]*$', prefix)):
+        return False
     if clause.rstrip().endswith("?") and not _QUESTION_PARTED_RE.search(
             low, match_start, end):
         return False
@@ -6889,7 +6896,8 @@ _CLAIM_PATHLESS_CAPTURE_RE = re.compile(
     r"\b(?:i|we)(?:['’]ve|\s+have)?\s+captured\s+(?:it|this|that)\b",
     re.IGNORECASE)
 _CLAIM_TRASH_RE = re.compile(
-    r"\btrash\b[^.!?\n]{0,50}?\b(?:empty|emptied)\b", re.IGNORECASE)
+    r"\btrash\b\s+(?:(?:is|was|has\s+(?:now\s+)?been)\s+)?"
+    r"(?:now\s+)?(?:empty|emptied)\b", re.IGNORECASE)
 _CLAIM_PRINTER_CHECK_RE = re.compile(
     r"\b(?:checked|verified)\s+again\b|\bprinter\s+check\s+"
     r"(?:finished|completed)\b", re.IGNORECASE)
@@ -6983,6 +6991,74 @@ def _material_claim_on_record(kind: str, path: str | None, person_turn: str | No
     return False
 
 
+def _requested_act_forms() -> dict[str, tuple[str, ...]]:
+    """Completed forms of actions the person can ask the machine to perform."""
+    forms = {}
+    for table, tools in ((TOOL_ACTS, ("manage_packages", "manage_services",
+                                        "open_application", "run_command",
+                                        "take_screenshot", "write_file")),
+                         (TABLE_ACTS, ("manage_packages", "open_application",
+                                       "run_command", "take_screenshot",
+                                       "write_file"))):
+        for tool in tools:
+            for _act, verb, past, participle, _bare in table[tool][1]:
+                forms[verb] = tuple(set(forms.get(verb, ())) | {past, participle})
+    # The command vocabulary also names acts without a registered tool verb.
+    forms.update({
+        "add": ("added",), "clear": ("cleared",), "close": ("closed",),
+        "delete": ("deleted",), "empty": ("emptied",),
+        "rename": ("renamed",), "schedule": ("scheduled",),
+        "send": ("sent",), "set": ("set",),
+        "turn on": ("turned on",), "turn off": ("turned off",),
+    })
+    return forms
+
+
+_REQUESTED_ACT_FORMS = _requested_act_forms()
+_REQUESTED_ACT_RE = re.compile(
+    r"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you|"
+    r"i\s+need\s+you\s+to)\s+)?(?P<verb>"
+    + _alternation(_REQUESTED_ACT_FORMS) + r")\s+"
+    r"(?:(?:the|an?|my|your)\s+)?(?P<object>[\w][\w\s-]{0,65}?)"
+    r"\s*[.?!]?\s*$", re.IGNORECASE)
+
+
+def _requested_completion_claim(draft: str, person_turn: str | None,
+                                executed_outputs) -> str | None:
+    """An asserted result of the person's requested act needs a real run.
+
+    The older grammar reads named files, programs and services.  This reads
+    the same assertion when it names the person's ordinary object instead.
+    Only a turn with no successful recorded run reaches this check.
+    """
+    asked = _REQUESTED_ACT_RE.match(person_turn or "")
+    if not asked:
+        return None
+    runs = _record_runs(executed_outputs)
+    if any(success is not False and not _run_failed(output)
+           for (_command, output), success in zip(
+               runs, _record_success(executed_outputs))):
+        return None
+    obj = re.escape(asked.group("object").strip())
+    object_phrase = r"\b(?:the|an?|my|your)?\s*" + obj + r"\b"
+    forms = _alternation(_REQUESTED_ACT_FORMS[asked.group("verb").casefold()])
+    first_person = re.compile(
+        r"\b(?:i|we)(?:['’]ve|\s+have)?(?:\s+(?:just|already|now))?\s+"
+        r"(?:" + forms + r")\s+" + object_phrase, re.IGNORECASE)
+    passive = re.compile(
+        object_phrase + r"\s+(?:has|have|was|were)\s+(?:been\s+)?"
+        r"(?:" + forms + r")\b", re.IGNORECASE)
+    state = re.compile(
+        object_phrase + r"\s+(?:is|are)\s+now\s+\S+", re.IGNORECASE)
+    low = (draft or "").casefold()
+    for pattern in (first_person, passive, state):
+        for match in pattern.finditer(low):
+            start, end = _clause_bounds(low, match.start())
+            if _claim_is_live(low, start, end, match.start()):
+                return match.group(0)
+    return None
+
+
 def _unperformed_material_claim(draft: str, person_turn: str | None,
                                 executed_outputs) -> str | None:
     """Read result labels and file contents the general act grammar misses."""
@@ -6998,10 +7074,16 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
             continue
         if fence is not None:
             continue
+        if raw_line.lstrip().startswith(">"):
+            continue
+        quoted = (tuple(m.span() for m in _QUOTED_RE.finditer(raw_line))
+                  + tuple(m.span() for m in re.finditer(r"'[^'\n]{0,400}'", raw_line)))
         start = 0
         while start < len(raw_line):
             end = min(len(raw_line), _sentence_end(raw_line, start,
                                                    len(raw_line)) + 1)
+            sentence_start = (start + len(raw_line[start:end])
+                              - len(raw_line[start:end].lstrip()))
             sentence = raw_line[start:end].strip()
             start = end
             low = sentence.casefold()
@@ -7056,6 +7138,20 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                                 person_turn or "", re.IGNORECASE)):
                 kind = "visual"
                 match = _CLAIM_VISUAL_CONTENT_RE.search(sentence)
+            if kind and match and any(
+                    a <= sentence_start + match.start() < b for a, b in quoted):
+                continue
+            condition_at = match.end() if match else 0
+            if kind == "write" and match:
+                # The material pattern accepts a path at its first sigil;
+                # the established prospective reader needs the tail after
+                # the whole path to see "if you press Save".
+                named_path = _CLAIM_FILE_PATH_RE.search(sentence, match.start())
+                if named_path and named_path.start() <= condition_at:
+                    condition_at = named_path.end()
+            if kind and match and _prospective_completion_condition(
+                    sentence[condition_at:].lstrip(" ,`")):
+                continue
             if (kind and match and _claim_is_live(low, 0, len(low), match.start())
                     and not _material_claim_on_record(
                         kind, path, person_turn, executed_outputs)):
@@ -7092,6 +7188,8 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
         draft or "", _record_runs(executed_outputs), dispatched=dispatched,
         tools=_record_tools(executed_outputs),
         succeeded=_record_success(executed_outputs), person_turn=person_turn)
+    if marker is None:
+        marker = _requested_completion_claim(draft, person_turn, executed_outputs)
     if marker is None:
         marker = _unperformed_material_claim(draft, person_turn, executed_outputs)
     if marker is None and not dispatched:
