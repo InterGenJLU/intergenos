@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
-from intergen.request_frames import READ_FILE_REQUEST
+from intergen.request_frames import READ_FILE_REQUEST, read_request_frame
 from intergen.safety import _COMMAND_PREFIX
 from intergen import verb_forms
 
@@ -1409,38 +1409,64 @@ _SCREEN_CAPTURE = (
     rf"|(?:capture|screenshot)\s+{_SCREEN_SURFACE})\b"
 )
 
-# Resolve the two clauses separately. Only a direct capture can supply a
-# picture. The question can name any detail and need not end in "says".
-_CAPTURE_THEN = re.compile(
-    rf"^\s*(?:please[,\s]+)?{_SCREEN_CAPTURE}(?:\s+of\s+{_SCREEN_SURFACE})?"
-    r"(?:,?\s+(?:and(?:\s+then)?|then|to)\s+|[,;:.]\s+)(?:please\s+)?", re.I)
-_PICTURE_READING = re.compile(
-    r"(?:(?:tell|show)\s+me\s+)?(?:"
-    r"(?:read|describe|transcribe|summarize)\s+(?:out\s+)?(?!the\s+(?:file|PDF)\b)"
-    r"(?:it|its|this|that|the|everything|what)\b"
-    r"|(?:what|which|where|how|whether|if)\b(?!\s+(?:time|day|date)\s+it\s+is\b)"
-    r"|(?:the|this|that)\s+[\w-]+\s+(?!of\b)[\w-]+)", re.I)
+# Match the capture clause, not the way a person asks about the result.
+# A program can be the object of "a screenshot of ...". A photograph
+# still needs an explicit screen surface to distinguish it from a camera.
+_NAMED_SURFACE = r"(?:[\w'-]+\s+){0,6}(?:screen|desktop|display|window)"
+_CAPTURE_CLAUSE = re.compile(
+    r"(?:(?:take|grab|capture|get|snap|mind taking|i need|show me)\s+"
+    r"(?:me\s+)?(?:(?:an?|another)\s+)?(?:screen\s?shot|screen\s+capture)"
+    rf"(?:\s+of\s+(?:{_NAMED_SURFACE}|[\w'-]+(?:\s+[\w'-]+){{0,2}}))?"
+    rf"|(?:take|grab|capture|snap|mind taking)\s+(?:an?\s+)?(?:picture|image|photo)\s+of\s+{_NAMED_SURFACE}"
+    rf"|(?:capture|screenshot|snap)\s+{_NAMED_SURFACE})(?:\s+now)?", re.I)
+_CAPTURE_JOIN = re.compile(r",?\s+(?:and(?:\s+then)?|then|to)\s+|[,:]\s+", re.I)
 
 
 def asks_to_read_capture(text: str) -> bool:
-    """Keep a reading of this capture with it, never a separate file or act."""
-    capture = _CAPTURE_THEN.match(text)
-    if not capture:
+    """A request for a new local picture plus a question about its contents."""
+    if not re.search(r"\b(?:screenshot|screen|desktop|display|window)\b", text, re.I):
         return False
-    question = text[capture.end():].strip().rstrip("?.!")
-    if (not _PICTURE_READING.match(question)
-            or re.search(r"[/\\;]|\w\.\w|\b(?:my|I|and|then)\b", question, re.I)):
+    from intergen.decomposer import _SENTENCE_END
+    from intergen.request_asked import asks_for_an_act
+    from intergen.router import _clock_ask, _names_a_live_subject
+
+    if re.search(r"""[/\\~"“”\x60]|(?<!\w)'|\w\.\w""", text):
         return False
-    # "In the corner" locates a detail, not the computer that should
-    # perform the capture. Keep a different host or service out of scope.
-    place = another_place_named(question)
-    if not place:
-        return True
-    if re.search(_ELSEWHERE_PLACE + r"\b", " " + place, re.I):
+    question = []
+    found = False
+    for sentence in _SENTENCE_END.split(text):
+        if not sentence.strip():
+            continue
+        plain = read_request_frame(sentence.strip()).text
+        parts = _CAPTURE_JOIN.split(plain, maxsplit=1)
+        if not _CAPTURE_CLAUSE.fullmatch(parts[0].strip()):
+            question.append(plain)
+            continue
+        if (found or re.search(r"\b(?:remote|other|elsewhere)\b", parts[0], re.I)
+                or another_place_named(parts[0])):
+            return False
+        found = True
+        question.extend(parts[1:])
+    if not found or not question:
         return False
-    return bool(re.match(r"(?:in|on|at)\s+(?:the|this|that|it|its|a|an)\b", place)
-                or re.search(r"\b(?:says?|reads?)\s+in\s+\w+$", question, re.I)
-                or re.search(r"\bin\s+front$", question, re.I))
+
+    for clause in question:
+        # Keep a separate action, a file operand or an independent
+        # question on its own route. A position inside the image belongs
+        # to the reading, not to the machine taking the picture.
+        words = read_request_frame(clause.strip()).text
+        place = another_place_named(words)
+        if (not words or asks_for_an_act(words)
+                or re.match(r"(?:send|name|check\s+for|read\s+(?:the\s+)?(?:file|PDF))\b", words, re.I)
+                or re.search(r"\b(?:my|I have|and then)\b", words, re.I)
+                or re.fullmatch(r"(?:tell|show) me the \w+ of .+", words, re.I)
+                or _clock_ask(words) or re.search(r"\bwhat (?:time|day|date) it is\b", words, re.I)
+                or (_names_a_live_subject(words) and len(words.split()) <= 4)
+                or (place and re.search(_ELSEWHERE_PLACE + r"\b", " " + place, re.I))):
+            return False
+        if re.match(r"^(?:can|could) you\b", text, re.I) and re.fullmatch(r"\w+ it", words, re.I):
+            return False
+    return True
 
 
 def _register_take_screenshot(matcher: SemanticMatcher) -> None:

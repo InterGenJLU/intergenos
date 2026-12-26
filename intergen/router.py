@@ -18805,7 +18805,7 @@ class ConversationRouter(RouterInterface):
         text = user_input or ""
         frame = bool(_CAP_Q_FRAME_RE.search(text)
                      or _TOOL_CAP_CHALLENGE_RE.search(text))
-        if not frame or _CAP_Q_TARGET_RE.search(text):
+        if not frame or _CAP_Q_TARGET_RE.search(text) or asks_to_read_capture(text):
             return None
         request = read_request_frame(text)
         if request.concrete_action:
@@ -22380,6 +22380,12 @@ class ConversationRouter(RouterInterface):
         pattern's, and the one the patterns cannot make: a request to open,
         launch, start or run an application that is here is a launch
         (_launch_claim), for only this machine's menu holds their names."""
+        if asks_to_read_capture(user_input):
+            return MatchResult(intent_id="take_screenshot", score=1.0,
+                               layer="keyword", tool_name="take_screenshot",
+                               keyword_evidence={"rule": "capture_with_question",
+                                                 "words": user_input,
+                                                 "matched_input": user_input})
         typed, user_input = user_input, read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
         # A file's removal is no package's. One that a place elsewhere holds ("remove

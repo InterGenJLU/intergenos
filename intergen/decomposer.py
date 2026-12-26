@@ -943,7 +943,7 @@ def analysis_and_record(query: str, tier: HardwareTierLevel, *,
     it, with nothing written to the trace: for a caller that decides before
     anything is recorded. ``log`` False keeps the verdict out of the log too:
     analyze_query's reader that only asks where a request ends."""
-    is_compound = detect_compound(query)
+    is_compound = detect_compound(query) and not asks_to_read_capture(query)
     if not is_compound:
         return DecomposedQuery(
             is_compound=False, action_count=1, needs_decomposition=False,
@@ -1193,8 +1193,6 @@ def _stays_with(before: str, part: str, first: bool) -> bool:
         return True
     if _ONLY_SAYS_WHERE.match(before):
         return _ASKS.match(part) is not None
-    if asks_to_read_capture(f"{before} and {part}"):
-        return True
     if first and _opening(before, part) == "joined":
         return True
     if _ASKS_HOW.match(before):
