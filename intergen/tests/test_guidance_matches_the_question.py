@@ -304,9 +304,33 @@ def test_desktop_and_search_instructions(router, question, phrases):
     assert "pkm install" not in result.text
 
 
-@pytest.mark.parametrize("request_text", ["empty my trash", "is my trash empty"])
-def test_trash_action_and_reading_are_not_instructions(router, request_text):
+def test_a_trash_question_is_not_answered_with_instructions(router):
     router.reset_conversation_state()
-    result = router.route(request_text, decide_only=True)
+    result = router.route("is my trash empty", decide_only=True)
     assert result.source != "explain"
     assert "Empty Trash" not in result.text
+
+
+@pytest.mark.parametrize("request_text, step", [
+    ("empty my trash", "Empty Trash"),
+    ("Please create an account for my child", "Add User"),
+    ("can you add a new user account called guest for my kid?", "Add User"),
+])
+def test_a_change_asked_for_gets_its_own_next_step(router, request_text, step):
+    """The how-to beside it answers the question how; the request is told first
+    that nothing was changed, then the one step that does it."""
+    router.reset_conversation_state()
+    result = router.route(request_text, decide_only=True)
+    assert result.source == "act_card"
+    assert step in result.text and "useradd" not in result.text
+
+
+@pytest.mark.parametrize("question, step", [
+    ("How do I empty the trash?", "Empty Trash"),
+    ("How do I create a user account?", "useradd"),
+])
+def test_the_question_how_keeps_the_how_to(router, question, step):
+    router.reset_conversation_state()
+    result = router.route(question, decide_only=True)
+    assert result.source == "explain"
+    assert step in result.text

@@ -863,6 +863,7 @@ READS_THE_CONVERSATION = {
         "_build_messages": ("how many messages there are, for the trace", ""),
         "_carried_subject_detail": ("how many messages there are, for the trace", ""),
         "get_status": ("how many messages there are", ""),
+        "_read_folder_location": ("whether the last exchange is the last one of the talk that is handed on", ""),
         "_talk_before_the_question": ("whether there was one before the question that is looked at again", ""),
         "_claim_pro_verb_follow_up": ("whether there is a conversation yet", ""),
         "_claim_follow_up_action": ("whether there is a conversation yet", ""),
@@ -888,7 +889,8 @@ READS_THE_CONVERSATION = {
 READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   "_ladder_opening", "_named_last", "_resolve_follow_up_referent", "_presses_a_refused_request", "_previous_ask_as_action", "_build_messages",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
-                  "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time"}
+                  "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time",
+                  "_read_folder_location"}
 #: Each writer named above, with a sentence that makes it write.
 WRITERS = {
     "_try_direct_ordinal": lambda r: r._try_direct_ordinal("what was my last question", 0.0),

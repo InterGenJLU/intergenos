@@ -14941,6 +14941,7 @@ class ConversationRouter(RouterInterface):
             else "a question beside one for live data goes to the clause router"
             if turn.live_beside
             else "the turn asks for a web search" if turn.web_clauses
+            else "a change asked for has a next step of its own" if turn.change_step
             else "the question asks what the assistant itself does, which the "
                  "person's own how-to does not answer" if assistant_actor
             else None)
@@ -14949,7 +14950,8 @@ class ConversationRouter(RouterInterface):
         prior, records, notes, answer = (
             (False, (), (), None) if (text_only or carried or turn.forget_in_compound
                                       or compound or turn.live_beside
-                                      or turn.web_clauses or assistant_actor)
+                                      or turn.web_clauses or turn.change_step
+                                      or assistant_actor)
             else self._explain_reading(turn.user_input))
         # The offer that expired on this very turn identifies the update.
         # A question about it neither accepts the offer nor stages it again.
