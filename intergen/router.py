@@ -3109,6 +3109,23 @@ _SAVE_TARGET_RE = re.compile(
     r"['\"]?((?:~|\.{1,2})?[\w./\-]*[\w\-]\.\w+|~?[\w./\-]*/[\w.\-]+)['\"]?",
     re.IGNORECASE)
 
+
+def _writing_before_named_save(question: str) -> str | None:
+    """Return only the writing part of a request ending in a named save.
+
+    The splitter distinguishes a writing and its save from two separate
+    actions. A period inside the topic (for instance .jpg) ends neither.
+    Keep the person's wording, including any conjunction inside the topic.
+    """
+    target = _SAVE_TARGET_RE.search(question)
+    if not target or question[target.end():].strip(" .!?"):
+        return None
+    if not saves_its_own_writing(question):
+        return None
+    return re.sub(r"(?:,?\s+and(?:\s+then)?|,?\s+then|,)\s*$", "",
+                  question[:target.start()], flags=re.IGNORECASE).rstrip()
+
+
 # M8-3: a capability QUESTION about web search — "can/could/are you able to/do you
 # search|browse|access|go … the web|internet|online", "do you have internet
 # access", "can you go online". Answered from the capability surface, never
@@ -20895,6 +20912,7 @@ class ConversationRouter(RouterInterface):
 
     def _maybe_stage_generate_and_save(self, user_input: str,
                                        generated_text: str, *,
+                                       named_only: bool = False,
                                        fallbacks: "list[str] | None" = None
                                        ) -> str | None:
         """M7 follow-on: for a single-turn "write <artifact> and save it", stage a
@@ -20908,20 +20926,24 @@ class ConversationRouter(RouterInterface):
         registry refuses before any card (_staged_offer_refused) stages
         nothing: its words, with Nothing was staged, are returned in place of
         the offer line."""
-        if not _GENERATE_AND_SAVE_RE.search(user_input or ""):
+        if fallbacks or not user_input or self._turn_forbids_tools:
             return None
-        if fallbacks:
+        named = _writing_before_named_save(user_input)
+        if not named and (named_only or not _GENERATE_AND_SAVE_RE.search(user_input)):
             return None
         text = (generated_text or "").strip()
-        # Only a real artifact is saveable — a fenced code block or substantial prose.
-        # The honesty fallbacks and empty/near-empty completions are not.
-        if "```" not in text and len(text) < 120:
+        # A named file can hold a short poem or a single line. Never offer
+        # to save a refusal, however long it is.
+        if not text or is_refusal(text):
+            return None
+        if not named and "```" not in text and len(text) < 120:
             return None
         if text in (honest_action_fallback(), honest_no_selfoffer_fallback()):
             return None
         if self._conv.pending_action_offer is not None:
             return None  # an offer is already armed this turn — do not double-stage
-        spec = detect_file_lifecycle_intent(user_input, prior_draft=generated_text)
+        typed = self._text_as_typed(user_input) or user_input
+        spec = detect_file_lifecycle_intent(typed, prior_draft=generated_text)
         if spec is None or spec.get("tool") != "write_file":
             return None
         refused = self._staged_offer_refused(spec["display"], spec["tool"],
@@ -24054,6 +24076,12 @@ class ConversationRouter(RouterInterface):
                     user_input, messages, tool_calls, tool_results,
                     collected_text=[], stream_flags=[],
                     wiki_citation=wiki_citation, wiki_passage=wiki_passage)
+            # The stream returned text without calling a tool. A write the
+            # model actually requested has already gone through dispatch.
+            line = self._maybe_stage_generate_and_save(
+                user_input, text, named_only=True, fallbacks=fallbacks)
+            if line:
+                text = text.rstrip() + "\n\n" + line
             text = self._cite_tool_answer(text, wiki_citation, wiki_passage,
                                           user_input, fallbacks)
             # THE SAME OFFER AS A FREEFORM ANSWER. A refusal the screens could
@@ -24836,9 +24864,19 @@ class ConversationRouter(RouterInterface):
                     guards=tuple(guards)))
         glass.path_note("prompts", grounding=grounding,
                         grounding_from=grounding_kind)
+        # This writer has no file tool. Leave the save to the router so
+        # the writer can supply the body without narrating a file change.
+        # The screens, history and offer still see the entire request.
         messages = self._build_messages(user_input, with_tools=False,
                                         grounding=grounding)
         self._append_guards(messages, guards, caller="llm_freeform")
+        writing = _writing_before_named_save(user_input)
+        generation = messages
+        if writing and not self._turn_forbids_tools:
+            at = self._the_persons_message_at(messages)
+            if at < len(messages) and messages[at].content == user_input:
+                generation = list(messages)
+                generation[at] = Message(role=MessageRole.USER, content=writing)
 
         # Synthesis INPUTS for the freeform (no-tool) path (06-11 harness plan
         # "synthesize" seam): WHAT shaped the final answer — whether grounding
@@ -24856,7 +24894,7 @@ class ConversationRouter(RouterInterface):
             _fs_span.set_attribute("grounding_source", "wiki")
 
         with glass.calling("llm_freeform"), self._model_phase():
-            response = self._llm.chat(messages)
+            response = self._llm.chat(generation)
 
         # `fallbacks` names whoever wrote the text this turn delivers when it is
         # not the model: the model client, or a delivery screen that served its
