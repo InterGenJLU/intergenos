@@ -216,9 +216,11 @@ class TestRunCommandSafety(unittest.TestCase):
         """Pipe chain with destructive command should be blocked."""
         self.assertEqual(self._classify("echo yes | mkfs.ext4 /dev/sda1"), SafetyTier.BLOCKED)
 
-    def test_auto_compound_read_only(self):
-        """Multiple read-only commands chained should be auto."""
-        self.assertEqual(self._classify("uname -a && hostname"), SafetyTier.AUTO)
+    def test_a_pipe_of_reads_is_auto_and_a_chain_of_reads_is_confirm(self):
+        """A chain is outside the grammar of what goes without a card (safety._fits), and the
+        run tool refuses its signs before any start."""
+        self.assertEqual(self._classify("uname -a | cat"), SafetyTier.AUTO)
+        self.assertEqual(self._classify("uname -a && hostname"), SafetyTier.CONFIRM)
 
     def test_confirm_semicolon_with_write(self):
         """Semicolon chain with write should be confirm."""

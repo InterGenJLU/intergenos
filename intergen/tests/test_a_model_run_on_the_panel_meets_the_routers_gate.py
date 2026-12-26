@@ -150,7 +150,9 @@ class AModelRunOnThePanelMeetsTheRoutersGate(unittest.TestCase):
                     self.assertEqual(panel.runs, [command])
 
     def test_a_closing_mark_the_rule_does_not_reach_runs_on_the_panel(self):
-        for command in ("ls  -la", "ls notes", 'ls "*.tx"', "ls {a,b}.txt", "ls ~/notes"):
+        # A word with a brace is asked with a card (safety._fits), so none stands here: on the
+        # bus test_a_final_mark_after_a_typed_pattern_is_asked.py holds that this gate lets it by.
+        for command in ("ls  -la", "ls notes", 'ls "*.tx"', "ls ~/notes"):
             turn = f"what is the output of {command}?"
             with self.subTest(turn=turn):
                 with mock.patch.dict(os.environ, {"HOME": "/home/someone"}):
