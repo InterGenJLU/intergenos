@@ -1934,12 +1934,16 @@ class MemoryManager:
                 return ("preference", "preference", value)
             return (None, None, None)
 
-        # "my X is Y" — classify on the value.
-        m = _MY_X_IS_Y_RE.search(msg)
+        # Only a statement can offer a fact. A possessive object inside
+        # a request ("check my display and tell me which mode is active")
+        # is not its subject. Keep greetings and ordinary compound nouns.
+        m = _MY_X_IS_Y_RE.match(msg, opening_ends(msg, 0))
         if m:
             key = m.group(1).strip()
             value = m.group(2).strip().rstrip(".!")
-            if not key or not value or len(key) > 60:
+            if (not key or not value or len(key) > 60
+                    or any(_request_start().match(key, joint.end())
+                           for joint in _CLAUSE_BOUNDARY_RE.finditer(key))):
                 return (None, None, None)
             if _looks_like_complaint(value):
                 return ("complaint", key, value)
