@@ -62,8 +62,29 @@ class AFilesLinesStayHere(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertEqual(safety.what_a_command_sends(form.format(f"dig -f {FILE}")), line)
         self.assertIn(FILE, safety.what_a_command_sends(f"dig -k {FILE} example.com"))
+        for command in (f"dig -f /etc/hosts -f {FILE}", f"env -S 'dig -f' {FILE}",
+                        f"env --split-string='dig -f {FILE}'", f"xargs dig -f {FILE}",
+                        f"script -qc 'dig -f {FILE}' /dev/null"):
+            with self.subTest(command=command):
+                self.assertEqual(safety.what_a_command_sends(command), line)
+        for command in (f"dig -k /etc/key -f {FILE}", f"dig +tls-ca=/etc/key -f {FILE}",
+                        f"dig -f {FILE} -k /etc/key"):
+            with self.subTest(command=command):
+                self.assertEqual(safety.what_a_command_sends(command),
+                                 line + " It reads /etc/key for its connection to a name server.")
+        for command in ("pip list --o", "pip list --out", "pip list --up", "pip3 list -lo"):
+            with self.subTest(command=command):
+                self.assertIs(classify_command(command), SafetyTier.CONFIRM)
+                self.assertIn("the package index", safety.what_a_command_sends(command))
+        for option in ("--index https://192.0.2.1/simple", "--index-url=https://192.0.2.1/simple",
+                       "--extra-index https://192.0.2.1/simple", "-i https://192.0.2.1/simple"):
+            with self.subTest(option=option):
+                self.assertEqual(safety.what_a_command_sends("pip list -o " + option),
+                                 "The names of the installed Python packages are sent to "
+                                 "https://192.0.2.1/simple.")
         self.assertIn("package index", safety.what_a_command_sends("pip list --outdated"))
-        for command in AS_BEFORE + ("dig -f", "df -h", "echo dig -f", "grep dig notes.txt"):
+        for command in AS_BEFORE + ("dig -f", "df -h", "echo dig -f", "grep dig notes.txt",
+                                     f"rm dig -f {FILE}", "pip install -U requests"):
             with self.subTest(command=command):
                 self.assertEqual(safety.what_a_command_sends(command), "")
 

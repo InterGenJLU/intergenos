@@ -186,6 +186,8 @@ def _form_leaves(base_cmd: str, parts: list[str]) -> bool:
                 or any(p == "--host" or p.startswith("--host=") for p in parts[1:]))
     if base_cmd == "git" and len(parts) > 1 and parts[1] == "remote":
         return _git_remote_subcommand(parts) in _GIT_REMOTE_LEAVES
+    if base_cmd in ("pip", "pip3"):
+        return _pip_asks_the_index(parts)
     return False
 
 # ── Interactive-pager exec-vector class (guards live in classify_command) ──
@@ -1406,53 +1408,69 @@ def _ifconfig_sets(argv: list[str]) -> bool:
     return words + (1 if named else 0) > 1
 
 
-def _dig_reads(args: "list[str]") -> "tuple[str, str] | None":
-    """The option by which dig is told to read a file, and the file, or None.
+def _dig_files(args: "list[str]") -> "list[tuple[str, str]]":
+    """Each option by which dig is told to read a file, with the file.
 
     -f FILE asks a name server one question for each line of the file, so the
-    lines leave the machine. -k FILE signs the questions with the key in it, and
-    +tls-ca, +tls-certfile and +tls-keyfile name a file of the encrypted
-    connection. dig takes its single-letter options that have no value in one
-    word in front of one that has (-4f FILE, -rfFILE), and any unmistakable
-    beginning of a + option."""
+    lines leave the machine; where it stands twice, dig reads the last one. -k
+    FILE signs the questions with the key in it, and +tls-ca, +tls-certfile and
+    +tls-keyfile name a file of the encrypted connection. dig takes its
+    single-letter options that have no value in one word in front of one that has
+    (-4f FILE, -rfFILE), and any unmistakable beginning of a + option."""
+    files = []
     for i, arg in enumerate(args):
         given = re.match(r"-[46dhimnruv]*([fk])(.*)$", arg, re.DOTALL)
         if given:
-            return "-" + given.group(1), given.group(2) or "".join(args[i + 1:i + 2])
+            files.append(("-" + given.group(1), given.group(2) or "".join(args[i + 1:i + 2])))
+            continue
         given = re.match(r"(\+tls-(?!h)[a-z-]*)=(.*)$", arg, re.DOTALL | re.IGNORECASE)
         if given:
-            return given.group(1).lower(), given.group(2)
-    return None
+            files.append((given.group(1).lower(), given.group(2)))
+    return files
+
+
+def _pip_list_options(words: "list[str]") -> "list[str]":
+    """The words behind `pip list`, or [] for any other pip command."""
+    return words[words.index("list", 1) + 1:] if "list" in words[1:] else []
+
+
+def _pip_asks_the_index(words: "list[str]") -> bool:
+    """True for pip list with -o or -u, which ask the package index about every
+    installed package. pip takes any unmistakable beginning of a long option."""
+    return any(re.match(r"-[A-Za-z]*[ou]", word)
+               or (len(name) > 2 and ("--outdated".startswith(name) or "--uptodate".startswith(name)))
+               for word in _pip_list_options(words) for name in (word.partition("=")[0],))
 
 
 def what_a_command_sends(command: str) -> str:
-    """What a held command sends off this machine that its words do not say, in
-    one sentence for the card, or "". Read inside every wrapper that
-    classify_command sees through."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return ""
-    for i, word in enumerate(words):
-        if os.path.basename(word) == "dig":
-            read = _dig_reads(words[i + 1:])
-            if read is None or not read[1]:
-                return ""
-            if read[0] == "-f":
-                return f"Every line of {read[1]} is sent to a name server as a question."
-            return f"It reads {read[1]} for its connection to a name server."
-        if os.path.basename(word) in ("pip", "pip3") and "list" in words[i + 1:]:
-            rest = words[i + 1:]
-            if any(re.match(r"--(?:outd|upto)|-[A-Za-z]*[ou]", w) for w in rest):
-                named = [w.partition("=")[2] or "".join(rest[n + 1:n + 2]) for n, w in enumerate(rest)
-                         if re.match(r"(?:-i|--index-url|--extra-index-url)(?:=|$)", w)]
-                return ("The names of the installed Python packages are sent to "
-                        + (" and ".join(named) if named else "the package index") + ".")
-            return ""
-        if " " in word:
-            inner = what_a_command_sends(word)
-            if inner:
-                return inner
+    """What a held command sends off this machine that its words do not say, for
+    the card, or "". It reads the programs that the hold's own parse of the line
+    reaches (classify_command), so the two cannot differ."""
+    reached: list[str] = []
+    _read_line(command, False, reached, None, started=True)
+    for line in reached:
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        program = os.path.basename(words[0]) if words else ""
+        if program == "dig":
+            files = [(option, name) for option, name in _dig_files(words[1:]) if name]
+            batch = [name for option, name in files if option == "-f"][-1:]
+            others = list(dict.fromkeys(name for option, name in files if option != "-f"))
+            said = [f"Every line of {name} is sent to a name server as a question." for name in batch]
+            if others:
+                said.append(f"It reads {' and '.join(others)} for its connection to a name server.")
+            if said:
+                return " ".join(said)
+        elif program in ("pip", "pip3") and _pip_asks_the_index(words):
+            rest = _pip_list_options(words)
+            named = [word.partition("=")[2] or "".join(rest[n + 1:n + 2]) for n, word in enumerate(rest)
+                     for option in (word.partition("=")[0],)
+                     if option == "-i" or (len(option) > 4 and any(
+                         known.startswith(option) for known in ("--index-url", "--pypi-url", "--extra-index-url")))]
+            return ("The names of the installed Python packages are sent to "
+                    + (" and ".join(named) if named else "the package index") + ".")
     return ""
 
 
@@ -1469,7 +1487,7 @@ def _acts_through_options(base_cmd: str, two_word: str, parts: list[str]) -> boo
     if base_cmd == "rg":
         return _long_given(args, ("pre", "pre-glob", "hostname-bin"))
     if base_cmd == "dig":
-        return _dig_reads(args) is not None
+        return bool(_dig_files(args))
     if base_cmd == "file":
         return _long_given(args, ("compile",)) or _short_given(args, "C", "eFfmP")
     if base_cmd == "tree":
