@@ -278,7 +278,8 @@ class TheRecordCensusTests(unittest.TestCase):
                         made.append((str(path.relative_to(PACKAGE)), fn.name,
                                      sorted(k.arg for k in node.keywords)))
         self.assertEqual(made, [("conversation_state.py", "record_execution",
-                                 ["command", "success", "texts", "tool"])])
+                                 ["capture_source", "command", "resolved_path",
+                                  "success", "texts", "tool"])])
 
     def test_the_tools_whose_results_say_are_the_registrys_own(self):
         registry = ToolRegistry()
