@@ -310,6 +310,7 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "igos-source-repository": (r"(?:repo|repository)\b.*\b(?:software development|version control|source control|programming)|(?:git|code|source) (?:repo|repository)", r"package|pkm|mirror|install|delete|remove|clone"),
     "self-how-it-works": (r"how (?:do you|does (?:intergen|the (?:local )?assistant)) (?:work|answer (?:my )?questions|process (?:my )?requests)(?: exactly)?(?=[?!. ]*$)", r"offline|without|online|script"),
     "net-nfs-sharing": (r"nfs(?=.*\b(?:shar(?:e|ing)|server|export)\b)|(?:share|sharing|export)\b.*\bnfs", r"disable|remove|stop|unmount|disconnect|delete|troubleshoot|error"),
+    "pkm-package-holds": (r"(?:packages?|pkm|updater)\b.*\b(?:held|kept back|holds?|unhold)|(?:held|hold|unhold)\b.*\bpackages?", r"rollback|roll back|downgrade"),
     "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
     "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
     "users-is-my-password-strong": (r"passwords?|passphrases?", r"generate|for\s+me|change|reset|forgot"),

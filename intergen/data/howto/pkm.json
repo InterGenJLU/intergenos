@@ -375,5 +375,20 @@
     "answer": "The daily `pkm-check-updates.timer` checks for updates against the **cached** package index. It does not install updates or fetch a fresh index. Check its schedule with `systemctl list-timers pkm-check-updates.timer`. If you want the checks and the timer is off, run `sudo systemctl enable --now pkm-check-updates.timer`.\n\nTo get current updates, refresh the index yourself and review the upgrades before confirming:\n```\nsudo pkm sync\nsudo pkm upgrade --all\n```",
     "doc_source": "packages/core/pkm/pkm-check-updates.timer and packages/core/pkm/pkm-check-updates.service",
     "requires": []
+  },
+  {
+    "id": "pkm-package-holds",
+    "domain": "pkm",
+    "triggers": [
+      "how do I hold a package back",
+      "how do I unhold a package",
+      "what do I do when some packages are held back",
+      "the updater says packages are being kept back is something broken",
+      "why did pkm skip held packages",
+      "how do I release a package hold"
+    ],
+    "answer": "A held package is not necessarily broken. If pkm says it is held, `sudo pkm upgrade --all` skips it. Check why it was held before deciding to release it. A hold can also delay security fixes.\n\nReplace `<name>` with the installed package's name. Choose only the action you want:\n\n- Keep the current version during upgrades with `sudo pkm hold <name>`.\n- Allow upgrades again with `sudo pkm unhold <name>`. This only releases the hold. It does not install an update.\n\nIf the message names a different problem, check its exact wording before changing anything.",
+    "doc_source": "pkm/cli.py, cmd_hold, cmd_unhold and _repository_upgrade_candidates",
+    "requires": []
   }
 ]

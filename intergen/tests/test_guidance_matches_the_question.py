@@ -163,3 +163,15 @@ def test_other_topics_do_not_trigger_a_network_space_answer(router, question):
 
 def test_changing_brightness_uses_the_existing_control(router):
     assert "brightness slider" in reply(router, "How do I change my screen brightness?")
+
+
+@pytest.mark.parametrize("question", [
+    "What do I do if it says some packages are held back?",
+    "How do I hold a package back?",
+    "The updater says some packages are being kept back. Is something broken?",
+])
+def test_package_holds_are_separate_from_the_upgrade(router, question):
+    text = reply(router, question)
+    assert "pkm hold <name>" in text and "pkm unhold <name>" in text
+    assert "pkm upgrade --all" in text and "security" in text
+    assert "reinstall" not in text and "--ignore-holds" not in text
