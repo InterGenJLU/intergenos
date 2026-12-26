@@ -152,7 +152,7 @@ from intergen.safety import (
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import (
-    command_frame_matches, command_frame_sub, named_after_its_kind, path_named,
+    command_frame_matches, command_frame_sub, command_quote_spans, named_after_its_kind, path_named,
     read_file_path, read_request_frame, request_phrase, strip_command_frame,
     without_the_result_clause)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
@@ -28157,7 +28157,17 @@ class ConversationRouter(RouterInterface):
         if tool_name == "run_command" and re.match(
                 r"^(?:run|execute|shell|\$)\s+", _without_courtesy(user_input).strip(),
                 re.IGNORECASE):
-            # A following question owns its place independently of the command.
+            # Read the place from the command frame alone. An argument
+            # can itself say "in Recent Files" or contain a clause boundary.
+            # Keep a word in its position so a place outside it still counts.
+            # The command builder receives the original text.
+            frame, cursor = [], 0
+            for start, end in command_quote_spans(user_input):
+                if (end > start + 1 and user_input[end - 1] == user_input[start]
+                        and (cursor or len(user_input[:start].split(None, 2)) >= 2)):
+                    frame.extend((user_input[cursor:start], "argument"))
+                    cursor = end
+            user_input = "".join(frame) + user_input[cursor:]
             user_input = re.split(RUN_CLAUSE_BOUNDARY, user_input, maxsplit=1,
                                   flags=re.IGNORECASE)[0].strip()
         leading = _leading_action_place(user_input, verb)
