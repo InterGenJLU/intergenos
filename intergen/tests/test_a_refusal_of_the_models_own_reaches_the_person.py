@@ -36,6 +36,7 @@ The model is stubbed at its boundary: no engine and no dispatch.
 
 from __future__ import annotations
 
+import os
 import unittest
 from types import SimpleNamespace
 
@@ -447,6 +448,11 @@ class ADeniedAbilityIsStillCorrectedTests(unittest.TestCase):
         for ask, denied, answer in STILL_DENIED:
             with self.subTest(ask=ask, denied=denied):
                 result, calls = _freeform(ask, denied, answer)
+                if ask == HAIKU:
+                    path = os.path.expanduser("~/haiku.txt")
+                    answer += (f"\n\nI can save the draft to {path} for you. "
+                               "Say yes and I'll go ahead — you'll get the usual "
+                               "confirmation first. It runs on this machine.")
                 self.assertEqual((result.text, len(calls)), (answer, 2))
 
     def test_the_command_beside_it_is_kept(self):
