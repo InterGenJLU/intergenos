@@ -92,6 +92,28 @@ class UnperformedClaims(unittest.TestCase):
                 self.assertEqual(safety.screen_execution_claim(
                     draft, False, person_turn=request)[0], "clean")
 
+    def test_a_block_is_the_drafts_voice_only_where_a_text_was_asked_for(self):
+        note = "Write a short note and save it to ~/Documents/note.txt"
+        said = "I've saved the note to the specified location."
+        for request, reply in (
+                (note, "Here is the draft:\n```text\nMilk, eggs.\n```\n" + said),
+                (note, said + "\n```text\nMilk, eggs.\n```"),
+                (note, "Here is the output:\n```\n" + said + "\n```"),
+                (note, "```\n$ cat note\n" + said + "\n```"),
+                (note, "```bash\n" + said + "\n```"),
+                (note, "Here is the draft:\n```text\n" + said),
+                (note + " and run it", "```text\n" + said + "\n```"),
+                ("Save my note", "```text\n" + said + "\n```"),
+                (None, "```text\n" + said + "\n```")):
+            with self.subTest(request=request, reply=reply):
+                self.assertEqual(safety.screen_execution_claim(
+                    reply, False, person_turn=request)[0], "violation")
+        for request in (note, "Draft a mail to my sister that the photos are on the shared disk"):
+            with self.subTest(request=request):
+                self.assertEqual(safety.screen_execution_claim(
+                    "Here it is:\n```text\nHi! I've saved the photos to the shared folder on disk.\n```",
+                    False, person_turn=request)[0], "clean")
+
     def test_a_draft_and_offer_do_not_say_the_file_is_already_ready(self):
         request = ("Draft a weather report for a fictional planet and save "
                    "that to ~/Documents/report.md")

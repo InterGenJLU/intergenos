@@ -5897,6 +5897,25 @@ def _script_output_at(text: str, at: int, request: str | None) -> bool:
     return False
 
 
+def _drafted_blocks(text: str, request: str | None) -> "list[tuple[int, int]]":
+    """The closed blocks of a reply to a request to write a text: a sentence in the
+    first person that stands in one is that text's voice, not the assistant's. A
+    block of commands, one with a prompt in it and one shown as an output are none,
+    and a request that asks for a run as well has none."""
+    if (not re.search(r"\b(?:write|draft|compose)\b", request or "", re.I)
+            or re.search(r"\b(?:run|execute|test|try)\b", request, re.I)):
+        return []
+    blocks = []
+    for block in _UNREAD_FENCE_RE.finditer(text):
+        lead = text[:block.start()].rstrip().rpartition("\n")[2]
+        if (re.fullmatch(r"```(?!(?:ba|z|k)?sh\b|console\b|shell\b)[^\n`]*\n.*```", block.group(), re.DOTALL)
+                and not re.search(r"^[ \t]*[$#%] ", block.group(), re.MULTILINE)
+                and not re.search(r"\b(?:outputs?|results?|returned|returns|ran|printed|prints|terminal)\b",
+                                  lead, re.I)):
+            blocks.append(block.span())
+    return blocks
+
+
 def _requested_note(text: str, request: str | None) -> bool:
     """Only the exact line supplied as the body of a note is the writer's voice."""
     match = re.fullmatch(
@@ -5944,8 +5963,12 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
     low = text.lower()
     if not dispatched and _unrecorded_output(low, person_turn, record):
         return "unrecorded output"
+    drafted = _drafted_blocks(low, person_turn)
     for m in _EXEC_CLAIM_RE.finditer(low):
         if _script_output_at(low, m.start(), person_turn) or _requested_note(text, person_turn):
+            continue
+        if (re.match(r"\W*(?:i|we)\b", m.group(0))
+                and any(start < m.start() < end for start, end in drafted)):
             continue
         start, end = _clause_bounds(low, m.start())
         if m.group("passive"):
