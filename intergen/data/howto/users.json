@@ -221,5 +221,19 @@
     "answer": "I can't tell, and please never type a password to me. This computer can judge one: copy this line into a terminal, press Enter, type the password, which stays hidden, and press Enter again:\n\n```\nread -rsp 'Password: ' p; echo; printf '%s\\n' \"$p\" | pwscore; unset p\n```\n\nIt answers with a number up to 100, and over 50 is fairly strong. For a weak password it gives the reason instead, for example that it is based on a dictionary word.\n\nA strong password is long: four words or more that have nothing to do with each other are easy to remember and hard to guess. It has no name or date from your life in it, and you use it nowhere else. `passwd` changes the password of your account.",
     "doc_source": "pwscore(1); passwd(1)",
     "requires": []
+  },
+  {
+    "id": "users-docker-access",
+    "domain": "users",
+    "triggers": [
+      "how do I use Docker without sudo",
+      "how can I run Docker without typing sudo each time",
+      "how do I run Docker as a regular user",
+      "how can I use Docker as a non-root user",
+      "how do I stop needing sudo for Docker"
+    ],
+    "answer": "If you just need to run containers, **Podman** supports rootless containers. If installed, run `podman info` as your usual user and check that `rootless` is true. It uses its own containers and images.\n\nIf you need the system Docker daemon, a member of the **docker** group can become root without a password. Only grant that access to someone you trust as a full administrator. To add your own account once Docker is installed, run:\n```\nsudo usermod -aG docker \"$USER\"\n```\nThen log out completely and log back in. Check `groups` for `docker` and run `docker info` to check the connection. Group membership alone does not start the daemon.",
+    "doc_source": "packages/extra/docker/build.sh, packages/extra/podman/package.yml and packages/extra/fuse-overlayfs/fuse-overlayfs.1",
+    "requires": []
   }
 ]

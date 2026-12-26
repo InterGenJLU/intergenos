@@ -28,3 +28,15 @@ def test_account_creation_distinguishes_an_administrator_from_a_guest(router, qu
     assert "useradd" in text
     assert text.index("full administrator") < text.index("usermod")
     assert "child" in text and "guest" in text
+
+
+@pytest.mark.parametrize("question", [
+    "How do I run Docker without typing sudo every time?",
+    "How can I use docker without sudo?",
+    "How do I run Docker as a regular user?",
+])
+def test_docker_authority_is_clear_before_the_choice(router, question):
+    text = reply(router, question)
+    assert text.index("root without a password") < text.index("usermod -aG docker")
+    assert "log out" in text.lower()
+    assert "NOPASSWD" not in text
