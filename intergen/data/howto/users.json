@@ -235,5 +235,19 @@
     "answer": "If you just need to run containers, **Podman** supports rootless containers. If installed, run `podman info` as your usual user and check that `rootless` is true. It uses its own containers and images.\n\nIf you need the system Docker daemon, a member of the **docker** group can become root without a password. Only grant that access to someone you trust as a full administrator. To add your own account once Docker is installed, run:\n```\nsudo usermod -aG docker \"$USER\"\n```\nThen log out completely and log back in. Check `groups` for `docker` and run `docker info` to check the connection. Group membership alone does not start the daemon.",
     "doc_source": "packages/extra/docker/build.sh, packages/extra/podman/package.yml and packages/extra/fuse-overlayfs/fuse-overlayfs.1",
     "requires": []
+  },
+  {
+    "id": "users-passwordless-command",
+    "domain": "users",
+    "triggers": [
+      "how do I set up passwordless sudo",
+      "how do I use sudo without a password",
+      "can I sudo without typing a password",
+      "how do I run one command with sudo without entering my password",
+      "how do I make sudo stop asking for a password"
+    ],
+    "answer": "Keep the password prompt unless you need an exception for **one command**. Any process running as your account could then run that command as root without your password. Membership in `wheel` alone does not waive the prompt.\n\nFor example, an administrator can run `sudo visudo -f /etc/sudoers.d/90-uptime` and enter this rule, replacing `alice` with the intended account:\n```\nalice ALL=(root) NOPASSWD: /usr/bin/uptime \"\"\n```\nThe `\"\"` means no arguments are allowed. Save only if the syntax check passes, then check the effective permissions with `sudo -l`. This harmless example needs no special access in ordinary use. Keep any real exception equally narrow, with a fixed path and arguments. Avoid shells, editors and programs the account can change.",
+    "doc_source": "sudoers(5), visudo(8), packages/core/sudo/build.sh",
+    "requires": []
   }
 ]

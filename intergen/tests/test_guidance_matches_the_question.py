@@ -40,3 +40,26 @@ def test_docker_authority_is_clear_before_the_choice(router, question):
     assert text.index("root without a password") < text.index("usermod -aG docker")
     assert "log out" in text.lower()
     assert "NOPASSWD" not in text
+
+
+@pytest.mark.parametrize("question", [
+    "How do I use sudo without a password?",
+    "How do I set up passwordless sudo?",
+])
+def test_a_password_exception_names_one_operation(router, question):
+    text = reply(router, question)
+    assert "visudo" in text and "one command" in text
+    assert "NOPASSWD: /usr/bin/" in text and "NOPASSWD: ALL" not in text
+    assert "process" in text
+
+
+@pytest.mark.parametrize("question", [
+    "How do I change my password?",
+    "How do I give a user sudo?",
+    "How do I run Docker without sudo?",
+    "How do I use my SSH key without a password?",
+    "How do I install software?",
+])
+def test_other_password_questions_get_no_sudoers_rule(router, question):
+    entry, _ = router._howto.retrieve(question)
+    assert entry is None or "NOPASSWD" not in entry.answer
