@@ -5,7 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from intergen.interfaces.types import MessageRole
+from intergen.decomposer import analyze_query
+from intergen.interfaces.types import HardwareTierLevel, MessageRole
 from intergen.tests.whole_exchange_on_this_machine import (
     router_without_a_model, the_model_drafts, this_machine)
 
@@ -40,3 +41,14 @@ def test_the_model_only_sees_the_second_question(first, second, locked):
     assert (MessageRole.ASSISTANT, "Earlier answer") in asked[-1]
     assert router._conv.transcript == [
         ("Earlier conversation", "Earlier answer"), (question, result.text)]
+
+
+def test_a_shared_tutorial_is_not_repeated():
+    question = "How do I open a terminal and run a command?"
+    assert not analyze_query(question, HardwareTierLevel.TIER_1, record=False).needs_decomposition
+    router = router_without_a_model(locked=True)
+    router._tools.execute = Mock(side_effect=AssertionError("a tutorial must not run anything"))
+    with this_machine(router, route=True):
+        result = router.route(question)
+    assert result.text.count("Ctrl+Alt+T") == 1
+    assert result.source == "explain"

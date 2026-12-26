@@ -1192,6 +1192,11 @@ def _stays_with(before: str, part: str, first: bool) -> bool:
     if first and _opening(before, part) == "joined":
         return True
     if _ASKS_HOW.match(before):
+        # Opening a terminal to run an unspecified command is one
+        # tutorial. A particular command can need instructions of its own.
+        if (re.search(r"\b(?:terminal|command line|shell)$", before, re.I)
+                and re.fullmatch(r"(?:run|execute)\s+(?:a\s+command|commands)[?.!]*", part, re.I)):
+            return True
         return _LEANS.search(part) is not None
     if _ON_THE_SAME_SUBJECT.match(part):
         return _HOW_LONG.match(before) is not None or not (asks_to_run(before) or _READ_FROM_THIS_MACHINE.search(before))
