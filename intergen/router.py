@@ -16883,7 +16883,9 @@ class ConversationRouter(RouterInterface):
         this machine ("it just came back from repair") asks nothing of it.
         The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
-        if (_named_draft_save(turn.user_input) or _separate_save(turn.original_input)
+        draft = _draft_file_parts(turn.original_input)
+        if ((draft and draft.negative) or _named_draft_save(turn.user_input)
+                or _separate_save(turn.original_input)
                 or _plain_writing(turn.user_input)):
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the person asked for text"),)))
@@ -19435,10 +19437,10 @@ class ConversationRouter(RouterInterface):
         beside = MemoryManager.remember_beside(user_input, self._carried_out)
         as_typed = (MemoryManager.remember_beside(typed, self._carried_out)
                     if typed else None)
-        # In "write ... and save that to a file", "that" names the draft.
-        # Only set aside the trailing file clause, never a separate fact.
+        # A final file action can point back to the draft. Only set aside
+        # that clause, never an independent fact.
         clause = as_typed or beside
-        if (clause and clause[0].casefold().startswith("save that ")
+        if (clause and _DRAFT_ACTION.match(clause[0])
                 and _named_draft_save(typed or user_input)):
             return None
         if as_typed is None or "\n" in typed.strip():

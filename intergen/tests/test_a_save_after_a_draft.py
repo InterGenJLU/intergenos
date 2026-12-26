@@ -160,3 +160,22 @@ def test_a_draft_without_permission_to_save_is_text_only(tmp_path, locked, join)
     store.assert_not_called()
     assert offer is None
     assert result.text == BODY
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_storing_that_script_is_not_a_memory(tmp_path, locked):
+    target = "~/script.md"
+    result, offer, store = exchange(
+        "Write a shell script that prints a greeting. When it is ready, "
+        f"store that script as {target}.", locked, tmp_path)
+    store.assert_not_called()
+    assert result.text.startswith(BODY)
+    assert offer and offer[3] == {"path": os.path.expanduser(target), "content": BODY}
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_making_a_checklist_without_saving_returns_the_checklist(tmp_path, locked):
+    result, offer, _ = exchange(
+        "Make a moving-day checklist, then do not save it to ~/mine.md.", locked, tmp_path)
+    assert offer is None
+    assert result.text == BODY
