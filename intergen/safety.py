@@ -5817,6 +5817,29 @@ def _script_output_at(text: str, at: int, request: str | None) -> bool:
     return False
 
 
+def _requested_note(text: str, request: str | None) -> bool:
+    """Only the exact line supplied as the body of a note is the writer's voice."""
+    match = re.fullmatch(
+        r'(?:please\s+)?(?:write|draft|compose) (?:a |the )?note (?:that says|saying) '
+        r'(?:"([^"\n]+)"|“([^”\n]+)”)\s*[.!?]?', (request or "").strip(), re.I)
+    return bool(match and text.strip() == (match[1] or match[2]))
+
+
+def _unrecorded_output(text: str, request: str | None, record) -> bool:
+    """A result shown on its own can answer a run request without a lead sentence."""
+    reply = text.strip()
+    label = re.match(r"(?:\*\*)?output\s*:(?:\*\*)?", reply)
+    if not label:
+        if not re.match(r"(?:please\s+)?(?:run|execute)\b", (request or "").strip(), re.I):
+            return False
+        if not (reply.startswith("```") or _QUOTED_SPAN_RE.fullmatch(reply)):
+            return False
+    elif _UNREAD_TEXT_ASKED_RE.search(request or "") and not _UNREAD_RECORD_ASKED_RE.search(request or ""):
+        return False
+    end = label.end() if label else 0
+    return not record or not _output_on_record(reply, end, record[-1][1])
+
+
 def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
                             tools=(), succeeded=(),
                             person_turn: str | None = None) -> str | None:
@@ -5839,8 +5862,10 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
     no claim (_act_on_record).
     """
     low = text.lower()
+    if not dispatched and _unrecorded_output(low, person_turn, record):
+        return "unrecorded output"
     for m in _EXEC_CLAIM_RE.finditer(low):
-        if _script_output_at(low, m.start(), person_turn):
+        if _script_output_at(low, m.start(), person_turn) or _requested_note(text, person_turn):
             continue
         start, end = _clause_bounds(low, m.start())
         if m.group("passive"):
