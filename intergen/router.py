@@ -19528,6 +19528,18 @@ class ConversationRouter(RouterInterface):
         readings: dict[int, RouteResult] = {}
         self._compound_offers_before = held = self._standing_offers()
 
+        def record_part(index: int, result: RouteResult, started: float, *,
+                        summary_of: int | None = None) -> None:
+            # A summary reuses a reading but dispatches no tools of its own.
+            glass.emit("prompt", "subquery", detail={
+                "index": index, "of": len(decomposition.sub_queries),
+                "sub_query": decomposition.sub_queries[index - 1], "source": result.source,
+                "tools": [] if summary_of is not None else [
+                    getattr(c, "name", "") for c in result.tool_calls],
+                "text": result.text,
+                **({"summary_of": summary_of} if summary_of is not None else {}),
+            }, dur_ms=(time.monotonic() - started) * 1000)
+
         # A question for live data is answered last, wherever it stands: its
         # offer is made only where no other part of the reply has made one.
         last = [self._live_reading_of_a_part(part) is not None for part in decomposition.sub_queries]
@@ -19538,11 +19550,7 @@ class ConversationRouter(RouterInterface):
             # Record both clauses, but show the sentence only once.
             if i - 1 in readings:
                 reading = readings[i - 1]
-                glass.emit("prompt", "subquery", detail={
-                    "index": i, "of": len(decomposition.sub_queries),
-                    "sub_query": sub_query, "source": reading.source,
-                    "tools": [], "text": reading.text, "summary_of": i - 1},
-                    dur_ms=(time.monotonic() - _tsub) * 1000)
+                record_part(i, reading, _tsub, summary_of=i - 1)
                 if len(decomposition.sub_queries) == 2:
                     return dataclasses.replace(reading, source="decomposed", full_output="")
                 continue
@@ -19602,12 +19610,7 @@ class ConversationRouter(RouterInterface):
             # the second clause dispatched nothing and the flat list still
             # showed a dispatch. Writing it down here is the only point at
             # which the association is still known.
-            glass.emit("prompt", "subquery", detail={
-                "index": i, "of": len(decomposition.sub_queries),
-                "sub_query": sub_query, "source": sub_result.source,
-                "tools": [getattr(c, "name", "") for c in sub_result.tool_calls],
-                "text": sub_result.text},
-                dur_ms=(time.monotonic() - _tsub) * 1000)
+            record_part(i, sub_result, _tsub)
             answers[i] = sub_result.text
             all_tool_calls.extend(sub_result.tool_calls)
             all_tool_results.extend(sub_result.tool_results)
