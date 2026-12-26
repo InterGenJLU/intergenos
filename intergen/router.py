@@ -1173,6 +1173,14 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     match, given = _read_write_ask(text)
     if match is None:
         return None
+    # Never build literal content from the end of one request and the
+    # start of another. An explicit quotation carries its own boundaries.
+    raw = match["content"].strip()
+    if (match.re is _WRITE_CONTENT_FIRST_RE and _unquoted(raw) is None
+            and not _WRITE_CONTENT_INTRO_RE.match(raw)
+            and any(_IMPERATIVE_START_RE.match(part) or re.match(r"(?:please\s+)?save\b", part, re.I)
+                    for part in _STATE_SENTENCE_END_RE.split(raw)[1:])):
+        return None
     path = _write_target(match.group("target"))
     content = _write_content(match.group("content"), given=given)
     if path is None or content is None:
@@ -3145,6 +3153,24 @@ def _named_draft_save(question: str) -> tuple[str, str] | None:
     return (writing, path) if path else None
 
 
+def _separate_save(question: str) -> tuple[str, str] | None:
+    """A second request can name a different item, with no text supplied for it."""
+    if "save" not in question.lower():
+        return None
+    join = re.search(r"(?:[.!?;]\s+|\n+)(?:please\s+)?(?=save\s)", question, re.I)
+    if not join or _named_draft_save(question):
+        return None
+    writing = question[:join.start()].strip()
+    save = _WRITE_CONTENT_FIRST_RE.fullmatch(question[join.end():].strip())
+    if (not save or not saves_its_own_writing(writing + " and save it")
+            or _WRITE_CONTENT_INTRO_RE.match(save["content"])):
+        return None
+    item = save["content"].strip()
+    if not re.fullmatch(r"(?:the|my)\s+[\w -]+", item, re.I):
+        return None
+    return writing, item
+
+
 def _draft_without_a_manual(question: str) -> bool:
     """A generic writing task has no system question for a wiki page to answer."""
     if not _WRITING_ASKED_RE.search(question) or _asks_how(question):
@@ -3172,6 +3198,12 @@ def _plain_writing(question: str) -> bool:
     if _act_card_described_text_asked(text, asks_for_an_act):
         return True
     words = _ACT_CARD_WORD.findall(text.lower())
+    # A note can name its recipient without asking for a file.
+    if (words[:4] == ["write", "a", "note", "to"] and len(words) > 4
+            and not (_ACT_CARD_TEXT_PLACES | _ACT_CARD_TEXT_JOINS).intersection(words)
+            and "/" not in text and not _read_write_ask(text)[0]
+            and not asks_for_an_act(" ".join(words[4:]))):
+        return True
     if (set(words) & (_ACT_CARD_TEXT_PLACES | _ACT_CARD_TEXT_TARGETS)
             or "/" in text or _SAVE_DRAFT_RE.search(text) or _read_write_ask(text)[0]):
         return False
@@ -14987,7 +15019,8 @@ class ConversationRouter(RouterInterface):
         if whole:
             # A text and its save are one request: whole, it reaches the offer to save it.
             whole = (turn.forget_in_compound or saves_its_own_writing(turn.user_input)
-                     or _named_draft_save(turn.user_input) is not None)
+                     or _named_draft_save(turn.user_input) is not None
+                     or _separate_save(turn.original_input) is not None)
             if not whole:
                 # The fast-path question asks the router's own predicates, one
                 # of which keeps a working note of the turn: asked as a
@@ -15353,7 +15386,8 @@ class ConversationRouter(RouterInterface):
                          act=("keyword_route", _s))
         # A line break may leave the request unsplit. The words before
         # the destination describe a draft, not literal file content.
-        if match.tool_name == "write_file" and _named_draft_save(turn.original_input):
+        if match.tool_name == "write_file" and (
+                _named_draft_save(turn.original_input) or _separate_save(turn.original_input)):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the requested draft must be written first"),)))
         if match.tool_name == "manage_packages" and is_system_removal(turn.user_input):
@@ -16211,7 +16245,7 @@ class ConversationRouter(RouterInterface):
         elif _forbidden:
             eligible_for_tools = False
             eligibility_reason = "turn_text_forbids_tools"
-        elif _named_draft_save(turn.user_input):
+        elif _named_draft_save(turn.user_input) or _separate_save(turn.original_input):
             # Only the router needs the destination. A model with a write
             # tool could substitute another home for the one requested.
             eligible_for_tools = False
@@ -16786,7 +16820,8 @@ class ConversationRouter(RouterInterface):
         this machine ("it just came back from repair") asks nothing of it.
         The claim reads the turn and the readers, and writes nothing."""
         _s = time.monotonic()
-        if (_named_draft_save(turn.user_input) or _plain_writing(turn.user_input)):
+        if (_named_draft_save(turn.user_input) or _separate_save(turn.original_input)
+                or _plain_writing(turn.user_input)):
             return Claim("act_card", why=("skipped", _s, (
                 ("reason", "the person asked for text"),)))
         if turn.decomposition.needs_decomposition:
@@ -20887,6 +20922,7 @@ class ConversationRouter(RouterInterface):
             asks_for_an_act = None
         # The text to save is not written yet: no empty file and no earlier reply in its place.
         if (saves_its_own_writing(user_input) or _named_draft_save(user_input)
+                or _separate_save(self._text_as_typed(user_input) or user_input)
                 or _act_card_described_text_asked(user_input, asks_for_an_act)):
             return None
         prior_draft = None
@@ -24983,7 +25019,8 @@ class ConversationRouter(RouterInterface):
         messages = self._build_messages(user_input, with_tools=False,
                                         grounding=grounding)
         self._append_guards(messages, guards, caller="llm_freeform")
-        writing = _named_draft_save(user_input)
+        separate = _separate_save(self._text_as_typed(user_input) or user_input)
+        writing = separate or _named_draft_save(user_input)
         generation = messages
         if writing and not self._turn_forbids_tools:
             at = self._the_persons_message_at(messages)
@@ -25047,8 +25084,12 @@ class ConversationRouter(RouterInterface):
         # the fresh answer as the draft) rather than leaving the model to narrate a
         # save it cannot perform. The r54 claim-screen above is the net; this restores
         # the gated-offer path for the natural single-turn phrasing.
-        save_line = self._maybe_stage_generate_and_save(
-            user_input, text, fallbacks=fallbacks)
+        if separate:
+            save_line = (f"I don't have the text of {separate[1]} here. Nothing was saved. "
+                         "Please provide the text you want in the file.")
+        else:
+            save_line = self._maybe_stage_generate_and_save(
+                user_input, text, fallbacks=fallbacks)
         if save_line:
             text = text.rstrip() + "\n\n" + save_line
 
