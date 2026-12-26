@@ -59,4 +59,5 @@ def test_public_address_question_refuses_the_recorded_document_route(router):
 def test_introductory_context_does_not_replace_the_instruction_subject(corpus, context):
     result, _ = corpus.retrieve(context + " how do I check for updates")
     assert result is not None
-    assert result.id == "pkm-update-system"
+    assert result.id == "pkm-preview-updates"
+    assert result.action is None

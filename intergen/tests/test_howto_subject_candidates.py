@@ -15,10 +15,10 @@ def corpus():
 
 
 @pytest.mark.parametrize("question,entry_id,command", [
-    ("how do I check for updates", "pkm-update-system", "pkm upgrade"),
+    ("how do I check for updates", "pkm-preview-updates", "pkm list upgradable"),
     ("how do I see which packages are installed?", "pkm-info-list", "pkm list"),
     ("I just installed InterGenOS. how do I check for updates",
-     "pkm-update-system", "pkm upgrade"),
+     "pkm-preview-updates", "pkm list upgradable"),
 ])
 def test_keyword_candidate_answers_the_requested_package_subject(corpus, question, entry_id, command):
     entry, score = corpus.retrieve(question)
@@ -26,6 +26,8 @@ def test_keyword_candidate_answers_the_requested_package_subject(corpus, questio
     assert entry.id == entry_id
     assert command in entry.answer
     assert entry.domain == "pkm"
+    if entry_id == "pkm-preview-updates":
+        assert entry.action is None
 
 
 @pytest.mark.parametrize("score,accepted", [(0.757, False), (STRONG_THRESHOLD, True)])
