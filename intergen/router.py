@@ -67,7 +67,7 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
                               WRITE_ADD, WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_THE_FOLLOWING,
-                              another_place_named, names_a_path_object,
+                              another_place_named, asks_to_read_capture, names_a_path_object,
                               names_a_program_context,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
@@ -23004,6 +23004,39 @@ class ConversationRouter(RouterInterface):
         _note("llm_freeform", "won")
         return ff
 
+    def _read_screenshot(self, question: str, call: ToolCall, result: ToolResult) -> str | None:
+        """Use only this call's admitted picture, on the local tool continuation.
+
+        The ordinary chat fallback can escalate. A capture must instead
+        stop here if local vision cannot answer. No history or tools ride
+        with the question.
+        """
+        from urllib.parse import urlsplit
+        from urllib.request import getproxies, proxy_bypass
+        from intergen import image_ingress
+        from intergen.intents import _is_loopback_address
+
+        if (not call or not call.call_id or result.call_id != call.call_id
+                or result.name != call.name or call.arguments.get("source") != "screenshot"
+                or not result.executed or result.blocked or not result.image_data
+                or not self._llm._has_vision or image_ingress.admitted(result.image_data) is None):
+            return None
+        try:
+            endpoint = urlsplit(self._llm._endpoint)
+            if (endpoint.scheme not in ("http", "https") or not endpoint.hostname
+                    or not _is_loopback_address(endpoint.hostname)
+                    or endpoint.username is not None
+                    or (getproxies().get(endpoint.scheme) and not proxy_bypass(endpoint.netloc))):
+                return None
+        except ValueError:
+            return None
+        messages = self._llm.build_system_messages(with_tools=False)
+        messages.append(Message(role=MessageRole.USER, content=question))
+        with self._model_phase():
+            answer = self._llm.continue_after_tool_call(
+                messages, call, result.content, image_data=result.image_data)
+        return answer.text if answer and answer.local else None
+
     def _try_keyword_match(self, user_input: str,
                            match: "MatchResult | None" = None) -> RouteResult:
         """P1: regex/keyword matching via semantic matcher Layer 1.
@@ -23121,7 +23154,17 @@ class ConversationRouter(RouterInterface):
                     )
                 used_llm = False
                 fallbacks: list[str] = []
-                if response is None:
+                if (match.tool_name == "take_screenshot" and tool_result.success
+                        and asks_to_read_capture(asked)):
+                    response = self._read_screenshot(asked, call, tool_result)
+                    if response:
+                        used_llm = True
+                        self._last_synthesis_rejection = None
+                        response, fallbacks = self._screen_synthesis(
+                            user_input, response, tool_result, source="keyword")
+                    else:
+                        response = f"{tool_result.content}\nI couldn't read this screenshot locally."
+                elif response is None:
                     # Fall back to LLM synthesis for complex output. Feed the
                     # model the structured summary when the tool provides one
                     # (G3-22); the user still receives full `content` via
@@ -28101,6 +28144,12 @@ class ConversationRouter(RouterInterface):
             place, user_input = leading[0], user_input[leading[1]:]
         else:
             place = another_place_named(user_input)
+        # In a question about a new screenshot, "on it says" belongs to
+        # the text in the picture. A named destination still wins.
+        if (tool_name == "take_screenshot" and place
+                and re.fullmatch(r"(?:on|in) it(?: (?:says?|shows?|reads?))?", place)
+                and asks_to_read_capture(user_input)):
+            place = None
         if place is not None and place.split()[0] == "of":
             # "Of" completes the action's object ("find the square root of
             # pi"); it never names where the action runs.
@@ -28134,7 +28183,9 @@ class ConversationRouter(RouterInterface):
                 + "|".join(OTHER_MACHINE_WORDS) + r")|over\s+there|somewhere\s+else|"
                 r"there|remotely|remote|elsewhere|on\s+(?:it|both|all\s+of\s+them))"
                 r"\s*[?.!]*$", user_input, re.I)
-            if ending and not _closing_words_stay_here(user_input, ending.start(1)):
+            if (ending and not _closing_words_stay_here(user_input, ending.start(1))
+                    and not (tool_name == "take_screenshot" and ending[1].lower() == "on it"
+                             and asks_to_read_capture(user_input))):
                 candidate = ending.group(1).lower()
                 words = candidate.split()
                 if words[0] not in ("to", "onto", "into") or not _phrase_names_this_machine(words[1:]):
@@ -28713,8 +28764,8 @@ class ConversationRouter(RouterInterface):
             # one the person asked for. Anything that is not clearly the webcam
             # is the screen — the tool's own default — because a capture that
             # picked the camera by accident is the worse mistake.
-            if re.search(r"\b(?:webcam|web\s+cam|camera|selfie)\b",
-                         user_input.lower()):
+            if (not asks_to_read_capture(user_input)
+                    and re.search(r"\b(?:webcam|web\s+cam|camera|selfie)\b", user_input.lower())):
                 return {"source": "webcam"}
             return {"source": "screenshot"}
         if tool_name == "write_file":

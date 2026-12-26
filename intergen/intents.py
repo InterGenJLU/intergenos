@@ -1401,6 +1401,32 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
     )
 
 
+_SCREEN_CAPTURE = (
+    r"(?:(?:take|grab|capture|get)\s+(?:me\s+)?(?:an?\s+|another\s+)?"
+    r"(?:screen\s?shot|screen\s+capture)"
+    r"|(?:take|grab|capture)\s+(?:an?\s+)?(?:picture|image|photo)\s+of\s+(?:my|the)\s+screen"
+    r"|(?:capture|screenshot)\s+(?:my|the)\s+screen)\b"
+)
+
+# The direct request names the screen. The following question is about
+# that image, even if the text or an icon it asks about mentions a camera.
+_READ_SCREEN_CAPTURE = re.compile(
+    rf"^\s*(?:please[,\s]+)?{_SCREEN_CAPTURE}"
+    r"(?:\s+of\s+(?:my|the|this)\s+(?:screen|desktop|window))?"
+    r"(?:,?\s+(?:and(?:\s+then)?|then|to)\s+|[,;:.]\s+)(?:please\s+)?"
+    r"(?:(?:tell|show)\s+me\s+)?(?:"
+    r"(?:read|describe|transcribe|summarize)\s+(?:it|this|that|(?:the|this|that)\s+"
+    r"(?!file\b|PDF\b)(?:[\w-]+\s+){0,6}[\w-]+)"
+    r"|what(?:'s|’s|\s+is)?\s+(?:on\s+(?:it|the screen)|visible|you\s+see)"
+    r"|what\s+(?:does\s+)?(?:it|(?:the|this|that)(?:\s+[\w-]+){1,7})"
+    r"\s+(?:says?|shows?|reads?))"
+    r"\s*[.?!]*\s*$", re.IGNORECASE)
+
+
+def asks_to_read_capture(text: str) -> bool:
+    return _READ_SCREEN_CAPTURE.fullmatch(text) is not None
+
+
 def _register_take_screenshot(matcher: SemanticMatcher) -> None:
     """The capture tool had NO keyword patterns at all.
 
@@ -1427,11 +1453,7 @@ def _register_take_screenshot(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "take_screenshot",
         [
-            r"^(?:take|grab|capture|get)\s+(?:me\s+)?(?:a\s+|an\s+|another\s+)?"
-            r"(?:screen\s?shot|screen\s+capture)\b",
-            r"^(?:take|grab|capture)\s+(?:a\s+|an\s+)?"
-            r"(?:picture|image|photo)\s+of\s+(?:my|the)\s+screen\b",
-            r"^(?:capture|screenshot)\s+(?:my|the)\s+screen\b",
+            "^" + _SCREEN_CAPTURE,
             # The second clause of a decomposed compound: the referent ("it")
             # was named in the first clause, so these are not anchored.
             r"\buse\s+(?:it|that|this)\s+to\s+(?:take|grab|capture)\s+"

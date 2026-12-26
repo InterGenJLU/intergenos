@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 
 from intergen import glass
 from intergen.intents import (
-    _account_part_question, own_account_arm, own_account_compound_parts)
+    _account_part_question, asks_to_read_capture, own_account_arm, own_account_compound_parts)
 from intergen.interfaces.types import HardwareTierLevel
 from intergen.request_frames import (
     asks_only_for_the_result, asks_to_run, command_frame_matches, command_quote_spans,
@@ -1141,6 +1141,8 @@ def _stays_with(before: str, part: str, first: bool) -> bool:
         return True
     if _ONLY_SAYS_WHERE.match(before):
         return _ASKS.match(part) is not None
+    if asks_to_read_capture(f"{before} and {part}"):
+        return True
     if first and _opening(before, part) == "joined":
         return True
     if _ASKS_HOW.match(before):
