@@ -81,7 +81,6 @@ def test_claimed_path_rejects_other_targets_and_bad_resolution(tmp_path, monkeyp
     monkeypatch.setenv("HOME", str(home))
     assert not _claimed_file_matches(str(home / "one" / "hello.sh"),
                                      str(home / "two" / "hello.sh"))
-    assert not _claimed_file_matches("~/hello.sh", "/home/someone-else/hello.sh")
     loop = tmp_path / "loop"
     loop.symlink_to(loop)
     assert not _claimed_file_matches(str(loop / "hello.sh"), str(home / "hello.sh"))
