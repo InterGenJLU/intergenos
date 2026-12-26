@@ -3145,6 +3145,23 @@ def _named_draft_save(question: str) -> tuple[str, str] | None:
     return (writing, path) if path else None
 
 
+def _draft_without_a_manual(question: str) -> bool:
+    """A generic writing task has no system question for a wiki page to answer."""
+    if not _WRITING_ASKED_RE.search(question) or _asks_how(question):
+        return False
+    named = _named_draft_save(question)
+    subject = _strip_ask_frame(named[0] if named else question)
+    if not _WRITING_ASKED_RE.match(subject):
+        return False
+    # A destination can have a program's name without being the subject.
+    # Keep the distribution and its own programs, as in the manual reader.
+    if re.search(r"\b(?:intergenos|intergen|pkm|forge|chronicle)\b", subject):
+        return False
+    words = re.findall(r"[\w'-]+", subject)
+    return not any(_names_this_machine_itself(words[i:i + 2])
+                   for i, word in enumerate(words) if word in ("this", "my"))
+
+
 def _plain_writing(question: str) -> bool:
     """A request to write text without a file, place or second action."""
     request = read_request_frame(question)
@@ -22832,6 +22849,12 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "wiki_lookup", detail={
                 "path": "safety_guard", "admitted": False,
                 "reason": "irreversible safety turn"})
+            return None, None, None
+        if _draft_without_a_manual(user_input):
+            glass.path_entry("retrieval", store="wiki", query=user_input,
+                             admitted=False, reason="draft outside the system manual")
+            glass.emit("decision", "wiki_lookup", detail={
+                "path": "draft", "admitted": False})
             return None, None, None
         wr = getattr(self, "_wiki_retrieval", None)
         if wr is None:

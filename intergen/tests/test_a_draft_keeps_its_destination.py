@@ -132,3 +132,36 @@ def test_memory_keeps_its_own_requests(tmp_path, request_text):
     assert router._conv.pending_action_offer is None
     if "blue" in request_text:
         assert "blue" in result.text
+
+
+@pytest.mark.parametrize("tools", [False, True])
+@pytest.mark.parametrize("question", [
+    "Write me a bash script that backs up my Documents folder to an external drive",
+    "Write a systemd timer unit that runs a cleanup script weekly",
+    "Draft a weather report for a fictional planet",
+    "Write a changelog for version 1.2",
+    "Write a summary of version 2.1",
+    "Compose a short note about .jpg files",
+    "Please write a short poem about a lighthouse",
+    "Write a README for my new project",
+    "Write a short note and save it to ~/Documents/Chronicle.txt",
+])
+def test_a_draft_is_not_a_question_for_the_manual(question, tools):
+    from intergen.tests.test_wiki_citation_provenance import _router_with_hit
+
+    router = _router_with_hit(BODY)
+    with mock.patch.object(router._wiki_retrieval, "retrieve") as retrieve:
+        retrieve.return_value = None
+        _, kind, citation, passage = router._grounding_of(question, for_tools=tools)
+        retrieve.assert_not_called()
+    assert kind != "wiki" and citation is None and passage is None
+
+
+@pytest.mark.parametrize("subject", ["this system", "my computer", "InterGenOS", "InterGen",
+                                     "pkm", "Chronicle", "Forge"])
+def test_a_draft_about_the_system_keeps_the_manual(subject):
+    from intergen.tests.test_wiki_citation_provenance import CITATION, _router_with_hit
+
+    router = _router_with_hit(BODY)
+    _, kind, citation, _ = router._grounding_of(f"Write a short note about {subject} and save it to {PATH}")
+    assert (kind, citation) == ("wiki", CITATION)

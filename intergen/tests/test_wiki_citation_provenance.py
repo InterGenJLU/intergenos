@@ -216,7 +216,7 @@ class FreeformTurnEmission(unittest.TestCase):
 def test_wiki_citation_rows_show_use_and_withholding(tmp_path, monkeypatch):
     for label, answer, query, cited in (
             ("grounded", GROUNDED_ANSWER, PROVIDER_QUERY, True),
-            ("ignored", POEM_ANSWER, POEM_QUERY, False)):
+            ("ignored", POEM_ANSWER, "Write a short poem about a lighthouse on InterGenOS.", False)):
         state = tmp_path / label
         state.mkdir()
         monkeypatch.setenv("XDG_STATE_HOME", str(state))
