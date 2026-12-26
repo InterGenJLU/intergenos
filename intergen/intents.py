@@ -1426,7 +1426,7 @@ _CAPTURE_OBJECT = (
 _CAPTURE_CLAUSE = re.compile(
     r"(?:(?:take|grab|capture|make|get|snap|mind taking|i (?:want|need)|show me)\s+"
     rf"(?:me\s+)?(?:(?:an?|another)\s+)?{_CAPTURE_OBJECT}"
-    rf"|(?:show me|look at)\s+{_NAMED_SURFACE}\s+by capturing it"
+    rf"|(?:show me|look at)\s+(?P<surface>{_NAMED_SURFACE})\s+by capturing it"
     rf"|(?:capture|screenshot|snap)\s+{_NAMED_SURFACE})(?:\s+now)?", re.I)
 _CAPTURE_JOIN = re.compile(r",?\s+(?:and(?:\s+then)?|then|to)\s+|[,:;]\s*", re.I)
 _OTHER_SOURCE = re.compile(
@@ -1464,10 +1464,12 @@ def asks_to_read_capture(text: str) -> bool:
         # A check can introduce the actual instruction after a colon.
         plain = re.sub(r"^i (?:need|want) a (?:\w+ ){0,2}check:\s*", "", plain, flags=re.I)
         parts = _CAPTURE_JOIN.split(plain, maxsplit=1)
-        if not _CAPTURE_CLAUSE.fullmatch(parts[0].strip()):
+        capture = _CAPTURE_CLAUSE.fullmatch(parts[0].strip())
+        if not capture:
             question.append(plain)
             continue
-        if found or not _local_surface(parts[0].strip()):
+        # The "at" in "look at" belongs to the verb, not the location.
+        if found or not _local_surface(capture["surface"] or capture[0]):
             return False
         found = True
         question.extend(parts[1:])
