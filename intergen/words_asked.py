@@ -177,6 +177,30 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
 
 
 _PASSAGE = re.compile(r"""[:?]|(?<!\w)["'‘“]""")
+_QUOTED_TEXT = re.compile(r"""(?<!\w)(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)(?!\w)""")
+
+
+def _supplied_change(typed: str) -> str:
+    """Return the instruction alone for a change of supplied prose.
+
+    The passage can stand as the object or follow the transformation.
+    Only a textual destination qualifies. The caller still checks the
+    entire request for paths, other actions and unsafe content.
+    """
+    lead, colon, body = typed.partition(":")
+    if not colon:
+        quote = _QUOTED_TEXT.search(typed)
+        if not quote or not any((part or "").strip() for part in quote.groups()):
+            return ""
+        before, after = typed[:quote.start()], typed[quote.end():]
+        lead = before + " this " + after if after.strip(" .?!") else before
+    elif not body.strip():
+        return ""
+    words = _after_the_leads(_TOKEN.findall(lead.lower()))
+    if (3 < len(words) <= 7 and words[0] == "change" and words[1] in _WHAT_WAS_SAID
+            and words[2] == "to" and words[-1] in _WAYS_OF_SAYING):
+        return lead
+    return ""
 
 
 def text_object(verb: str, typed: str) -> bool:
@@ -248,6 +272,8 @@ def verb_on_words(typed: str) -> str:
     acts = [word for word in _TOKEN.findall(said) if word in _ACT or word in _COMMANDS]
     if len(acts) != 1 or acts[0] not in _VERBS:
         return ""
+    if acts[0] == "change" and _supplied_change(typed):
+        return acts[0]
     # The part whose verb it is; what stands behind a colon is what is shown.
     for part in re.split(r"[.?!;:,\n]+", said):
         words = _after_the_leads(_TOKEN.findall(part))
@@ -266,6 +292,8 @@ def without_what_is_shown(verb: str, typed: str) -> str:
     is shown ("fix the grammar of this: me and him goes home"). The one act
     word a request for words may hold is its verb, so no act stands there.
     And without the "sound" of "make it sound friendlier" (_SOUNDS)."""
+    if verb == "change" and (instruction := _supplied_change(typed)):
+        return instruction
     asked, _colon, _shown = typed.partition(":")
     if verb not in _TOKEN.findall(asked.lower()):
         return typed
