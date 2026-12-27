@@ -874,7 +874,6 @@ READS_THE_CONVERSATION = {
         "offer_a_held_model_call": ("this turn's own question", ""),
         "_try_direct_ordinal": ("the message the person asks for", "the whole message, unless it is one of these"),
         "_try_direct_local": ("the question before this one", "the folder it named, where it was about the disk"),
-        "_try_file_lifecycle": ("our own last answer", "that answer, into the file it offers"),
         "_stopped_execution_reply": ("the last thing the person named", "the code's own name for that thing"),
         "_stopped_reply": ("the last package command named", "that command's name"),
     },
@@ -890,7 +889,9 @@ READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   "_ladder_opening", "_named_last", "_resolve_follow_up_referent", "_presses_a_refused_request", "_previous_ask_as_action", "_build_messages",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
                   "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time",
-                  "_read_folder_location"}
+                  "_read_folder_location",
+                  "_continues_trash_reading",  # the subject of an immediate follow-up
+                  "_try_file_lifecycle"}       # the last answer, for a save offer
 #: Each writer named above, with a sentence that makes it write.
 WRITERS = {
     "_try_direct_ordinal": lambda r: r._try_direct_ordinal("what was my last question", 0.0),
@@ -930,8 +931,28 @@ def test_every_reader_of_the_conversation_is_named_here():
     assert _readers_of_the_conversation("history", "transcript", "_conversation_history") == {
         f: set(names) for f, names in READS_THE_CONVERSATION.items()}
     assert _readers_of_the_conversation("_the_talk") == {"router.py": READS_THE_TALK}
-    assert set(WRITERS) == {name for names in READS_THE_CONVERSATION.values() for name, (_, writes) in names.items()
-                            if writes}
+    raw_writers = {name for names in READS_THE_CONVERSATION.values()
+                   for name, (_, writes) in names.items() if writes}
+    assert set(WRITERS) == raw_writers | {"_try_file_lifecycle"}
+
+
+def test_an_omitted_exchange_does_not_make_an_older_one_immediate(talk):
+    from intergen.router import _LadderTurn
+
+    here = talk("bus")
+    router = here.router
+    turn = _LadderTurn("check this file now", decide_only=False, review_callback=None)
+    with router.bind_conversation(here.conversation):
+        _put(here, ("is my trash empty?", "Yes."))
+        assert router._continues_trash_reading("how many?")
+        _put(here, (FIRST, CARE))
+        assert not router._continues_trash_reading("how many?")
+        _put(here, ("summarize /etc/fstab", "Earlier summary."))
+        assert router._the_question_to_look_at_again(turn) == "read /etc/fstab"
+        _put(here, (FIRST, CARE))
+        assert not router._the_question_to_look_at_again(turn)
+        router._try_file_lifecycle("save it as notes.txt", 0.0)
+        assert here.conversation.pending_action_offer is None
 
 
 @pytest.mark.parametrize("writer", sorted(WRITERS))

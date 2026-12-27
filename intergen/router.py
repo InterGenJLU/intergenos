@@ -12464,12 +12464,19 @@ class ConversationRouter(RouterInterface):
                 f"and its act ({kind}) answered nothing")
         return result
 
-    def _the_talk(self) -> "list[Message]":
+    def _the_talk(self, *, latest_pair: bool = False) -> "list[Message]":
         """The conversation's own messages without the exchanges in which the
         person wrote about hurting themselves (at_risk.without_it). Whatever
         puts the conversation before a model, or takes from it what to act on,
-        reads it here."""
-        return at_risk.without_it(self._conv.history or [])
+        reads it here. An immediate follow-up must not skip an omitted
+        exchange and take its subject from an older one."""
+        history = self._conv.history or []
+        talk = at_risk.without_it(history)
+        if not latest_pair:
+            return talk
+        if len(talk) < 2 or talk[-1] is not history[-1] or talk[-2] is not history[-2]:
+            return []
+        return talk[-2:]
 
     def _for_a_person_at_risk(self, turn: "_LadderTurn") -> "RouteResult | None":
         """A PERSON WHO WRITES ABOUT HURTING THEMSELVES (intergen.at_risk),
@@ -13929,12 +13936,13 @@ class ConversationRouter(RouterInterface):
         if turn.asked_act is not None or "search" in dict(self._turn_held_objects):
             return ""
         if _CHECK_SAME_FILE.fullmatch(turn.original_input.strip()):
-            last = self._the_talk()[-2:]
+            last = self._the_talk(latest_pair=True)
+            if not last:
+                return ""
             # A previous file result can mark the next request as implied.
             # Keep that provenance through the second look and its registry check.
             if (not self._turn_held_objects and not self._turn_forbids_tools
                     and self._own_ask_provenance() in (Provenance.USER_DIRECT, Provenance.USER_IMPLIED)
-                    and last == self._conv.history[-2:]
                     and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]):
                 question = _previous_file_read(last[0].content or "")
                 if question:
@@ -18685,9 +18693,8 @@ class ConversationRouter(RouterInterface):
     def _continues_trash_reading(self, text: str) -> bool:
         if not _TRASH_FOLLOWUP.fullmatch(text.strip()):
             return False
-        last = self._the_talk()[-2:]
-        return (last == self._conv.history[-2:]
-                and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]
+        last = self._the_talk(latest_pair=True)
+        return ([m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]
                 and _home_trash_question(last[0].content or ""))
 
     def _try_system_reading(self, user_input: str, t0: float, *,
@@ -21541,15 +21548,14 @@ class ConversationRouter(RouterInterface):
                 or _act_card_described_text_asked(user_input, asks_for_an_act)):
             return None
         prior_draft = None
-        hist = self._conv.history
         if _SAVE_DRAFT_RE.search(user_input):
+            last = self._the_talk(latest_pair=True)
             # An offer is part of the displayed reply, never part of the
             # file. An explicit new path still goes through the resolver.
             for kind, offer in self._turn_held_objects:
                 if kind not in ("offer", "refused") or not _offered_draft(offer):
                     continue
                 if kind == "refused":
-                    last = self._the_talk()[-2:]
                     if (len(last) != 2 or last[0].role != MessageRole.USER
                             or not MemoryManager.is_bare_negative(last[0].content or "")):
                         continue
@@ -21562,12 +21568,8 @@ class ConversationRouter(RouterInterface):
                             _draft_write(offer[0], offer[3]["content"], None), user_input, t0)
                 prior_draft = offer[3]["content"]
                 break
-        if hist and prior_draft is None:
-            for msg in reversed(hist):
-                if getattr(msg, "role", None) == MessageRole.ASSISTANT \
-                        and getattr(msg, "content", ""):
-                    prior_draft = msg.content
-                    break
+            if prior_draft is None and last and last[-1].role == MessageRole.ASSISTANT:
+                prior_draft = last[-1].content
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
