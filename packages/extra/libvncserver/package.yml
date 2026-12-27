@@ -1,6 +1,6 @@
 name: libvncserver
 version: "0.9.15"
-release: 1
+release: 2  # r2: Backport upstream Tight client format bounds checks for CVE-2026-157866; Remmina uses libvncclient, so its current path does not invoke the affected server encoder.
 description: VNC server and client libraries implementing the RFB protocol
 license: GPL-2.0-or-later
 homepage: https://github.com/LibVNC/libvncserver
@@ -12,6 +12,9 @@ source:
 - url: https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-${version}.tar.gz
   filename: libvncserver-${version}.tar.gz
   sha256: 62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675d7
+patches:
+  - file: libvncserver-0.9.15-tight-format-bounds.patch
+    sha256: aa8433f534c3a5b180c31bfbd23956322997389b97e0b7cd3dc15737680235ce
 dependencies:
   build:
   - cmake

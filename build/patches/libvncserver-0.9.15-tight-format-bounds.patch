@@ -1,0 +1,19 @@
+diff --git a/src/libvncserver/tight.c b/src/libvncserver/tight.c
+--- a/src/libvncserver/tight.c
++++ b/src/libvncserver/tight.c
+@@ -258,0 +259,9 @@
++    /* the palette, full colour and JPEG paths only know 8, 16 and 32 bpp and
++       would treat a 24 bpp client (WITH_24BPP) as 32 bpp */
++    if (cl->format.bitsPerPixel != 8 && cl->format.bitsPerPixel != 16 &&
++        cl->format.bitsPerPixel != 32) {
++        rfbErr("Tight encoding does not support %d bpp clients\n",
++               cl->format.bitsPerPixel);
++        return FALSE;
++    }
++
+@@ -287 +296,4 @@
+-    if ( cl->format.depth == 24 && cl->format.redMax == 0xFF &&
++    /* Pack24() reads 32-bit pixels: only valid for 32 bpp clients, depth
++       alone is client-controlled and need not match bitsPerPixel */
++    if ( cl->format.bitsPerPixel == 32 &&
++         cl->format.depth == 24 && cl->format.redMax == 0xFF &&
