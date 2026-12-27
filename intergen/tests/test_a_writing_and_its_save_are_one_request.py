@@ -17,8 +17,9 @@ from intergen.interfaces.types import HardwareTierLevel, Message, MessageRole
 from intergen.tests.whole_exchange_on_this_machine import (
     router_without_a_model, the_model_drafts, this_machine)
 
-DRAFT = ("Here is the text.\n\n```\nTHE NEW TEXT, line one, as the person asked for it\nline two of the same text\n"
-         "line three of the same text\n```")
+BLOCK = ("THE NEW TEXT, line one, as the person asked for it\nline two of the same text\n"
+         "line three of the same text\n")
+DRAFT = "Here is the text.\n\n```\n" + BLOCK + "```"
 EARLIER = "THE EARLIER REPLY, which nobody asked to keep. " * 4
 #: (the request, the path it names), in the words they were asked in.
 SAVED = (
@@ -62,6 +63,14 @@ AN_ACT_BETWEEN = (
 
 
 class AWritingAndItsSave(unittest.TestCase):
+    def check_offer(self, result, offer, path):
+        script_or_unit = path.endswith((".sh", ".service"))
+        self.assertIsNotNone(offer)
+        self.assertEqual(offer[1], "write_file")
+        self.assertEqual(offer[3], {"path": os.path.expanduser(path),
+                                    "content": BLOCK if script_or_unit else DRAFT})
+        self.assertEqual("only the code block" in result.text, script_or_unit)
+
     def exchange(self, question, *, locked, earlier=None):
         router = router_without_a_model(locked=locked)
         the_model_drafts(router, DRAFT, locked=locked)
@@ -97,11 +106,7 @@ class AWritingAndItsSave(unittest.TestCase):
                     self.assertEqual(result.source, "llm_freeform")
                     self.assertEqual(len(set(asked)), 1)
                     self.assertIn("THE NEW TEXT", result.text)
-                    self.assertIsNotNone(offer)
-                    self.assertEqual(offer[1], "write_file")
-                    self.assertEqual(offer[3]["path"], os.path.expanduser(path))
-                    self.assertIn("THE NEW TEXT", offer[3]["content"])
-                    self.assertNotIn("THE EARLIER REPLY", offer[3]["content"])
+                    self.check_offer(result, offer, path)
 
     def test_even_a_model_with_tools_is_asked_for_only_the_draft(self):
         for question, path in SAVED:
@@ -112,9 +117,7 @@ class AWritingAndItsSave(unittest.TestCase):
                     self.assertEqual(len(set(asked)), 1)
                     self.assertNotIn("save", asked[0])
                     self.assertNotIn(os.path.basename(path), asked[0])
-                    self.assertIsNotNone(offer)
-                    self.assertEqual(offer[1], "write_file")
-                    self.assertEqual(offer[3], {"path": os.path.expanduser(path), "content": DRAFT})
+                    self.check_offer(result, offer, path)
 
     def test_an_act_between_the_two_keeps_its_own_route_and_its_caution(self):
         for question, act, told in AN_ACT_BETWEEN:
