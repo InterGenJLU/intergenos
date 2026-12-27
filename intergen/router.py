@@ -8738,6 +8738,45 @@ _SYSTEM_READING_ASK_RE = re.compile(
     r"\s*[?!.]*$", re.IGNORECASE)
 
 
+_HOME_TRASH = r"(?:(?:the|my) )?(?:trash(?: (?:folder|bin|can))?|recycle bin|rubbish bin|wastebasket)"
+_TRASH_FOLLOWUP = re.compile(r"(?:and )?is it empty(?: now)?\??", re.I)
+_TRASH_ASK = re.compile(
+    r"(?:please )?(?:(?:can|could|will|would) you (?:please )?)?"
+    r"(?:"
+    rf"(?:show(?: me)?|check|list|let me see) (?:the contents of )?{_HOME_TRASH}"
+    r"|(?:(?:show me|tell me|check) )?(?:"
+    rf"(?:what(?:'s| is)|how many (?:items|files) are) (?:in|inside) {_HOME_TRASH}"
+    rf"|(?:is there anything|are there any (?:items|files)) in {_HOME_TRASH}"
+    rf"|does {_HOME_TRASH} (?:have|contain) anything(?: in it)?"
+    rf"|is {_HOME_TRASH} empty)"
+    rf"|(?:check|tell me|see) (?:if|whether) {_HOME_TRASH} is empty"
+    r")(?: (?:right now|now|please))?"
+)
+
+
+def _home_trash_question(text: str) -> bool:
+    """Only a whole request for the local folder, never an instruction to empty it."""
+    said = " ".join(text.casefold().replace("’", "'").split()).rstrip("?.!")
+    return bool(_TRASH_ASK.fullmatch(said))
+
+
+def _home_trash_answer() -> str:
+    """Use the bounded metadata reader. A missing or partial count is not zero."""
+    from intergen.readings import trash
+
+    result = trash.read("/")
+    row, = result["readings"]
+    if result["status"] == "ok" and row.get("complete") and not result["errors"]:
+        count = row["items"]
+        summary = ("Your home Trash is empty." if count == 0 else
+                   f"Your home Trash contains {count} {'item' if count == 1 else 'items'}.")
+    elif result["status"] == "not present" and row["path"].endswith("/Trash/files"):
+        summary = "Your home Trash folder is not present."
+    else:
+        summary = "I couldn't verify the contents of your home Trash."
+    return f"{summary} I didn't check other volumes. To see the contents, open Files → Trash."
+
+
 def _system_reading_query(text: str) -> tuple[str, str] | None:
     """An entire request for one system reading, with no teaching or extra act."""
     match = _SYSTEM_READING_ASK_RE.fullmatch(text.strip())
@@ -18234,6 +18273,10 @@ class ConversationRouter(RouterInterface):
                     _state_question(text, _DA_UPDATES_HERE_RE))):
                 return None
             text = local
+        # "In my Trash" names a local folder. Never read it when trying a
+        # remote question with its location removed (deliver=False).
+        if _home_trash_question(text) or _TRASH_FOLLOWUP.fullmatch(text.strip()):
+            return self._try_system_reading(text, t0) if deliver else None
         # The place readers take the "for updates" of "check for updates" for
         # a place. A sentence that is the update question from its first word
         # and ends at this machine names no other one.
@@ -18363,8 +18406,20 @@ class ConversationRouter(RouterInterface):
 
     def _try_system_reading(self, user_input: str, t0: float, *,
                             record: bool = True) -> "RouteResult | None":
+        if getattr(self, "_turn_forbids_tools", False):
+            return None
+        asks_trash = _home_trash_question(user_input)
+        if record and _TRASH_FOLLOWUP.fullmatch(user_input.strip()):
+            last = self._the_talk()[-2:]
+            asks_trash = (last == self._conv.history[-2:]
+                          and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]
+                          and _home_trash_question(last[0].content or ""))
+        if asks_trash and self._own_ask_provenance() is Provenance.USER_DIRECT:
+            return self._direct_answer_result(
+                user_input, _home_trash_answer(), "home_trash", "local", t0,
+                linkage=AnswerLinkage(kind="code", renderer="home_trash"), deliver=record)
         reading = _system_reading_query(user_input)
-        if reading is None or getattr(self, "_turn_forbids_tools", False):
+        if reading is None:
             return None
         noun, command = reading
         if not command:
