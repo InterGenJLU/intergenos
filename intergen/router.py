@@ -4758,6 +4758,10 @@ def offered_tool_schemas(registry, typed: "str | None") -> list:
     return registry.get_tool_schemas()
 
 
+_NO_WEB_ROUTE = ("This machine has no default network route, so I can't search the "
+                 "web right now. Connect to a network and ask again.")
+
+
 def web_search_route_notice() -> str | None:
     """State a missing route before offering a search, without sending a packet.
 
@@ -4766,8 +4770,7 @@ def web_search_route_notice() -> str | None:
     """
     if net_diagnostics.has_default_route():
         return None
-    return ("This machine has no default network route, so I can't search the "
-            "web right now. Connect to a network and ask again.")
+    return _NO_WEB_ROUTE
 
 
 # The conversational sentences an explicit lookup request may follow, each
@@ -11611,6 +11614,10 @@ class ConversationRouter(RouterInterface):
     # it tells of or acts on. The turn's exchange is written with them.
     _answers_names = _TurnNote(default=())
 
+    # Match only the latest delivered reply in this conversation. In
+    # particular a notice can arrive between a draft and "save that".
+    _last_notice = _TurnNote(default=None)
+
     """Routes user input through a priority chain to produce a response."""
 
     def __init__(self, *,
@@ -12265,6 +12272,9 @@ class ConversationRouter(RouterInterface):
             for name in _REQUEST_READINGS:
                 self._conv.turn.pop(name, None)
             self._conv.turn.update(readings)
+            self._last_notice = (
+                result.text if result.answer_linkage
+                and result.answer_linkage.kind in ("code", "clarify") else None)
             return result
 
     def _route_request(self, user_input: str, *, conversation_active: bool,
@@ -22141,6 +22151,18 @@ class ConversationRouter(RouterInterface):
                 break
             if prior_draft is None and last and last[-1].role == MessageRole.ASSISTANT:
                 prior_draft = last[-1].content
+                # A streamed fallback can arrive after the routing decision.
+                # Compare the whole answer so a draft may quote a notice.
+                text = (prior_draft or "").strip()
+                if text and (prior_draft == self._last_notice
+                             or text in (_NO_WEB_ROUTE, honest_action_fallback(),
+                                         honest_no_selfoffer_fallback())
+                             or (text.startswith('Nothing has been searched for "')
+                                 and text.endswith('". ' + _NO_WEB_ROUTE))):
+                    return self._direct_answer_result(
+                        user_input, "There's no draft to save.",
+                        "no_draft", "local", t0,
+                        linkage=AnswerLinkage(kind="code", renderer="no_draft"))
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
