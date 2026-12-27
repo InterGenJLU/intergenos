@@ -125,6 +125,10 @@ OUTSIDE_THE_LEAF = {
         "D M", "stays",
         "the labels of a what question's frame: doing and do name kinds of "
         "question, not forms handed to a verb reader"),
+    ("semantic.py", "_TYPO_FIXES", "-"): (
+        "D", "stays",
+        "the slips of the key a word is typed by (updat for update, updats "
+        "for updates): each word of its own, no mapping of a form to its verb"),
     ("router.py", "_ACTION_NOUN_VERB", "-"): (
         "D", "stays",
         "the nouns that point at an act already named (that install, the "

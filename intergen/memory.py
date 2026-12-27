@@ -616,8 +616,44 @@ _TRANSPARENCY_PATTERNS = [
         r"\b(?:everything|all)\b.{0,15}\byou(?:'ve| have)?\b.{0,12}"
         r"\b(?:know|remember|stored|saved|learned|got on me)\b",
         r"what (?:all )?do you (?:know|remember)\b",
+        # The whole request alone: "do you remember me when I was at school" and
+        # "list what you remember of the film" ask for something else.
+        r"^\s*(?:what (?:have i (?:told|asked)|did i (?:tell|ask)) you to remember"
+        r"|(?:please )?(?:list|show me|tell me) what you(?:'ve| have)? remember(?:ed)?"
+        r"|do you (?:still )?remember (?:me|anything about me)"
+        r"|what(?:'s| is| do you have) in your memory)\s*[?.!]*\s*$",
     ]
 ]
+
+# HOW ITS MEMORY WORKS. "Will you remember this tomorrow" was taken as a request
+# to remember, "do you forget everything when I close this" as one to forget, and
+# the rest reached the model, which said that nothing is kept from one
+# conversation to the next. The whole request is read: one named thing ("will you
+# remember my car") is another question.
+_WHAT_WAS_SAID = (
+    r"(?:me|this|that|it|(?:any|all) of (?:this|it|that)|everything|anything|things"
+    r"|(?:this|our|the) (?:conversation|chat|talk|session)s?"
+    r"|(?:what|everything|anything) (?:i|we)(?: have|['’]ve)? (?:just )?(?:said?|say|told|tell|talked? about|discuss(?:ed)?|typed?|wrote|write)"
+    r"(?: you)?(?: today| here| now)?)")
+_LATER_ON = (
+    r"(?:tomorrow|later(?: on)?|(?:for )?next time|next week|another day|in the future|from now on"
+    r"|(?:the next time|when|once|if|after) (?:i|we) [\w'’ -]{2,40}|after (?:a |the )?(?:restart|reboot)"
+    r"|between (?:our |my |different )?(?:conversations|chats|sessions))")
+_HOW_IT_REMEMBERS_RE = re.compile(
+    r"\s*(?:(?:so|and|but|hey|hi|hello|ok|okay|well)\b[\s,.!]*)*(?:"
+    r"(?:(?:if|when|once|after) i [\w'’ -]{2,40}, ?)?(?:(?:will|would) you|are you going to) (?:still |always |even )?"
+    rf"(?:(?:remember|recall|keep) {_WHAT_WAS_SAID}(?: {_LATER_ON})?"
+    # "Would you forget everything?" alone may ask for it to be done.
+    rf"|(?:forget|lose) (?:(?!everything|anything|things){_WHAT_WAS_SAID}(?: {_LATER_ON})?|{_WHAT_WAS_SAID} {_LATER_ON}))"
+    rf"|(?:do|can|could) you (?:still |always |even )?(?:remember|recall|keep) {_WHAT_WAS_SAID} {_LATER_ON}"
+    rf"|do you (?:always )?(?:forget|lose) (?:your memory|{_WHAT_WAS_SAID})(?: {_LATER_ON})?"
+    r"|do you (?:have|keep) (?:a |any )?memor(?:y|ies) (?:between|across|of) (?:our |my |different |past )?(?:conversations|chats|sessions|talks)"
+    r"|do you learn from (?:me|us|our (?:conversations|chats|talks)|what i (?:say|tell you|type))"
+    r"|how long (?:do|can|will) you remember(?: (?:things|this|it|me|what i (?:say|tell you)))?"
+    r"|how does your memory work|how do you remember(?: things)?"
+    r"|(?:can|could) (?:you remember (?:something|things) for me|(?:i|we) (?:make|have|get) you (?:to )?remember (?:something|things))"
+    r"|how (?:do|can) i (?:make|have|get) you (?:to )?(?:remember|forget) (?:something|things)"
+    r")\s*[?.!]*\s*", re.IGNORECASE)
 
 # "Do you have a memory?" asks whether what the assistant is told is kept, and
 # the store is the one place that knows. Left to the model it was told that
@@ -2106,6 +2142,14 @@ class MemoryManager:
         return _KEEPS_A_MEMORY_RE.fullmatch(message) is not None
 
     @staticmethod
+    def asks_how_it_remembers(message: str) -> bool:
+        """Whether the whole message asks what of a conversation is there later
+        ("will you remember this tomorrow?"). A "please" makes it a request."""
+        return (_HOW_IT_REMEMBERS_RE.fullmatch(message) is not None
+                and "please" not in message.lower()
+                and not MemoryManager.asks_whether_it_keeps_a_memory(message))
+
+    @staticmethod
     def asks_whether_it_is_lost(message: str) -> bool:
         """Whether "will you forget ..." in the request as typed may be a
         question about what will be lost, not a request (_WILL_YOU_FORGET_RE)."""
@@ -2274,6 +2318,18 @@ class MemoryManager:
         return ("Yes. What you ask me to remember, I remember in every "
                 "conversation until you ask me to forget it. It is stored on this "
                 "machine.\n\n" + self.format_transparency_response())
+
+    def format_how_it_remembers_response(self) -> str:
+        """The answer to "will you remember this tomorrow?": what goes from one
+        conversation to the next and what stays, then what is held now."""
+        return ("What you ask me to remember, I keep for every conversation "
+                "until you ask me to forget it. Say \"Remember that my printer "
+                "is in the study\", or later \"Forget my printer\".\n\n"
+                "Everything else stays in the conversation it was said in: a "
+                "new one begins without it. The old one is saved on this "
+                "machine. To go on with it, open **Sessions** (☰) in the "
+                "browser panel and select its title.\n\n"
+                + self.format_transparency_response())
 
     def format_forget_response(self, subject: str) -> str:
         """Execute a forget request and return the response."""

@@ -46,6 +46,7 @@ class Mutant:
 # claim's reading of the split, each found once.
 _DA_ATTEMPT = ("        _kind, since = claim.act\n"
                "        row = turn.dispatch.row if turn.dispatch is not None else None\n"
+               "        # The readings below take the text as typed, \"is bluetooh on\" among it.\n"
                "        _da = self._try_direct_answer(\n")
 _DA_SPLIT = ("        if turn.decomposition.needs_decomposition:\n"
              "            return Claim(\"direct_answer\", why=(\"skipped\", _s, (\n")

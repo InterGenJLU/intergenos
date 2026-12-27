@@ -71,7 +71,7 @@ def served():
     ("how do I turn off the monitor", "how do I turn off my computer", .841),
     ("how do I turn off the keyboard light", "how do I turn off my computer", .741),
     ("how do I encrypt a flash drive", "how do I encrypt my disk", .839),
-    ("how do I encrypt a folder", "how do I encrypt my disk", .845),
+    ("how do I encrypt one folder", "how do I encrypt my disk", .845),
     ("how do I see how much disk my packages use, with sudo?",
      "how do I see how much disk space I have", .769),
     ("how do I see how much space my installed packages take",

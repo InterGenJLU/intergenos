@@ -202,6 +202,10 @@ def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
             "goes to no server and to no cloud service on its own. Something leaves this machine only while you work on something the user "
             "asked: a web search, a network check, a software download, or a Phone-A-Friend question the user approves.")
     facts = []
+    if asked.holds(words, ("you remember", "you recall", "you forget", "your memory", "you learn")):
+        facts.append("What the user asks you to remember (\"remember that ...\"), you keep in every conversation until the user "
+                     "asks you to forget it. Everything else stays in its own conversation: a new one begins without it, and "
+                     "the user goes on with an old one through Sessions in the browser panel.")
     if "kept" in of:
         path, folder = _place(glass.default_glass_path()), _place(session_manager.SESSIONS_DIR)
         if glass.glass_enabled():

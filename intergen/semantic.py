@@ -133,6 +133,31 @@ _TYPO_FIXES = {
     "runnign": "running", "runing": "running", "runing": "running",
     "runnning": "running", "runnig": "running",
     "actvie": "active", "actie": "active", "enabld": "enabled",
+    # What a person asks this machine about, one slip of the key off: "what is
+    # the cpu tempeature" and "is bluetooh on" reached no reading, and the model
+    # guessed. A word that is a word of its own ("painter", "professor",
+    # "kennel") is left as it is typed.
+    **{slip: word for word, slips in {
+        "temperature": "tempeature temprature temperture tempature tempreature temperatur temparature temperatue",
+        "processor": "procesor proccessor proccesor processer processr",
+        "battery": "batery battry battary batterry baterry",
+        "bluetooth": "bluetooh blutooth bluetoth bluetoooth blutooh bluethooth",
+        "address": "adress addres adres addess", "connect": "conect connct conenct",
+        "connected": "conected connectd conneted", "connection": "conection connecton conneciton",
+        "update": "upadte udpate updaet updat updte", "updates": "upadtes udpates updaets updats updtes",
+        "upgrade": "upgarde upgrad", "install": "instal instll intsall insall", "uninstall": "uninstal unistall uninstll",
+        "password": "pasword passwrod passowrd", "screenshot": "screenshoot screnshot screeshot screenshto",
+        "version": "verison versoin vesion", "computer": "computr comptuer compter computor",
+        "keyboard": "keybord keybaord", "printer": "pritner priner", "volume": "volumn voulme",
+        "brightness": "brightnes brigthness britness", "resolution": "resoultion resolutoin", "monitor": "moniter",
+        "speakers": "speekers spekers", "microphone": "microphne micrphone", "browser": "broswer browsr",
+        "folder": "foldr fodler", "download": "donwload downlaod dowload", "space": "sapce spce spcae",
+        "disk": "dsik", "wireless": "wirless wireles", "internet": "internt intenet interent",
+        "network": "nework newtork", "screen": "scren sceen", "settings": "setings settigns settngs",
+        "program": "progam porgram", "application": "aplication", "calendar": "calender", "graphics": "grahpics",
+        "weather": "waether weahter wheather", "change": "chnage chagne", "check": "chekc chcek",
+        "what": "waht whta", "which": "whcih wich", "where": "wehre",
+    }.items() for slip in slips.split()},
 }
 
 # The marks a word is read without: a corrected word loses them.
@@ -149,6 +174,14 @@ def _fixed_word(word: str) -> str:
     elif lower in _TYPO_FIXES:
         return _TYPO_FIXES[lower]
     return word
+
+
+def spelt(text: str) -> str:
+    """The text as typed, with the misspelt words of _TYPO_FIXES corrected and
+    everything else as it stands; a word inside a name ("procesor.txt") is the
+    name's own."""
+    return re.sub(r"(?<![\w./@~'’-])[A-Za-z]+(?![\w/@~'’-]|\.\w)",
+                  lambda word: _TYPO_FIXES.get(word.group().lower(), word.group()), text)
 
 
 def _only_marks(text: str) -> bool:

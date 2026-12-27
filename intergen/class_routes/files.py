@@ -119,11 +119,17 @@ _WORDS = _form(rf"how many (?P<what>words|lines|characters|letters)(?: (?:are|do
                rf"(?: in {_FOLDER})?(?: (?:have|has|contain|hold))?")
 _ENDS = _form(rf"(?:what(?:'s|’s| is| are| does)|(?:show|read|give|print|display|get)(?: me| us)?) the (?P<end>first|top|last|final|bottom)(?: (?P<many>\d+|two|three|four|five|ten))?"
               rf" lines?(?: (?:of|in|from|the|my|file|text))* {_FILE}(?: in {_FOLDER})?(?: says?)?")
-# What the file tool's own steps read from "/" they read from "~" too: the
-# path is the last word of the request, and nothing follows it.
-_STEPS = tuple((re.compile(rf"^{_OPEN}(?:{words})(?: (?:the|this|my|file|text|contents?|of))* ~/[^\s\"'“”?*]*[^\s\"'“”?*.,!]$", re.IGNORECASE), step)
-               for words, step in ((r"summari[sz]e|explain|describe|analy[sz]e", "analyze_file"),
-                                   (r"(?:read|show|print|display)(?: me)?|what(?:'s|’s| is) in", "read_file")))
+# What the file tool's own steps read from "/" they read from "~" too. "Summarize
+# <path>" was read and "summarize <path> for me" was not: the model said that it
+# cannot open files.
+_AT = r"(?: (?:the|this|my|file|text|contents?|of|notes?|document|at|in|from))* (?P<path>~/[^\s\"'“”?*]*[^\s\"'“”?*.,!])"
+_STEPS = tuple((re.compile(rf"^{_OPEN}{words}(?:[, ]+(?:please|for me|to me|aloud|out loud|thanks|thank you))*$", re.IGNORECASE), step)
+               for words, step in (
+                   (rf"(?:summari[sz]e|sum up|explain|describe|analy[sz]e|tl;?dr:?|(?:give|write|make)(?: me)? (?:an? |the )?(?:(?:short|quick|brief) )?"
+                    rf"(?:summary|overview) of){_AT}", "analyze_file"),
+                   (rf"what(?:'s|’s| is){_AT} about", "analyze_file"),
+                   (rf"(?:(?:read|show|print|display)(?: me)?|what(?:'s|’s| is) in){_AT}", "read_file"),
+                   (rf"what does{_AT} (?:say|contain|hold)", "read_file")))
 
 
 def _hidden(path: str) -> bool:
@@ -826,14 +832,25 @@ def second_reading(router, turn, pair, typed: str):  # noqa: ANN001, ANN201
     return asked.answered(router, turn, told, "files") if told else None
 
 
+def at_its_place(router, turn, typed):  # noqa: ANN001, ANN201
+    """A file the request names by its path, read or summarized by the file
+    tool's own step; None where it names none, a hidden one or a folder."""
+    text = " ".join(typed.split()).rstrip("?!. ")
+    found, step = next(((found, step) for form, step in _STEPS if (found := form.match(text))), (None, ""))
+    if found is None or _hidden(found["path"]) or Path(found["path"]).expanduser().is_dir():  # what a folder holds is told below
+        return None
+    # As the person typed it, up to the path: the tool's step takes the last word.
+    head, path, _behind = turn.user_input.partition(found["path"])
+    result = router._try_keyword_match(head + path, match=MatchResult(
+        intent_id=step, score=1.0, layer="keyword", tool_name=step))
+    return result if result.handled else None
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     text = " ".join(typed.split())
-    step = next((step for form, step in _STEPS if form.match(text.rstrip("?!. "))), None)
-    place = text.rsplit(" ", 1)[-1].rstrip("?!.")
-    if step is not None and not _hidden(place) and not Path(place).expanduser().is_dir():  # what a folder holds is told below
-        result = router._try_keyword_match(turn.user_input.rstrip("?!. "), match=MatchResult(
-            intent_id=step, score=1.0, layer="keyword", tool_name=step))
-        return result if result.handled else None
+    read = at_its_place(router, turn, typed)
+    if read is not None:
+        return read
     for form, tell in _FORMS:
         found = form.match(text)
         if found:

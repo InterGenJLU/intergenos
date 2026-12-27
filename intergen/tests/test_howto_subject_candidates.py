@@ -36,7 +36,7 @@ def test_foreign_embedding_candidate_needs_a_strong_match(corpus, score, accepte
     with mock.patch.object(corpus, "_embeddings", object()), \
             mock.patch.object(corpus, "_retrieve_embedding",
                               return_value=(installer, score, False)):
-        entry, _ = corpus.retrieve("how do I check for updates")
+        entry, _ = corpus.retrieve("how do I look for updates")
     assert (entry is not None) is accepted
 
 

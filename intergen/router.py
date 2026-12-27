@@ -66,7 +66,7 @@ from intergen.decomposer import (PREPOSITIONAL_QUESTION, RUN_CLAUSE_BOUNDARY,
                                  turn_clauses, turn_forbids_tools,
                                  quoted_example, writing_with_context, written_content_spans)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
-                              BRING_UP_TO_DATE_REQUEST,
+                              BRING_UP_TO_DATE_REQUEST, asks_to_update_everything,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
                               WRITE_ADD, WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_DESTINATION, WRITE_THE_FOLLOWING, WRITE_WITH_BODY,
@@ -155,7 +155,7 @@ from intergen.safety import (
     stopped_cause_asked, stopped_request_kind, stopped_state_reply,
     stopped_subjects, trim_stopped_sentence,
 )
-from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
+from intergen.semantic import _TRAILING_FILLER, SemanticMatcher, spelt
 from intergen.request_frames import (
     command_frame_matches, command_frame_sub, command_quote_spans, named_after_its_kind, path_named,
     read_file_path, read_request_frame, request_phrase, strip_command_frame,
@@ -1725,6 +1725,7 @@ _STATE_READING_REQUEST_RE = re.compile(
     r"(?:tell(?:ing)?\s+me|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me"
     r"|list(?:ing)?(?:\s+me)?|let\s+me\s+(?:know|see)|check(?:ing)?"
     r"|look(?:ing)?\s+up|display(?:ing)?|confirm(?:ing)?|verify(?:ing)?"
+    r"|find(?:ing)?\s+out"
     r"|see(?=\s+(?:if|whether)\b))\b"
     r"|^i\s+(?:want|need|would\s+like|'d\s+like)\s+to\s+(?:know|see|check|"
     r"find\s+out)\b"
@@ -13845,8 +13846,12 @@ class ConversationRouter(RouterInterface):
                      ) -> "RouteResult | None":
         """A route of intergen/class_routes, asked with the turn and its text
         as it was typed: its answer, or None where it has none. Anything else
-        it gives is an error raised here, never handed on as an answer."""
-        result = class_routes.answerer(route)(self, turn, typed)
+        it gives is an error raised here, never handed on as an answer. A
+        misspelt word of the machine is read as the word it stands for ("is
+        bluetooh on"); what is looked for by a name of the person's, a file or
+        an application, keeps the name as it was typed."""
+        result = class_routes.answerer(route)(
+            self, turn, typed if route in ("files", "applications") else spelt(typed))
         if result is not None and not isinstance(result, RouteResult):
             raise TypeError(f"the route {route} gave a "
                             f"{type(result).__name__}, which is no answer")
@@ -14886,6 +14891,11 @@ class ConversationRouter(RouterInterface):
             self._trail_note("decompose", "info",
                              held_whole="a status question with an urgency or "
                                         "tone word")
+        # "check for updates and install them" is one request: its second half
+        # alone names nothing to install.
+        elif turn.decomposition.needs_decomposition and asks_to_update_everything(request.asked or request.text):
+            turn.decomposition = dataclasses.replace(turn.decomposition, needs_decomposition=False)
+            self._trail_note("decompose", "info", held_whole="the update of every package")
         else:
             from intergen.class_routes import services
             pair = services.list_then_restart(turn.original_input)
@@ -15004,6 +15014,7 @@ class ConversationRouter(RouterInterface):
                          act=("memory_operation", time.monotonic(), lapses, (recall,)))
         if not self._memory or not (
                 MemoryManager.asks_whether_it_keeps_a_memory(turn.original_input)
+                or MemoryManager.asks_how_it_remembers(turn.original_input)
                 or MemoryManager.remembers_a_fact(turn.user_input)
                 # A complete reset belongs to memory before a strong
                 # match can teach about RAM. Neither a split request nor
@@ -15296,6 +15307,9 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("direct_answer", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
+        if asks_to_update_everything(turn.user_input):
+            return Claim("direct_answer", why=("skipped", _s, (
+                ("reason", "the request is to install the updates, not whether there are any"),)))
         if self._asked_of_it(turn.user_input) is not None:
             return Claim("direct_answer", why=("skipped", _s, (
                 ("reason", "the question is of what the talk named last"),)))
@@ -15323,8 +15337,9 @@ class ConversationRouter(RouterInterface):
         (route_dispatch.Row.never_given)."""
         _kind, since = claim.act
         row = turn.dispatch.row if turn.dispatch is not None else None
+        # The readings below take the text as typed, "is bluetooh on" among it.
         _da = self._try_direct_answer(
-            turn.user_input, turn.original_input, turn.t0,
+            turn.user_input, spelt(turn.original_input), turn.t0,
             frozenset() if row is None else row.never_given, turn)
         _da_runs, self._probe_runs = (self._probe_runs or []), None
         _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
@@ -19355,6 +19370,14 @@ class ConversationRouter(RouterInterface):
             repeated = files.second_reading(self, turn, self._the_talk(latest_pair=True), original_input)
             if repeated is not None:
                 return repeated
+        # A file named by its path is read whatever kind the words around it
+        # were given ("give me a summary of ~/notes.txt"), a safety turn aside.
+        if (turn is not None and not self._turn_forbids_tools
+                and getattr(self, "_current_query_type", "") != "safety"):
+            from intergen.class_routes import files
+            named = files.at_its_place(self, turn, original_input or text)
+            if named is not None:
+                return named
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
             return None
         if (_UNNAMED_PROBLEM.fullmatch(" ".join((original_input or "").replace("’", "'").split()))
@@ -20838,6 +20861,11 @@ class ConversationRouter(RouterInterface):
             # this input on its own merits.
             lapses = True
 
+        # "Will you remember this tomorrow?" asks how the memory works, and holds
+        # the words of a request to remember, to forget and of a talk before.
+        if MemoryManager.asks_how_it_remembers(typed or user_input):
+            return lapses, ("how_it_remembers",)
+
         # A request to remember beside another request: the clause that opens
         # with a trigger is kept alone, its value ending at its clause, and the
         # rest is routed again as a request of its own (_act_memory_operation).
@@ -21102,9 +21130,11 @@ class ConversationRouter(RouterInterface):
             )
 
         # Transparency: "what do you know about me?", "do you have a memory?"
-        if operation in ("transparency", "keeps_a_memory"):
+        if operation in ("transparency", "keeps_a_memory", "how_it_remembers"):
             response = (self._memory.format_transparency_response()
                         if operation == "transparency"
+                        else self._memory.format_how_it_remembers_response()
+                        if operation == "how_it_remembers"
                         else self._memory.format_keeps_a_memory_response())
             return RouteResult(text=response, source="memory", handled=True,
                                answer_linkage=AnswerLinkage(
@@ -24425,6 +24455,13 @@ class ConversationRouter(RouterInterface):
                                                  "words": user_input,
                                                  "matched_input": user_input})
         typed, user_input = user_input, read_request_frame(user_input).text
+        if asks_to_update_everything(user_input):
+            # Ahead of the patterns: "run the updates" opens like a command to run.
+            return MatchResult(intent_id="manage_packages", score=1.0,
+                               layer="keyword", tool_name="manage_packages",
+                               keyword_evidence={"rule": "update_everything",
+                                                 "words": user_input,
+                                                 "matched_input": user_input})
         match = self._semantic._match_keywords(user_input)
         # A file's removal is no package's, nor is one of what no package has the name of. One that a place elsewhere
         # holds ("remove photo.jpg from my phone") keeps the answer that nothing was done there, and the
@@ -30756,6 +30793,8 @@ class ConversationRouter(RouterInterface):
             # "search for a video editor I could install" asks for a search: what
             # the person could do with what it finds is no install asked for.
             user_input = _package_wishes.without_what_could_be_done(user_input)
+            if asks_to_update_everything(user_input):
+                return {"action": "update"}
             user_input = self._REMOVES_A_PROGRAM_RE.sub("remove ", user_input)
             user_input = _INSTALLS_THE_UPDATES_RE.sub("update everything", user_input)
             low = user_input.lower()

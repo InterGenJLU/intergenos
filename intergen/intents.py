@@ -1202,6 +1202,39 @@ BRING_UP_TO_DATE_REQUEST = (
     r"(?:\s+package)?)\s+up[\s-]+to[\s-]+date" + _REQUEST_END
 )
 
+# "check for updates and install them", "run the updates", "make sure
+# everything is up to date": the update of every package in the words people
+# use, read as "update everything" is. The first was split at its "and", and
+# "install them" alone was asked which package it meant; the others reached the
+# model.
+_THE_UPDATES = (r"(?:(?:all|any|the|an?|my|of)\s+)*(?:(?:new|latest|newest|available|pending|waiting|"
+                r"outstanding|full|security|system|software|package)\s+)*(?:updates?|upgrades?|patches)")
+_PUT_THEM_IN = r"(?:(?:download|get)\s+and\s+)?(?:install|apply|run|do)"
+_THEN = r"\s*,?\s*(?:and\s+then|and|then)\s+"
+_WHAT_IS_FOUND = (
+    r"(?:(?:them|it|those|these|everything|all|any)(?:\s+(?:all|of\s+(?:them|it)))?"
+    r"(?:\s+(?:that\s+)?(?:you|it)\s+finds?|\s+(?:that\s+)?(?:there\s+)?(?:are|is)(?:\s+(?:available|there|needed))?)?"
+    r"|what(?:ever)?\s+(?:you\s+find|there\s+is)|" + _THE_UPDATES + r"(?:\s+(?:that\s+)?you\s+find)?)"
+    r"(?:\s*,?\s+if\s+(?:there\s+(?:are|is)(?:\s+any)?|you\s+find\s+(?:any|some)|any|needed|necessary))?")
+UPDATE_EVERYTHING_REQUEST = (
+    r"^(?:" + PACKAGE_REQUEST_FRAME + r")?(?:"
+    r"(?:(?:check|look|search|scan)\s+for|(?:check|see|find\s+out)\s+(?:if|whether)\s+there(?:\s+(?:are|is)|['’]s))\s+"
+    + _THE_UPDATES + r"(?:\s+(?:available|waiting|pending))?" + _THEN + _PUT_THEM_IN + r"\s+" + _WHAT_IS_FOUND
+    + r"|(?:find|get|download)\s+" + _THE_UPDATES + _THEN + _PUT_THEM_IN + r"\s+" + _WHAT_IS_FOUND
+    + r"|(?:(?:check|look|search)\s+for|check|find|get|download)\s+and\s+" + _PUT_THEM_IN + r"\s+" + _THE_UPDATES
+    + r"|(?:apply|run|do|perform|start|install)\s+" + _THE_UPDATES
+    + r"|(?:get|download)\s+(?:all\s+)?(?:the\s+)?(?:latest|newest)\s+(?:(?:system|software|package)\s+)?updates"
+    r"|make\s+sure\s+(?:that\s+)?(?:everything|(?:my|the|this)\s+(?:system|computer|machine|laptop|pc)"
+    r"|all\s+(?:of\s+)?(?:my|the)\s+(?:packages|programs|apps|software))\s+(?:is|are)\s+"
+    r"(?:all\s+|fully\s+)?up[\s-]+to[\s-]+date)" + _REQUEST_END
+)
+
+
+def asks_to_update_everything(text: str) -> bool:
+    """Whether the whole request asks for every package to be updated."""
+    return re.match(UPDATE_EVERYTHING_REQUEST, " ".join((text or "").split()), re.IGNORECASE) is not None
+
+
 # "is htop up to date?": the installed record against the package index,
 # answered in code (package_questions.currency_answer). Group 1 is the
 # package.

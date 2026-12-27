@@ -37,7 +37,7 @@ def choose(router, entry_id, score, *, keyword=False):
 
 
 @pytest.mark.parametrize("question", [
-    "how do I check for updates", "how do I check for system updates",
+    "how do I look for updates", "how do I check for system updates",
     "how do I see which packages are installed?",
 ])
 def test_weak_installer_match_does_not_answer_a_package_question(router, question):
@@ -87,5 +87,5 @@ def test_keyword_weak_foreign_subject_is_refused(router):
     corpus = router._howto
     chosen = next(e for e in corpus._entries if e.id == "igos-forge-install")
     with mock.patch.object(corpus, "_retrieve_keyword", return_value=(chosen, 0.50)):
-        answer, _ = router._try_explain("how do I check for updates")
+        answer, _ = router._try_explain("how do I look for updates")
     assert answer is None

@@ -515,6 +515,7 @@ _CHECKLIST = re.compile(
 # A first login is a circumstance. Ask for a starting point as well,
 # and match the entire turn so the name of an application stays with it.
 _DESKTOP = r"(?:inter\s?gen\s?os|(?:my|this|the|our) (?:new )?(?:computer|machine|pc|laptop|(?:operating )?system|os|desktop))"
+_NEW_ONE = r"a (?:new|fresh|clean) (?:computer|machine|pc|laptop|system|install(?:ation)?)"
 _FIRST_TIME = (
     rf"(?:(?:i'm |i am )?new (?:here|to (?:this|{_DESKTOP}))"
     rf"|(?:i(?:'ve| have)? )?(?:just )?(?:installed|finished installing)(?: {_DESKTOP})?"
@@ -525,7 +526,14 @@ _BEGIN = (r"(?:what (?:now|next)|what(?:'s| is) next|what (?:do|should|can) (?:i
 _FIRST_DAY = re.compile(
     rf"(?:{_FIRST_TIME}[,!.:? -]+{_BEGIN}"
     rf"|{_BEGIN} (?:after installing(?: {_DESKTOP})?|(?:on|after) (?:my |the )?first (?:login|boot))"
-    rf"|what (?:do|should|can) (?:i|we) do first (?:on|with) {_DESKTOP}"
+    rf"|what (?:do|should|can) (?:i|we) do first (?:on|with) (?:{_DESKTOP}|{_NEW_ONE})"
+    rf"|what (?:do|should|must) (?:i|we) (?:need to |have to )?(?:do|set up|configure|change|check)(?: first)? before (?:i|we) (?:can |start )?(?:to )?(?:use|using) (?:this|it|{_DESKTOP})"
+    r"(?: (?:daily|every day|for real|for work|as my (?:main|daily) (?:computer|machine|system|driver)))?"
+    rf"|what (?:do|should|must) (?:i|we) (?:need to |have to )?(?:set up|configure) first(?: (?:on|with) (?:{_DESKTOP}|{_NEW_ONE}))?"
+    rf"|(?:is there anything|do (?:i|we) have) (?:to|(?:that )?(?:i|we) (?:should|need to|have to|must)) (?:set up|configure) first(?: (?:on|with) {_DESKTOP})?"
+    rf"|what(?:'s| is| are) the first (?:things?|steps?) (?:(?:i|we) should do|to do|to take)? ?(?:on|with|after installing|after setting up) (?:{_DESKTOP}|{_NEW_ONE})"
+    rf"|(?:(?:can|could|would) you )?(?:please )?(?:walk|take|guide|talk) me through (?:the )?(?:(?:first|initial|basic|system|computer|machine|desktop) )*(?:set ?up|first steps|setting (?:this|it|{_DESKTOP}) up|setting up (?:this|it|{_DESKTOP}))(?: (?:of|on|for) (?:this|it|{_DESKTOP}))?"
+    rf"|(?:(?:can|could|would) you )?(?:please )?help me (?:set up {_DESKTOP}|set {_DESKTOP} up|get started (?:on|with) {_DESKTOP})"
     rf"|(?:how|where) (?:do|can|should) (?:i|we) (?:start|begin|get started) (?:on|with) {_DESKTOP})", re.I)
 _TOUR = re.compile(rf"what (?:can|could) (?:i|we) do (?:on|with|using) {_DESKTOP}", re.I)
 _BOOK = r"(?:(?:offline|online|local) )?(?:manual|user (?:manual|guide)|wiki|documentation|docs)"
@@ -555,6 +563,14 @@ _NEWER = re.compile(
 _CHANGES = re.compile(
     rf"(?:what(?:'s| is|s) new (?:in|with) {_RELEASE}|what (?:has )?changed in {_RELEASE}"
     r"|where (?:do|can) i (?:read|find) the (?:intergenos )?release notes)", re.I)
+
+
+# The commands themselves are asked for, with or without the shape they are to have.
+_UPDATE_COMMANDS = re.compile(
+    r"(?:(?:can|could|would) you )?(?:please )?(?:show|give|tell|list)(?: me)? (?:the |all the )?"
+    r"(?:(?:system |package |pkm )?(?:update|upgrade) commands?|commands? (?:to|for|that) (?:update|updates|updating|upgrade|upgrading)"
+    rf"(?: (?:everything|all (?:my )?packages|{_DESKTOP}))?)"
+    r"(?: in a (?:code|command) block)?(?:,? (?:and |with )(?:a |one )?(?:short )?comments?(?: (?:on|for|to|beside) (?:each|every)(?: (?:one|line|command))?)?)?", re.I)
 
 
 def asks_for_manual_again(text: str) -> bool:
@@ -623,6 +639,17 @@ def everyday_program(query: str) -> str:
     return "everyday-word-app" if _EVERYDAY_PROGRAM.fullmatch(said) else ""
 
 
+# The openings of a question, as the texts here list them.
+_A_QUESTION = re.compile(r"(?:what|which|how|where|when|why|who|is|are|can|could|do|does|should|show me the|walk me through)\b")
+
+
+def _listed_form(text: str) -> str:
+    """A question in the form two of them are compared by, or "" where it is none."""
+    said = " ".join(text.casefold().replace("’", "'").split()).rstrip("?.! ")
+    said = re.sub(r"^(?:please )?(?:(?:can|could|would) you )?(?:please )?(?=\w+ me\b)", "", said)
+    return said if _A_QUESTION.match(said) else ""
+
+
 def named_outright(query: str) -> str:
     """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
@@ -643,7 +670,8 @@ def named_outright(query: str) -> str:
     if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:(?:this|that|one|a|the|a single|a specific) )"
                     r"(?:package|app|application|program)[?!.]*", said, re.I):
         return "pkm-update-one"
-    if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:everything|all (?:my )?packages)[?!.]*", said, re.I):
+    if (re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:everything|all (?:my )?packages)[?!.]*", said, re.I)
+            or _UPDATE_COMMANDS.fullmatch(said.rstrip("?.!"))):
         return "pkm-update-system"
     setup = installation_question(said)
     if setup:
@@ -981,9 +1009,22 @@ class HowtoCorpus:
         """
         explain: "dict | None" = {} if glass.path_active() else None
         entry, score = self._retrieve(query, threshold, strong, explain, accept=accept)
+        if entry is None and (listed := self.own_question(query)) is not None:
+            entry, score = listed, 1.0
+            if explain is not None:
+                explain.update(backend="listed", threshold=1.0, best_score=1.0,
+                               best_entry=listed.id, reason="the text lists this very question")
         if explain is not None:
             glass.path_note("retrieval", store="howto", query=query, **explain)
         return entry, score
+
+    def own_question(self, query: str) -> "HowtoEntry | None":
+        """The entry that lists this very question, word for word. Its likeness was
+        weighed like any other's, and 26 of the 965 questions written for a text
+        went to the model. A request to act ("open a spreadsheet") is not read here."""
+        asked = _listed_form(query or "")
+        return next((entry for entry in self._entries if self._eligible(entry)
+                     and any(_listed_form(trigger) == asked for trigger in entry.triggers)), None) if asked else None
 
     def _retrieve(self, query: str, threshold: float | None, strong: bool,
                   explain: "dict | None", *,
