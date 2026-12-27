@@ -3373,6 +3373,24 @@ class _DraftFile:
     filename: str | None = None
 
 
+_LOCAL_FILE_LABEL = re.compile(
+    r"""\s+(?:called|named|with\s+the\s+name)\s+(?P<quote>['"]?)"""
+    r"(?P<name>[\w.-]+\.\w+)(?P=quote)\s*[.!?]*\s*$", re.I)
+
+
+def _local_file_label(text: str) -> re.Match | None:
+    """Match a trailing file name only after a complete local folder request."""
+    folder = _USER_FOLDER_TAIL_RE.search(text)
+    if not folder or folder[1].lower() not in {"desktop", "documents", "downloads"}:
+        return None
+    if not re.fullmatch(
+            r"\s*(?:please,?\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?"
+            r"(?:create|make|write|save)\s+(?:me\s+)?a\s+(?:plain\s+)?(?:text\s+)?file\s+",
+            text[:folder.start()], re.I):
+        return None
+    return _LOCAL_FILE_LABEL.fullmatch(text, folder.end())
+
+
 def _writing_in_a_folder(question: str) -> _DraftFile | None:
     """Separate a local destination from the requested contents of a file."""
     if not _USER_FOLDER_TAIL_RE.search(question):
@@ -3393,7 +3411,7 @@ def _writing_in_a_folder(question: str) -> _DraftFile | None:
 
     file = re.fullmatch(r"(?:create|make|write|save)\s+(?:me\s+)?a\s+(?:text\s+)?file\s+(.+)",
                         text.rstrip(".!?"), re.I)
-    if not file:
+    if not file or _local_file_label(text):
         return None
     rest = file[1]
     # The name and place can stand on either side of one another. The
@@ -7178,8 +7196,12 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
     #    code's own words (_create_offer_or_refusal), never staged as a create.
     if ("file" in low and _FILE_CREATE_VERB_RE.search(low)
             and not (prior_draft and _SAVE_DRAFT_RE.search(low))):
-        nmatch = _FILE_NAME_RE.search(user_input)
-        name = (nmatch.group(1) or nmatch.group(2)) if nmatch else None
+        nmatch = _local_file_label(user_input)
+        if nmatch:
+            name = nmatch["name"]
+        else:
+            nmatch = _FILE_NAME_RE.search(user_input)
+            name = (nmatch.group(1) or nmatch.group(2)) if nmatch else None
         pm = _FILE_PATH_RE.search(user_input)
         if ability_question and not name and not _path_names_a_file(pm, home):
             return None
@@ -22659,7 +22681,11 @@ class ConversationRouter(RouterInterface):
                 self._record(result, t0, "file_lifecycle_refusal")
                 return result
             spec = again
-        if self._action_place("write_file", user_input) is not None:
+        # Keep the folder in the place check. Only the final file label
+        # belongs to the offer alone, never a second destination.
+        label = _local_file_label(user_input)
+        place_request = user_input[:label.start()] if label else user_input
+        if self._action_place("write_file", place_request) is not None:
             return self._another_place_read(user_input, "write_file", "file_lifecycle")
         return self._offer_the_file_act(spec, user_input, t0)
 

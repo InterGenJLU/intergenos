@@ -97,7 +97,10 @@ def private_home():
 
 
 @pytest.mark.parametrize("locked, verdict", list(product([True, False], ["deny", "allow_once"])))
-@pytest.mark.parametrize("example", [REQUESTS[2], REQUESTS[5]])
+@pytest.mark.parametrize("example", [
+    REQUESTS[2], REQUESTS[5],
+    ("Create a file on my desktop called ideas.txt", None, "Desktop/ideas.txt", ""),
+])
 def test_only_a_reviewed_file_receives_the_finished_text(
         locked, verdict, example, private_home, monkeypatch):
     from intergen.tests import tool_process_fixture as fixture
@@ -186,3 +189,36 @@ def test_a_folder_and_a_filename_both_belong_to_the_offer(locked, tail, tmp_path
     assert [m.content for m in chat.call_args.args[0] if m.role == MessageRole.USER][-1] == writing
     offer = router._conv.pending_action_offer
     assert offer and offer[3] == dict(path=str(tmp_path / "Desktop/Ferry.txt"), content=body)
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("place, folder", [
+    ("on my desktop", "Desktop"), ("in Documents", "Documents"),
+    ("in my Downloads folder", "Downloads"),
+])
+@pytest.mark.parametrize("label", ["called", "named", "with the name"])
+def test_the_name_after_the_folder_is_the_files(locked, place, folder, label, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / folder / "ideas.txt"
+    path.parent.mkdir()
+    router = router_without_a_model(locked=locked)
+    with this_machine(router, route=True):
+        answer = router.route(f"Create a file {place} {label} ideas.txt")
+    assert answer.source == "file_lifecycle_offer", answer.text
+    assert str(path) in answer.text
+    assert router._conv.pending_action_offer[3] == dict(
+        path=str(path), content="", create_only=True)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("place", [
+    "on my other desktop called ideas.txt",
+    "on that laptop named ideas.txt",
+    "on my desktop called ideas.txt on another computer",
+])
+def test_another_machine_is_not_a_local_file_destination(place):
+    router = router_without_a_model(locked=True)
+    with this_machine(router, route=True):
+        answer = router.route("Create a file " + place)
+    assert "only act on and read this machine" in answer.text
+    assert not router._conv.pending_action_offer
