@@ -9080,6 +9080,65 @@ def render_system_reading(user_input: str, call: ToolCall,
     return None
 
 
+# A weather word can name the subject of an explanation or a physical
+# property. Both the location question and the offer must yield in that
+# case, even without an embedding model. A request for conditions at a
+# particular time or nearby still needs a place.
+_WEATHER_CONCEPT_RE = re.compile(
+    r"\b(?:weather|rain|snow|temp(?:erature)?|forecast|sunrise|sunset|how\s+(?:hot|cold|warm))\b", re.I)
+_WEATHER_CONDITIONS_RE = re.compile(
+    r"\b(?:now|today|tonight|tomorrow|yesterday|current(?:ly)?|outside|near\s+me|around\s+here"
+    r"|this\s+(?:morning|afternoon|evening|weekend)|next\s+(?:week|month))\b", re.I)
+_WEATHER_EXPLANATION_RE = re.compile(
+    r"\bwhat(?:['’]?s|\s+is)\s+(?:weather|rain|snow|temperature|a\s+forecast)\s*[?!.]*$"
+    r"|\b(?:difference|relation(?:ship)?)\s+between\b"
+    r"|\b(?:definition|meaning|history|cause|effects?|impact)\s+of\b"
+    r"|\b(?:what|which)\s+(?:causes?|units?|role|effect)\b"
+    r"|\b(?:how|why)\s+(?:do|does|is|are|would)\b(?:\s+\S+){0,8}\s+"
+    r"(?:affect|influence|differ|different|forms?|formed|measured|measure|study|define|relate|vary|change|work)\b"
+    r"|\bwhy\s+does\s+it\s+(?:rain|snow)\b"
+    r"|\bwhat\s+does\b[^?!.]*\b(?:mean|have\s+to\s+do\s+with)\b"
+    r"|\b(?:average|normal|typical|boiling|freezing|melting|body)\s+(?:\w+\s+){0,3}temperature\b"
+    r"|\b(?:temperature|how\s+(?:hot|cold|warm))\b[^?!.]*\b"
+    r"(?:boils?|melts?|freezes?|evaporates?|have\s+to\s+be|need\s+to\s+be)\b"
+    r"|\b(?:historical\s+record|record\s+(?:high|low|for)|ever\s+recorded|on\s+average)\b", re.I)
+
+
+def _general_weather_question(text: str) -> bool:
+    if not _WEATHER_CONCEPT_RE.search(text) or _WEATHER_CONDITIONS_RE.search(text):
+        return False
+    if _WEATHER_EXPLANATION_RE.search(text):
+        return True
+    # Temperature is a property of the subject the person names. Read it
+    # as local conditions only with a place, time or weather context, or
+    # when the person asks for the reading alone ("how hot is it?").
+    if not re.search(r"\b(?:temp(?:erature)?|how\s+(?:hot|cold|warm))\b", text, re.I):
+        return False
+    if (_THIS_MACHINE_PART_RE.search(text) or _WEATHERS_PLACE_RE.search(text)
+            or _A_WEATHERS_TIME_RE.search(text)
+            or re.search(r"\b(?:weather|forecast|outdoors?|here|there|local|out|air\s+temperature)\b", text, re.I)):
+        return False
+    return not re.search(
+        r"\b(?:how\s+(?:hot|cold|warm)\s+(?:is|was|will|does)\s+it\b"
+        r"|(?:^|what(?:['’]?s|\s+is)?\s+|tell\s+me\s+|check\s+)(?:the\s+)?"
+        r"temp(?:erature)?(?:\s+is\s+it)?(?:\s+in\s+(?:degrees?\s+)?"
+        r"(?:celsius|fahrenheit|kelvin|[cfk]))?\s*[?!.]*$)", text, re.I)
+
+
+def _external_subject_text(text: str) -> str:
+    """Ignore words inside file names when looking for a live subject.
+
+    Keep the original turn for the file reader and for any separate request.
+    Read a quoted path with spaces as a whole before handling simple paths.
+    """
+    if "/" not in text:
+        return text
+    path = _path_named(text)
+    if path:
+        text = text.replace(path, " ", 1)
+    return _DA_DISK_USAGE_PATH_RE.sub(" ", text)
+
+
 # D2 — EXTERNAL basics (weather / daylight / a nearby place's hours). These are
 # LOCATION-DEPENDENT. The capability surface today: web_search SHIPS (AUTO), but
 # NO location source exists in the tree — so the location-known ack-fetch-report
@@ -9104,7 +9163,7 @@ _DA_EXTERNAL_SUBJECT_RE = re.compile(
     r"(?:weather|forecast|temperature|sunset|sunrise|daylight|store\s+hours)"
     r"(?:\s+(?:in|for)\s+(?!(?:is|was|looks|seems|feels)\b)[\w.-]+)?\b"
     r"|^(?:(?:cheapest|cheap|top\s+rated|nearest|good)\s+)?"
-    r"(?:restaurants?|gas|movie\s+showtimes|sushi\s+place|urgent\s+care"
+    r"(?:restaurants?|pizza|gas|movie\s+showtimes|sushi\s+place|urgent\s+care"
     r"|somewhere\s+good\s+to\s+eat)\s+(?:near\s+me|around\s+here)"
     r"(?:\s+(?:today|tonight|tomorrow|open\s+late))?\s*[?.!]*$",
     re.IGNORECASE)
@@ -18036,14 +18095,19 @@ class ConversationRouter(RouterInterface):
                 failed_out="_DEFINITIONAL_MARKET_RE", fail_outs_tested=_tested,
                 reason="a definitional market question with no "
                        "value cue (_MARKET_VALUE_CUE_RE)"), ())
+        if _general_weather_question(text):
+            return ("declines", _fields(
+                failed_out="_general_weather_question", fail_outs_tested=_tested,
+                reason="a general question about a phenomenon or property"), ())
         # The weather of a named place is live data in every wording the external
         # entry reads ("is it warm in madrid today"); what is usual there failed out above.
-        _weather = _live_weather_of_a_place(text)
-        if not _weather and not _asks_for_external_data(text):
+        subject_text = _external_subject_text(text)
+        _weather = _live_weather_of_a_place(subject_text)
+        if not _weather and not _asks_for_external_data(subject_text):
             return ("declines", _fields(
                 failed_out="_asks_for_external_data", fail_outs_tested=_tested,
                 reason="no question for a named external datum"), ())
-        _subject = _first_named(text, (
+        _subject = _first_named(subject_text, (
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
             ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
             ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE))) or (
@@ -18933,9 +18997,11 @@ class ConversationRouter(RouterInterface):
         is read with the names of ``turn`` where one is given, and the names
         it was read with are left on the turn (_holding_the_names), so the
         later stage reads the machine no more that turn."""
-        text = _external_question(user_input)
+        text = _external_question(_external_subject_text(user_input))
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)
                 or _nearby_purchase_question(text)):
+            return None
+        if _general_weather_question(text):
             return None
         part = _THIS_MACHINE_PART_RE.search(text)
         if part and _asks_about_this_machine(text):
@@ -22676,7 +22742,7 @@ class ConversationRouter(RouterInterface):
         if asked_after and _asks_how(asked_after):
             normalized = asked_after
         prior = bool(_asks_how(normalized))
-        if _general_reading_question(normalized):
+        if _general_reading_question(normalized) or _general_weather_question(normalized):
             return prior, (), (), None
         # WHAT THE TURN NAMES OUTRIGHT, the assistant itself or the whole
         # computer asked to restart or to turn off, has its one text, said as a
