@@ -30,7 +30,8 @@ configure() {
                 --with-gettext               \
                 --enable-mbstring            \
                 --disable-mbregex            \
-                --with-readline
+                --with-readline              \
+                ac_cv_prog_PHP=
 }
 
 build() {
