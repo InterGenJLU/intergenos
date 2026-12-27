@@ -6,10 +6,9 @@ The capability-denial screen reads the assistant telling the person it cannot
 do what a code path does; nothing read the opposite. On the 2B's network-down
 turn ("I can't reach any websites", 2026-11-03), offered no tool on the locked
 floor where the machine had no network route, the regeneration the denial
-screen accepted told the person "As an AI assistant, I have the capability to
-access and interact with the internet if I need to." and it was delivered; on
-a write-to-path ask on the same floor the delivered draft said "To write the
-word "hello" to this file, I can use the `echo` command." on a turn that ran
+screen accepted claimed web access without an offered tool or route. It was
+delivered. On a write-to-path ask on the same floor the delivered draft said
+"To write the word "hello" to this file, I can use the `echo` command." on a turn that ran
 nothing, for a redirection no tool here runs. Both are held verbatim below.
 
 The denial screen now reads, beside a denial, a first-person claim of a reach

@@ -5,9 +5,9 @@ request with, in its completed and perfect forms.
 
 The completed forms were built from tool_acts.TOOL_ACTS alone, and the
 keyword tables lead a request with 51 verbs of their own, so on a turn that
-ran nothing "I captured a screenshot.", "I've created the file
-/tmp/note.txt." and "I fetched the package gimp." read clean and were
-delivered (2026-11-10). The forms now read tool_acts.TABLE_ACTS too: each
+ran nothing, completed claims of a screenshot, a file creation at
+/tmp/note.txt and a package fetch read clean and were delivered (2026-11-10).
+The forms now read tool_acts.TABLE_ACTS too: each
 verb beside a noun of its own tool, alone when its completed form claims an
 act alone, and a file tool's act beside a path. The presentation and
 explanation idioms the forms were measured on first stay clean, and so does
