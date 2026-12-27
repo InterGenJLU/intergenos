@@ -38,9 +38,9 @@ This list runs once before Tails boots. Every item is either ready or surfaced t
   - Drive #4 = sealed cold-spare; opened only on catastrophic mid-ceremony failure
 - **4 × Nitrokey 3 NFC tokens**, labeled by physical custody:
   - NK#1 = primary maintainer's daily-use token (post-ceremony)
-  - NK#2 = off-site bank safe deposit box backup
+  - NK#2 = primary maintainer's second token, kept apart from the first
   - NK#3 = secondary maintainer (Ethan Bambock) primary-use token
-  - NK#4 = secondary maintainer's hardened-storage backup (fireproof safe)
+  - NK#4 = secondary maintainer's second token, kept apart from the first
 - **Paper for paperkey backup.** Plain printer paper.
 - **Pen.** New PINs are written on paper at the time they are set; never stored electronically.
 - **Printer** connected to the workstation (NOT the air-gapped laptop). Paperkey output is plain text.
@@ -230,12 +230,12 @@ Per the InterGenOS project log convention, append the ceremony-completion record
 
 | Artifact | Destination |
 |---|---|
-| Drive #3 (with master-backup.luks) | On-site fireproof safe |
+| Drive #3 (with master-backup.luks) | Offline and locked away |
 | Nitrokey #1 | Stays with primary maintainer |
-| Nitrokey #2 | Off-site bank safe deposit box (next bank-business-day) |
+| Nitrokey #2 | Kept apart from the first (next business day) |
 | Nitrokey #3 | Secondary maintainer (overnight ship) |
-| Nitrokey #4 | Secondary maintainer's fireproof safe (overnight ship) |
-| Paperkey copy #1 | On-site fireproof safe (with Drive #3) |
+| Nitrokey #4 | Secondary maintainer, kept apart from the first (overnight ship) |
+| Paperkey copy #1 | Locked away with Drive #3 |
 | Paperkey copy #2 | Second location, chosen at ceremony time |
 | Drive #4 (sealed) | Spare-pool storage |
 

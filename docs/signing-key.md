@@ -20,7 +20,7 @@ This page is the **canonical fingerprint publication** for the release signing k
 | Master fingerprint | `5597 A3E0 587B 2530 06D0  DD7B 8C50 8261 8208 3050` |
 | Encryption subkey fingerprint | `62C7 E2C3 0908 823D AF5E  4EBF 917B 649E 00F2 868C` |
 | Signing subkey [NK#1] | `D7AA 641D 81AC D690 C5AD  865E 7276 E14D D888 6BFE` (Nitrokey 3 NFC, OpenPGP serial `B9753481`; project daily-driver, also holds the EFI vendor cert in PIV slot 9c) |
-| Signing subkey [NK#2] | `81DD 223F 9BA9 B3F2 AFBF  FC5A FA24 B042 975F 775E` (Nitrokey 3 NFC, OpenPGP serial `43D33126`; local backup token) |
+| Signing subkey [NK#2] | `81DD 223F 9BA9 B3F2 AFBF  FC5A FA24 B042 975F 775E` (Nitrokey 3 NFC, OpenPGP serial `43D33126`; second token, kept apart from the first) |
 | Signing subkey [NK#3] | `B34D 3D3F B5EA DFC4 80ED  BDB0 D3C5 DF2C C73B 67ED` (Nitrokey 3 NFC, OpenPGP serial `730D5185`; secondary maintainer's daily-driver) |
 | Signing subkey [NK#4] | `99B3 E755 5064 180D C9CE  3284 32AE E441 15DE AAED` (Nitrokey 3 NFC, OpenPGP serial `CC1D07E3`; secondary maintainer's backup) |
 | EFI-binary signing cert | CN `InterGenOS Secure Boot CA`, on Nitrokey #1 PIV slot 9c |

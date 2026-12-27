@@ -260,7 +260,7 @@ The signing-ceremony procedure documented in `docs/research/installer/signing_ke
 The release plan uses four physical Nitrokeys:
 
 - **#1** — primary daily-driver (lives with the maintainer)
-- **#2** — home-safe backup
+- **#2** — second token, kept apart from the first
 - **#3** — secondary maintainer's daily-driver
 - **#4** — secondary maintainer's backup
 

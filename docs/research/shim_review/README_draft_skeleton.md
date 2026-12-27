@@ -110,9 +110,9 @@ InterGenOS shim requires firmware that trusts the 2023 CA.
 - **Email:** `security@intergenstudios.com` (role address; mail routed to founder; published in `/.well-known/security.txt` and in the project's `SECURITY.md`)
 - **PGP key (master):** `5597 A3E0 587B 2530 06D0 DD7B 8C50 8261 8208 3050` (RSA-4096; project-role UID `InterGenOS Project Signing Key (primary) <intergenos-primary@intergenstudios.com>`; generated air-gapped on Tails 7.7 during ceremony 2026-05-05; no expiry on master)
 - **Release-signing subkey [S1]:** `D7AA 641D 81AC D690 C5AD 865E 7276 E14D D888 6BFE` (Nitrokey 3 NFC, serial `B9753481`; primary-maintainer daily-driver release-signing token; 2-year expiry to 2028-05-04. UIF=on per ceremony — touch required per signing operation.)
-- **Release-signing subkey [S2]:** `81DD 223F 9BA9 B3F2 AFBF FC5A FA24 B042 975F 775E` (Nitrokey 3 NFC, serial `43D33126`; primary-maintainer off-site bank-SDB token; 2-year expiry to 2028-05-04. UIF=on.)
+- **Release-signing subkey [S2]:** `81DD 223F 9BA9 B3F2 AFBF FC5A FA24 B042 975F 775E` (Nitrokey 3 NFC, serial `43D33126`; primary-maintainer second token, kept apart from the first; 2-year expiry to 2028-05-04. UIF=on.)
 - **Release-signing subkey [S3]:** `B34D 3D3F B5EA DFC4 80ED BDB0 D3C5 DF2C C73B 67ED` (Nitrokey 3 NFC, serial `730D5185`; secondary-maintainer daily-driver release-signing token; 2-year expiry to 2028-05-04. UIF=on.)
-- **Release-signing subkey [S4]:** `99B3 E755 5064 180D C9CE 3284 32AE E441 15DE AAED` (Nitrokey 3 NFC, serial `CC1D07E3`; secondary-maintainer off-site fireproof-safe token; 2-year expiry to 2028-05-04. UIF=on.)
+- **Release-signing subkey [S4]:** `99B3 E755 5064 180D C9CE 3284 32AE E441 15DE AAED` (Nitrokey 3 NFC, serial `CC1D07E3`; secondary-maintainer second token, kept apart from the first; 2-year expiry to 2028-05-04. UIF=on.)
 - **Encryption subkey [E]:** `62C7 E2C3 0908 823D AF5E 4EBF 917B 649E 00F2 868C` (RSA-4096; on-disk in LUKS master backup; not card-bound; used for PGP-encrypted security reports per `SECURITY.md`; 2-year expiry to 2028-05-04.)
 - **Key publication:** Master pubkey LIVE on `keys.openpgp.org` (email-verified at `intergenos-primary@intergenstudios.com`) AND `keyserver.ubuntu.com`; cross-published in `docs/signing-key.md` (canonical fingerprint page) and `docs/signing-key.asc` (armored pubkey, second offline-verifier source).
 
@@ -479,14 +479,14 @@ The SHA-256 here is the canonical attestation for the shim binary specifically. 
 Per `docs/research/installer/signing_key_custody_2026-04-18.md` and the executed ceremony of 2026-05-05:
 
 - **Root CA private key (master keypair):** generated air-gapped on a Tails 7.7 boot from amnesic USB on 2026-05-05. RSA-4096, no expiry on master. UID `InterGenOS Project Signing Key (primary) <intergenos-primary@intergenstudios.com>` (project-role identity). Master fingerprint `5597A3E0587B253006D0DD7B8C50826182083050`. Stored only as:
-  - LUKS-encrypted backup on dedicated USB drive (Drive #3, on-site fireproof safe); revocation cert co-resident
-  - Paperkey printout × 2 (one on-site, one offsite)
+  - LUKS-encrypted backup on dedicated USB drive (Drive #3, offline and locked away); revocation cert co-resident
+  - Paperkey printout × 2, kept apart from each other
   - Never present on any networked machine
 - **Release-signing subkeys [S1]–[S4]:** four subkeys of the master, each keytocarded to a Nitrokey 3 NFC hardware token during the air-gapped session, all UIF=on (touch required per signing operation), 2-year expiry to 2028-05-04. Custody:
   - **[S1]** → Nitrokey #1 (`B9753481`) — primary maintainer daily-driver
-  - **[S2]** → Nitrokey #2 (`43D33126`) — primary maintainer off-site bank-SDB
+  - **[S2]** → Nitrokey #2 (`43D33126`) — primary maintainer, second token, kept apart from the first
   - **[S3]** → Nitrokey #3 (`730D5185`) — secondary maintainer daily-driver
-  - **[S4]** → Nitrokey #4 (`CC1D07E3`) — secondary maintainer off-site fireproof safe
+  - **[S4]** → Nitrokey #4 (`CC1D07E3`) — secondary maintainer, second token, kept apart from the first
   
   Symmetric custody across both maintainers: each holds one daily-use NK + one hardened-offline NK at separate physical locations. No single-location loss revokes the chain.
 - **Encryption subkey [E]** (`62C7E2C30908823DAF5E4EBF917B649E00F2868C`) — RSA-4096, on-disk in LUKS master backup; not card-bound. Used for PGP-encrypted security reports per `SECURITY.md`.

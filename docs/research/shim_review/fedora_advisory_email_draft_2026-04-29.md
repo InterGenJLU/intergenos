@@ -56,7 +56,7 @@ items most likely to surface review concerns.
 > `SOURCE_DATE_EPOCH` and `--recurse-submodules --shallow-submodules`
 > clone. Vendor cert custody is offline — Nitrokey 3 NFC tokens, a
 > Tails-based air-gapped key-generation ceremony, and a four-card
-> distribution (daily / home-safe / safety-deposit-box / spare).
+> distribution (one in daily use, the others kept apart).
 >
 > Our specific questions:
 >

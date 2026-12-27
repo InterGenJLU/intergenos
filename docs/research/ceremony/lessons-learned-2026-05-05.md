@@ -23,7 +23,7 @@ This document is a record of what worked, what bit us repeatedly, and what the v
 |---|---|---|
 | Master pubkey | `keys.openpgp.org` (FP-indexed + email-verified), `docs/signing-key.asc` | Published 2026-05-05 |
 | Master secret | LUKS volume on Drive #3 (`master-backup.luks`, 50 MB) | Owner-only physical custody; LUKS pass on paper |
-| Paperkey (base16) | Printed × 2 (home safe + offsite), `paperkey-5597A3E0.txt` was on Drive #2 (shredded post-ceremony) | Use only for absolute-disaster recovery |
+| Paperkey (base16) | Printed × 2 (kept apart), `paperkey-5597A3E0.txt` was on Drive #2 (shredded post-ceremony) | Use only for absolute-disaster recovery |
 | Revocation cert | Inside the LUKS volume alongside the master secret | Plus a paperkey of the master, paperkey of the revocation cert |
 | 4× signing subkeys | Keytocard'd to NK#1–#4 slot 1, UIF=on, 2y expiry | Owner pubkey URL = canonical KOO form |
 | EFI vendor cert | NK#1 PIV slot 9c, mgmt key rotated to fresh AES-256 | SHA-256 + new mgmt key recorded on paper only, held offline |

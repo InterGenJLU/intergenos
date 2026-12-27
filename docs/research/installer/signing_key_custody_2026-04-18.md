@@ -24,7 +24,7 @@ Two-tier key hierarchy with **three distinct keys** (distro GPG, kernel module X
 
 **Kernel module signing: ephemeral per-build** (confirmed unconditionally correct — see §D1-1 Verification). No persistence needed; kernel's embedded pubkey plus MOK on user side covers both in-tree and DKMS paths.
 
-**Distro GPG + EFI-binary X.509: persistent on the hardware token**, certified by an offline root (Tails-generated, paper + 2× LUKS-USB backup in home + bank safe-deposit).
+**Distro GPG + EFI-binary X.509: persistent on the hardware token**, certified by an offline root (Tails-generated, paper + 2× LUKS-USB backup, kept in two places).
 
 **Compromise disclosure:** two distinct policies — software-vuln framework (48h ack / 14-30-60-90d fix by severity / 90d max embargo) + trust-anchor policy (immediate ack / 6h revocation / simultaneous disclosure / confirmed by evidence).
 
@@ -36,7 +36,7 @@ Two-tier key hierarchy with **three distinct keys** (distro GPG, kernel module X
 |---|---|---|---|
 | D1-1 | Kernel module-signing key: hardware-pinned or ephemeral-per-build? | **Ephemeral per-build, unconditional.** Kernel's in-tree pubkey embedding + user-side MOK handles all verification paths. | 2026-04-18 |
 | D1-2 | Hardware token: YubiKey 5C NFC vs Nitrokey 3 NFC | **Nitrokey 3 NFC.** Open-firmware posture tiebreaker. | 2026-04-20 |
-| D1-3 | Root-key physical custody | **Both.** Home safe + bank safety-deposit box. Geo-redundant recovery. | 2026-04-18 |
+| D1-3 | Root-key physical custody | **Both,** in two places. Geo-redundant recovery. | 2026-04-18 |
 | D1-4 | Touch-to-sign policy | **Split.** Touch required on release-signing subkey; touch disabled on kernel module-signing slot (hundreds of signatures per kernel build is untenable with touch). | 2026-04-18 |
 | D1-5 | Build-host posture | **SPLIT.** Build on igos-build VM (reproducibility + snapshot/rollback). Sign on Chris's workstation directly with token plugged in (no USB passthrough). | 2026-04-18 |
 | D1-6 | Publish pubkey to keys.openpgp.org | **Yes.** With hardening: role-based UID only ("InterGenOS Release Key"), no personal email, fingerprint cross-published in repo docs + GitHub releases + intergenstudios.com (TLS). | 2026-04-18 |
@@ -276,8 +276,8 @@ Both require **evidence, not just a claim**. False reports route to standard 48h
    - Generate separate PKCS#11 X.509 keypair in PIV slot 9c for EFI-binary signing (sbsign).
    - Touch required on [S]; touch required on 9c.
 5. **Root backup:**
-   - `paperkey` printout (home safe).
-   - 2× LUKS-encrypted USBs: one in home safe, one in bank safety-deposit box.
+   - `paperkey` printout.
+   - 2× LUKS-encrypted USBs, kept in two places.
    - Destroy Tails session.
 6. **Publish public key:**
    - Ship `intergenos-keyring` package (public key + signed-by-root self-attestation).
