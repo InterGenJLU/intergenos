@@ -2175,14 +2175,28 @@ class _NoteQuestion(NamedTuple):
 
 def _note_without_text(text: str) -> _NoteQuestion | None:
     """A destination alone does not supply the text. Match the whole request."""
-    match = re.fullmatch(
-        r"(?:(?:can|could|would|will) you )?(?:please )?"
+    words = " ".join(text.lower().split()).rstrip(".?!")
+    words = re.sub(r",? please$", "", words)
+    start = re.match(
+        r"(?:please,? )?(?:(?:can|could|would|will) you (?:please )?)?"
         r"(?:write|make|create|leave|put|draft) (?:me )?a "
-        r"(?:(?:short|quick|new|brief|little) )?note"
-        r"(?: (?:to|on|onto|in|into) (?:(?:my|this|the) )?"
-        r"(?P<folder>desktop|documents|downloads)(?: folder)?)?"
-        r"(?: for me)?(?:,? please)?[.?!]*", " ".join(text.lower().split()))
-    return _NoteQuestion(match["folder"] or "") if match else None
+        r"(?:(?:short|quick|new|brief|little) )?note\b", words)
+    if not start:
+        return None
+    # The object tells whether "for" names a place or the person.
+    # Take each part at most once, leaving any other words to the writer.
+    parts = {}
+    rest = words[start.end():]
+    while rest:
+        part = re.match(
+            r" (?:for (?P<who>me|myself)|(?:to|on|onto|in|into|at|for) "
+            r"(?:(?:my|this|the) )?(?P<folder>desktop|documents|downloads)(?: folder)?)(?= |$)",
+            rest)
+        if not part or part.lastgroup in parts:
+            return None
+        parts[part.lastgroup] = part[part.lastgroup]
+        rest = rest[part.end():]
+    return _NoteQuestion(parts.get("folder", ""))
 
 
 def _note_reply(text: str) -> str:
