@@ -5,6 +5,8 @@ goes on as without the route."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -12,15 +14,22 @@ import pytest
 from intergen import route_dispatch as rd
 from intergen import router
 from intergen.class_routes import manual_page
+from intergen.howto import HowtoCorpus
 from intergen.llm import LLMResponse
 from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import (  # noqa: F401
     ON, _kinds, _namer, rows, walked)
+from intergen.tests.test_wiki_citations import _good_verify
+from intergen.wiki_citations import WikiCitations
 from intergen.wiki_retrieval import WikiHit
 
 QUESTION = "Which level of the teaching guide lets me ask why before a package install?"
 PASSAGE = "At the level CONFIRM each act waits for your word, and you can ask why before a package install goes on."
 CITED = "Source: [Teaching Mode](file:///usr/share/doc/intergenos/wiki/assistant/teaching-mode.html)"
 NOTES = "Packages are installed with pkm install NAME."
+
+
+OFFLINE = "What package supplies the local copy of the full manual for offline use?"
+OFFLINE_PAGE = "sysadmin/offline.html"
 
 
 class _Manual:
@@ -34,6 +43,9 @@ class _Manual:
 
     def retrieve(self, query):  # noqa: ANN001, ANN201
         self.asked.append(query)
+        if self.has_the_page and query == OFFLINE:
+            return WikiHit(OFFLINE_PAGE, "Offline", "The offline manual ships in intergenos-wiki.", 0.7,
+                           "Source: [Offline](file:///usr/share/doc/intergenos/wiki/sysadmin/offline.html)")
         return WikiHit("assistant/teaching-mode.html", "Teaching Mode", PASSAGE, 0.7, CITED) if self.has_the_page else None
 
 
@@ -145,7 +157,7 @@ def test_another_manual_is_not_taken_for_ours(named_manual, rows, text, has_the_
     "could you look in the local manual for how to hibernate?", "what do your docs say about hibernation?",
     "what does this system's manual say about hibernation?", "Which InterGenOS wiki page covers how to feed a sourdough starter?",
     "Which file does the first-checks guide read to confirm module signatures?", "which manual page covers hibernation?",
-    "What package supplies the local copy of the full manual for offline use?", "search the manual for hibernation",
+    OFFLINE, "search the manual for hibernation",
     "check the wiki for hibernating a laptop", "what does the pkm manual say about hibernation?",
     "where does the installation documentation cover hibernation?",
     # a subject before the word, or behind it, says what ours is asked about
@@ -158,7 +170,12 @@ def test_another_manual_is_not_taken_for_ours(named_manual, rows, text, has_the_
     "what does the update documentation say", "look in the manual for backups", "where is the documentation for the firewall?",
     "what does the manual for backups say?", "where are the docs for the login screen?", "which guide of the wiki is for gaming with steam?"])
 @pytest.mark.parametrize("has_the_page", [True, False])
-def test_our_own_manual_is_known_by_its_names(named_manual, rows, text, has_the_page):  # noqa: F811
+def test_our_own_manual_is_known_by_its_names(named_manual, rows, text, has_the_page, monkeypatch, tmp_path):  # noqa: F811
+    # Exercise page discovery on its own, including topics the installed
+    # collection can now answer before the page search.
+    guides = tmp_path / "guides"
+    guides.mkdir()
+    monkeypatch.setattr(named_manual.walker, "_howto", HowtoCorpus(data_dir=guides))
     named_manual.manual.has_the_page = has_the_page
     result = named_manual.walker.route(text, decide_only=True)
     assert _routes(rows) == [("kind_route_answered", "manual_page")]
@@ -185,3 +202,25 @@ def test_a_search_that_was_not_made_is_not_told_as_one(named_manual, monkeypatch
     result = walker.route(QUESTION, decide_only=True)
     assert "searched the installed manual" not in (result.text or "")
     assert ("kind_route_answered", "manual_page") not in _routes(rows)
+
+
+@pytest.mark.parametrize("decide_only", [False, True])
+@pytest.mark.parametrize("has_the_page", [False, True])
+def test_the_offline_package_answer_cites_only_an_available_page(
+        named_manual, tmp_path, monkeypatch, decide_only, has_the_page):
+    reader = named_manual.walker
+    named_manual.manual.has_the_page = has_the_page
+    if has_the_page:
+        page = tmp_path / OFFLINE_PAGE
+        page.parent.mkdir()
+        page.write_text("The offline manual ships in intergenos-wiki.")
+        pages = {OFFLINE_PAGE: hashlib.sha256(page.read_bytes()).hexdigest()}
+        (tmp_path / "pages-manifest.json").write_text(json.dumps({"manifest_version": 1, "pages": pages}))
+        (tmp_path / "pages-manifest.json.asc").write_text("signature fixture")
+    monkeypatch.setattr(reader, "_wiki_citations", WikiCitations(doc_root=tmp_path, gpg_verify=_good_verify))
+    result = reader.route(OFFLINE, decide_only=decide_only)
+    assert result.handled and result.source == "explain"
+    assert "intergenos-wiki" in result.text
+    assert (OFFLINE_PAGE in result.text) == has_the_page
+    assert not result.tool_calls and not named_manual.handed
+    assert not named_manual.manual.asked
