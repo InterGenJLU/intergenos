@@ -10361,6 +10361,9 @@ def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
     reading. A file's owner named as the namespace's unmapped id is held on a
     turn that dispatched too: the tool's own output is that artefact."""
     held = list(context or ())
+    whole = draft or ""
+    draft = _without_text_voice(
+        whole, _text_voice_spans(whole, _the_persons_question(held)))
     if dispatched:
         # The record of what ran joins the held texts BEFORE the person's own
         # message, which stays the last text: the readers of the person's
