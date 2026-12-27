@@ -324,7 +324,7 @@ _EXEMPT_SPAN_PATTERNS = [
 # enforces the anchors; it is a checked gate, not a request.
 _EXEMPT_SPAN_PATTERNS_BY_PATH = [
     # The lower-case poem form is needed in request phrases, creative-term
-    # lists and the requested filename. A bare model reference stays visible
+    # lists, a pattern's list of text kinds and the requested filename. A bare model reference stays visible
     # even when written in lower case, as do commit messages and other paths.
     ("creative-poem-form",
      re.compile(r"^intergen/.*$"),
@@ -334,7 +334,8 @@ _EXEMPT_SPAN_PATTERNS_BY_PATH = [
          + r"|\b[Ss]ave the " + "hai" "ku" + r"(?=\s+to)"
          + r"|~/" + "hai" "ku" + r"[.]txt\b"
          + r"|\bpoem " + "hai" "ku" + r" limerick\b"
-         + r"|\blimerick " + "hai" "ku" + r" story\b")),
+         + r"|\blimerick " + "hai" "ku" + r" story\b"
+         + r"|\bpoem[|]" + "hai" "ku" + r"[|]letter\b")),
     # The word-count program in an argv list and its explanatory command
     # comment are technical references. A bare token in prose stays visible.
     ("word-count-argv-list",

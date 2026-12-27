@@ -761,6 +761,10 @@ class LandingCollisionTests(unittest.TestCase):
         terms = _compiled(poem)
         path = "intergen/tests/poem_request.py"
         self.assertEqual(clg.scan_line(f"write a {poem} for me", terms, path), [])
+        kinds = f'r"(?:story|poem|{poem}|letter|note)"'
+        self.assertEqual(clg.scan_line(kinds, terms, path), [])
+        self.assertEqual(clg.scan_line(kinds, terms, "docs/example.md"), [poem])
+        self.assertEqual(clg.scan_line(f'r"(?:{poem}|other)"', terms, path), [poem])
         self.assertEqual(clg.scan_line(f"the {model} model", terms, path), [model])
         self.assertEqual(clg.scan_line(f"# the {model} model", terms, path), [model])
         self.assertEqual(clg.scan_line(f"the {poem} model", terms, path), [poem])
