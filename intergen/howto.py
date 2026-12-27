@@ -287,7 +287,7 @@ _POWERS_THE_COMPUTER = re.compile(
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
                         "pkm-update-failure", "pkm-repeat-update", "igos-release-support",
-                        "pkm-package-sources", "igos-after-setup", "igos-final-check"})
+                        "pkm-package-sources", "igos-first-steps", "igos-after-setup", "igos-final-check"})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -445,6 +445,11 @@ _INSTALLED = re.compile(
     r"(?: was| were)? installed (?:correctly|properly|successfully)", re.IGNORECASE)
 _CHECKLIST = re.compile(
     rf"(?:what(?:'s| is) the (?:recommended )?first[ -]boot checklist"
+    r"|what (?:should|do) (?:i|we) do (?:first )?after installing "
+    r"(?:(?:the|this|my) )?(?:inter\s?gen\s?os|(?:operating )?system|os)"
+    r"|what are the first steps after (?:the )?installation"
+    r"|i (?:just )?installed inter\s?gen\s?os[,!.]? what (?:now|next)"
+    rf"|(?:first steps|what (?:now|next)) after {_INSTALL}"
     rf"|what(?:'s| is) the first thing (?:i|we) should (?:set up|do) on {_INSTALL}"
     rf"|what (?:should|do) (?:i|we) (?:do|set up)(?: first)? (?:on|after) {_INSTALL}"
     rf"|(?:{_HOW}|what are the steps to) (?:finish setting up(?: and locking down)?|secure|lock down) {_INSTALL})",
