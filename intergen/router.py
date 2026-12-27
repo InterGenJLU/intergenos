@@ -6790,9 +6790,78 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
     return None
 
 
+_CODE_AND_SETTINGS = frozenset("""
+    .sh .bash .zsh .fish .ksh .ps1 .bat .cmd .py .pyw .rb .pl .lua .awk .php .r
+    .js .mjs .cjs .ts .tsx .jsx .java .kt .go .rs .c .cpp .cc .h .hpp .cs .swift
+    .html .htm .css .scss .sql .xml .json .jsonc .toml .yaml .yml .ini .conf .config
+    .cfg .env .properties .desktop .service .socket .timer .mount .target .rules .rc
+""".split())
+_CODE_NAMES = frozenset("""
+    makefile dockerfile .bashrc .bash_profile .zshrc .profile .env .gitconfig
+""".split())
+
+
+class _BlockQuestion(NamedTuple):
+    """The destination and screened choices, for the next reply only."""
+    path: str
+    draft: str
+
+    def choice(self, reply: str) -> str | None:
+        match = re.fullmatch(r"(?:the )?(?:block )?(\w+)(?: one| block)?[.!]?",
+                             " ".join(reply.lower().split()))
+        if not match:
+            return None
+        word = match[1]
+        index = (int(word) - 1 if re.fullmatch(r"[1-9][0-9]{0,5}", word)
+                 else _PLACE_IN_A_LIST.get(word))
+        blocks = _draft_blocks(self.draft)
+        if blocks and index is not None and -1 <= index < len(blocks):
+            return blocks[index]
+        return None
+
+
+def _draft_blocks(draft: str) -> list[str] | None:
+    """Slice between whole fence lines, retaining indentation and line endings."""
+    blocks = []
+    fence = ""
+    start = offset = 0
+    for line in draft.splitlines(keepends=True):
+        marker = re.fullmatch(r" {0,3}(\x60{3,}|~{3,})(.*)", line.rstrip("\r\n"))
+        if marker and not fence:
+            fence = marker[1]
+            start = offset + len(line)
+        elif (marker and marker[1].startswith(fence) and not marker[2].strip()):
+            body = draft[start:offset]
+            if not body.strip():
+                return None
+            blocks.append(body)
+            fence = ""
+        offset += len(line)
+    return None if fence else blocks
+
+
 def _draft_offer(path: str, content: str, default_applied: str | None) -> dict:
+    target = Path(path)
+    if target.suffix.lower() in _CODE_AND_SETTINGS or target.name.lower() in _CODE_NAMES:
+        blocks = _draft_blocks(content)
+        if blocks is None:
+            return _create_refusal(path, "incomplete_block",
+                                   "The code block is empty or unfinished. Nothing was staged.")
+        if len(blocks) > 1:
+            spec = _create_refusal(path, "several_blocks", (
+                f"Which block should I save to {path}? Reply with a number from 1 to "
+                f"{len(blocks)}. Nothing was staged."))
+            spec["choice"] = _BlockQuestion(path, content)
+            return spec
+        if blocks:
+            return _draft_write(path, blocks[0], default_applied, block=True)
+    return _draft_write(path, content, default_applied)
+
+
+def _draft_write(path: str, content: str, default_applied: str | None, *, block: bool = False) -> dict:
+    what = "only the code block" if block else "the draft"
     return {"tool": "write_file", "args": {"path": path, "content": content},
-            "display": path, "label": f"Save the draft to {path}",
+            "display": path, "label": f"Save {what} to {path}",
             "default_applied": default_applied}
 
 
@@ -13583,6 +13652,14 @@ class ConversationRouter(RouterInterface):
         if gap is None:
             return Claim("referent_gap_answer", why=(
                 "skipped", _s, (("reason", "no question is pending"),)))
+        if isinstance(gap, _BlockQuestion):
+            # A selection can only make an offer. It never authorizes a write.
+            if (self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT
+                    or gap.choice(turn.original_input) is None):
+                return Claim("referent_gap_answer", why=(
+                    "declined", _s, (("reason", "no block selected"),)))
+            return Claim("referent_gap_answer", "conditional", answerer="code",
+                         act=("referent_gap_resolved", _s, turn.original_input))
         name = _name_answered(gap, turn.user_input)
         if isinstance(gap, _RestartQuestion):
             # The whole reply as typed must be just the name. The ordinary
@@ -13615,6 +13692,12 @@ class ConversationRouter(RouterInterface):
         words."""
         _kind, since, resolved = claim.act
         gap = turn.pending_referent_gap
+        if isinstance(gap, _BlockQuestion):
+            block = gap.choice(resolved)
+            if block is None:
+                return None
+            return self._offer_the_file_act(
+                _draft_write(gap.path, block, None, block=True), turn.user_input, turn.t0)
         # The re-entry's text as typed: the name the same reader reads from
         # the turn as typed (the cut applies it, _typed_arguments).
         # The answer is the name alone, every word of it read
@@ -21373,6 +21456,9 @@ class ConversationRouter(RouterInterface):
         """The offer of the create or save ``spec`` holds, staged for a yes, or
         the words it is refused in."""
         if spec.get("refusal"):
+            if (spec.get("choice") and not self._turn_forbids_tools
+                    and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                self._conv.pending_referent_gap = spec["choice"]
             # A create at a path that cannot be the new file is told in the
             # code's own words and nothing is staged, so no yes can empty what
             # is already there.
@@ -21477,6 +21563,11 @@ class ConversationRouter(RouterInterface):
             spec = _draft_offer(path, generated_text, None)
         else:
             spec = detect_file_lifecycle_intent(typed, prior_draft=generated_text)
+        if spec and spec.get("refusal"):
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            if spec.get("choice") and self._own_ask_provenance() is Provenance.USER_DIRECT:
+                self._conv.pending_referent_gap = spec["choice"]
+            return sanitize_for_display(spec["refusal"])
         if spec is None or spec.get("tool") != "write_file":
             return None
         refused = self._staged_offer_refused(spec["display"], spec["tool"],
