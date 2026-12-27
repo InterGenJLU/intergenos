@@ -140,7 +140,13 @@
     "id": "pkm-how-do-i-install-software-on-linux",
     "domain": "pkm",
     "triggers": [
-      "how do I install software on linux"
+      "how do I install software on linux",
+      "how do I install a program",
+      "how do I install an app",
+      "how do I install programs",
+      "how do I get new software",
+      "how can I install new apps",
+      "how do I put a program on this computer"
     ],
     "answer": "InterGenOS installs software with **pkm**. Sync the index, then install by name:\n```\nsudo pkm update          # refresh the package index (verifies its signature)\nsudo pkm install <name>  # e.g. sudo pkm install neovim\n```\npkm pulls in dependencies automatically and verifies each archive's SHA-256 against the\nsigned index before extracting. Search first if you're unsure of the name: `pkm search <term>`.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -150,7 +156,11 @@
     "id": "pkm-how-do-i-install-a-deb-file",
     "domain": "pkm",
     "triggers": [
-      "how do I install a .deb file"
+      "how do I install a .deb file",
+      "can I install deb files",
+      "how do I open a .deb file",
+      "can I use apt here",
+      "can I install debian packages"
     ],
     "answer": "You can't — InterGenOS is a from-source distro with its own format (`.igos.tar.gz`), not\nDebian's, so `.deb` packages are not compatible and there is no `dpkg`/`apt`. Install the\nInterGenOS build of what you want instead:\n```\npkm search <name>\nsudo pkm install <name>\n```\nIf it's a proprietary app (Chrome, VS Code, Spotify, Discord), pkm ships a download-helper —\njust `sudo pkm install chrome` (etc.). If nothing matches, the app isn't packaged yet.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -296,7 +306,13 @@
     "id": "pkm-where-s-the-app-store",
     "domain": "pkm",
     "triggers": [
-      "where's the app store"
+      "where's the app store",
+      "is there an app store",
+      "where is the software center",
+      "where can I download apps",
+      "where do I find apps to install",
+      "where can I get more apps",
+      "is there something like an app store"
     ],
     "answer": "InterGenOS has no graphical app store; software is managed with the **pkm** command line. To find and install things:\n```\npkm search <term>            # browse the index\npkm info <name>              # details\nsudo pkm install <name>      # install\n```\n`pkm list available` shows everything in the synced index.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -326,7 +342,10 @@
     "id": "pkm-do-i-need-to-reboot-after-updating",
     "domain": "pkm",
     "triggers": [
-      "do I need to reboot after updating"
+      "do I need to reboot after updating",
+      "do I have to restart after an update",
+      "should I reboot after updates",
+      "do I need to restart after installing updates"
     ],
     "answer": "Check what the upgraded packages need:\n```\npkm restart-services --list\n```\nA kernel upgrade can require a reboot. Packages whose running services carry the login session can also require one: the system bus, logind, journal and display manager are not restarted by the automatic service-restart selection.\n\nFor running services that can be restarted without ending the session, use:\n```\nsudo pkm restart-services --all\n```\nFollow the reported restart or reboot classification. pkm does not restart every upgraded service during the upgrade itself.",
     "doc_source": "docs/users/package-management.md",

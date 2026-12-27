@@ -3,7 +3,11 @@
     "id": "switch-what-s-the-task-manager-on-linux",
     "domain": "switcher",
     "triggers": [
-      "what's the task manager on linux"
+      "what's the task manager on linux",
+      "is there a task manager",
+      "how do I open the task manager",
+      "where is the task manager",
+      "what do I use instead of the task manager"
     ],
     "answer": "Use **System Monitor**, included with the desktop, to inspect processes and resource usage. Press `Super` to open Activities and find System Monitor. The terminal also has **htop** for a process view.\n\n`Ctrl+Alt+Del` logs out on InterGenOS. Use the system menu at the top right for power-off or restart.",
     "doc_source": "docs/users/desktop-experience.md",
@@ -13,7 +17,13 @@
     "id": "switch-where-s-the-control-panel",
     "domain": "switcher",
     "triggers": [
-      "where's the control panel"
+      "where's the control panel",
+      "where are the settings",
+      "how do I open the settings",
+      "how do I get to the settings",
+      "is there a control panel",
+      "where can I find the settings",
+      "where do I change my settings"
     ],
     "answer": "It's called **Settings** (GNOME Settings). Press Super, type \"Settings\", and you'll find everything the Windows Control Panel / Mac System Settings covers — Wi-Fi, Bluetooth, Displays, Sound, Power, Users, Privacy, Date & Time, Keyboard, and more — in one place. For power-user knobs beyond it, **GNOME Tweaks** is also installed.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -23,7 +33,13 @@
     "id": "switch-how-do-i-run-windows-programs-on-linux",
     "domain": "switcher",
     "triggers": [
-      "how do I run windows programs on linux"
+      "how do I run windows programs on linux",
+      "can I run windows programs",
+      "can I run an exe file",
+      "how do I open an exe file",
+      "can I use windows software on this computer",
+      "will my windows programs work",
+      "how do I run a .exe"
     ],
     "answer": "InterGenOS packages **Wine** (`wine`), a Windows compatibility layer, and the optional **GE-Proton** download-helper (`ge-proton`) for Steam compatibility. Check their installation state first:\n```\npkm info wine\npkm info ge-proton\n```\nAn available package is not necessarily installed. You can install Wine with `sudo pkm install wine`; GE-Proton is available through `sudo pkm install ge-proton` and its helper prompts.\n\nCompatibility depends on the application, so naming these packages does not promise that every Windows program will work. Which program do you want to run?",
     "doc_source": "packages/extra/wine/package.yml; packages/extra/ge-proton/package.yml; docs/users/package-management.md",
@@ -33,7 +49,10 @@
     "id": "switch-where-is-my-c-drive",
     "domain": "switcher",
     "triggers": [
-      "where is my C drive"
+      "where is my C drive",
+      "where is the C drive",
+      "is there a C drive",
+      "where did my C: drive go"
     ],
     "answer": "Linux doesn't use drive letters — there's one unified file tree starting at `/` (the \"root\"). Your personal files live in your **Home** folder (`/home/yourname`, shown as \"Home\" in Files) with Documents, Downloads, Pictures, etc. inside it — that's the closest thing to \"C:\\Users\\You\". Plugged-in USB drives and other disks appear in the Files sidebar and live under `/run/media/yourname/`. Open Files (Nautilus) and it'll all make sense.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -43,7 +62,10 @@
     "id": "switch-what-s-the-command-prompt-equivalent-on-linux",
     "domain": "switcher",
     "triggers": [
-      "what's the command prompt equivalent on linux"
+      "what's the command prompt equivalent on linux",
+      "where is the command prompt",
+      "is there a command prompt",
+      "is there something like powershell"
     ],
     "answer": "It's the **Terminal** — open it with `Ctrl+Alt+T`, or press Super and type \"Terminal\" (GNOME Terminal is installed). It's the same idea as Command Prompt or PowerShell but far more capable. A few quick translations: `dir`→`ls`, `cd` works the same, `cls`→`clear`, `copy`→`cp`, `del`→`rm`, `ipconfig`→`ip a`. Ask me any Windows command and I'll give you the Linux one.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -53,7 +75,10 @@
     "id": "switch-where-s-the-device-manager-on-linux",
     "domain": "switcher",
     "triggers": [
-      "where's the device manager on linux"
+      "where's the device manager on linux",
+      "is there a device manager",
+      "how do I open the device manager",
+      "what do I use instead of the device manager"
     ],
     "answer": "There's no single \"Device Manager\" window, but the same information is easy to reach. GNOME **Settings → System → About** shows your core hardware, and **Disks** (gnome-disk-utility) covers storage. For a full device list, the terminal gives you exactly what Device Manager shows: PCI devices (`lspci`) and USB devices (`lsusb`). Tell me what device you're checking on and I'll run the right one.",
     "doc_source": "tools/intergen-coverage/drafts",

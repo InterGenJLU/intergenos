@@ -10,9 +10,11 @@
       "how do I get online over wifi",
       "how do I see available wifi networks",
       "how do I connect to my home network",
-      "how do I join my home wifi"
+      "how do I join my home wifi",
+      "how do I connect to the internet",
+      "how do I get online"
     ],
-    "answer": "InterGenOS uses **NetworkManager**, so the CLI is `nmcli` (or the menu UI `nmtui`):\n\n```\nnmcli device wifi list                          # scan for networks\nnmcli device wifi connect '<SSID>' password '<password>'\n```\n\nFor an interactive menu instead, just run `nmtui` and pick \"Activate a connection\". On the desktop, use the network icon in the top-right. Saved networks reconnect automatically.",
+    "answer": "Open the menu at the top right of the screen, click the arrow beside **Wi-Fi**, choose your network and type its password. From then on the computer joins it by itself.\n\nIn a terminal, InterGenOS uses **NetworkManager**, so the CLI is `nmcli` (or the menu UI `nmtui`):\n\n```\nnmcli device wifi list                          # scan for networks\nnmcli device wifi connect '<SSID>' password '<password>'\n```\n\nFor an interactive menu instead, just run `nmtui` and pick \"Activate a connection\". On the desktop, use the network icon in the top-right. Saved networks reconnect automatically.",
     "doc_source": "wiki sysadmin/networking.md",
     "requires": [
       "nmcli"
@@ -81,7 +83,10 @@
     "id": "net-how-do-i-connect-to-wifi-from-the-terminal",
     "domain": "networking",
     "triggers": [
-      "how do I connect to wifi from the terminal"
+      "how do I connect to wifi from the terminal",
+      "how do I join a wifi network from the command line",
+      "how do I connect to wifi with nmcli",
+      "how do I get on wifi from a terminal"
     ],
     "answer": "```\nnmcli radio wifi on                             # ensure the radio is on\nnmcli device wifi list                          # list nearby networks\nnmcli device wifi connect \"SSID\" password \"yourpassword\"\nnmcli connection show                           # confirm the connection is active\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -91,7 +96,13 @@
     "id": "net-why-won-t-my-wifi-connect",
     "domain": "networking",
     "triggers": [
-      "why won't my wifi connect"
+      "why won't my wifi connect",
+      "my wifi won't connect",
+      "I can't connect to my wifi",
+      "why can't I connect to the wifi",
+      "it won't accept my wifi password",
+      "my laptop won't connect to the wifi",
+      "why does my wifi refuse to connect"
     ],
     "answer": "The simple things first: in **Settings → Wi-Fi**, see that Wi-Fi is on and Airplane Mode is off. Then choose the network again and type its password with care. If it still refuses, open **Saved Networks**, choose **Forget Network** beside it and connect anew.\n\nIn a terminal you can look closer:\n\n```\nnmcli radio wifi                    # is Wi-Fi enabled? (should say 'enabled')\nnmcli device status                 # is the wifi device 'connected' or 'disconnected'?\nnmcli device wifi list              # does your SSID appear? (weak signal / wrong band?)\nnmcli connection up \"SSID\"          # retry the saved connection\njournalctl -u NetworkManager -b --no-pager | tail -40   # recent NM errors (auth failures show here)\n```\nCommon causes: wrong password (re-run `nmcli device wifi connect ... password ...`), Wi-Fi radio off\n(`nmcli radio wifi on`), or driver/firmware — `linux-firmware` and `wireless-regdb` ship, so most adapters work.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -101,7 +112,12 @@
     "id": "net-why-is-my-wifi-not-working",
     "domain": "networking",
     "triggers": [
-      "why is my wifi not working"
+      "why is my wifi not working",
+      "my wifi isn't working",
+      "my wifi doesn't work",
+      "my wifi stopped working",
+      "the wifi is not working",
+      "my wireless is not working"
     ],
     "answer": "The simple things first: in **Settings → Wi-Fi**, see that Wi-Fi is on and Airplane Mode is off. Then see whether another device gets online over the same network: if none does, the trouble is the router's.\n\nIn a terminal you can look closer:\n\n```\nnmcli device status                 # is a wifi device present and what state is it in?\nnmcli radio wifi on                 # turn the radio on if it's off\nrfkill list                         # is wifi blocked in hardware/software? (util-linux)\nsystemctl status NetworkManager     # is the network service running?\n```\nIf no wifi device appears at all, it's likely a driver/firmware gap — capture `lspci -k | grep -iA3 network`\nand ask InterGen to look at the adapter.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -121,7 +137,10 @@
     "id": "net-how-do-i-ping-a-website",
     "domain": "networking",
     "triggers": [
-      "how do I ping a website"
+      "how do I ping a website",
+      "how do I use ping",
+      "how do I ping an address",
+      "how can I ping a server"
     ],
     "answer": "```\nping -c 4 example.com              # send 4 pings then stop (inetutils ping)\nping example.com                   # continuous — press Ctrl+C to stop\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -141,7 +160,11 @@
     "id": "net-how-do-i-change-my-dns-server",
     "domain": "networking",
     "triggers": [
-      "how do I change my DNS server"
+      "how do I change my DNS server",
+      "how do I use a different DNS server",
+      "how do I set my DNS to 1.1.1.1",
+      "how do I change my DNS settings",
+      "how do I switch to google dns"
     ],
     "answer": "```\n# Set DNS on the active NetworkManager connection (persists):\nnmcli connection modify \"<connection-name>\" ipv4.dns \"1.1.1.1 1.0.0.1\"\nnmcli connection modify \"<connection-name>\" ipv4.ignore-auto-dns yes\nnmcli connection up \"<connection-name>\"      # re-activate to apply\n# find <connection-name> with:  nmcli connection show\n# GUI: Settings -> Network/Wi-Fi -> gear icon -> IPv4 -> DNS (turn Automatic off, enter servers).\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -151,7 +174,11 @@
     "id": "net-how-do-i-ssh-into-another-machine",
     "domain": "networking",
     "triggers": [
-      "how do I ssh into another machine"
+      "how do I ssh into another machine",
+      "how do I connect to another computer with ssh",
+      "how do I log in to a server over ssh",
+      "how do I use ssh",
+      "how do I ssh to my server"
     ],
     "answer": "```\nssh user@host                      # e.g. ssh alice@192.168.1.20  (openssh is shipped)\nssh -p 2222 user@host              # non-default port\nssh-keygen -t ed25519              # first set up a key (recommended over passwords)\nssh-copy-id user@host              # install your key on the remote for passwordless login\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -161,7 +188,12 @@
     "id": "net-how-do-i-copy-a-file-to-another-computer",
     "domain": "networking",
     "triggers": [
-      "how do I copy a file to another computer"
+      "how do I copy a file to another computer",
+      "how do I send a file to another computer",
+      "how do I transfer files to another computer",
+      "how do I copy files between two computers",
+      "how can I transfer files between my computers",
+      "how do I get files from one computer to another"
     ],
     "answer": "```\nscp file.txt user@host:/path/          # copy one file over SSH (openssh)\nscp -r folder/ user@host:/path/        # copy a folder\n# for large / repeated transfers, rsync (shipped) is better:\nrsync -avP folder/ user@host:/path/\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -171,7 +203,12 @@
     "id": "net-how-do-i-mount-a-usb-drive",
     "domain": "networking",
     "triggers": [
-      "how do I mount a usb drive"
+      "how do I mount a usb drive",
+      "how do I open a usb stick",
+      "how do I access my usb drive",
+      "how do I use a usb stick",
+      "how do I see what's on my usb stick",
+      "how do I read a flash drive"
     ],
     "answer": "A USB drive or stick:\n```\nDesktop: just plug it in — it auto-mounts (udisks2/gvfs) and appears in Files (Nautilus) in the sidebar.\n  Click the eject icon in Files to safely remove it.\nTerminal:\n  lsblk                              # find the device, e.g. /dev/sdb1\n  udisksctl mount -b /dev/sdb1       # mount via udisks (no sudo, mounts under /run/media/$USER/)\n  udisksctl unmount -b /dev/sdb1     # unmount when done\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -196,7 +233,14 @@
     "id": "net-why-won-t-my-printer-print",
     "domain": "networking",
     "triggers": [
-      "why won't my printer print"
+      "why won't my printer print",
+      "my printer won't print",
+      "why is my printer not working",
+      "my printer isn't working",
+      "nothing comes out of the printer",
+      "my print job is stuck",
+      "the printer doesn't print",
+      "my printer is not printing anything"
     ],
     "answer": "```\nSettings -> Printers: is the printer shown and NOT paused? (resume it if paused).\nTerminal:\n  lpstat -p -d           # printer state + default printer (CUPS)\n  lpstat -o              # stuck jobs in the queue\n  cancel -a              # clear all queued jobs, then try again\n  systemctl status cups  # is the print service running?\n```\nCommon causes: printer paused, a jammed job blocking the queue, wrong default printer, or the printer offline\n(check power/network). InterGenOS uses CUPS — the Settings > Printers panel is the primary control.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -305,5 +349,34 @@
       "ping",
       "curl"
     ]
+  },
+  {
+    "id": "net-hidden-wifi",
+    "domain": "networking",
+    "triggers": [
+      "how do I connect to a hidden wifi",
+      "how do I join a hidden network",
+      "my wifi network isn't in the list",
+      "I can't see my wifi network"
+    ],
+    "answer": "Open **Settings → Wi-Fi** and choose **Connect to Hidden Network…** in the menu there. Enter the network's name exactly as the router has it, then its security and its password.\n\nIf the network isn't hidden and still isn't in the list, go closer to the router, see that Airplane Mode is off, and switch Wi-Fi off and on again.",
+    "doc_source": "GNOME Settings 49, Wi-Fi",
+    "requires": []
+  },
+  {
+    "id": "net-internet-not-working",
+    "domain": "networking",
+    "triggers": [
+      "my internet isn't working",
+      "the internet is down",
+      "I have no internet",
+      "I'm connected to wifi but there is no internet",
+      "websites don't open",
+      "why is my internet not working",
+      "my internet stopped working"
+    ],
+    "answer": "First see whether another device gets online over the same network. If none does, the trouble is the router or the provider: switch the router off, wait half a minute and switch it on again.\n\nIf only this computer is offline, open the menu at the top right: Airplane Mode has to be off and the right network chosen. A cable has to sit firmly at both ends. Then switch the connection off and on there.\n\nIn a terminal, `nmcli networking connectivity` says `full` where the internet can be reached.",
+    "doc_source": "nmcli(1); GNOME Shell 49 system menu",
+    "requires": []
   }
 ]

@@ -110,7 +110,9 @@
       "how do I move a file to a usb stick?",
       "put a document onto a USB drive",
       "transfer files to my flash drive",
-      "move photos onto a USB stick"
+      "move photos onto a USB stick",
+      "how do I get my files onto a usb stick",
+      "how do I copy files to a usb stick"
     ],
     "answer": "In **Files**, click the file and press **Ctrl+C**, then click the USB stick in the sidebar and press **Ctrl+V**. That makes a copy; to move the file instead, press **Ctrl+X** in place of Ctrl+C. Eject the stick in the sidebar before you pull it out.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",

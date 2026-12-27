@@ -200,7 +200,7 @@ GUARD_GONE = [  # the request, the draft, what must not reach the person
      "2. Write the image with `sudo dd if=image.iso of=/dev/sdb bs=4M status=progress`.", "/dev/sdb"),
     ("how do I write an image to my usb stick?",
      FIND_IT + "This will erase everything on the drive you pick, so check its name twice.\n\n" + WRITE_IT, "/dev/sdb"),
-    ("how do I put an iso on a usb stick?",
+    ("how do I put a disk image on a memory card?",
      FIND_IT + "Make sure to replace /dev/sdb with your stick, never your system disk.\n\n" + WRITE_IT, "/dev/sdb"),
     ("how do I copy my home folder to my backup drive with rsync?",
      "Mount the backup drive with `pkm mount /mnt/backup`. Then copy your home folder to it with "

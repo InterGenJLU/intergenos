@@ -57,7 +57,9 @@
     "id": "user-how-do-i-change-the-root-password",
     "domain": "users",
     "triggers": [
-      "how do I change the root password"
+      "how do I change the root password",
+      "how do I set a root password",
+      "how do I reset the root password"
     ],
     "answer": "Change the local root account's password with:\n```\nsudo passwd root\n```\nThat local credential is separate from SSH access. InterGenOS's SSH defaults prohibit root login; changing the root password does not enable it. Use your own account and `sudo` for routine administration.",
     "doc_source": "docs/users/security-defaults.md; packages/core/shadow/package.yml",
@@ -67,7 +69,12 @@
     "id": "user-how-do-i-add-a-new-user",
     "domain": "users",
     "triggers": [
-      "how do I add a new user"
+      "how do I add a new user",
+      "how do I create a user account",
+      "how do I make an account for my child",
+      "how do I add another person to this computer",
+      "how do I set up an account for my wife",
+      "how can I add a second user"
     ],
     "answer": "Open **Settings → System → Users** and choose **Add User**; it asks for your own password first. Leave **Administrator** off for a child or a guest.\n\nIn a terminal, create an account with a home directory and shell, then set its password:\n```\nsudo useradd -m -s /bin/bash <username>\nsudo passwd <username>\n```\nMembership in `wheel` makes this person a full administrator, so leave it out for a child or guest. Only for an administrator, run:\n```\nsudo usermod -aG wheel <username>\n```\nThe new group membership takes effect at the user's next login.",
     "doc_source": "packages/core/shadow/package.yml; packages/core/sudo/build.sh",
@@ -77,7 +84,10 @@
     "id": "user-how-do-i-give-a-user-sudo-rights",
     "domain": "users",
     "triggers": [
-      "how do I give a user sudo rights"
+      "how do I give a user sudo rights",
+      "how do I make someone an administrator",
+      "how do I give someone admin rights",
+      "how do I make a user an admin"
     ],
     "answer": "InterGenOS grants administrator access through the `wheel` group:\n```\nsudo usermod -aG wheel <username>\n```\nThe `-aG` form adds this membership while keeping the user's other groups. The change applies at their next login. Check the account's groups with `groups <username>`.",
     "doc_source": "packages/core/sudo/build.sh; packages/core/shadow/package.yml",
@@ -87,7 +97,10 @@
     "id": "user-how-do-i-delete-a-user",
     "domain": "users",
     "triggers": [
-      "how do I delete a user"
+      "how do I delete a user",
+      "how do I remove a user account",
+      "how do I delete an account from this computer",
+      "how do I get rid of an old user"
     ],
     "answer": "Open **Settings → System → Users**, choose the person and click **Remove User**.\n\nIn a terminal:\n\n```\nsudo userdel <username>            # remove the account, keep their home dir\nsudo userdel -r <username>         # remove the account AND their home dir + mail\n```\nUse `-r` only if you're sure you don't need their files.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -97,7 +110,11 @@
     "id": "user-what-is-sudo",
     "domain": "users",
     "triggers": [
-      "what is sudo"
+      "what is sudo",
+      "what does sudo mean",
+      "what does sudo do",
+      "what is sudo for",
+      "why do I need sudo"
     ],
     "answer": "`sudo` runs a single command with administrator (root) privileges — the standard way to make\nsystem changes on InterGenOS without logging in as root. Prefix any admin command with it:\n```\nsudo pkm install <name>\nsudo systemctl restart <service>\n```\nIt'll ask for *your* password (not root's) the first time in a session. Only users in the admin\n(`wheel`) group can use it.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -107,7 +124,9 @@
     "id": "user-how-do-i-run-a-command-as-admin",
     "domain": "users",
     "triggers": [
-      "how do I run a command as admin"
+      "how do I run a command as admin",
+      "how do I run something as administrator",
+      "how do I run a program as administrator"
     ],
     "answer": "Prefix it with `sudo`:\n```\nsudo <command>          # e.g. sudo pkm upgrade --all\n```\n`sudo` runs that one command as root and asks for your password. You must be in the admin\n(`wheel`) group. There's no \"Run as administrator\" button — it's `sudo` on the command line.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -117,7 +136,10 @@
     "id": "user-why-do-i-get-permission-denied",
     "domain": "users",
     "triggers": [
-      "why do I get permission denied"
+      "why do I get permission denied",
+      "what does permission denied mean",
+      "why does it say permission denied",
+      "it says permission denied"
     ],
     "answer": "Start with the exact command and denied path. Inspect its owner and permissions:\n```\nls -l <file>\nid\n```\nIf your own script needs its executable bit, use `chmod +x <file>`. An administrative operation may require `sudo`; changing ownership of a system file is not a general fix for a denial.\n\nThe installed root filesystem is an ordinary writable filesystem. The live ISO's root is read-only, and individual services can have their own restrictions. Distinguish those situations and inspect the relevant service's log before changing permissions.",
     "doc_source": "docs/users/security-defaults.md; docs/users/intergen.md",
@@ -127,7 +149,11 @@
     "id": "user-how-do-i-run-a-shell-script",
     "domain": "users",
     "triggers": [
-      "how do I run a shell script"
+      "how do I run a shell script",
+      "how do I run a script",
+      "how do I run a .sh file",
+      "how do I run a bash script",
+      "how do I start a script"
     ],
     "answer": "```\nchmod +x ./script.sh   # once, to make it executable\n./script.sh            # run it\n# or run without chmod:\nbash ./script.sh\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -149,7 +175,10 @@
     "id": "user-how-do-i-change-file-permissions",
     "domain": "users",
     "triggers": [
-      "how do I change file permissions"
+      "how do I change file permissions",
+      "how do I use chmod",
+      "how do I change the permissions of a file",
+      "how do I set permissions on a file"
     ],
     "answer": "Set permissions with `chmod`:\n```\nchmod <mode> <file>\nchmod +x script.sh   # make a script executable\nchmod 644 file.txt   # owner read/write; group and others read-only\nchmod 600 file.txt   # owner-only read/write\n```\nIn a numeric mode, the digits apply to owner, group and others. Each digit adds read (4), write (2) and execute (1): for example, 6 means read plus write. Inspect the result with `ls -l <file>`.",
     "doc_source": "packages/core/coreutils-core/package.yml",
@@ -174,7 +203,9 @@
     "id": "user-how-do-i-see-a-file-s-permissions",
     "domain": "users",
     "triggers": [
-      "how do I see a file's permissions"
+      "how do I see a file's permissions",
+      "how do I check the permissions of a file",
+      "how can I see the permissions on a file"
     ],
     "answer": "```\nls -l <file>            # shows the -rwxr-xr-x string, owner, and group\nstat <file>             # more detail, including the octal mode\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -221,7 +252,7 @@
       "how do I create a strong password",
       "what makes a good password"
     ],
-    "answer": "I can't tell, and please never type a password to me. This computer can judge one: copy this line into a terminal, press Enter, type the password, which stays hidden, and press Enter again:\n\n```\nread -rsp 'Password: ' p; echo; printf '%s\\n' \"$p\" | pwscore; unset p\n```\n\nIt answers with a number up to 100, and over 50 is fairly strong. For a weak password it gives the reason instead, for example that it is based on a dictionary word.\n\nA strong password is long: four words or more that have nothing to do with each other are easy to remember and hard to guess. It has no name or date from your life in it, and you use it nowhere else. `passwd` changes the password of your account.",
+    "answer": "A strong password is long: four words or more that have nothing to do with each other are easy to remember and hard to guess. It has no name or date from your life in it, and you use it nowhere else. `passwd` changes the password of your account.\n\nThis computer can judge one for you. Copy this line into a terminal, press Enter, type the password, which stays hidden, and press Enter again:\n\n```\nread -rsp 'Password: ' p; echo; printf '%s\\n' \"$p\" | pwscore; unset p\n```\n\nIt answers with a number up to 100, and over 50 is fairly strong. For a weak password it gives the reason instead, for example that it is based on a dictionary word. Please never type a password to me.",
     "doc_source": "pwscore(1); passwd(1)",
     "requires": []
   },

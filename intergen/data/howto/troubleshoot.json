@@ -20,7 +20,13 @@
     "id": "trbl-my-system-froze-how-do-i-force-quit",
     "domain": "troubleshoot",
     "triggers": [
-      "my system froze how do I force quit"
+      "my system froze how do I force quit",
+      "my computer froze",
+      "my computer is frozen",
+      "my screen is frozen",
+      "everything is frozen",
+      "my desktop froze",
+      "my computer locked up"
     ],
     "answer": "If one application is frozen and the desktop still responds, open a terminal with `Ctrl+Alt+T`, identify its process and try normal termination:\n```\npgrep -a <name>\nkill <pid>\n```\nIf it will not exit, `kill -9 <pid>` forces it to stop and can lose unsaved work. System Monitor is also included for inspecting running processes.\n\nThe `Alt+F2` then `r` in-place shell restart is an X11 feature and is unavailable on InterGenOS's Wayland desktop. If the system menu still responds, use its restart action. If the whole session is unresponsive, say what input or console access still works before choosing the next recovery step.",
     "doc_source": "docs/users/desktop-experience.md; packages/core/procps-ng/package.yml",
@@ -30,7 +36,11 @@
     "id": "trbl-my-computer-won-t-boot",
     "domain": "troubleshoot",
     "triggers": [
-      "my computer won't boot"
+      "my computer won't boot",
+      "my computer won't start",
+      "my computer doesn't start",
+      "my laptop won't boot",
+      "my pc won't start up"
     ],
     "answer": "First identify where boot stops and keep the exact message: firmware, the GRUB menu, kernel startup, or graphical login.\n\nIf the boot menu actually offers a previously working signed Unified Kernel Image (UKI), it may provide a recovery option. A bootable fallback is not guaranteed. In particular, an encrypted install with only a placeholder initramfs can deliberately omit the bare-kernel entries; do not assume an Advanced options menu contains a usable older kernel.\n\nReport the visible message and available boot entries so the next step can be chosen from what is actually on this machine.",
     "doc_source": "docs/users/secure-boot-and-mok.md",
@@ -40,7 +50,10 @@
     "id": "trbl-i-just-get-a-black-screen-after-login",
     "domain": "troubleshoot",
     "triggers": [
-      "I just get a black screen after login"
+      "I just get a black screen after login",
+      "my screen is black after I log in",
+      "the screen stays black after login",
+      "my screen goes black when I log in"
     ],
     "answer": "This is usually a graphics-driver issue — most often after installing or updating the NVIDIA driver. From the login screen, click the gear icon and try a different session, or press `Ctrl+Alt+F3` for a text console, log in, and check things. A common fix on an NVIDIA box is confirming the driver rebuilt against the current kernel. If you recently ran `pkm install nvidia`, tell me and I'll help you verify the module signed and loaded.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -50,7 +63,12 @@
     "id": "trbl-my-wifi-keeps-dropping",
     "domain": "troubleshoot",
     "triggers": [
-      "my wifi keeps dropping"
+      "my wifi keeps dropping",
+      "my wifi keeps disconnecting",
+      "why does my wifi keep disconnecting",
+      "my internet keeps cutting out",
+      "my wifi drops all the time",
+      "my wireless connection keeps dropping out"
     ],
     "answer": "Wi-Fi is managed by NetworkManager. First try forgetting and rejoining the network in Settings → Wi-Fi (click the network → Forget). Frequent drops are often power-saving on the wireless card or a weak signal. I can check the connection status and signal, and toggle Wi-Fi power-saving if that's the cause.",
     "doc_source": "tools/intergen-coverage/drafts",

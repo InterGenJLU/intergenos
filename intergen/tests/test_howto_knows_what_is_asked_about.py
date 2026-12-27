@@ -442,9 +442,42 @@ MORE = {
         "is there an antivirus for InterGenOS", "scan my computer for malware")),
     "media-play-a-dvd": ("Put the disc into the drive", (
         "how do I play a dvd", "how do I watch a dvd", "can I play dvds", "play a dvd")),
-    "users-is-my-password-strong": ("I can't tell, and please never type a password to me.", (
+    "users-is-my-password-strong": ("A strong password is long: four words or more", (
         "is my password strong", "is my password strong enough", "how do I make a strong password", "what makes a password strong",
-        "how do I check if my password is strong", "what is a good password")),
+        "how do I check if my password is strong", "what is a good password", "how do I make a secure password")),
+    "igos-assistant-open": ("Press **Super**, the key with the Windows logo on most keyboards, type **InterGen**", (
+        "how do I open the assistant", "how do I open InterGen", "where in the desktop menus do I open the local assistant",
+        "where do I find the assistant", "which icon do I click to talk to you", "how do I open you",
+        "is there a keyboard shortcut to open the assistant", "how do I use the assistant from a terminal", "how do I enable InterGen")),
+    "disk-how-do-i-free-up-disk-space": ("Empty the **Trash** in **Files** first", (
+        "how do I free up disk space", "how do I free up disk space on a new install", "how do I free up disk space on my laptop",
+        "what can I delete to get more room", "how do I get more disk space")),
+    "desktop-open-a-program": ("Press **Super**, the key with the Windows logo on most keyboards, type the first letters", (
+        "how do I open a program", "how do I start a program", "where are my programs", "where is the calculator")),
+    "desktop-switch-windows": ("Hold **Alt** and press **Tab**", ("how do I switch between windows", "how do I show the desktop")),
+    "desktop-window-size": ("The **X** at the top right of a window closes it", ("how do I close a window", "how do I maximize a window")),
+    "desktop-side-by-side": ("Press **Super+Left**", ("how do I put two windows side by side", "how do I split the screen")),
+    "desktop-dock": ("Press **Super+A** to see all your programs, right-click", ("how do I add a program to the dock", "how do I hide the dock")),
+    "desktop-mouse-speed": ("Open **Settings → Mouse & Touchpad**. **Pointer Speed**", ("how do I make the mouse faster", "my mouse is too slow")),
+    "desktop-touchpad": ("Open **Settings → Mouse & Touchpad** and choose **Touchpad**", ("how do I turn off the touchpad", "how do I turn on tap to click")),
+    "desktop-language": ("Open **Settings → System → Region & Language**", ("how do I change the language", "how do I add a language")),
+    "desktop-special-characters": ("Open **Characters** from your apps", ("how do I type an emoji", "how do I type special characters")),
+    "desktop-print": ("Open it in its program and press **Ctrl+P**", ("how do I print a page", "how do I print a document")),
+    "desktop-mute-microphone": ("Open **Settings → Sound**. Under **Input**", ("how do I mute the microphone", "how do I mute myself")),
+    "files-open": ("Open **Files**, go to the folder and double-click it", (
+        "how do I open a file", "how do I open a folder", "how do I open a pdf", "how do I open a word document")),
+    "media-play-music-and-videos": ("Double-click the file in **Files**: songs and videos", ("how do I play music", "how do I watch a movie")),
+    "net-wifi-connect": ("Open the menu at the top right of the screen, click the arrow beside **Wi-Fi**", (
+        "how do I connect to wifi", "how do I connect to the internet")),
+    "net-hidden-wifi": ("Open **Settings → Wi-Fi** and choose **Connect to Hidden Network…**", ("how do I connect to a hidden wifi",)),
+    "net-internet-not-working": ("First see whether another device gets online", ("my internet isn't working", "websites don't open")),
+    "hw-keyboard-or-mouse-not-working": ("If it is wireless, switch it off and on", ("my keyboard isn't working", "my mouse isn't working")),
+    "disk-make-a-bootable-usb-stick": ("**This erases everything on the stick.**", (
+        "how do I make a bootable usb stick", "how do I write an iso to a usb stick")),
+    "media-how-do-i-change-my-wallpaper": ("Right-click the desktop and choose \"Change Background\"", (
+        "how do I change my wallpaper", "how do I change the desktop background", "how do I set a picture as my background")),
+    "switch-what-s-the-task-manager-on-linux": ("Use **System Monitor**", ("is there a task manager", "how do I open the task manager")),
+    "pkm-where-s-the-app-store": ("InterGenOS has no graphical app store", ("is there an app store", "where can I download apps")),
     "igos-based-on": ("InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**", (
         "what is InterGenOS based on", "what distro is InterGenOS based on", "is InterGenOS based on debian",
         "is InterGenOS based on ubuntu", "what is this system based on")),
@@ -484,6 +517,17 @@ def test_what_people_ask_on_an_ordinary_day_is_told_from_its_own_text_on_every_f
     ("what desktop is this", "disp-how-do-i-set-up-dual-monitors"), ("who made you", "igos-who-makes-it"), ("who built you", "igos-who-makes-it"),
     ("can I trust you", "igos-is-it-safe"),
     ("is that enough", "users-is-my-password-strong"), ("generate a strong password for me", "users-is-my-password-strong"),
+    ("how do I close a window", "svc-how-do-i-kill-a-frozen-program"), ("how do I open a folder", "everyday-share-folder"),
+    ("how do I change the language", "media-how-do-i-change-the-keyboard-layout"), ("how do I add a program to the dock", "pkm-install"),
+    ("how do I add a keyboard", "hw-how-do-i-pair-a-bluetooth-mouse"), ("how do I add a keyboard", "media-how-do-i-set-a-custom-keyboard-shortcut"),
+    ("how do I install a program", "desktop-open-a-program"), ("how do I stop a program from starting", "desktop-open-a-program"),
+    ("how do I install windows", "desktop-window-size"), ("how do I add a printer", "desktop-print"), ("how do I test my microphone", "desktop-mute-microphone"),
+    ("how do I open a zip file", "files-open"), ("how do I encrypt a usb stick", "disk-make-a-bootable-usb-stick"),
+    ("how do I connect it to my laptop", "net-wifi-connect"), ("do I need sudo for this", "user-what-is-sudo"),
+    ("how do I open the terminal", "igos-assistant-open"), ("how do I open the assistant's settings", "igos-assistant-open"),
+    ("how do I update the assistant", "igos-assistant-open"), ("how do I turn off the assistant", "igos-assistant-open"),
+    ("how do I open InterGenOS", "igos-assistant-open"), ("how do I get you to remember something", "igos-assistant-open"),
+    ("how do I use the assistant to open a file", "igos-assistant-open"), ("how do I start a program", "igos-assistant-open"),
     ("forget the wifi password i told you before", "net-wifi-password"), ("how do I stop a service from starting at boot?", "svc-which-programs-start-by-themselves"),
     ("why should I use InterGenOS instead of ubuntu", "igos-based-on"),
     ("what does error 404 mean", "user-what-does-chmod-777-mean"), ("what does ls mean", "user-what-does-chmod-777-mean"),

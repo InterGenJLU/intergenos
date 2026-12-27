@@ -35,7 +35,7 @@ DD = ("Write the image with `sudo dd if=image.iso of=/dev/sdb bs=4M status=progr
 MKFS = "Find its name with `lsblk`, and format it with `sudo mkfs.ext4 /dev/sdb1`."
 SYNC = "Copy the folder with `rsync -a --delete ~/ /mnt/backup/`, and look at it with `ls /mnt/backup`."
 FLUSH = "Flush them with `sudo nft flush ruleset`, and look at what is left with `sudo nft list ruleset`."
-IMAGE, ISO = "how do I write an image to my usb stick?", "how do I put an iso on a usb stick?"
+IMAGE, ISO = "how do I write an image to my usb stick?", "how do I put a disk image on a memory card?"
 KEEP = "how do I turn my usb stick into ext4 without losing my files?"
 BACKUP = "how do I copy my home folder to my backup drive with rsync?"
 RULES = "how do I clear my firewall rules to test something?"

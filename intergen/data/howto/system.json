@@ -171,7 +171,10 @@
     "id": "disk-how-do-i-find-large-files",
     "domain": "system",
     "triggers": [
-      "how do I find large files"
+      "how do I find large files",
+      "how do I find the biggest files",
+      "how do I find big files",
+      "how can I find files that take up a lot of space"
     ],
     "answer": "Find the largest files and directories under your home:\n```\ndu -ah ~ | sort -rh | head -20\n```\nFor one filesystem, `sudo du -ahx / | sort -rh | head -20` stays on that filesystem. The desktop also includes **Disk Usage Analyzer** for a graphical view. Check package names with `pkm search <term>` before trying to install an additional tool.",
     "doc_source": "docs/users/desktop-experience.md; docs/users/package-management.md",
@@ -182,7 +185,11 @@
     "domain": "system",
     "triggers": [
       "how do I free up disk space",
-      "how do I free up disk space on a new install"
+      "how do I free up disk space on a new install",
+      "how do I free up space on my computer",
+      "how do I get more disk space",
+      "what can I delete to free up space",
+      "what can I delete to get more room"
     ],
     "answer": "Empty the **Trash** in **Files** first and look through your **Downloads** folder. **Disk Usage Analyzer** shows which folders are the largest.\n\nIn a terminal, three safe steps reclaim more:\n```\nsudo pkm autoremove          # drop orphaned dependency packages\nsudo pkm cache clean         # prune old cached package archives (keeps current)\njournalctl --disk-usage      # see how much the system logs use\nsudo journalctl --vacuum-size=200M   # cap the journal\n```\nThen find big user files with `du -ah ~ | sort -rh | head -20`.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -209,7 +216,12 @@
     "id": "disk-how-do-i-clean-up-my-system",
     "domain": "system",
     "triggers": [
-      "how do I clean up my system"
+      "how do I clean up my system",
+      "how do I clean up my computer",
+      "how do I clean up my laptop",
+      "how do I get rid of junk files",
+      "how do I clean my pc",
+      "how can I clean up this computer"
     ],
     "answer": "```\nsudo pkm autoremove          # remove orphaned dependencies\nsudo pkm cache clean         # prune downloaded package archives (--all wipes them all)\nsudo journalctl --vacuum-size=200M   # trim systemd journals\n```\npkm has no equivalent of `apt autoclean` beyond `pkm cache clean`; that's the one to use.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -229,7 +241,10 @@
     "id": "disk-how-big-is-this-folder",
     "domain": "system",
     "triggers": [
-      "how big is this folder"
+      "how big is this folder",
+      "how do I see how big a folder is",
+      "how do I check the size of a folder",
+      "how can I see a folder's size"
     ],
     "answer": "In **Files**, right-click the folder and choose **Properties**: its size stands there.\n\nIn a terminal:\n\n```\ndu -sh .            # total size of the current folder\ndu -sh <path>       # size of a specific folder\ndu -sh ./*          # size of each item inside it\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -382,5 +397,19 @@
     "requires": [
       "chronicle"
     ]
+  },
+  {
+    "id": "disk-make-a-bootable-usb-stick",
+    "domain": "system",
+    "triggers": [
+      "how do I make a bootable usb stick",
+      "how do I write an iso to a usb stick",
+      "how do I burn an iso to a usb stick",
+      "how do I make an installation stick",
+      "how do I put InterGenOS on a usb stick"
+    ],
+    "answer": "**This erases everything on the stick.** Copy what you want to keep to another place first.\n\n1. Plug the stick in. In **Files**, right-click the `.iso` file, choose **Open With…** and then **Disk Image Writer**.\n2. Choose the stick as the destination. Check its name and its size: a wrong choice erases another disk.\n3. Click **Start Restoring…** and confirm. Wait until it has finished before you pull the stick out.",
+    "doc_source": "gnome-disk-utility (gnome-disk-image-writer)",
+    "requires": []
   }
 ]

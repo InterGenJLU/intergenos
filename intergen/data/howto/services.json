@@ -94,7 +94,13 @@
     "id": "svc-how-do-i-kill-a-frozen-program",
     "domain": "services",
     "triggers": [
-      "how do I kill a frozen program"
+      "how do I kill a frozen program",
+      "how do I close a program that isn't responding",
+      "my program is not responding",
+      "how do I close a frozen window",
+      "an app is stuck and won't close",
+      "how do I close an app that hangs",
+      "a program is frozen, what do I do"
     ],
     "answer": "Find the program behind the frozen window and stop it:\n```\npkill <name>                 # by name, e.g. pkill firefox\n# still stuck? force it:\npkill -9 <name>\n```\nOn the GNOME (Wayland) desktop you can also open **System Monitor**, select the app, and hit\n**End Process**. Use `-9` (SIGKILL) only when a normal `pkill` doesn't work.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -116,7 +122,10 @@
     "id": "svc-how-do-i-force-quit-on-linux",
     "domain": "services",
     "triggers": [
-      "how do I force quit on linux"
+      "how do I force quit on linux",
+      "how do I force a program to close",
+      "how do I force close an app",
+      "how do I force an app to quit"
     ],
     "answer": "```\npkill -9 <name>       # force-kill every process matching that name\n# or by PID:\nkill -9 <pid>         # get the PID from `pgrep <name>` or System Monitor\n```\n`-9` is SIGKILL — the unconditional force-quit. Try a plain `pkill <name>` first so the app can\nclean up. GNOME **System Monitor → End Process** is the graphical equivalent.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -126,7 +135,10 @@
     "id": "svc-how-do-i-kill-a-process-by-name",
     "domain": "services",
     "triggers": [
-      "how do I kill a process by name"
+      "how do I kill a process by name",
+      "how do I end a process",
+      "how do I kill a process",
+      "how can I kill a running process"
     ],
     "answer": "```\npgrep -a <name>       # list matching processes (verify before killing)\npkill <name>          # terminate them\npkill -9 <name>       # force, if needed\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -136,7 +148,9 @@
     "id": "svc-how-do-i-enable-a-service-to-start-at-boot",
     "domain": "services",
     "triggers": [
-      "how do I enable a service to start at boot"
+      "how do I enable a service to start at boot",
+      "how do I start a service at boot",
+      "how do I make a service start automatically"
     ],
     "answer": "```\nsudo systemctl enable <service>            # start at boot\nsudo systemctl enable --now <service>      # start at boot AND right now\n```",
     "doc_source": "tools/intergen-coverage/drafts",

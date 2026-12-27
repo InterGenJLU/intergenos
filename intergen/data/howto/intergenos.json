@@ -136,6 +136,32 @@
     "requires": []
   },
   {
+    "id": "igos-assistant-open",
+    "domain": "intergenos",
+    "triggers": [
+      "how do I open the assistant",
+      "how do I open InterGen",
+      "how do I start InterGen",
+      "how do I start the assistant",
+      "where do I find the assistant",
+      "where is InterGen in the menu",
+      "where in the desktop menus do I open the local assistant",
+      "which icon do I click to talk to you",
+      "how do I open you",
+      "how do I get you back if I close this window",
+      "is there a keyboard shortcut to open the assistant",
+      "how do I use the assistant from a terminal",
+      "how do I turn the assistant on",
+      "how do I enable InterGen",
+      "how can I talk to the AI",
+      "where is the icon for the assistant",
+      "how do I start a chat with the assistant"
+    ],
+    "answer": "Press **Super**, the key with the Windows logo on most keyboards, type **InterGen** and press Enter. That opens the window you type to me in. Among all the apps I am in the **InterGenOS** folder.\n\n- **In a terminal:** `intergen console` opens the conversation there, and `intergen ask \"is my disk full\"` answers one question.\n- **If I don't answer:** I may be switched off. **Enable InterGen AI**, in the same folder, switches me on and off.\n- **With a key:** none is set. To give me one, open **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**, add a shortcut and enter `intergen-panel` as its command.",
+    "doc_source": "docs/users/intergen.md; packages/core/intergenos-default-settings; intergen/cli.py",
+    "requires": []
+  },
+  {
     "id": "igos-assistant-off",
     "domain": "intergenos",
     "triggers": [

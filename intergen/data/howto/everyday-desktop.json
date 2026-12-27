@@ -171,5 +171,184 @@
     "answer": "The screen uses the most, so turn its brightness down first, with the slider in the menu at the top right.\n\n- In **Settings → Power**, set **Power Mode** to **Power Saver**. Under **Power Saving**, let the screen go dark and the laptop go to sleep sooner.\n- Turn **Bluetooth** off while you do not use it.\n- Open **System Monitor** and click **CPU**: a program that is busy all the time empties the battery.\n\nA battery that is some years old holds less than it used to. Ask me \"how is my battery?\" to see how much is left of it.",
     "doc_source": "GNOME Settings 49, Power; System Monitor",
     "requires": []
+  },
+  {
+    "id": "desktop-open-a-program",
+    "domain": "desktop",
+    "triggers": [
+      "how do I open a program",
+      "how do I start a program",
+      "how do I open an app",
+      "how do I launch a program",
+      "how do I run a program",
+      "where are my programs",
+      "where do I find my apps",
+      "how do I see all my apps",
+      "where is the calculator",
+      "where is the terminal",
+      "is there a start menu",
+      "how do I find a program I installed"
+    ],
+    "answer": "Press **Super**, the key with the Windows logo on most keyboards, type the first letters of the program's name and press Enter. **Super+A** shows all your programs.\n\nYou can also ask me: \"open Firefox\". A program you use often can stay in the dock: right-click it there and choose **Pin to Dash**.",
+    "doc_source": "GNOME Shell 49 keybindings",
+    "requires": []
+  },
+  {
+    "id": "desktop-switch-windows",
+    "domain": "desktop",
+    "triggers": [
+      "how do I switch between windows",
+      "how do I switch between programs",
+      "how do I get back to another window",
+      "how do I see all open windows",
+      "how do I show the desktop",
+      "how do I minimize all windows",
+      "where did my window go"
+    ],
+    "answer": "Hold **Alt** and press **Tab** to go from one open program to the next. Press **Super**, the key with the Windows logo on most keyboards, to see all open windows, and click the one you want.\n\n**Super+D** puts all windows away and shows the desktop, and the same keys bring them back. A window that was put away comes back with a click on its program in the dock.",
+    "doc_source": "GNOME Shell 49 keybindings; config/gsettings/92_intergenos-desktop.gschema.override",
+    "requires": []
+  },
+  {
+    "id": "desktop-window-size",
+    "domain": "desktop",
+    "triggers": [
+      "how do I close a window",
+      "how do I maximize a window",
+      "how do I minimize a window",
+      "how do I make a window bigger",
+      "how do I make a window fill the screen",
+      "how do I move a window",
+      "how do I resize a window"
+    ],
+    "answer": "The **X** at the top right of a window closes it, and so does **Alt+F4**. The two buttons beside the X put the window away and make it fill the screen. **Super+H** and **Super+Up** do the same, and **Super+Down** gives the window its old size back.\n\nTo move a window, drag it by its top edge. To change its size, drag a side or a corner. Super is the key with the Windows logo on most keyboards.",
+    "doc_source": "GNOME Shell 49 keybindings; config/gsettings/92_intergenos-desktop.gschema.override",
+    "requires": []
+  },
+  {
+    "id": "desktop-side-by-side",
+    "domain": "desktop",
+    "triggers": [
+      "how do I put two windows side by side",
+      "how do I split the screen",
+      "how do I show two windows at once",
+      "how do I snap a window to the side",
+      "how do I put two programs next to each other"
+    ],
+    "answer": "Press **Super+Left**: the window in front fills the left half of the screen. Click the other window and press **Super+Right** for the right half. Dragging a window to the left or right edge of the screen does the same. **Super+Down** gives a window its old size back. Super is the key with the Windows logo on most keyboards.",
+    "doc_source": "GNOME Shell 49 keybindings (org.gnome.mutter.keybindings)",
+    "requires": []
+  },
+  {
+    "id": "desktop-dock",
+    "domain": "desktop",
+    "triggers": [
+      "how do I add a program to the dock",
+      "how do I pin an app to the dock",
+      "how do I remove an app from the dock",
+      "how do I hide the dock",
+      "how do I move the dock to the side",
+      "how do I make the dock smaller",
+      "how do I get rid of the dock",
+      "how do I get a taskbar",
+      "how do I add an app to my favorites"
+    ],
+    "answer": "Press **Super+A** to see all your programs, right-click the one you want and choose **Pin to Dash**. In the dock, a right-click and **Unpin** takes it out again. Super is the key with the Windows logo on most keyboards.\n\nTo hide, move or shrink the dock, open **Extensions** from your apps and then the settings of **Dash to Dock**: **Intelligent autohide** hides the dock while a window is in its place.\n\nFor no dock at all, or for a taskbar with a start menu, open **InterGenOS Welcomer** and choose another arrangement on its **Layout** page.",
+    "doc_source": "GNOME Shell 49; dash-to-dock settings; assets/intergen-welcome/intergen-welcome.py",
+    "requires": []
+  },
+  {
+    "id": "desktop-mouse-speed",
+    "domain": "desktop",
+    "triggers": [
+      "how do I make the mouse faster",
+      "my mouse is too slow",
+      "my mouse is too fast",
+      "how do I change the mouse speed",
+      "how do I change the mouse sensitivity",
+      "how do I change the scroll direction",
+      "how do I set up my mouse for the left hand"
+    ],
+    "answer": "Open **Settings → Mouse & Touchpad**. **Pointer Speed** makes the pointer slower or faster at once, so try it while you move the slider. The same page has **Primary Button** for the left hand, **Mouse Acceleration** and **Scroll Direction**. A touchpad has a speed of its own on its own page there.",
+    "doc_source": "GNOME Settings 49, Mouse & Touchpad",
+    "requires": []
+  },
+  {
+    "id": "desktop-touchpad",
+    "domain": "desktop",
+    "triggers": [
+      "how do I turn off the touchpad",
+      "how do I disable the touchpad",
+      "how do I turn the touchpad back on",
+      "how do I turn on tap to click",
+      "how do I right-click with the touchpad",
+      "how do I stop the touchpad while I type"
+    ],
+    "answer": "Open **Settings → Mouse & Touchpad** and choose **Touchpad** at the top: the switch there turns it off and on. With the touchpad off you need a mouse to come back to that switch.\n\nThe same page has **Tap to Click**, **Disable Touchpad While Typing** and **Secondary Click**, which sets how a right click is made.",
+    "doc_source": "GNOME Settings 49, Mouse & Touchpad",
+    "requires": []
+  },
+  {
+    "id": "desktop-language",
+    "domain": "desktop",
+    "triggers": [
+      "how do I change the language",
+      "how do I change the system language",
+      "how do I change the language of my computer",
+      "how do I set the desktop to German",
+      "how do I add a language",
+      "can I use this system in French",
+      "everything is in English, how do I change that"
+    ],
+    "answer": "Open **Settings → System → Region & Language**, click **Language**, choose yours, then log out and log in again. The list holds English and the language chosen in the installer.\n\nAnother language is added in a terminal first. For German:\n```\nsudo localedef -i de_DE -f UTF-8 de_DE.UTF-8\n```\nThen open Settings again. A program that has no translation stays in English.\n\nTo type in another language, add its keyboard in **Settings → Keyboard**.",
+    "doc_source": "GNOME Settings 49, Region & Language; localedef(1)",
+    "requires": []
+  },
+  {
+    "id": "desktop-special-characters",
+    "domain": "desktop",
+    "triggers": [
+      "how do I type an emoji",
+      "where are the emojis",
+      "how do I type special characters",
+      "how do I type an accented letter",
+      "how do I type the euro sign",
+      "how do I type a degree sign",
+      "how do I insert a symbol"
+    ],
+    "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy**, then paste it with **Ctrl+V**. In many programs **Ctrl+.** opens a small list of emojis where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
+    "doc_source": "GNOME Characters; GNOME Settings 49, Keyboard; /usr/share/X11/locale/en_US.UTF-8/Compose",
+    "requires": []
+  },
+  {
+    "id": "desktop-print",
+    "domain": "desktop",
+    "triggers": [
+      "how do I print a page",
+      "how do I print a document",
+      "how do I print a web page",
+      "how do I print a pdf",
+      "how do I print a picture",
+      "how do I print something",
+      "how do I save a page as a pdf"
+    ],
+    "answer": "Open it in its program and press **Ctrl+P**. Choose your printer and the pages, then click **Print**. Instead of a printer you can choose **Print to File** there, or **Save to PDF** in Firefox.\n\nIf your printer isn't in the list, add it in **Settings → Printers**.",
+    "doc_source": "GTK print dialog; Firefox print dialog; GNOME Settings 49, Printers",
+    "requires": []
+  },
+  {
+    "id": "desktop-mute-microphone",
+    "domain": "desktop",
+    "triggers": [
+      "how do I mute the microphone",
+      "how do I turn off my microphone",
+      "how do I mute myself",
+      "how do I turn the microphone back on",
+      "my microphone is too quiet",
+      "how do I make my microphone louder"
+    ],
+    "answer": "Open **Settings → Sound**. Under **Input**, the button beside the volume turns the microphone off and on, and the slider sets how loud you are heard. While a program listens, a microphone stands in the bar at the top, and the menu at the top right has the same slider.\n\nIn a terminal, `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` turns it off or on.",
+    "doc_source": "GNOME Settings 49, Sound; wpctl(1)",
+    "requires": []
   }
 ]

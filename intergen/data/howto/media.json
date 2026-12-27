@@ -3,7 +3,11 @@
     "id": "media-why-won-t-my-video-play",
     "domain": "media",
     "triggers": [
-      "why won't my video play"
+      "why won't my video play",
+      "my video won't play",
+      "why can't I play this video",
+      "my videos don't play",
+      "a video file doesn't play"
     ],
     "answer": "The included Videos application is **Celluloid**, the GTK front end for **mpv**. Try the file there, or open it with mpv to see its diagnostic output:\n```\nmpv <video-file>\n```\nIf playback fails, keep the error message and identify the file's format. A player, decoder, graphics-driver or file problem needs that evidence; the presence of a codec package alone does not prove that this particular file will play.",
     "doc_source": "docs/users/desktop-experience.md",
@@ -13,7 +17,9 @@
     "id": "media-how-do-i-install-codecs",
     "domain": "media",
     "triggers": [
-      "how do I install codecs"
+      "how do I install codecs",
+      "do I need to install codecs",
+      "which codecs do I need"
     ],
     "answer": "You don't need to — media codecs are already installed. InterGenOS bundles the complete GStreamer stack (base, good, bad, ugly, and gst-libav/ffmpeg), so the popular audio/video formats work in the default players with nothing to add. If a particular file won't play, it's usually the file or an unusual format rather than a missing codec.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -23,7 +29,16 @@
     "id": "media-how-do-i-change-my-wallpaper",
     "domain": "media",
     "triggers": [
-      "how do I change my wallpaper"
+      "how do I change my wallpaper",
+      "how do I change my background",
+      "how do I change the desktop background",
+      "how do I set a picture as my background",
+      "how do I use my own photo as wallpaper",
+      "how can I change my desktop picture",
+      "how do I change the background picture",
+      "how do I get a different background",
+      "where do I change the wallpaper",
+      "can I put my own picture on the desktop"
     ],
     "answer": "Right-click the desktop and choose \"Change Background\", or open GNOME Settings → Appearance → Background. InterGenOS ships its own wallpaper set (the default plus Helix, Overwatch, and Pulse), and you can pick any image of your own with the \"Add Picture\" button.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -45,7 +60,12 @@
     "id": "media-how-do-i-change-the-theme",
     "domain": "media",
     "triggers": [
-      "how do I change the theme"
+      "how do I change the theme",
+      "how do I change the look of my desktop",
+      "how do I change the icon theme",
+      "how do I customize my desktop",
+      "how do I make my desktop look different",
+      "how do I change my icons"
     ],
     "answer": "Use **GNOME Tweaks** to choose icon and cursor themes. The first-boot **Welcomer** also offers the curated appearance choices.\n\nThe documented defaults are the InterGenOS icons and the Bibata-Modern-Classic cursor. Papirus-Dark and Cybernetic Blue are available icon alternatives. The GTK4 baseline is Adwaita with the distribution's defaults; icon and cursor choices are separate from an application's light/dark appearance.",
     "doc_source": "docs/users/desktop-experience.md; packages/desktop/gnome-tweaks/package.yml",
@@ -55,7 +75,11 @@
     "id": "media-how-do-i-change-the-default-application-for-pdfs",
     "domain": "media",
     "triggers": [
-      "how do I change the default application for pdfs"
+      "how do I change the default application for pdfs",
+      "how do I change what opens my pdfs",
+      "how do I change the default pdf viewer",
+      "how do I change which program opens a file",
+      "how do I open pdfs with a different app"
     ],
     "answer": "In Files (Nautilus), right-click a PDF → Properties → \"Open With\" tab, choose your preferred app (Evince/Document Viewer is the default and is installed) and click \"Set as Default\". That app then opens all PDFs.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -65,7 +89,13 @@
     "id": "media-how-do-i-set-a-custom-keyboard-shortcut",
     "domain": "media",
     "triggers": [
-      "how do I set a custom keyboard shortcut"
+      "how do I set a custom keyboard shortcut",
+      "how do I make my own keyboard shortcut",
+      "how do I add a keyboard shortcut",
+      "how do I change a keyboard shortcut",
+      "how do I assign a key to a program",
+      "how do I set up a hotkey",
+      "can I make my own shortcuts"
     ],
     "answer": "Open GNOME Settings → Keyboard → \"View and Customize Shortcuts\" → scroll to the bottom → \"Custom Shortcuts\" → \"+\". Give it a name, the command to run, and press the key combination you want. You can also rebind any built-in shortcut from that same screen.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -76,7 +106,9 @@
     "domain": "media",
     "triggers": [
       "how do I change the timezone",
-      "how do I set the date and time", "the clock is wrong", "my computer shows the wrong time"
+      "how do I set the date and time",
+      "the clock is wrong",
+      "my computer shows the wrong time"
     ],
     "answer": "Open GNOME Settings → System → Date & Time:\n\n- **Time zone:** turn on \"Automatic Time Zone\" to set it by location, or turn it off and pick your zone on the map / from the list.\n- **Clock:** \"Automatic Date & Time\" keeps the clock right over the network; turn it off to set the date and the time by hand.\n\nThe language and the formats (the locale) are in GNOME Settings → System → Region & Language; a change applies after the next login.\n\nIn a terminal:\n\n```\ntimedatectl list-timezones                    # the names of the zones\nsudo timedatectl set-timezone Europe/Berlin   # set one of them\nlocalectl status                              # the language in use\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -86,7 +118,11 @@
     "id": "media-how-do-i-change-the-keyboard-layout",
     "domain": "media",
     "triggers": [
-      "how do I change the keyboard layout"
+      "how do I change the keyboard layout",
+      "how do I change my keyboard to german",
+      "how do I change my keyboard language",
+      "how do I get a french keyboard layout",
+      "how do I set my keyboard to spanish"
     ],
     "answer": "Open GNOME Settings → Keyboard → \"Input Sources\", click \"+\" to add a layout, and it appears in the top-right menu so you can switch (Super+Space cycles between them). Removing the extras leaves just your chosen layout.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -104,6 +140,24 @@
     ],
     "answer": "Put the disc into the drive, open a terminal and start the player **mpv**:\n\n```\nmpv dvd://\n```\n\nIt plays the longest title on the disc, which is usually the film. It doesn't show the menus.\n\nThat is for discs that aren't encrypted, such as home videos. Most films from a shop are encrypted and don't play here: the library that opens them, libdvdcss, is neither installed nor in the package index, because some countries' laws restrict it.\n\nA disc with video files on it, such as `.mp4`, needs none of this: open it in **Files** and double-click the video.",
     "doc_source": "mpv(1); docs/legal/PATENTS.md, DVD-CSS",
+    "requires": []
+  },
+  {
+    "id": "media-play-music-and-videos",
+    "domain": "media",
+    "triggers": [
+      "how do I play music",
+      "how do I listen to music",
+      "how do I play a song",
+      "how do I play an mp3",
+      "how do I watch a movie",
+      "how do I play a video",
+      "how do I watch a video file",
+      "how do I play an mp4",
+      "which program plays music"
+    ],
+    "answer": "Double-click the file in **Files**: songs and videos open in **Celluloid**, and the usual formats play with nothing to add. **Rhythmbox** keeps a music collection in order; if it isn't among your apps, say \"install rhythmbox\".\n\nWhat you watch or hear on a website plays in **Firefox**.",
+    "doc_source": "packages/core/intergenos-base-files/files/usr/share/applications/mimeapps.list; packages/extra/celluloid; packages/extra/rhythmbox",
     "requires": []
   }
 ]

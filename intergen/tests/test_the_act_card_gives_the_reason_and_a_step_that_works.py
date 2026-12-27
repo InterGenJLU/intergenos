@@ -74,11 +74,18 @@ def test_an_act_one_of_our_texts_teaches_is_told_with_that_text(made, typed, com
 
 
 @pytest.mark.parametrize("typed", (
-    "change the desktop background to a picture of a forest",
+    "change the desktop background to a picture of a forest", "set my background picture to the file named sunset.jpg in my downloads folder"))
+def test_the_wallpaper_is_told_with_its_page_of_settings(made, typed):  # noqa: ANN001
+    step = _said(made, typed)
+    assert step.startswith("This is how it is done:\n\n") and "Appearance → Background" in step and '"Add Picture"' in step, step
+
+
+@pytest.mark.parametrize("typed", (
+    "change the boot logo to a picture of a forest",
     "switch off the touchpad",
     "is it ok if you switch off the touchpad",        # the act behind "if you"
     # it had a text on something else at a looser floor
-    "set my background picture to the file named sunset.jpg in my downloads folder",
+    "set my ringtone to the file named sunset.mp3 in my downloads folder",
 ))
 def test_an_act_no_text_teaches_is_told_the_reason_and_asked_for_its_command(made, typed):  # noqa: ANN001
     assert _said(made, typed) == RUN + ASK

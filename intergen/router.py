@@ -11758,7 +11758,7 @@ _A_PASSAGE_OF_THE_PERSONS_RE = re.compile(r"\b(?:passage|excerpt|paragraph|text)
 _ASKS_FOR_A_COMMON_THING_RE = re.compile(
     r"\W*(?:(?:so|and|ok(?:ay)?|hey|hi|please)\b[\s,]*)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
     r"(?:(?:tell\s+me|explain(?:\s+to\s+me)?)\s+)?what(?:['’]?s|\s+is|\s+are)\s+(?:exactly\s+)?an?\s+"
-    r"(?!.*\b(?:intergenos|intergen|pkm|forge|chronicle|igos|my|your|our|this|here|way|good|best|simple)\b)"
+    r"(?!.*\b(?:intergenos|intergen|pkm|packages?|forge|chronicle|igos|my|your|our|this|here|way|good|best|simple)\b)"
     r"(?:[\w-]+\s+){0,2}[\w-]+(?:\s+(?:in|on|under)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}[\w-]+)?\W*", re.IGNORECASE)
 # Of our own system the model knows nothing but its documentation.
 _OUR_OWN_SYSTEM_RE = re.compile(r"\b(?:intergenos|intergen|pkm)\b", re.IGNORECASE)
@@ -13690,6 +13690,12 @@ class ConversationRouter(RouterInterface):
                 turn, dispatch)
         row = dispatch.row
         if row is None or claim.stage in row.stages.allowed:
+            return False
+        # HOW TO MAKE ROOM IS NO QUESTION OF WHAT TAKES THE SPACE. "How do I free up disk space on my laptop" was named one by its
+        # last words, and where the model has tools it answered in the text's place with an offer to read the free space.
+        from intergen.howto import MAKES_ROOM
+        if (claim.stage == "explain" and claim.act and claim.act[0] == "how_to_answer" and claim.act[4][0] == "entry"
+                and claim.act[4][1].id in MAKES_ROOM):
             return False
         if (dispatch.margin < route_dispatch.LEAST_MARGIN
                 and claim.stage not in (THE_MODELS_OWN_WORDS,
@@ -24121,7 +24127,7 @@ class ConversationRouter(RouterInterface):
         prior = bool(_asks_how(normalized))
         # A field requested for a report is a general question, but a
         # verified reference answer can give it without reading the machine.
-        from intergen.howto import named_outright
+        from intergen.howto import lists_the_question, named_outright
         named = named_outright(normalized)
         if (_general_weather_question(normalized)
                 or (_general_reading_question(normalized)
@@ -24135,6 +24141,17 @@ class ConversationRouter(RouterInterface):
         if named:
             entry, score = self._howto.retrieve(normalized)
             if entry is not None:
+                return prior, (("path_entry", ("retrieval",), tuple(
+                    (name, _held(value)) for name, value in {
+                        **(glass.path_take_note("retrieval", store="howto", query=normalized) or {}),
+                        "store": "howto", "query": normalized, "admitted": True,
+                        "entry": entry.id, "score": score, "prior": prior}.items())),), (), (
+                    "entry", entry, score, None)
+        # "IS THERE A TASK MANAGER" is one of the questions a text of ours lists, and no package has that name: the
+        # keyword stage searched the index for the words, and the model was left to say that nothing was found.
+        if not prior and re.match(r"is there an? ", normalized, re.IGNORECASE):
+            entry, score = self._howto.retrieve(normalized)
+            if entry is not None and lists_the_question(entry, normalized):
                 return prior, (("path_entry", ("retrieval",), tuple(
                     (name, _held(value)) for name, value in {
                         **(glass.path_take_note("retrieval", store="howto", query=normalized) or {}),

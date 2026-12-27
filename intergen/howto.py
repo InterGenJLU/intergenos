@@ -348,10 +348,12 @@ NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
 ASKED_HOW_ONLY = frozenset({"desktop-volume", "desktop-lock-the-screen", "desktop-default-browser", "net-open-a-port",
-                            "files-empty-trash", "igos-set-alarm"})
+                            "files-empty-trash", "igos-set-alarm", "desktop-mute-microphone", "disk-how-do-i-clean-up-my-system"})
 # Its steps erase what is there. A word of those steps ("open", "check", "partition") is no
 # sign that they were asked for, so this text answers only what its own questions name.
 ERASES = frozenset({"disk-encrypt-a-usb-stick"})
+# How to make room on a disk: asked for in these words, a reading of what takes the space is no answer (router._passes_over).
+MAKES_ROOM = frozenset({"disk-how-do-i-free-up-disk-space", "disk-how-do-i-clean-up-my-system"})
 # WHAT A QUESTION HAS TO NAME FOR THESE TEXTS. The likeness alone gave "why is my
 # internet so slow" the text on a slow computer, "how do I play a video" the one on
 # a DVD, "how do I start a program" the one on what starts by itself, and "who made
@@ -383,6 +385,36 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
     "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
     "users-is-my-password-strong": (r"passwords?|passphrases?", r"generate|for\s+me|change|reset|forgot"),
+    "desktop-open-a-program": (r"programs?|apps?|applications?|software|calculator|terminal|start\s+menu", r"install|add|remove|uninstall|delete|update|close|stop|kill|quit|end|automatic(?:ally)?|start-?up|boot|log\s?in|windows|exe|android|sudo|root|admin(?:istrator)?|permission|frozen|not\s+responding|crash\w*|firewall|internet|network|dock|default|files?|pdfs?|command|shortcut|key|use|write|make"),
+    "desktop-window-size": (r"windows?", r"frozen|froze|stuck|hangs?|responding|programs?|exe|licen[cs]e|10|11|install|share|record|screenshot|transparent|side|two|both"),
+    "desktop-profile-picture": (r"profile|account|users?|avatar|log\s?in|my\s+(?:own\s+)?(?:picture|photo|face)", r"background|wallpaper|print|scan"),
+    "hw-my-bluetooth-isn-t-working": (r"bluetooth|pair\w*", r"how\s+do\s+i\s+(?:connect|pair|turn)"),
+    "hw-how-do-i-connect-my-bluetooth-headphones": (r"bluetooth|wireless|pair\w*|connect\w*|airpods|earbuds|hook\s+up", r"mouse|keyboard|printer|monitor|wi-?\s?fi|internet|network|server|vpn|tv"),
+    "disp-how-do-i-record-my-screen": (r"record\w*|screencast|capture", r"sound|voice|audio|picture"),
+    "media-how-do-i-change-the-theme": (r"themes?|icons?|cursor|looks?|customi[sz]e|appearance", r"dock|size|bigger|smaller|like"),
+    "media-how-do-i-change-my-wallpaper": (r"wallpapers?|backgrounds?|pictures?|photos?|images?", r"processes|program|noise|profile|account|user|avatar|log\s?in|logo|boot|icon|print|scan|import|phone|camera|open|view|delete|edit|music"),
+    "trbl-my-system-froze-how-do-i-force-quit": (r"fro[sz]en?|lock(?:s|ed)\s+up|hangs?|hung|freez\w+|stuck", r"program|app|application|window|update"),
+    "desktop-switch-windows": (r"windows?|programs?|apps?|(?:show|see|get\s+to)\s+(?:me\s+)?(?:the|my)\s+desktop", r"install|exe|record|screenshot|background|wallpaper|icons?|picture|side|two"),
+    "pkm-do-i-need-to-reboot-after-updating": (r"updat\w*|upgrad\w*", r"how"),
+    "file-how-do-i-edit-a-file-in-the-terminal": (r"nano|vim?|editor|terminal|command\s+line|edit", r"sudoers|fstab|grub|hosts|lines?|config\w*|pdfs?|photos?|pictures?|videos?"),
+    "desktop-language": (r"languages?|german|french|spanish|italian|portuguese|dutch|polish|russian|chinese|japanese|korean|english", r"keyboard|type|typing|write|layout|programming|coding|models?|translat\w+|learn|speak|python"),
+    "desktop-print": (r"print(?:s|ed|ing)?|save.*\bpdf", r"printers?|screen|stuck|cancel|job|3d"),
+    "desktop-mute-microphone": (r"microphone|mic|mute", r"test|working|work|broken"),
+    "net-internet-not-working": (r"internet|online|web\s?sites?|network", r"terminal|speed|slow|share|block"),
+    "files-open": (r"files?|folders?|pdfs?|pictures?|photos?|images?|documents?|docx?|downloaded", r"terminal|vim|nano|editor|zip|7z|deb|exe|iso|share|encrypt|password|delete|root|sudo|edit|create|new|make|usb|stick"),
+    "disk-make-a-bootable-usb-stick": (r"iso|bootable|installation\s+(?:stick|usb|medium|media)|on\s+a\s+(?:usb|stick|flash)", r"encrypt|password|files?|photos?|backup|format"),
+    "svc-how-do-i-kill-a-frozen-program": (r"fro[sz]en?|freez\w+|stuck|hangs?|hung|crash\w*|unresponsive|respond\w*|won't\s+close|stop|kill|end|quit", r"windows|internet|boot|start-?up"),
+    "media-how-do-i-set-a-custom-keyboard-shortcut": (r"shortcuts?|hot\s?keys?|key\s+combinations?|assign|(?:re)?bind", r"link|folder|assistant|intergen|terminal"),
+    "media-how-do-i-change-the-keyboard-layout": (r"keyboards?|keys|layout", r"shortcuts?|bluetooth|wireless"),
+    "media-how-do-i-change-the-default-application-for-pdfs": (r"default|different|another|other|change|instead|which\s+program|what\s+opens", r"browser|edit"),
+    "hw-how-do-i-pair-a-bluetooth-mouse": (r"bluetooth|wireless|pair", r"headphones?|headset|speakers?|phone"),
+    "user-what-is-sudo": (r"sudo", r"this|that|it|these|group|docker|password|remove|install"),
+    "user-how-do-i-run-a-command-as-admin": (r"admin(?:istrator)?|root|sudo|elevated|privileges?", r"password|group|user"),
+    "net-wifi-connect": (r"wi-?\s?fi|wireless|wlan|internet|online|networks?", r"hidden|vpn|bluetooth|keyboard|mouse|printer|display|monitor"),
+    "net-why-won-t-my-wifi-connect": (r"wi-?\s?fi|wireless|wlan|network", r"hidden|list|terminal"),
+    "file-how-do-i-create-a-symlink": (r"sym\w*|link|shortcut\s+to", r"download|web|share"),
+    "igos-assistant-open": (r"assistant|inter\s?gen(?!\s?os)|the\s+ai|(?:open|start|launch|find|reach|to|with|bring|get)\s+you(?:\s+(?:back|up|from|again))?(?!\s+(?:to|help|do|run|make|tell|show)\b)",
+                            r"settings?|models?|offline|off|disable|uninstall|remove|stop|install|update|files?|folders?|documents?|search|trust|privacy|private|history|memory|remember|logs?|code|who|why"),
     "trbl-my-computer-is-running-really-slow":
         (r"computers?|pc|laptop|notebook|machine|system|desktop|everything|inter\s?gen\s?os", r"internet|network|wi-?fi"),
     "svc-which-programs-start-by-themselves": (_BY_ITSELF, r"services?|daemons?|units?"),
@@ -657,6 +689,12 @@ def _listed_form(text: str) -> str:
     said = " ".join(text.casefold().replace("’", "'").split()).rstrip("?.! ")
     said = re.sub(r"^(?:please )?(?:(?:can|could|would) you )?(?:please )?(?=\w+ me\b)", "", said)
     return said if _A_QUESTION.match(said) else ""
+
+
+def lists_the_question(entry: "HowtoEntry", query: str) -> bool:
+    """Whether the entry lists this very question, word for word."""
+    asked = _listed_form(query)
+    return bool(asked) and any(_listed_form(trigger) == asked for trigger in entry.triggers)
 
 
 def named_outright(query: str) -> str:

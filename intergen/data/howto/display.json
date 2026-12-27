@@ -3,7 +3,13 @@
     "id": "disp-how-do-i-change-my-screen-resolution",
     "domain": "display",
     "triggers": [
-      "how do I change my screen resolution"
+      "how do I change my screen resolution",
+      "how do I change the resolution of my screen",
+      "where do I set the display resolution",
+      "my screen resolution is wrong",
+      "how do I set my monitor to a different resolution",
+      "how can I change my monitor's resolution",
+      "the resolution on my screen is too low"
     ],
     "answer": "Open GNOME Settings → Displays and pick the video resolution from the \"Resolution\" dropdown, then click \"Apply\" (it reverts if you don't confirm, so a bad choice can't lock you out). On Wayland the compositor (Mutter) handles this natively.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -79,7 +85,14 @@
     "id": "disp-how-do-i-turn-on-night-light",
     "domain": "display",
     "triggers": [
-      "how do I turn on night light"
+      "how do I turn on night light",
+      "how do I turn on the blue light filter",
+      "how do I make my screen less blue at night",
+      "is there a night mode for the screen",
+      "how do I turn off night light",
+      "why does my screen turn orange at night",
+      "is there a blue light filter on this computer",
+      "why does my screen go yellow in the evening"
     ],
     "answer": "Open GNOME Settings → Displays → Night Light and turn it on. It ships off by default; you can set it to run on a sunset-to-sunrise schedule or a custom time and adjust the warmth. (This maps to the `org.gnome.settings-daemon.plugins.color` night-light setting.)",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -89,7 +102,12 @@
     "id": "disp-where-are-my-screenshots-saved",
     "domain": "display",
     "triggers": [
-      "where are my screenshots saved"
+      "where are my screenshots saved",
+      "where do my screenshots go",
+      "where can I find my screenshots",
+      "which folder are screenshots saved in",
+      "I took a screenshot, where is it",
+      "where do screenshots get saved"
     ],
     "answer": "Screenshots are saved to your Pictures folder, in the `Screenshots` subfolder: `~/Pictures/Screenshots/`. When you take one, a notification also lets you copy it straight to the clipboard.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -99,7 +117,12 @@
     "id": "disp-how-do-i-record-my-screen",
     "domain": "display",
     "triggers": [
-      "how do I record my screen"
+      "how do I record my screen",
+      "how do I make a screen recording",
+      "how do I record a video of my screen",
+      "is there a screen recorder",
+      "how can I record what's on my screen",
+      "can I record my desktop"
     ],
     "answer": "Press `PrintScreen` to open the screenshot overlay, then click the video-camera icon to switch to screen recording and hit the red button — or use the direct shortcut `Ctrl+Shift+Alt+R` to start/stop. Recordings are saved to `~/Videos/Screencasts/`. This is GNOME Shell's built-in recorder (no extra app needed).",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -109,7 +132,11 @@
     "id": "disp-how-do-i-change-my-refresh-rate",
     "domain": "display",
     "triggers": [
-      "how do I change my refresh rate"
+      "how do I change my refresh rate",
+      "how do I set my monitor to 144 Hz",
+      "how do I change my monitor's refresh rate",
+      "how do I run my monitor at 144hz",
+      "where do I change the refresh rate"
     ],
     "answer": "Open GNOME Settings → Displays and pick the rate from the \"Refresh Rate\" dropdown (it appears when your monitor supports more than one). GNOME 49 supports per-monitor refresh rates, so a high-refresh main display and a 60 Hz secondary work together.",
     "doc_source": "tools/intergen-coverage/drafts",

@@ -105,7 +105,12 @@
     "id": "file-how-do-i-find-a-file-by-name",
     "domain": "files",
     "triggers": [
-      "how do I find a file by name"
+      "how do I find a file by name",
+      "how do I search for a file",
+      "how do I look for a file on my computer",
+      "I can't find my file",
+      "how can I search for a document",
+      "I lost a file, how do I find it"
     ],
     "answer": "In **Files**, click the magnifying glass, or just start typing, and enter a part of the name. The search covers the folder you have open and everything in it, so start in your home folder.\n\nIn a terminal:\n\n```\nfd myfile               # shipped fast finder (packages/base/fd), searches under the current dir\nfd -H myfile /          # include hidden files; search from root\n# classic equivalent (findutils-core is also shipped):\nfind / -name 'myfile' 2>/dev/null\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -125,7 +130,10 @@
     "id": "file-how-do-i-search-for-text-inside-files",
     "domain": "files",
     "triggers": [
-      "how do I search for text inside files"
+      "how do I search for text inside files",
+      "how do I find a word in my files",
+      "how do I search the contents of files",
+      "how do I search for a phrase in all my documents"
     ],
     "answer": "```\nrg 'search text'               # ripgrep (packages/base/ripgrep): recursive, respects .gitignore, fast\nrg -i 'text'                   # case-insensitive\nrg 'text' /etc                 # limit to a directory\n# classic fallback (grep-core is shipped):\ngrep -rn 'text' .\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -145,7 +153,11 @@
     "id": "file-how-do-i-move-a-file-to-another-folder",
     "domain": "files",
     "triggers": [
-      "how do I move a file to another folder"
+      "how do I move a file to another folder",
+      "how do I move files between folders",
+      "how do I put a file in a folder",
+      "how can I move my pictures into a folder",
+      "how do I get a file from one folder to another"
     ],
     "answer": "In **Files**, drag it onto the folder. Or click it, press **Ctrl+X**, open the other folder and press **Ctrl+V**.\n\nIn a terminal:\n\n```\nmv file.txt ~/Documents/            # move file.txt into ~/Documents\nmv *.png ~/Pictures/                # move all matching files\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -155,7 +167,11 @@
     "id": "file-how-do-i-delete-a-folder-and-everything-in-it",
     "domain": "files",
     "triggers": [
-      "how do I delete a folder and everything in it"
+      "how do I delete a folder and everything in it",
+      "how do I delete a folder",
+      "how do I get rid of a folder",
+      "how do I delete a folder with files in it",
+      "how do I remove a folder and its contents"
     ],
     "answer": "In **Files**, click the folder and press **Delete**: it goes to the Trash with everything in it, and you can still bring it back from there.\n\nIn a terminal it is gone for good:\n\n```\nrm -r foldername/                   # recursively delete a folder and its contents\nrm -ri foldername/                  # prompt for each item (safer)\n```\nNote: this is permanent — there is no undo and it does not go to a trash bin.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -165,7 +181,12 @@
     "id": "file-how-do-i-create-a-new-folder",
     "domain": "files",
     "triggers": [
-      "how do I create a new folder"
+      "how do I create a new folder",
+      "how do I make a folder",
+      "how do I make a new folder",
+      "how do I create a directory",
+      "how do I add a folder",
+      "how can I make a new folder for my photos"
     ],
     "answer": "In **Files**, open the place where you want it and press **Ctrl+Shift+N**, or right-click an empty spot and choose **New Folder**.\n\nIn a terminal:\n\n```\nmkdir newfolder                     # create a folder\nmkdir -p path/to/nested/folder      # create parent folders as needed\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -175,7 +196,10 @@
     "id": "file-how-do-i-create-a-symlink",
     "domain": "files",
     "triggers": [
-      "how do I create a symlink"
+      "how do I create a symlink",
+      "how do I make a symbolic link",
+      "how do I make a shortcut to a folder",
+      "how do I create a symbolic link"
     ],
     "answer": "```\nln -s /path/to/target linkname      # create a symbolic link named 'linkname'\nln -sf /path/to/target linkname     # -f: replace an existing link\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -199,7 +223,10 @@
     "triggers": [
       "how do I unzip a file",
       "how do I extract a zip file",
-      "how do I extract a zip archive"
+      "how do I extract a zip archive",
+      "how do I open a zip file",
+      "how can I open zip files",
+      "how do I unpack a zip file"
     ],
     "answer": "In **Files**, right-click the archive and choose **Extract**: what it holds appears beside it.\n\nIn a terminal, extract a ZIP archive with:\n```\nunzip archive.zip\nunzip archive.zip -d <destination-directory>\n```\nInterGenOS's **Info-ZIP** package supplies `/usr/bin/unzip`. The libarchive package supplies the separate `bsdunzip` program; `unzip` is not a link to it.",
     "doc_source": "packages/base/unzip/package.yml; packages/core/libarchive/build.sh",
@@ -220,7 +247,13 @@
     "id": "file-how-do-i-zip-a-folder",
     "domain": "files",
     "triggers": [
-      "how do I zip a folder"
+      "how do I zip a folder",
+      "how do I zip files",
+      "how do I make a zip file",
+      "how do I compress a folder",
+      "how do I compress files",
+      "how can I zip up some files",
+      "how do I make a zip of my photos"
     ],
     "answer": "In **Files**, right-click the folder, choose **Compress**, give the archive a name and pick **ZIP**.\n\nIn a terminal:\n\n```\nzip -r archive.zip foldername/      # create archive.zip from a folder (packages/base/zip)\n# Prefer tar+gzip on Linux for full permission/symlink fidelity:\ntar -czf archive.tar.gz foldername/\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -230,7 +263,10 @@
     "id": "file-how-do-i-edit-a-file-in-the-terminal",
     "domain": "files",
     "triggers": [
-      "how do I edit a file in the terminal"
+      "how do I edit a file in the terminal",
+      "how do I edit a text file from the command line",
+      "how do I use nano to edit a file",
+      "how do I open a file in nano"
     ],
     "answer": "Open the file in a terminal editor:\n```\nnano file.txt   # shows key hints on screen\nvim file.txt   # modal editor\n```\nNeovim is also packaged as `neovim`, with the `nvim` command. Use `pkm info neovim` to check its installation state before choosing it. The desktop also includes GNOME Text Editor.",
     "doc_source": "docs/users/desktop-experience.md; packages/core/nano/package.yml; packages/base/neovim/package.yml",
@@ -240,7 +276,13 @@
     "id": "file-how-do-i-save-and-quit-in-vim",
     "domain": "files",
     "triggers": [
-      "how do I save and quit in vim"
+      "how do I save and quit in vim",
+      "how do I exit vim",
+      "how do I quit vim",
+      "how do I get out of vim",
+      "how do I save a file in vim",
+      "how do I leave vim",
+      "how do I close vim"
     ],
     "answer": "```\nPress Esc to leave insert mode, then type:\n  :wq   (or :x)   -> save and quit\n  :q!             -> quit WITHOUT saving\n  :w              -> save without quitting\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -250,7 +292,12 @@
     "id": "file-how-do-i-save-and-exit-nano",
     "domain": "files",
     "triggers": [
-      "how do I save and exit nano"
+      "how do I save and exit nano",
+      "how do I exit nano",
+      "how do I quit nano",
+      "how do I save a file in nano",
+      "how do I close nano",
+      "how do I get out of nano"
     ],
     "answer": "```\nCtrl+O  then Enter   -> write (save) the file\nCtrl+X               -> exit  (nano prompts to save if there are unsaved changes)\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -285,6 +332,25 @@
     ],
     "answer": "Open **Files**: press **Super**, the key with the Windows logo on most keyboards, type `files` and press Enter. It opens in your home folder, where **Documents**, **Downloads**, **Music**, **Pictures** and **Videos** are. A double click opens a folder or a file, and the magnifier at the top searches by name.\n\nI can look too: ask me \"where is my file\" with a part of its name.",
     "doc_source": "docs/users/desktop-experience.md; Files 49",
+    "requires": []
+  },
+  {
+    "id": "files-open",
+    "domain": "files",
+    "triggers": [
+      "how do I open a file",
+      "how do I open a folder",
+      "how do I open a pdf",
+      "how do I open a picture",
+      "how do I open a document",
+      "how do I open a word document",
+      "how do I open a docx file",
+      "how do I open a file I downloaded",
+      "how do I look at my photos",
+      "how do I open a file in another program"
+    ],
+    "answer": "Open **Files**, go to the folder and double-click it: a folder opens in the same window, a PDF in **Document Viewer**, a picture in **Image Viewer**, a text in **Text Editor**, and a Word or Excel file in **LibreOffice**. What you downloaded is in **Downloads**.\n\nTo use another program, right-click the file and choose **Open With…**. In a terminal, `less <file>` shows a text.",
+    "doc_source": "packages/core/intergenos-base-files/files/usr/share/applications/mimeapps.list",
     "requires": []
   }
 ]
