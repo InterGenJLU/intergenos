@@ -23,10 +23,10 @@ build() {
 check() {
     set -e
     # Verify the pinned phar runs under the just-built PHP.
-    php "${IGOS_SOURCES}/composer.phar" --version --no-interaction
+    php "${IGOS_SOURCES}/composer-${PKG_VERSION}.phar" --version --no-interaction
 }
 
 do_install() {
     set -e
-    install -vDm755 "${IGOS_SOURCES}/composer.phar" "${DESTDIR}/usr/bin/composer"
+    install -vDm755 "${IGOS_SOURCES}/composer-${PKG_VERSION}.phar" "${DESTDIR}/usr/bin/composer"
 }
