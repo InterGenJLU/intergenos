@@ -889,6 +889,7 @@ READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   # Only the presence of prior, retained exchanges affects
                   # clarification and the reading of a connection question.
                   "_try_direct_answer",
+                  "_claim_explain",  # Continue a setup guide only from the last visible assistant reply.
                   "_ladder_opening", "_named_last", "_resolve_follow_up_referent", "_presses_a_refused_request", "_previous_ask_as_action", "_build_messages",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
                   "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time",

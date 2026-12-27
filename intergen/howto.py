@@ -283,10 +283,67 @@ _POWERS_THE_COMPUTER = re.compile(
     rf"(?:[\s,]+(?:now|please|right\s+now|for\s+me|immediately|again))*\s*[.!?]*", re.IGNORECASE)
 
 
+# Reference questions have two parts: the fact wanted (file, package,
+# example, etc.) and the subject it describes. A page title by itself is
+# insufficient. Match the whole question so a command, a second request or
+# another product cannot acquire an answer by sharing its vocabulary.
+_BOOK_PREFIX = re.compile(
+    r"^(?:(?:according to|in|from) (?:the |our )?(?:intergenos )?(?:manual|wiki|guide|docs)[, ]+"
+    r"|(?:check|consult|look in) the (?:manual|wiki|guide|docs)(?: for me)?(?: and |[, ]+))?"
+    r"(?:(?:please[, ]+)?tell me )?", re.I)
+_FILE_QUESTION = (r"(?:(?:which|what) file "
+                  r"(?:holds|contains|lists|stores|defines)|where (?:do|can) i find)")
+_ACCOUNTS_FILE = r"(?:which|what) file in the accounts guide (?:holds|contains|lists|defines)"
+_GROUPS = r"(?:the )?(?:local group definitions|local groups|definitions of local groups)"
+_INDEX = r"(?:mirror|repository|package|pkm) index"
+_KEY = rf"(?:the )?(?:(?:public|trusted|verification) key for (?:the )?{_INDEX}|{_INDEX} (?:public|verification) key)"
+_MODELS = r"(?:the )?(?:(?:downloaded|local|intergen) )?(?:models|model files)"
+_OPT_OUT = r"(?:(?:after|on) (?:opting out of|disabling|turning off)|(?:after|when|if) i (?:disable|opt out of|turn off)) intergen"
+_MODEL_LOCATION = (rf"(?:where are {_MODELS} (?:kept|stored|left)|"
+                   rf"(?:which|what) (?:folder|directory) (?:still )?(?:holds|contains|stores) {_MODELS})")
+_REPORT = r"(?:an? |the |this |my )?(?:bug |crash |issue )?report"
+_ISSUE = r"(?:bug(?: report)?|feature request)"
+_BINARY = (r"(?:a binary input(?: (?:in|to) intergenos| (?:mentioned |described )?in the introduction)"
+           r"|binary firmware (?:shipped with|included in) intergenos)")
+_GUIDE = r"(?:the |our )?(?:intergenos )?one[- ]page (?:guide|overview|summary)"
+
+_REFERENCE_PATTERNS = {key: re.compile(pattern, re.I) for key, pattern in {
+    "reference-groups": rf"(?:(?:{_FILE_QUESTION}|{_ACCOUNTS_FILE}) {_GROUPS}|where are {_GROUPS} (?:defined|stored|listed))",
+    "reference-index-key": rf"(?:{_FILE_QUESTION} {_KEY}|where is {_KEY} (?:kept|stored))",
+    "reference-signing": (
+        rf"{_FILE_QUESTION} (?:the )?private (?:signing )?key for (?:the )?{_INDEX}"),
+    "reference-models": rf"(?:{_OPT_OUT},? {_MODEL_LOCATION}|{_MODEL_LOCATION} {_OPT_OUT})",
+    "reference-offline": (
+        r"(?:which|what) package (?:ships|provides|installs|includes|contains|supplies) (?:the )?"
+        r"(?:(?:offline|local) (?:intergenos )?(?:wiki|manual|documentation)"
+        r"|(?:local copy of the )?(?:full )?(?:intergenos )?(?:wiki|manual|documentation) for offline (?:use|reading))"),
+    "reference-issues": (
+        r"(?:where|how) (?:do|can|should) (?:i|we) (?:(?:file|submit|send|open|post) (?:an? |my )?(?:ordinary |regular )?"
+        rf"(?:intergenos {_ISSUE}(?: or (?:a )?{_ISSUE})?|{_ISSUE} (?:for|about|in) intergenos)"
+        r"|report (?:an (?:ordinary )?)?intergenos bug|(?:report (?:a |an ordinary )?bug|request a feature) (?:in|for) intergenos)"),
+    "reference-report-field": (
+        r"(?:(?:my |the )?(?:app|program|application) crashed(?:[:,] [^?!;.]{1,120})?[.] )?"
+        r"(?:which|what) (?:os )?(?:version|release) field "
+        rf"(?:goes in {_REPORT}|should i (?:include|put) (?:in|with) {_REPORT}"
+        rf"|does the troubleshooting guide (?:ask for|ask me to include (?:in|with) {_REPORT}))"),
+    # A trailing "for me" may have been stripped as conversational filler.
+    "reference-overview": (
+        rf"(?:which|what) (?:part|section) of {_GUIDE} "
+        r"(?:helps me decide|explains who intergenos is for|should i read)"
+        r"(?: (?:to (?:see|decide|find out) )?(?:if|whether) intergenos is(?: right)?(?: for me)?)?"),
+    "reference-firmware": (
+        rf"(?:what(?: is|'s| would be) (?:an|one|a good) example of {_BINARY}|"
+        r"(?:which|what) example of (?:a )?binary input does the introduction (?:give|mention)"
+        r"(?: for (?:the )?(?:devices|hardware)(?: in my computer)?)?)"),
+}.items()}
+
+
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
-                        "pkm-update-failure", "pkm-repeat-update"})
+                        "pkm-update-failure", "pkm-repeat-update", "igos-release-support",
+                        "pkm-package-sources", "pkm-update-one", "igos-first-steps", "igos-after-setup", "igos-final-check",
+                        "igos-desktop-tour", "igos-learn", "igos-newer-release", "igos-release-notes", *_REFERENCE_PATTERNS})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -408,11 +465,135 @@ _KEEPS_IT_FROM_STARTING = re.compile(
 _ONLY_POINTS = re.compile(r"\b(?:it|that|this|them|these|those)\b(?!\s+(?:computer|pc|machine|laptop|system)\b)", re.IGNORECASE)
 
 
+# The release policy has no observation of the local version. Constrain the
+# whole question so "this version of Python" and device support stay separate.
+_RELEASE = (r"(?:inter\s?gen\s?os|(?:my|this|the|our) (?:current |installed )?"
+            r"(?:inter\s?gen\s?os )?(?:version|release|system|os))")
+_END = r"(?:reach (?:its |the )?end[ -]of[ -]life|go eol|stop (?:getting|receiving) (?:security )?updates)"
+_SUPPORT = re.compile(
+    rf"(?:how long (?:is {_RELEASE}|will {_RELEASE} be) (?:still )?supported"
+    rf"(?:,? and when (?:does|will) it {_END})?"
+    rf"|when (?:does|will) {_RELEASE} {_END}"
+    rf"|when (?:does|will) support for {_RELEASE} end"
+    rf"|is {_RELEASE} (?:still )?supported"
+    rf"|how long (?:does|will) {_RELEASE} (?:get|receive) (?:security )?updates"
+    rf"|how long will (?:i|we) (?:get|receive) (?:security )?updates for {_RELEASE}"
+    rf"|what(?:'s| is) the support (?:period|window|policy) for {_RELEASE}"
+    rf"|when is {_RELEASE}'s (?:eol|end[ -]of[ -]life)"
+    r"|what(?:'s| is) the inter\s?gen\s?os support policy"
+    r"|does inter\s?gen\s?os (?:have|offer) (?:lts|long[ -]term support) releases"
+    r"|do older (?:inter\s?gen\s?os )?releases (?:get|receive) security (?:fixes|updates))",
+    re.IGNORECASE)
+
+
+def asks_release_support(text: str) -> bool:
+    """Duration of release support, including the duration of security updates."""
+    return bool(_SUPPORT.fullmatch(" ".join(text.replace("’", "'").split()).rstrip("?.!")))
+
+
+_INSTALL = r"(?:a |my |the |this )?(?:(?:new|fresh|brand[ -]new|clean) )?(?:inter\s?gen\s?os )?install(?:ation)?"
+_HOW = r"how (?:(?:do|can|should) (?:i|we)|to)"
+_SOURCES = re.compile(
+    rf"{_HOW} (?:set up|configure) (?:my |the )?(?:pkm|package(?: manager)?) "
+    rf"(?:sources|repositories|repos)(?: (?:after|on|following) {_INSTALL})?", re.IGNORECASE)
+_INSTALLED = re.compile(
+    rf"{_HOW} (?:check|verify|make sure) (?:that )?(?:everything|the system|all packages|inter\s?gen\s?os)"
+    r"(?: was| were)? installed (?:correctly|properly|successfully)", re.IGNORECASE)
+_CHECKLIST = re.compile(
+    rf"(?:what(?:'s| is) the (?:recommended )?first[ -]boot checklist"
+    r"|what (?:should|do) (?:i|we) do (?:first )?after installing "
+    r"(?:(?:the|this|my) )?(?:inter\s?gen\s?os|(?:operating )?system|os)"
+    r"|what are the first steps after (?:the )?installation"
+    r"|i (?:just )?installed inter\s?gen\s?os[,!.]? what (?:now|next)"
+    rf"|(?:first steps|what (?:now|next)) after {_INSTALL}"
+    rf"|what(?:'s| is) the first thing (?:i|we) should (?:set up|do) on {_INSTALL}"
+    rf"|what (?:should|do) (?:i|we) (?:do|set up)(?: first)? (?:on|after) {_INSTALL}"
+    rf"|(?:{_HOW}|what are the steps to) (?:finish setting up(?: and locking down)?|secure|lock down) {_INSTALL})",
+    re.IGNORECASE)
+
+
+# A first login is a circumstance. Ask for a starting point as well,
+# and match the entire turn so the name of an application stays with it.
+_DESKTOP = r"(?:inter\s?gen\s?os|(?:my|this|the|our) (?:new )?(?:computer|machine|pc|laptop|(?:operating )?system|os|desktop))"
+_FIRST_TIME = (
+    rf"(?:(?:i'm |i am )?new (?:here|to (?:this|{_DESKTOP}))"
+    rf"|(?:i(?:'ve| have)? )?(?:just )?(?:installed|finished installing)(?: {_DESKTOP})?"
+    rf"|(?:(?:this is|it's|it is) )?(?:my |our |the )?first (?:login|boot|time)"
+    rf"(?: here| (?:on|using|with) {_DESKTOP})?)")
+_BEGIN = (r"(?:what (?:now|next)|what(?:'s| is) next|what (?:do|should|can) (?:i|we) do(?: first| now| next)?"
+          r"|(?:how|where) (?:do|can|should) (?:i|we) (?:start|begin|get started))")
+_FIRST_DAY = re.compile(
+    rf"(?:{_FIRST_TIME}[,!.:? -]+{_BEGIN}"
+    rf"|{_BEGIN} (?:after installing(?: {_DESKTOP})?|(?:on|after) (?:my |the )?first (?:login|boot))"
+    rf"|what (?:do|should|can) (?:i|we) do first (?:on|with) {_DESKTOP}"
+    rf"|(?:how|where) (?:do|can|should) (?:i|we) (?:start|begin|get started) (?:on|with) {_DESKTOP})", re.I)
+_TOUR = re.compile(rf"what (?:can|could) (?:i|we) do (?:on|with|using) {_DESKTOP}", re.I)
+_LEARN = re.compile(
+    rf"(?:(?:how|where) (?:do|can|should) (?:i|we) learn (?:to use|about) (?:this|{_DESKTOP})"
+    rf"|where (?:do|can|should) (?:i|we) (?:read about {_DESKTOP}|find the (?:intergenos )?(?:wiki|manual)))", re.I)
+_NEWER = re.compile(
+    rf"(?:is there a (?:new|newer|more recent) (?:intergenos (?:release|version)|(?:release|version) of {_DESKTOP})(?: available)?"
+    r"|is this the (?:latest|newest|current) (?:intergenos )?(?:release|version)(?: of intergenos)?"
+    r"|am i (?:on|running) the (?:latest|newest) (?:intergenos )?(?:release|version))", re.I)
+_CHANGES = re.compile(
+    rf"(?:what(?:'s| is|s) new (?:in|with) {_RELEASE}|what (?:has )?changed in {_RELEASE}"
+    r"|where (?:do|can) i (?:read|find) the (?:intergenos )?release notes)", re.I)
+
+
+def first_day_guide(text: str) -> str:
+    """A whole question about starting out or reading the release notes."""
+    said = " ".join(text.replace("’", "'").split()).rstrip("?.!")
+    for pattern, entry in ((_FIRST_DAY, "igos-first-steps"), (_TOUR, "igos-desktop-tour"),
+                           (_LEARN, "igos-learn"), (_NEWER, "igos-newer-release"),
+                           (_CHANGES, "igos-release-notes")):
+        if pattern.fullmatch(said):
+            return entry
+    return ""
+
+
+def asks_package_sources(text: str) -> bool:
+    """In a setup question 'pkm repositories' names the source of packages."""
+    return bool(_SOURCES.fullmatch(" ".join(text.split()).rstrip("?.!")))
+
+
+def installation_question(text: str) -> str:
+    """Name the task only when the whole question is about the installation."""
+    said = " ".join(text.replace("’", "'").split()).rstrip("?.!")
+    if asks_package_sources(said):
+        return "pkm-package-sources"
+    if _INSTALLED.fullmatch(said):
+        return "pkm-verify"
+    if _CHECKLIST.fullmatch(said):
+        return "igos-first-steps"
+    return ""
+
+
+def _reference_answer(said: str) -> str:
+    question = _BOOK_PREFIX.sub("", said[re.match(_LEAD, said, re.I).end():]).rstrip("?.!")
+    return next((key for key, pattern in _REFERENCE_PATTERNS.items() if pattern.fullmatch(question)), "")
+
+
 def named_outright(query: str) -> str:
-    """The text a turn asks for by naming the assistant itself, the whole computer
-    and nothing beside it, the Wi-Fi's password, a virus, or a program kept from
-    starting; "" for every other turn."""
+    """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
+    reference = _reference_answer(said)
+    if reference:
+        return reference
+    guide = first_day_guide(said)
+    if guide:
+        return guide
+    if asks_release_support(said):
+        return "igos-release-support"
+    # A singular noun with no name asks how to choose one package. Only
+    # the whole-system guide offers the full upgrade.
+    if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:(?:this|that|one|a|the|a single|a specific) )"
+                    r"(?:package|app|application|program)[?!.]*", said, re.I):
+        return "pkm-update-one"
+    if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:everything|all (?:my )?packages)[?!.]*", said, re.I):
+        return "pkm-update-system"
+    setup = installation_question(said)
+    if setup:
+        return setup
     if _POWERS_THE_COMPUTER.fullmatch(said):
         return "desktop-power-off"
     if not _AND_ANOTHER.search(said, re.match(_LEAD, said, re.IGNORECASE).end()):
@@ -666,6 +847,28 @@ class HowtoCorpus:
         if not entry.requires or self._reference is None:
             return True
         return all(self._reference.is_installed(t) for t in entry.requires)
+
+    def setup_followup(self, query: str, previous: str) -> "HowtoEntry | None":
+        """Continue only the checklist just shown in this conversation."""
+        said = " ".join(query.casefold().replace("’", "'").split()).rstrip(".?!")
+        guide = first_day_guide(said)
+        if guide in ("igos-newer-release", "igos-release-notes"):
+            source, target = "igos-first-steps", guide
+        elif re.fullmatch(r"what (?:comes|do i do) after (?:i've |i have |i )?"
+                        r"(?:done the updates|updated(?: the system)?) and "
+                        r"(?:created|set up) my account", said):
+            source, target = "igos-first-steps", "igos-after-setup"
+        elif re.fullmatch(r"what(?:'s| is) the last thing (?:i should|to) check"
+                          r"(?: before i (?:call it done|finish))?", said):
+            source, target = "igos-after-setup", "igos-final-check"
+        else:
+            return None
+        for entry in self._entries:
+            if entry.id == source and (previous == entry.answer
+                                       or previous.startswith(entry.answer + "\n\n")):
+                return next((e for e in self._entries if e.id == target
+                             and e.action is None and self._eligible(e)), None)
+        return None
 
     def update_followup(self, query: str) -> "HowtoEntry | None":
         """Resolve a reference to the update just offered, never a new action."""

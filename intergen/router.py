@@ -5798,7 +5798,7 @@ _OFFER_KNOWLEDGE_RE = re.compile(
     r"\b(?:chemical\s+symbol|meaning\s+of|definition\s+of|who\s+wrote|"
     r"what\s+year|thanksgiving\s+this\s+year)\b", re.I)
 _OFFER_LOCAL_SUBJECT_RE = re.compile(
-    r"\bpackage\s+index\b|\b(?:driver|app|application)\s+(?:is\s+)?"
+    r"\b(?:package|mirror|repository|pkm)\s+index\b|\b(?:driver|app|application)\s+(?:is\s+)?"
     r"(?:loaded|installed|running|crashing)\b", re.I)
 _OFFER_TASK_RE = re.compile(
     r"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
@@ -13073,6 +13073,12 @@ class ConversationRouter(RouterInterface):
         if (self._carries_an_earlier_subject(turn)
                 and not (kind.name == "read" and names_this_talk(turn.dispatch.text))):
             return "the turn carries an earlier subject"
+        if kind.name == "read":
+            # "I just installed this OS, what now?" names the system but
+            # asks for next steps, not its version or kernel.
+            from intergen.howto import first_day_guide
+            if first_day_guide(turn.dispatch.text):
+                return "the question asks for guidance about the system"
         if kind.name == "read" and names_nothing_of_its_own(turn.dispatch.text) and self._talk_before_the_question(turn):
             return "the turn names nothing of its own behind a talk"
         own = self._the_models_own_turn(turn, general=not kind.general)
@@ -15532,6 +15538,11 @@ class ConversationRouter(RouterInterface):
         # In "it says some packages are held back", the pronoun names
         # the source of the message. The message supplies its own subject.
         carried = turn.carried_subject
+        if carried:
+            # "This release" names a subject. "When does it expire?" does not.
+            from intergen.howto import asks_release_support, installation_question
+            if asks_release_support(turn.user_input) or installation_question(turn.user_input):
+                carried = False
         if carried and re.search(
                 r"\bit\s+(?:says?|said|reports?)\s+(?:that\s+)?(?:(?:some|a|the)\s+)?"
                 r"packages?\s+(?:is|are|was|were)\s+(?:being\s+)?(?:held|kept)\s+back\b",
@@ -15557,6 +15568,21 @@ class ConversationRouter(RouterInterface):
                                       or turn.web_clauses or turn.change_step
                                       or assistant_actor)
             else self._explain_reading(turn.user_input))
+        # A last check is meaningful only immediately after the setup guide.
+        if (answer is None and not text_only and not turn.decomposition.needs_decomposition
+                and not turn.web_clauses and not turn.change_step and not assistant_actor
+                and not turn.forget_in_compound and not turn.live_beside
+                and turn.user_input.lower().startswith(("what", "is ", "am "))
+                and self._howto is not None):
+            talk = self._the_talk()
+            entry = (self._howto.setup_followup(turn.user_input, talk[-1].content or "")
+                     if talk and talk[-1].role == MessageRole.ASSISTANT else None)
+            if entry is not None:
+                prior, answer = True, ("entry", entry, 1.0, None)
+                records += (("path_entry", ("retrieval",), (
+                    ("store", "howto"), ("query", turn.user_input),
+                    ("backend", "setup_followup"), ("admitted", True),
+                    ("entry", entry.id), ("score", 1.0), ("prior", True))),)
         # The offer that expired on this very turn identifies the update.
         # A question about it neither accepts the offer nor stages it again.
         if carried and not (turn.forget_in_compound or compound or turn.live_beside
@@ -19330,6 +19356,10 @@ class ConversationRouter(RouterInterface):
         for intent, detector, read, kind in probes:
             if not detector.search(_state_question(text, detector)):
                 continue
+            if intent == "pending_updates":
+                from intergen.howto import asks_release_support
+                if asks_release_support(text):
+                    continue
             since = len(getattr(self, "_probe_runs", None) or [])
             answer = read()
             if not answer:
@@ -20124,6 +20154,9 @@ class ConversationRouter(RouterInterface):
             return None
         token = m.group(1).lower()
         if token in _CMD_Q_STOPWORDS:
+            return None
+        from intergen.howto import asks_package_sources
+        if asks_package_sources(text):
             return None
         status, answer = answer_command_capability_question(token)
         if answer is None:  # 'exists' — a real subcommand; keep the existing path
@@ -23312,15 +23345,20 @@ class ConversationRouter(RouterInterface):
         if asked_after and _asks_how(asked_after):
             normalized = asked_after
         prior = bool(_asks_how(normalized))
-        if _general_reading_question(normalized) or _general_weather_question(normalized):
+        # A field requested for a report is a general question, but a
+        # verified reference answer can give it without reading the machine.
+        from intergen.howto import named_outright
+        named = named_outright(normalized)
+        if (_general_weather_question(normalized)
+                or (_general_reading_question(normalized)
+                    and not named.startswith("reference-"))):
             return prior, (), (), None
         # WHAT THE TURN NAMES OUTRIGHT, the assistant itself or the whole
         # computer asked to restart or to turn off, has its one text, said as a
         # request as well: nothing here carries either out, "restart" is a word
         # of the service requests the keyword stage takes, and with tools the
         # model called the command itself.
-        from intergen.howto import named_outright
-        if named_outright(normalized):
+        if named:
             entry, score = self._howto.retrieve(normalized)
             if entry is not None:
                 return prior, (("path_entry", ("retrieval",), tuple(
@@ -23463,6 +23501,10 @@ class ConversationRouter(RouterInterface):
                                               candidate.answer)):
                 return False
             if package is not None:
+                # A system-wide action has no package operand. Let the package
+                # teacher resolve the name and build the offer for that name.
+                if candidate.id == "pkm-update-system" and action == "upgrade":
+                    return False
                 taught = set(re.findall(
                     r"\bpkm\s+(?:--?\w[\w-]*\s+)*(install|remove|uninstall|update|upgrade|reinstall)\b",
                     candidate.answer))
@@ -23595,6 +23637,18 @@ class ConversationRouter(RouterInterface):
         _kind, entry, score, place = answer
         self._last_semantic_score = score
         answer = entry.answer
+        if place is None and entry.id in ("igos-newer-release", "igos-release-notes"):
+            from intergen.class_routes import this_system
+            installed = this_system._version(self)
+            if not installed:
+                installed = "I couldn't read the installed release from `/etc/os-release`. Look for `PRETTY_NAME` there."
+            elif entry.id == "igos-release-notes":
+                if re.match(r"This is InterGenOS R001[.]4(?:[ ,]|$)", installed):
+                    installed += " This release updates the system certificate bundle and removes an affected root certificate."
+                elif re.match(r"This is InterGenOS R001[.]5(?:[ ,]|$)", installed):
+                    installed += (" New installations start with a top bar and an app dock."
+                                  " Firefox and Thunderbird are now included by default.")
+            answer = f"{installed}\n\n{answer}"
         if place is not None:
             # Taught for another place: named as not this machine's to read,
             # and nothing offered to run here.

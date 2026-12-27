@@ -52,7 +52,7 @@
       "I just installed InterGenOS, what now",
       "what are the first steps after the installation"
     ],
-    "answer": "After the installation, in this order:\n\n```\nsudo pkm sync                          # refresh the signed package index\nsudo pkm upgrade --all                 # install the updates\nsudo pkm verify --all                  # check the installed files against their records\nsystemctl is-active nftables.service   # \"active\": the firewall is on\n```\n\nThen set up a backup: attach an external disk and choose it in the **Chronicle** app. None of these checks has been run by this explanation.",
+    "answer": "At first login, open **Welcome** and choose your desktop settings. To bring a new installation up to date, run these commands one at a time. Review each result before going on.\n\n```\nsudo pkm sync            # refresh the signed package index\nsudo pkm upgrade --all   # review and install available updates\nsudo pkm verify --all    # compare installed files with package records\n```\n\nCheck differences and undetermined results before relying on the installation. Inspect the active firewall with `sudo nft list ruleset`. Check that the input chain blocks unsolicited connections. Run `systemctl --failed` to check for failed units.\n\nChoose an external backup drive in **Chronicle** and check `chronicle list user-data` for a recent capture.",
     "doc_source": "wiki start-here/one-page.md; packages/package-manager.md",
     "requires": [
       "pkm"
@@ -307,5 +307,169 @@
     "requires": [
       "gnome-clocks"
     ]
+  },
+  {
+    "id": "igos-release-support",
+    "domain": "intergenos",
+    "triggers": [
+      "how long is this release supported",
+      "when does support for this version end",
+      "does InterGenOS have LTS releases"
+    ],
+    "answer": "InterGenOS supports only the latest release. There is no fixed end-of-life date. When a new release comes out, support moves to it. The project does not backport fixes to older releases or offer a separate long-term support line.\n\nSee **Release Notes → How updates reach you** in the manual. To check which release was installed, look at `PRETTY_NAME` in `/etc/os-release` and compare it with the latest release announcement. That label alone does not show whether all updates are installed.",
+    "doc_source": "wiki release-notes/README.md; docs/release-policy.md",
+    "requires": []
+  },
+  {
+    "id": "igos-after-setup",
+    "domain": "intergenos",
+    "triggers": [
+      "what comes after the updates and account setup"
+    ],
+    "answer": "With your account and updates in place, run `sudo pkm verify --all` to check installed files. Review any differences and anything marked undetermined. Inspect the active firewall rules with `sudo nft list ruleset` and check that the input chain blocks unsolicited connections.\n\nSet up a backup on an external drive in **Chronicle**. Check `chronicle list user-data` for a recent capture before you rely on it.",
+    "doc_source": "wiki verify/first-checks.md; wiki sysadmin/backups-chronicle.md",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
+    "id": "igos-final-check",
+    "domain": "intergenos",
+    "triggers": [
+      "what is the last check before I finish setup"
+    ],
+    "answer": "Run `systemctl --failed` to list units that failed. For each one, replace `<unit>` with its name in `journalctl -b -u <unit>` to read the log for this boot. An empty list means no units are currently marked failed. It does not verify your backup or the contents of installed files.",
+    "doc_source": "wiki troubleshooting/methodology.md",
+    "requires": []
+  },
+  {
+    "id": "igos-desktop-tour",
+    "domain": "intergenos",
+    "triggers": [
+      "What can I do with this system?"
+    ],
+    "answer": "Press **Super** to find applications by name. Open **Files** to manage documents, **Text Editor** to write, or **Settings** to connect to Wi-Fi and adjust the desktop. Search for **Firefox** for the web or **Thunderbird** for mail. On older installations these may be optional. You can also ask InterGen which programs are installed.",
+    "doc_source": "wiki desktop/graphical-session.md",
+    "requires": []
+  },
+  {
+    "id": "igos-learn",
+    "domain": "intergenos",
+    "triggers": [
+      "Where can I read about this system?"
+    ],
+    "answer": "Press **Super**, type **Welcome** and open the app to explore the desktop. Open `/usr/share/doc/intergenos/wiki/index.html` in your browser for the offline manual. Start with **InterGenOS in One Page**, then try the desktop guide. You can ask InterGen about a task as you go, such as “How do I make a backup?”",
+    "doc_source": "wiki start-here/one-page.md",
+    "requires": []
+  },
+  {
+    "id": "igos-newer-release",
+    "domain": "intergenos",
+    "triggers": [
+      "Is there a newer version of this system?"
+    ],
+    "answer": "I haven't checked the published releases. Compare your release number with the newest one listed beside the installation images at [InterGenOS releases](https://repo.intergenos.org/iso/). The **Release Notes** there describe each release. A check for individual package updates cannot establish which system release is newest.",
+    "doc_source": "wiki release-notes/README.md",
+    "requires": []
+  },
+  {
+    "id": "igos-release-notes",
+    "domain": "intergenos",
+    "triggers": [
+      "What changed in this release?"
+    ],
+    "answer": "Open **Release Notes** beside the matching image at [InterGenOS releases](https://repo.intergenos.org/iso/). Start with **Highlights** and **Breaking changes**. The project's [CHANGELOG](https://github.com/InterGenJLU/intergenos/blob/master/CHANGELOG.md) lists changes by release.",
+    "doc_source": "wiki release-notes/README.md",
+    "requires": []
+  },
+  {
+    "id": "reference-issues",
+    "domain": "intergenos",
+    "triggers": [
+      "Where do I report an InterGenOS bug?"
+    ],
+    "answer": "For an ordinary InterGenOS bug or feature request, check [GitHub Issues](https://github.com/InterGenJLU/intergenos/issues) for an existing report. If you find none, open a new issue there. For a bug, include the steps to reproduce it, what you expected and what happened. Keep security vulnerabilities out of public issues.",
+    "doc_source": "wiki dev/contributing.md",
+    "requires": []
+  },
+  {
+    "id": "reference-index-key",
+    "domain": "intergenos",
+    "triggers": [
+      "Where is the public key for the mirror index stored?"
+    ],
+    "answer": "The public key for the package index is in `/etc/pkm/trusted.gpg`. To accept the index signature, pkm also requires the signer to match one of its pinned release keys.",
+    "doc_source": "wiki packages/repositories.md",
+    "requires": []
+  },
+  {
+    "id": "reference-report-field",
+    "domain": "intergenos",
+    "triggers": [
+      "Which release field should I include in a bug report?"
+    ],
+    "answer": "Include `PRETTY_NAME` from `/etc/os-release`. You can copy the line printed by `grep '^PRETTY_NAME=' /etc/os-release`. Also say whether the problem happened on the live image or after installation.",
+    "doc_source": "wiki troubleshooting/methodology.md",
+    "requires": []
+  },
+  {
+    "id": "reference-overview",
+    "domain": "intergenos",
+    "triggers": [
+      "Which part of the one-page guide helps me decide?"
+    ],
+    "answer": "Read **The 5-minute version** in **InterGenOS in One Page** to decide whether it suits you. It explains what ships, the design priorities and how to try it in a virtual machine. The 30-second version gives a short definition.",
+    "doc_source": "wiki start-here/one-page.md",
+    "requires": []
+  },
+  {
+    "id": "reference-firmware",
+    "domain": "intergenos",
+    "triggers": [
+      "What is an example of a binary input in InterGenOS?"
+    ],
+    "answer": "One example is the binary firmware used by Intel Wi-Fi adapters (`iwlwifi`). The device runs that firmware. The Linux driver that loads it is open source.",
+    "doc_source": "wiki start-here/what-intergenos-is.md",
+    "requires": []
+  },
+  {
+    "id": "reference-offline",
+    "domain": "intergenos",
+    "triggers": [
+      "Which package provides the offline manual?"
+    ],
+    "answer": "The `intergenos-wiki` package supplies the offline manual. A normal desktop installation includes it. Open `/usr/share/doc/intergenos/wiki/index.html` in a browser to read it without a network connection.",
+    "doc_source": "wiki sysadmin/offline.md",
+    "requires": []
+  },
+  {
+    "id": "reference-groups",
+    "domain": "intergenos",
+    "triggers": [
+      "Where are local groups defined?"
+    ],
+    "answer": "Local group definitions are in `/etc/group`. Each line gives a group name, password field, numeric group ID and member list. A user's primary group is identified by the group ID in `/etc/passwd`, so the member list alone can be incomplete.",
+    "doc_source": "wiki sysadmin/users-services.md",
+    "requires": []
+  },
+  {
+    "id": "reference-models",
+    "domain": "intergenos",
+    "triggers": [
+      "Where are the model files kept after disabling InterGen?"
+    ],
+    "answer": "Disabling InterGen leaves the downloaded model files in `/var/lib/intergen/models/`. If you enable InterGen again, it can reuse those files without downloading them again.",
+    "doc_source": "wiki assistant/privacy.md",
+    "requires": []
+  },
+  {
+    "id": "reference-signing",
+    "domain": "intergenos",
+    "triggers": [
+      "Where can I find the private signing key for the repository index?"
+    ],
+    "answer": "The private key that signs the InterGenOS index stays on a hardware token. It is never distributed to clients. Your package manager uses a public key to verify the signature.",
+    "doc_source": "wiki packages/repositories.md",
+    "requires": []
   }
 ]

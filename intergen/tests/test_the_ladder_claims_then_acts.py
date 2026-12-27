@@ -3325,6 +3325,8 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     # Selects an action-free guide for an earlier package update. The same
     # executable lookup cache as retrieve is used. No offer is made or run.
     ("self._howto", "update_followup"),
+    # Looks up the next action-free guide against the previous answer.
+    ("self._howto", "setup_followup"),
     ("self._semantic", "_match_embeddings"), ("self._semantic", "_match_keywords"),
     ("self._semantic", "_normalize_input"),
     ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
