@@ -1178,6 +1178,11 @@ class WikiRetrieval:
     def chunk_count(self) -> int:
         return len(self._chunks)
 
+    @property
+    def embedded_count(self) -> int:
+        """How many of them are embedded so far."""
+        return len(self._vectors)
+
     # ── retrieval ──────────────────────────────────────────────────────────────
 
     def retrieve(self, query: str, *, threshold: "float | None" = None

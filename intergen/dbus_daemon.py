@@ -808,8 +808,9 @@ class InterGenDaemon(InterGenDBusInterface):
     #
     # WHY AFTER A TURN. A turn ending is the one moment the daemon knows the
     # model server has just finished work and the user is reading rather than
-    # waiting. It needs no timer, no extra thread of its own to keep alive, and
-    # no policy: it is exactly the "idle" this daemon has.
+    # waiting. The minutes behind a start, when nobody has asked anything yet,
+    # are the other one: _start_wiki_index_finisher, below, repeats the same
+    # pass there.
     #
     # THE THREE THINGS THAT KEEP IT CHEAP:
     #   * nothing to do  — a complete index returns immediately and sends no
@@ -927,6 +928,55 @@ class InterGenDaemon(InterGenDBusInterface):
                     lock = threading.Lock()
                     self._wiki_resume_lock_obj = lock
         return lock
+
+    # A pass behind a turn needs a turn. Measured 2026-12-27 on a laptop whose
+    # embedding server runs on the processor: a start embeds 96 of the installed
+    # book's 1 429 passages and a turn 32, so a new installation searched its
+    # manual by keyword for the first forty questions, and "it wont work" was
+    # answered out of a page about boot files.
+    _WIKI_IDLE_GAP_S = 2.0        # between two looks
+    _WIKI_IDLE_GAP_MAX_S = 60.0   # the longest, while the embedding server is not up
+
+    def _someone_waits(self) -> bool:
+        """A turn is being answered, the warm-up makes the first answer fast,
+        or the assistant is paused for a game."""
+        lock = getattr(self._router, "_turn_lock", None)
+        return bool(self._paused or (lock is not None and lock.locked())
+                    or any(t.name == "intergen-warmup"
+                           for t in threading.enumerate()))
+
+    def _start_wiki_index_finisher(self) -> None:
+        """Repeat the one bounded pass while nobody waits, until the index is whole.
+
+        The passes are _resume_wiki_embedding_after_turn's, with its guard and
+        its wait for the slot; this thread only says when. Where a pass embedded
+        nothing it asks ever more rarely, and it ends with the index or with
+        the service.
+        """
+        def _finish() -> None:
+            gap, had = self._WIKI_IDLE_GAP_S, -1
+            try:
+                while self._running:
+                    retrieval = getattr(self._router, "_wiki_retrieval", None)
+                    if (retrieval is None
+                            or getattr(retrieval, "embeddings_ready", True)):
+                        return
+                    if (getattr(self, "_wiki_resume_running", False)
+                            or self._someone_waits()):
+                        time.sleep(self._WIKI_IDLE_GAP_S)
+                        continue
+                    has = retrieval.embedded_count
+                    gap = (self._WIKI_IDLE_GAP_S if has != had
+                           else min(gap * 2, self._WIKI_IDLE_GAP_MAX_S))
+                    had = has
+                    self._resume_wiki_embedding_after_turn()
+                    time.sleep(gap)
+            except Exception as e:  # noqa: BLE001 — maintenance never breaks the service
+                log.warning("The wiki index is no longer finished between "
+                            "turns, only behind them: %s", e)
+
+        threading.Thread(target=_finish, daemon=True,
+                         name="intergen-wiki-finish").start()
 
     def escalate(self, message: str) -> str:
         """Phone-a-friend: send a message to the configured frontier model after
@@ -2697,6 +2747,9 @@ class InterGenDaemon(InterGenDBusInterface):
         # (~10s) instead of paying the cold ingest. Runs in a daemon thread so
         # startup returns immediately.
         self._start_warmup()
+
+        # Step 17: the wiki index finishes in the minutes behind the start.
+        self._start_wiki_index_finisher()
 
     def _warmup_skip_reason(self) -> str:
         """Why the engine is not running, stated from what was measured.

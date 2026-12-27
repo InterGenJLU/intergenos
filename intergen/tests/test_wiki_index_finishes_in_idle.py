@@ -493,5 +493,115 @@ class TheSlotIsCheckedBeforeTheSlotIsUsed(_IdlePathCase):
             "later pass would be skipped for ever")
 
 
+class TheIndexFinishesWithoutATurn(_IdlePathCase):
+    """A new installation has asked nothing yet. A start embeds what fits into
+    ten seconds, on a laptop's processor 96 of 1 429 passages, and the passes
+    above need a turn each: the first forty questions went by keyword."""
+
+    def _started(self, tmp, *, available=True, turn_lock=None, words=30000):
+        emb = _SingleSlotEmbedder(available=False)
+        retrieval = _ShippedSizeWiki(tmp, word_count=words).retrieval(emb)
+        self.assertFalse(retrieval.embeddings_ready, "control: it starts whole")
+        d = _daemon(retrieval, _FakeEmbedLlama(free=True))
+        d._running = True
+        d._WIKI_IDLE_GAP_S = 0.01
+        d._router._turn_lock = turn_lock or threading.Lock()
+        emb.available = available
+        self.addCleanup(setattr, d, "_running", False)
+        return d, emb, retrieval
+
+    @staticmethod
+    def _finishers():
+        return [t for t in threading.enumerate()
+                if t.name == "intergen-wiki-finish"]
+
+    def test_it_is_whole_without_a_single_turn(self):
+        with TemporaryDirectory() as tmp:
+            d, _emb, retrieval = self._started(tmp)
+            d._start_wiki_index_finisher()
+            self._settle(retrieval, deadline_s=60.0)
+            self.assertTrue(retrieval.embeddings_ready)
+            self.assertEqual(d._router.turns, 0)
+            for t in self._finishers():
+                t.join(5.0)
+            self.assertEqual(self._finishers(), [],
+                             "the thread outlives the work it was started for")
+
+    def test_the_start_of_the_service_starts_it(self):
+        import inspect
+        source = inspect.getsource(dd.InterGenDaemon._start_service_inner)
+        self.assertIn("self._start_wiki_index_finisher()", source)
+        self.assertGreater(source.index("self._start_wiki_index_finisher()"),
+                           source.index("self._running = True"),
+                           "it would end at once: the service does not run yet")
+
+    def test_it_stands_aside_for_a_person_the_warm_up_and_a_pause(self):
+        def turn(d):
+            d._router._turn_lock.acquire()
+            return d._router._turn_lock.release
+
+        def pause(d):
+            d._paused = True
+            return lambda: setattr(d, "_paused", False)
+
+        def warm_up(_d):
+            done = threading.Event()
+            t = threading.Thread(target=done.wait, name="intergen-warmup",
+                                 daemon=True)
+            t.start()
+            return lambda: (done.set(), t.join(5.0))
+
+        for name, hold in (("turn", turn), ("pause", pause),
+                           ("warm-up", warm_up)):
+            with self.subTest(name), TemporaryDirectory() as tmp:
+                d, emb, retrieval = self._started(tmp)
+                before = emb.call_count
+                let_go = hold(d)
+                d._start_wiki_index_finisher()
+                time.sleep(0.4)
+                self.assertEqual(emb.call_count, before,
+                                 f"it embeds beside the {name}")
+                let_go()
+                self._settle(retrieval, deadline_s=60.0)
+                self.assertTrue(retrieval.embeddings_ready)
+
+    def test_a_server_that_is_not_up_is_asked_ever_more_rarely(self):
+        with TemporaryDirectory() as tmp:
+            d, emb, retrieval = self._started(tmp, available=False)
+            d._WIKI_IDLE_GAP_MAX_S = 0.5
+            before = emb.call_count
+            d._start_wiki_index_finisher()
+            time.sleep(1.5)
+            asked = emb.call_count - before
+            self.assertGreaterEqual(asked, 2, "control: it does not ask at all")
+            self.assertLessEqual(asked, 12, "it hammers a server that is down")
+            emb.available = True
+            self._settle(retrieval, deadline_s=60.0)
+            self.assertTrue(retrieval.embeddings_ready)
+
+    def test_it_ends_with_the_service(self):
+        with TemporaryDirectory() as tmp:
+            d, _emb, _retrieval = self._started(tmp, available=False)
+            d._start_wiki_index_finisher()
+            self.assertEqual(len(self._finishers()), 1)
+            d._running = False
+            for t in self._finishers():
+                t.join(5.0)
+            self.assertEqual(self._finishers(), [])
+
+    def test_a_whole_index_and_no_index_start_nothing_that_stays(self):
+        with TemporaryDirectory() as tmp:
+            d, emb, retrieval = self._started(tmp)
+            while not retrieval.resume_embedding():
+                pass
+            before = emb.call_count
+            d._start_wiki_index_finisher()
+            d._router._wiki_retrieval = None
+            d._start_wiki_index_finisher()
+            for t in self._finishers():
+                t.join(5.0)
+            self.assertEqual((self._finishers(), emb.call_count), ([], before))
+
+
 if __name__ == "__main__":
     unittest.main()
