@@ -154,6 +154,14 @@
 #   -DPLUGIN_COLUMNSTORE=NO                MariaDB ColumnStore — heavy
 #                                          enterprise columnar engine,
 #                                          no v1.0 consumer
+#   -DPLUGIN_DUCKDB=NO                     DuckDB: new in 11.8.9 and on by default.
+#                                          It embeds a second database in the
+#                                          server that applies no access control
+#                                          of its own and leaves its access to
+#                                          files and the network open (upstream:
+#                                          storage/duckdb/docs/security-model.md).
+#                                          11.8.6 had no such engine, and nothing
+#                                          in the tree asks for it.
 #
 #   (c) Per landing-plan v1.0 scope:
 #   -DPLUGIN_S3=NO                         libmarias3 S3 storage backend
@@ -223,6 +231,7 @@ configure() {
           -DPLUGIN_MROONGA=NO                                               \
           -DPLUGIN_ROCKSDB=NO                                               \
           -DPLUGIN_COLUMNSTORE=NO                                           \
+          -DPLUGIN_DUCKDB=NO                                                \
           -DPLUGIN_S3=NO                                                    \
           -DWITH_UNIT_TESTS=OFF                                             \
           -DWITH_EMBEDDED_SERVER=OFF                                        \
