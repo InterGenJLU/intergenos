@@ -181,6 +181,31 @@ def asks_for_running(typed: str) -> bool:
             and asked.subject(typed, _SUBJECTS) == "all")
 
 
+_UNNAMED_RESTART = re.compile(
+    r"(?:please )?restart (?:it|that|"
+    r"(?:(?:the|that) )?(?:(?:stopped|failed|inactive|down) )?(?:one|service|daemon)"
+    r"(?: (?:that|which)(?:['’]s| is| has)? (?:stopped|failed|inactive|down|not running))?"
+    r"|whichever(?: (?:one|service|daemon))? (?:has |is )?(?:stopped|failed|inactive|down|not running))"
+    r"(?: (?:please|now|for me))?[.?!]?", re.I)
+
+
+def unnamed_restart(text: str) -> bool:
+    """A directive with a description or pronoun in place of the unit name."""
+    return bool(_UNNAMED_RESTART.fullmatch(" ".join(text.split())))
+
+
+def list_then_restart(text: str) -> list[str] | None:
+    """Two local clauses, even across a sentence boundary. Keep both as typed."""
+    if "restart" not in text.lower():
+        return None
+    parts = re.split(r"(?:[.;?!,]\s*|(?<!\s)\s+)(?:(?:and(?: then)?|then)\s+)?"
+                     r"(?=(?:please\s+)?restart\b)", text.strip(), flags=re.I)
+    if (len(parts) == 2 and unnamed_restart(parts[1])
+            and asks_for_running(parts[0])):
+        return parts
+    return None
+
+
 def running_list() -> str:
     """Keep the original unit names and states. Failed reads give no count."""
     result = unit.listed("/")

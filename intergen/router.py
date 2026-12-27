@@ -2081,10 +2081,24 @@ class _RestartQuestion(NamedTuple):
     kind: str = "service"
 
 
+def _service_reply(text: str) -> str:
+    """Only a single name. The normal service route checks the manager."""
+    from intergen.class_routes.services import units_called
+
+    raw = text.strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_@:+.-]*(?<!\.)", raw):
+        return ""
+    if raw.endswith(".service") or units_called("restart", raw):
+        return raw
+    return raw if _bare_name(raw) == raw.lower() else ""
+
+
 def _name_answered(gap: "tuple[str, ...]", reply: str) -> str:
     """The one name a reply gives to the one question of a follow-up: one of
     those it named (_which_of_them), in its words or by its place there ("the
     second one"), else a bare name; or ""."""
+    if isinstance(gap, _RestartQuestion):
+        return _service_reply(reply)
     names = gap[2:]
     said = re.sub(r"^(?:(?:the|just|only|please|yes|ok|number)\s+)+|(?:\s+(?:one|please|thanks))+$", "",
                   " ".join(re.findall(r"[^\s,.!?]+", (reply or "").lower())))
@@ -13574,7 +13588,7 @@ class ConversationRouter(RouterInterface):
             # The whole reply as typed must be just the name. The ordinary
             # bare-name reader also accepts punctuation and filler words.
             raw = turn.original_input.strip()
-            if (name != raw.lower() or _STOPS_THE_ACT_RE.match(raw) or _TAKEN_BACK_RE.match(raw)
+            if (name != raw or _STOPS_THE_ACT_RE.match(raw) or _TAKEN_BACK_RE.match(raw)
                     or self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT):
                 name = ""
         if not name:
@@ -13610,10 +13624,11 @@ class ConversationRouter(RouterInterface):
         # One of the names the question gave is the question's own word; any
         # other is the person's, read as it was typed.
         of_the_named = bool(gap) and name in [one.lower() for one in gap[2:]]
+        read_name = _service_reply if isinstance(gap, _RestartQuestion) else _bare_name
         answered = self._act_on_resolved(
             resolved, turn.user_input, turn.t0,
             origin="referent_gap_answered", decide_only=turn.decide_only,
-            typed=(resolved if of_the_named else _the_name_as_typed(gap[0], _bare_name)) if gap else None,
+            typed=(resolved if of_the_named else _the_name_as_typed(gap[0], read_name)) if gap else None,
             read=(tuple(answer) if name and _name_answered(gap, " ".join(answer)) == name else ()))
         if answered is not None:
             self._stage("referent_gap_answer", "matched", since, answered,
@@ -13873,8 +13888,10 @@ class ConversationRouter(RouterInterface):
                              held_whole="a status question with an urgency or "
                                         "tone word")
         else:
-            parts = _two_questions_about_one_thing(request.asked or request.text)
-            turn.live_beside = self._a_live_part_beside_another(parts)
+            from intergen.class_routes import services
+            pair = services.list_then_restart(turn.original_input)
+            parts = pair or _two_questions_about_one_thing(request.asked or request.text)
+            turn.live_beside = bool(pair) or self._a_live_part_beside_another(parts)
             if turn.live_beside:
                 turn.decomposition = dataclasses.replace(
                     turn.decomposition, is_compound=True, action_count=len(parts),
@@ -20025,6 +20042,7 @@ class ConversationRouter(RouterInterface):
                       decide_only: bool = False) -> RouteResult:
         """The parts of a split request, each by its own route, and their answers as one."""
         answers: "dict[int, str]" = {}
+        from intergen.class_routes import services
         restart_question = False
         all_tool_calls = []
         all_tool_results = []
@@ -20078,9 +20096,16 @@ class ConversationRouter(RouterInterface):
             _named_before = tuple(self._answers_names)
             _of_it = self._asked_of_it(sub_query, _named_before) if _named_before else None
             try:
-                sub_result = (self._tell_of_it(types.SimpleNamespace(user_input=sub_query, t0=_tsub), *_of_it)
-                              if _of_it else None) or self._route_single(
-                                  sub_query, trail_scope=f"sub_query:{i}", decide_only=decide_only)
+                if (i == len(decomposition.sub_queries) and i > 1
+                        and services.asks_for_running(decomposition.sub_queries[i - 2])
+                        and services.unnamed_restart(sub_query)):
+                    # A state is not a unit name, even if a unit is called
+                    # "inactive". The person chooses the target next turn.
+                    sub_result = _clarify_for_referent_gap("service")
+                else:
+                    sub_result = (self._tell_of_it(types.SimpleNamespace(user_input=sub_query, t0=_tsub), *_of_it)
+                                  if _of_it else None) or self._route_single(
+                                      sub_query, trail_scope=f"sub_query:{i}", decide_only=decide_only)
             finally:
                 self._compound_back_reference = ""
                 self._compound_earlier_parts = []
@@ -20132,10 +20157,7 @@ class ConversationRouter(RouterInterface):
                     and sub_result.answer_linkage.kind == "clarify"
                     and sub_result.answer_linkage.renderer == "referent_gap"
                     and sub_result.text == _REFERENT_GAP_CLARIFY["service"]
-                    and re.fullmatch(
-                        r"restart\s+(?:it|that|(?:the |that )?(?:one|service)"
-                        r"(?: (?:that['’]s|that is|which is) (?:stopped|failed|inactive))?)[.!]?",
-                        _without_courtesy(sub_query).strip(), re.I)):
+                    and services.unnamed_restart(sub_query)):
                 restart_question = True
             answers[i] = sub_result.text
             all_tool_calls.extend(sub_result.tool_calls)
