@@ -173,6 +173,26 @@ def running(units: dict[str, dict]) -> list[str]:
             if row["name"].endswith(".service") and row["sub_state"] == "running"]
 
 
+def asks_for_running(typed: str) -> bool:
+    """A whole list request, including one that forms a clause of a longer turn."""
+    words = asked.said(typed)
+    return (" running " in words and asked.holds(words, ("services", "daemons"))
+            and asked.holds(words, ("what", "which", "list", "show", "check", "give"))
+            and asked.subject(typed, _SUBJECTS) == "all")
+
+
+def running_list() -> str:
+    """Keep the original unit names and states. Failed reads give no count."""
+    result = unit.listed("/")
+    if result["status"] != "ok" or result["errors"] or not result["readings"]:
+        return "I couldn't read the running services from the system service manager."
+    names = running({row["name"]: row for row in result["readings"]
+                     if row["active_state"] == "active"})
+    if not names:
+        return "No system services are running."
+    return f"Running system services ({len(names)}): {', '.join(map(asked.plain, names))}."
+
+
 def of_this_machine() -> dict[str, dict] | None:
     """Every loaded unit by its name in lower case; None where they were not read."""
     result = unit.listed("/")

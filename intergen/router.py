@@ -18408,6 +18408,15 @@ class ConversationRouter(RouterInterface):
                             record: bool = True) -> "RouteResult | None":
         if getattr(self, "_turn_forbids_tools", False):
             return None
+        if not record:
+            # A clause does not visit the service route of a standalone turn.
+            # Read its list before a keyword can dispatch a list of all units.
+            from intergen.class_routes import services
+            if (services.asks_for_running(user_input)
+                    and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                return self._direct_answer_result(
+                    user_input, services.running_list(), "services", "local", t0,
+                    linkage=AnswerLinkage(kind="code", renderer="services"), deliver=False)
         asks_trash = _home_trash_question(user_input)
         if record and _TRASH_FOLLOWUP.fullmatch(user_input.strip()):
             last = self._the_talk()[-2:]
