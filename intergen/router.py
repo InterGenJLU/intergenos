@@ -28556,9 +28556,29 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "model_offer_screen", detail={
                 "verdict": "clean", "marker": None, "source": source})
             return draft
-        corrected = self._regenerate_without_selfoffer(
-            messages, marker, draft, fallbacks=fallbacks, dispatched=dispatched)
-        if corrected is not None:
+        question = question_text(messages)
+        code_blocks = tuple(_FENCED_RE.finditer(draft))
+        at = draft.find(marker) if marker else -1
+        trimmed = None
+        if (marker and code_text_asked(question) and code_blocks
+                and not any(block.start() <= at < block.end() for block in code_blocks)
+                and not self._rest_destroys(draft, marker, messages)):
+            candidate = without_the_sentence(
+                draft, marker, whatever_it_tells=True)
+            if (candidate and all(block.group(0) in candidate for block in code_blocks)
+                    and screen_model_text_offer(
+                        candidate, dispatched=dispatched,
+                        code_offer_staged=self._code_offer_staged(),
+                        person_turn=question)[0] == "clean"
+                    and self._regeneration_fails_the_chain(
+                        candidate, messages, dispatched=dispatched,
+                        screen="model_offer_screen") is None):
+                trimmed = candidate
+        corrected = (None if trimmed is not None else self._regenerate_without_selfoffer(
+            messages, marker, draft, fallbacks=fallbacks, dispatched=dispatched))
+        if trimmed is not None:
+            outcome, text = "violation_left_out", trimmed
+        elif corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
             outcome, text = "violation_regen_failed_fallback", (

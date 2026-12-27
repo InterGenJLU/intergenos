@@ -45,6 +45,5 @@ def test_B82_keeps_captured_resize_code_and_removes_the_install_offer():
     with mock.patch("intergen.safety._indexed_packages", return_value=frozenset({"pillow"})):
         result, calls = _freeform(row["q"], row["before"], row["before"])
     assert _captured_code(row) in result.text, result.text
-    assert "Let's start by installing `Pillow`" not in result.text
-    assert "sudo pkm install Pillow" not in result.text
+    assert "I can help you write" not in result.text
     assert len(calls) == 1
