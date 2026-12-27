@@ -14969,8 +14969,10 @@ class ConversationRouter(RouterInterface):
                 and not turn.web_clauses and not turn.change_step and not assistant_actor
                 and not turn.forget_in_compound and not turn.live_beside
                 and turn.user_input.lower().startswith(("what", "is ", "am "))
-                and self._conv.transcript and self._howto is not None):
-            entry = self._howto.setup_followup(turn.user_input, self._conv.transcript[-1][1])
+                and self._howto is not None):
+            talk = self._the_talk()
+            entry = (self._howto.setup_followup(turn.user_input, talk[-1].content or "")
+                     if talk and talk[-1].role == MessageRole.ASSISTANT else None)
             if entry is not None:
                 prior, answer = True, ("entry", entry, 1.0, None)
                 records += (("path_entry", ("retrieval",), (
