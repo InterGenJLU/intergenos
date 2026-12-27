@@ -40,7 +40,7 @@ class RequiredSync(unittest.TestCase):
                 path = repo / directory
                 path.mkdir(parents=True, exist_ok=True)
                 (path / "current").write_text(directory)
-            for filename in ("igos-build.py", "SOURCES.md"):
+            for filename in ("igos-build.py", "SOURCES.md", "LICENSE"):
                 (repo / filename).write_text(filename)
             # The source acquisition step is outside the transfer contract.
             # Its input is already staged; the fixture cannot use the network.
@@ -90,7 +90,7 @@ rsync() {
             return result, copied
 
     def test_required_tree_transfers_fail_loudly(self):
-        for path in (*DIRECTORIES, "igos-build.py", "SOURCES.md"):
+        for path in (*DIRECTORIES, "igos-build.py", "SOURCES.md", "LICENSE"):
             with self.subTest(path=path):
                 result, _ = self.run_sync("sync_chroot_scripts", missing=path)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

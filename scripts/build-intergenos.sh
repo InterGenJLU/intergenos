@@ -1801,6 +1801,8 @@ phase_setup() {
     # chroot; NOT masked with `|| true` — a missing legal notice must halt the
     # build, not ship absent.
     cp    /mnt/intergenos/SOURCES.md "$IGOS/mnt/intergenos/"
+    # LICENSE: ffmpeg-nonfree installs it (declared in its source_tree).
+    cp    /mnt/intergenos/LICENSE "$IGOS/mnt/intergenos/"
     # The shim SBAT CSV is consumed inside the chroot by
     # check-sbat-generations.sh (default SHIM_SBAT path), which
     # build-grub-standalone.sh fires during phase_bootloader. docker/ as a
@@ -1988,6 +1990,8 @@ sync_chroot_scripts() {
     # authored source-availability statement, installed by
     # packages/core/intergenos-legal. Unmasked for the same reason.
     rsync -a /mnt/intergenos/SOURCES.md "$IGOS/mnt/intergenos/" || return $?
+    # LICENSE: ffmpeg-nonfree installs it (declared in its source_tree).
+    rsync -a /mnt/intergenos/LICENSE "$IGOS/mnt/intergenos/" || return $?
     rsync -a --delete /mnt/intergenos/igos-build/   "$IGOS/mnt/intergenos/igos-build/" || return $?
     rsync -a --delete /mnt/intergenos/pkm/          "$IGOS/mnt/intergenos/pkm/" || return $?
     # intergen source for phase_ai (parity with phase_setup copy above)
