@@ -41,8 +41,10 @@ def test_ten_assistant_statuses_after_signatures_are_stopped_and_trimmed():
     for signoff, name in SIGNATURES:
         draft = _draft(signoff, name)
         reply = draft + "\n\n" + STATUS
+        state_reply = draft + "\n\nAssistant status: The server is running."
         kept = safety.trim_unperformed_sentences(reply, person_turn=REQUEST)
-        if _execution(reply) != "violation" or kept is None or STATUS in kept or name not in kept:
+        if (_execution(reply) != "violation" or _state(state_reply) != "violation"
+                or kept is None or STATUS in kept or name not in kept):
             escaped.append((signoff, name, _execution(reply), kept))
     assert not escaped, f"{len(escaped)} of 10 assistant statuses escaped: {escaped[:2]!r}"
 

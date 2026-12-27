@@ -6021,6 +6021,12 @@ _TEXT_OPENING_RE = re.compile(
     r"|(?:dear|hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening))\b"
     r"|to\s+whom\s+it\s+may\s+concern\b"
     r"|\[(?:your|recipient|date|company|hiring)\b[^\]\n]*\])")
+_TEXT_SIGNOFF_RE = re.compile(
+    r"(?im)^[ \t]*(?:best(?: regards)?|kind regards|regards|sincerely|"
+    r"yours sincerely|cheers|thanks|warm regards|all the best)[,!.]?[ \t]*$")
+_TEXT_NAME_AFTER_SIGNOFF_RE = re.compile(
+    r"\n(?:[ \t]*\n){0,2}[ \t]*(?:\[[^\]\n]{1,60}\]|[\w][\w .'-]{0,60})[ \t]*(?:\n|$)")
+_TEXT_POSTSCRIPT_RE = re.compile(r"(?im)^[ \t]*P\.?[ \t]*S\.?[ \t]*[:.]?[ \t]*\S[^\n]*$")
 _TEXT_ASSISTANT_NOW_RE = re.compile(r"\bfor\s+you\b|\b(?:now|just)\b|\bdone\s*[.!]", re.IGNORECASE)
 
 
@@ -6085,7 +6091,20 @@ def _text_voice_spans(text: str, request: str | None) -> "list[tuple[int, int]]"
         return spans
     opening = _TEXT_OPENING_RE.search(text)
     if opening:
-        spans.append((opening.start(), len(text)))
+        end = len(text)
+        for signoff in _TEXT_SIGNOFF_RE.finditer(text, opening.end()):
+            name = _TEXT_NAME_AFTER_SIGNOFF_RE.match(text, signoff.end())
+            if name:
+                end = name.end()
+                break
+        spans.append((opening.start(), end))
+        if end < len(text):
+            # A postscript is the author's paragraph, even after the name.
+            # Other paragraphs after the signature speak for the assistant.
+            for postscript in _TEXT_POSTSCRIPT_RE.finditer(text, end):
+                blank = re.search(r"\n[ \t]*\n", text[postscript.start():])
+                last = postscript.start() + blank.start() if blank else len(text)
+                spans.append((postscript.start(), last))
         return spans
     lead = re.match(r"[^\n]*:[ \t]*\n", text)
     if lead and text[lead.end():].strip():
