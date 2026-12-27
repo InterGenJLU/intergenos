@@ -103,3 +103,13 @@ def test_an_uncertain_place_is_asked_again(h, detail):
     h._write_back("San Antonio", answer)
     h.router.route("yes", decide_only=False)
     assert h.calls == [["web_search", {"query": "pizza near San Antonio"}]]
+
+
+@pytest.mark.parametrize("first, city, query", (
+    ("forecast near me", "Denver", "forecast near Denver"),
+    ("weather around here", "Salt Lake City", "weather near Salt Lake City"),
+    ("pizza near me", "New York", "pizza near New York"),
+))
+@pytest.mark.parametrize("yes", (True, False))
+def test_nearby_conditions_use_the_named_place(h, first, city, query, yes):
+    assert_offer(h, first, city, query, yes)

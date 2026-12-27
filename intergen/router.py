@@ -9781,7 +9781,7 @@ _DA_EXTERNAL_RE = re.compile(
 _DA_EXTERNAL_SUBJECT_RE = re.compile(
     r"\b(?:(?:today'?s|tomorrow'?s|tonight'?s|local|current|next)\s+)?"
     r"(?:weather|forecast|temperature|sunset|sunrise|daylight|store\s+hours)"
-    r"(?:\s+(?:in|for)\s+(?!(?:is|was|looks|seems|feels)\b)[\w.-]+)?\b"
+    r"(?:\s+(?:(?:in|for)\s+(?!(?:is|was|looks|seems|feels)\b)[\w.-]+|near\s+me|around\s+here))?\b"
     r"|^(?:(?:cheapest|cheap|top\s+rated|nearest|good)\s+)?"
     r"(?:restaurants?|pizza|gas|movie\s+showtimes|sushi\s+place|urgent\s+care"
     r"|somewhere\s+good\s+to\s+eat)\s+(?:near\s+me|around\s+here)"
@@ -14155,7 +14155,7 @@ class ConversationRouter(RouterInterface):
                 return None
             subject = _distilled_web_query(first).strip().rstrip("?!.")
             if place and _DA_EXTERNAL_SUBJECT_RE.fullmatch(subject):
-                nearby = re.search(r"\b(?:near me|around here)\b", subject, re.I)
+                nearby = re.search(r"\b(?:near\s+me|around\s+here)\b", subject, re.I)
                 if nearby:
                     query = subject[:nearby.start()] + "near " + place + subject[nearby.end():]
                 else:
