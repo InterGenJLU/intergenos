@@ -28,17 +28,26 @@ def test_remove_user(machine, noun, verb):
     assert "Settings" in text and "Users" in text and "Remove User" in text
 
 
-@pytest.mark.parametrize("text", [
-    "Remove the account package", "Remove the package called account",
-    "Remove the package accountsservice", "Remove the local package",
+@pytest.mark.parametrize("installed", [True, False])
+@pytest.mark.parametrize("text, package", [
+    ("Remove the account package", "account"),
+    ("Remove the package called account", "account"),
+    ("Remove the package accountsservice", "accountsservice"),
+    ("Remove the local package", "local"),
 ])
-def test_package(machine, text):
+def test_package(machine, monkeypatch, text, package, installed):
+    if installed:
+        monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", package),
+                            {"name": package, "version": "1.0", "release": 1, "tier": "extra"})
     machine._fresh("")
     result = machine.router.route(text)
     assert result.source == "keyword"
+    if not installed:
+        assert not result.tool_calls and not machine.calls
+        assert f"I couldn't verify that {package} is installed here" in result.text
+        return
     assert [c.name for c in result.tool_calls] == ["manage_packages"]
-    assert result.tool_calls[0].arguments["package"] == (
-        "accountsservice" if "accountsservice" in text else "local" if "local" in text else "account")
+    assert result.tool_calls[0].arguments == {"action": "remove", "package": package}
 
 
 @pytest.mark.parametrize("noun", ["my trash", "the Trash bin", "the recycle bin"])

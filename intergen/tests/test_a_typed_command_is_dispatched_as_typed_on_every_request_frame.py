@@ -176,9 +176,24 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # for the words it is told in (offer_a_held_model_call).
         source = inspect.getsource(router_module)
         uses, through_a_check = {}, {}
+        package_checks = []
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.FunctionDef):
                 checked = set()
+                # The package builder reads the original punctuation only to
+                # reject a request inside quoted or supplied text.
+                for branch in ast.walk(node):
+                    if not isinstance(branch, ast.If) or not isinstance(branch.test, ast.BoolOp):
+                        continue
+                    guard = branch.test.values[-1]
+                    if (isinstance(branch.test.op, ast.And) and isinstance(guard, ast.Call)
+                            and isinstance(guard.func, ast.Name) and guard.func.id == "_package_act_in_text"
+                            and len(branch.body) == 1 and isinstance(branch.body[0], ast.Return)
+                            and isinstance(branch.body[0].value, ast.Constant) and branch.body[0].value.value is None):
+                        for arg in ast.walk(guard):
+                            if isinstance(arg, ast.Attribute) and arg.attr == "_turn_typed_text":
+                                package_checks.append(node.name)
+                                checked.add(id(arg))
                 for call in ast.walk(node):
                     if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) \
                             and call.func.id in ("clause_residue", "_asked_clauses", "turn_clauses",
@@ -192,8 +207,9 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                             through_a_check.setdefault(node.name, set()).add("read")
                         else:
                             uses.setdefault(node.name, set()).add("read")
+        self.assertEqual(package_checks, ["_built_arguments"])
         self.assertEqual(set(through_a_check),
-                         {"_claim_llm_tools", "_run_staged_action", "_run_fixed_command",
+                         {"_built_arguments", "_claim_llm_tools", "_run_staged_action", "_run_fixed_command",
                           "_execute_tool_for_intent", "_offer_the_held_call", "_try_llm_tools",
                           "_turn_reach", "_act_referent_gap_resolved", "_act_pro_verb_resolved",
                           "_act_typed_command_re_entry", "_act_follow_up_re_entry",

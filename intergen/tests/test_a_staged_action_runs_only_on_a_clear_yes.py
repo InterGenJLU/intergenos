@@ -301,6 +301,11 @@ def fire(cell, locked, decide_only, scratch):
         kind = {"manage_packages": staged[1].get("action"), "run_command": "command"}[staged[0]]
     else:
         setup(kind, router)
+    if kind == "remove":
+        # Keep the target available for negative replies too. A missing
+        # package must never be the reason a question passes this test.
+        router._pkm_record = mock.Mock(spec_set=["installed"])
+        router._pkm_record.installed.side_effect = lambda name: {"tier": "extra"} if name == "steam" else None
     del code[:]
     store.reset_mock()
     planted = PLANTED[kind]

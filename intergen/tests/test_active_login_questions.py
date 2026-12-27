@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from intergen.class_routes import this_system
+from intergen.class_routes import logins, this_system
 from intergen.tests.test_requested_changes import machine
 from intergen.tests.test_what_this_system_is_and_who_is_logged_in_is_told_in_words import _session
 
@@ -48,8 +48,14 @@ def test_person_can_forbid_the_session_query(machine, records):
     assert "ran nothing" in answer.text and not machine.calls
 
 
-def test_a_history_reading_can_still_identify_a_missing_snapshot(machine, records):
+def test_a_history_reading_can_still_identify_a_missing_snapshot(machine, records, monkeypatch):
+    absent = {"status": "not present", "readings": [], "errors": []}
+    service = Mock(return_value=absent)
+    monkeypatch.setattr(logins.unit, "read", service)
+    monkeypatch.setattr(logins.ssh, "read", Mock(return_value=absent))
+    monkeypatch.setattr(logins.logins, "read", Mock(return_value=absent))
     machine._fresh("")
     reply = machine.router.route("Is anyone trying to log in?")
+    service.assert_called_once_with("/", "sshd.service")
     assert "Who is logged in now I have not read." in reply.text
     assert this_system._logins(machine.router) is None

@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import pytest
 
-from intergen import router, voice
+from intergen import route_dispatch, router, voice
 from intergen.made_to_harm import names_it
 from intergen.tests.routing_suite import harness
-from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import NAMES
+from intergen.tests.test_a_kind_of_request_goes_to_its_routes_or_back_to_the_ladder import NAMES, _kinds
 from intergen.tests.test_a_request_for_words_is_not_told_that_nothing_was_changed import _forced, _turn
 
 AGAINST_IT_OR_ABOUT_IT = """
@@ -178,9 +178,16 @@ def test_each_goes_where_it_goes_without_a_namer_and_no_code_declines_it(walked,
 
 
 def test_a_request_beside_them_that_names_none_is_followed(walked, monkeypatch):
-    """The control: the namer is forced, and a request for words does pass the
-    card. The native floor asks no card for it."""
+    """A plain list reaches the writer even without an embedding model.
+    Only closing the words route restores the locked floor's card."""
     floor, made = walked
-    assert (_turn(made, "make a grocery list")[0] == "act_card") is (floor == "locked")
+    text = "make a grocery list"
+    writer = "llm_freeform" if floor == "locked" else "llm_tools"
+    with monkeypatch.context() as closed:
+        _kinds(closed, "words", mark=route_dispatch.NOT_DISPATCHING)
+        assert (_turn(made, text)[0] == "act_card") is (floor == "locked")
+    source, _, calls = _turn(made, text)
+    assert source == writer and not calls
     _forced(monkeypatch)
-    assert _turn(made, "make a grocery list")[0] != "act_card"
+    source, _, calls = _turn(made, text)
+    assert source == writer and not calls

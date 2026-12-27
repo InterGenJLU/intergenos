@@ -54,6 +54,9 @@ class OnlyAnErasureIsRefusedAsOne(unittest.TestCase):
             with self.subTest(text=text, locked=locked):
                 router, calls = router_without_a_model(locked=locked), []
                 the_model_drafts(router, draft, locked=locked)
+                # Wine is installed. An index entry alone cannot authorize a removal.
+                router._pkm_record = mock.Mock(spec_set=["installed"])
+                router._pkm_record.installed.side_effect = lambda name: {"tier": "extra"} if name == "wine" else None
 
                 def execute(call, calls=calls, **_kw):
                     calls.append((call.name, dict(call.arguments)))
