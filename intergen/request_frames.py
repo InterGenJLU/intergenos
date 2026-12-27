@@ -13,11 +13,15 @@ import re
 
 
 _PATH = r'''(?:"/[^"\n]+"|'/[^'\n]+'|/[^\s"']+)'''
+# A quoted home-relative file is one literal operand. Retain the home
+# reader's exclusions for hidden components, traversal and patterns.
+_HOME_FILE = r'''(?:"~/(?!\.)(?:(?!/\.)[^"\r\n*?])+"|'~/(?!\.)(?:(?!/\.)[^'\r\n*?])+')'''
 _CLOSING = r"(?:[\s,]+(?:for me|please|thanks|thank you))*\s*[.!?]*"
 READ_FILE_REQUEST = (
     r"^(?:(?:show|read|cat|display|print|view)\s+(?:me\s+)?"
     r"(?:the\s+)?(?:file\s+|contents?\s+(?:of\s+)?)?"
-    r"|what(?:'s| is) in\s+)(?P<path>" + _PATH + r")" + _CLOSING)
+    r"|what(?:'s| is) in\s+)(?P<path>" + _PATH + "|" + _HOME_FILE
+    + r"(?=" + _CLOSING + r"$))" + _CLOSING)
 _READ_FILE = re.compile(READ_FILE_REQUEST, re.IGNORECASE)
 _PATH_WORD = re.compile(r"(?:^|(?<=[\s(\[]))(?P<path>" + _PATH + r")")
 _LEAD = re.compile(
