@@ -11684,6 +11684,8 @@ class _TurnNote:
 
 
 class ConversationRouter(RouterInterface):
+    _howto = None
+
     # ── The turn's working notes (each one a _TurnNote) ─────────────────────
     #
     # WHAT A DECLINE COULD NOT RESOLVE, when that is why it declined.
