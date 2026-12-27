@@ -110,8 +110,8 @@ def _online(found: list[dict], *, name: bool = False) -> str:
     else:
         told += ", but it has no route to the internet."
     if name:
-        return (told + " I can see the interface, but not the network name. "
-                "To see the active connection names, run `nmcli connection show --active`.")
+        return (told + " I can see the interface, but not the network name. The menu at the top right of the "
+                "screen shows it; in a terminal, `nmcli connection show --active` does.")
     return told + _NOT_SENT
 
 
@@ -120,9 +120,15 @@ _LINK = re.compile(
     r"|do (?:i|we) have (?:an? )?(?:(?:internet|network) )?connection"
     r"|is (?:the |my |our )?(?:internet|web|network|connection|internet connection) "
     r"(?:working|up|down|connected|available|online))")
+# The name of the network, in the words people use for it. It is not read here:
+# the answer says what is, and where the name stands.
+_THE_NETWORK = r"(?:my|our|the|this) (?:current )?(?:wi-?fi|wireless|network|(?:wi-?fi|wireless) network)"
 _NETWORK_NAME = re.compile(
-    r"(?:what|which) (?:wi-?fi )?network (?:am i|are we|is (?:this|my) (?:computer|machine|laptop|pc)) "
-    r"(?:on|using|connected to)")
+    r"(?:(?:what|which) (?:wi-?fi|network|(?:wi-?fi|wireless) network) (?:am i|are we|is (?:this|my) (?:computer|machine|laptop|pc)) "
+    r"(?:on|using|connected to)"
+    rf"|what(?:'?s| is) {_THE_NETWORK}(?:'s)? (?:name|called|ssid)"
+    rf"|what(?:'?s| is) the name of {_THE_NETWORK}(?: (?:i'm|i am|we're|we are) (?:on|using|connected to))?"
+    r"|what(?:'?s| is) (?:my|the) ssid)")
 
 
 def question(text: str, *, behind_talk: bool) -> str | None:

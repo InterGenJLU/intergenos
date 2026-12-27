@@ -20,6 +20,9 @@ def no_package_called_connection(monkeypatch):
 @pytest.mark.parametrize("question", [
     "Am I connected?", "Do I have a connection?", "Is the internet working?",
     "What network am I on?", "Which network am I connected to?", "Is the web working?",
+    "What is my wifi called?", "And what's my Wi-Fi called?", "whats my wifi name", "Which wifi am I connected to?",
+    "What wifi am I on right now?", "What's the name of my wifi network?", "What is the name of the network I'm on?",
+    "What is my SSID?", "What's my network called?",
 ])
 @pytest.mark.parametrize("up", [False, True])
 def test_local_link(machine, question, up):
@@ -31,8 +34,8 @@ def test_local_link(machine, question, up):
     assert ("test0" if up else "no connection") in result.text
     if up:
         assert "no route" in result.text
-        if "network" in question:
-            assert "nmcli" in result.text
+        if any(word in question.lower() for word in ("network", "wifi", "wi-fi", "ssid")):
+            assert "not the network name" in result.text and "top right" in result.text and "nmcli" in result.text
     assert not machine.model_calls["n"] and not machine.calls and not result.tool_calls
 
 
@@ -62,6 +65,8 @@ def test_unknown_route_is_not_an_absent_route():
     "Is the web server working?", "Search the web for my browser",
     "Is my phone connected?", "Is the network secure?", "Am I still connected?",
     "Is the internet working and which programs are running?",
+    "What is my wifi password?", "Which wifi networks are there?", "What is a wifi network called in German?",
+    "What's my network speed?", "Is my wifi called home?", "What is the best name for my wifi?", "What is wifi?",
 ])
 def test_other_questions_are_not_link_checks(text):
     assert connection.question(text, behind_talk=True) is None
