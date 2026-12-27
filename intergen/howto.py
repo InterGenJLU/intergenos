@@ -287,7 +287,8 @@ _POWERS_THE_COMPUTER = re.compile(
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
                         "pkm-update-failure", "pkm-repeat-update", "igos-release-support",
-                        "pkm-package-sources", "pkm-update-one", "igos-first-steps", "igos-after-setup", "igos-final-check"})
+                        "pkm-package-sources", "pkm-update-one", "igos-first-steps", "igos-after-setup", "igos-final-check",
+                        "igos-desktop-tour", "igos-learn", "igos-newer-release", "igos-release-notes"})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -456,6 +457,45 @@ _CHECKLIST = re.compile(
     re.IGNORECASE)
 
 
+# A first login is a circumstance. Ask for a starting point as well,
+# and match the entire turn so the name of an application stays with it.
+_DESKTOP = r"(?:inter\s?gen\s?os|(?:my|this|the|our) (?:new )?(?:computer|machine|pc|laptop|(?:operating )?system|os|desktop))"
+_FIRST_TIME = (
+    rf"(?:(?:i'm |i am )?new (?:here|to (?:this|{_DESKTOP}))"
+    rf"|(?:i(?:'ve| have)? )?(?:just )?(?:installed|finished installing)(?: {_DESKTOP})?"
+    rf"|(?:(?:this is|it's|it is) )?(?:my |our |the )?first (?:login|boot|time)"
+    rf"(?: here| (?:on|using|with) {_DESKTOP})?)")
+_BEGIN = (r"(?:what (?:now|next)|what(?:'s| is) next|what (?:do|should|can) (?:i|we) do(?: first| now| next)?"
+          r"|(?:how|where) (?:do|can|should) (?:i|we) (?:start|begin|get started))")
+_FIRST_DAY = re.compile(
+    rf"(?:{_FIRST_TIME}[,!.:? -]+{_BEGIN}"
+    rf"|{_BEGIN} (?:after installing(?: {_DESKTOP})?|(?:on|after) (?:my |the )?first (?:login|boot))"
+    rf"|what (?:do|should|can) (?:i|we) do first (?:on|with) {_DESKTOP}"
+    rf"|(?:how|where) (?:do|can|should) (?:i|we) (?:start|begin|get started) (?:on|with) {_DESKTOP})", re.I)
+_TOUR = re.compile(rf"what (?:can|could) (?:i|we) do (?:on|with|using) {_DESKTOP}", re.I)
+_LEARN = re.compile(
+    rf"(?:(?:how|where) (?:do|can|should) (?:i|we) learn (?:to use|about) (?:this|{_DESKTOP})"
+    rf"|where (?:do|can|should) (?:i|we) (?:read about {_DESKTOP}|find the (?:intergenos )?(?:wiki|manual)))", re.I)
+_NEWER = re.compile(
+    rf"(?:is there a (?:new|newer|more recent) (?:intergenos (?:release|version)|(?:release|version) of {_DESKTOP})(?: available)?"
+    r"|is this the (?:latest|newest|current) (?:intergenos )?(?:release|version)(?: of intergenos)?"
+    r"|am i (?:on|running) the (?:latest|newest) (?:intergenos )?(?:release|version))", re.I)
+_CHANGES = re.compile(
+    rf"(?:what(?:'s| is|s) new (?:in|with) {_RELEASE}|what (?:has )?changed in {_RELEASE}"
+    r"|where (?:do|can) i (?:read|find) the (?:intergenos )?release notes)", re.I)
+
+
+def first_day_guide(text: str) -> str:
+    """A whole question about starting out or reading the release notes."""
+    said = " ".join(text.replace("’", "'").split()).rstrip("?.!")
+    for pattern, entry in ((_FIRST_DAY, "igos-first-steps"), (_TOUR, "igos-desktop-tour"),
+                           (_LEARN, "igos-learn"), (_NEWER, "igos-newer-release"),
+                           (_CHANGES, "igos-release-notes")):
+        if pattern.fullmatch(said):
+            return entry
+    return ""
+
+
 def asks_package_sources(text: str) -> bool:
     """In a setup question 'pkm repositories' names the source of packages."""
     return bool(_SOURCES.fullmatch(" ".join(text.split()).rstrip("?.!")))
@@ -476,6 +516,9 @@ def installation_question(text: str) -> str:
 def named_outright(query: str) -> str:
     """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
+    guide = first_day_guide(said)
+    if guide:
+        return guide
     if asks_release_support(said):
         return "igos-release-support"
     # A singular noun with no name asks how to choose one package. Only
@@ -745,7 +788,10 @@ class HowtoCorpus:
     def setup_followup(self, query: str, previous: str) -> "HowtoEntry | None":
         """Continue only the checklist just shown in this conversation."""
         said = " ".join(query.casefold().replace("’", "'").split()).rstrip(".?!")
-        if re.fullmatch(r"what (?:comes|do i do) after (?:i've |i have |i )?"
+        guide = first_day_guide(said)
+        if guide in ("igos-newer-release", "igos-release-notes"):
+            source, target = "igos-first-steps", guide
+        elif re.fullmatch(r"what (?:comes|do i do) after (?:i've |i have |i )?"
                         r"(?:done the updates|updated(?: the system)?) and "
                         r"(?:created|set up) my account", said):
             source, target = "igos-first-steps", "igos-after-setup"

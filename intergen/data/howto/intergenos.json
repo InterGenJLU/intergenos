@@ -341,5 +341,45 @@
     "answer": "Run `systemctl --failed` to list units that failed. For each one, replace `<unit>` with its name in `journalctl -b -u <unit>` to read the log for this boot. An empty list means no units are currently marked failed. It does not verify your backup or the contents of installed files.",
     "doc_source": "wiki troubleshooting/methodology.md",
     "requires": []
+  },
+  {
+    "id": "igos-desktop-tour",
+    "domain": "intergenos",
+    "triggers": [
+      "What can I do with this system?"
+    ],
+    "answer": "Press **Super** to find applications by name. Open **Files** to manage documents, **Text Editor** to write, or **Settings** to connect to Wi-Fi and adjust the desktop. Search for **Firefox** for the web or **Thunderbird** for mail. On older installations these may be optional. You can also ask InterGen which programs are installed.",
+    "doc_source": "wiki desktop/graphical-session.md",
+    "requires": []
+  },
+  {
+    "id": "igos-learn",
+    "domain": "intergenos",
+    "triggers": [
+      "Where can I read about this system?"
+    ],
+    "answer": "Press **Super**, type **Welcome** and open the app to explore the desktop. Open `/usr/share/doc/intergenos/wiki/index.html` in your browser for the offline manual. Start with **InterGenOS in One Page**, then try the desktop guide. You can ask InterGen about a task as you go, such as “How do I make a backup?”",
+    "doc_source": "wiki start-here/one-page.md",
+    "requires": []
+  },
+  {
+    "id": "igos-newer-release",
+    "domain": "intergenos",
+    "triggers": [
+      "Is there a newer version of this system?"
+    ],
+    "answer": "I haven't checked the published releases. Compare your release number with the newest one listed beside the installation images at [InterGenOS releases](https://repo.intergenos.org/iso/). The **Release Notes** there describe each release. A check for individual package updates cannot establish which system release is newest.",
+    "doc_source": "wiki release-notes/README.md",
+    "requires": []
+  },
+  {
+    "id": "igos-release-notes",
+    "domain": "intergenos",
+    "triggers": [
+      "What changed in this release?"
+    ],
+    "answer": "Open **Release Notes** beside the matching image at [InterGenOS releases](https://repo.intergenos.org/iso/). Start with **Highlights** and **Breaking changes**. The project's [CHANGELOG](https://github.com/InterGenJLU/intergenos/blob/master/CHANGELOG.md) lists changes by release.",
+    "doc_source": "wiki release-notes/README.md",
+    "requires": []
   }
 ]

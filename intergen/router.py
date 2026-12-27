@@ -12527,6 +12527,12 @@ class ConversationRouter(RouterInterface):
         if (self._carries_an_earlier_subject(turn)
                 and not (kind.name == "read" and names_this_talk(turn.dispatch.text))):
             return "the turn carries an earlier subject"
+        if kind.name == "read":
+            # "I just installed this OS, what now?" names the system but
+            # asks for next steps, not its version or kernel.
+            from intergen.howto import first_day_guide
+            if first_day_guide(turn.dispatch.text):
+                return "the question asks for guidance about the system"
         if kind.name == "read" and names_nothing_of_its_own(turn.dispatch.text) and self._talk_before_the_question(turn):
             return "the turn names nothing of its own behind a talk"
         own = self._the_models_own_turn(turn, general=not kind.general)
@@ -14962,7 +14968,7 @@ class ConversationRouter(RouterInterface):
         if (answer is None and not text_only and not turn.decomposition.needs_decomposition
                 and not turn.web_clauses and not turn.change_step and not assistant_actor
                 and not turn.forget_in_compound and not turn.live_beside
-                and turn.user_input.lower().startswith("what")
+                and turn.user_input.lower().startswith(("what", "is ", "am "))
                 and self._conv.transcript and self._howto is not None):
             entry = self._howto.setup_followup(turn.user_input, self._conv.transcript[-1][1])
             if entry is not None:
@@ -22787,6 +22793,18 @@ class ConversationRouter(RouterInterface):
         _kind, entry, score, place = answer
         self._last_semantic_score = score
         answer = entry.answer
+        if place is None and entry.id in ("igos-newer-release", "igos-release-notes"):
+            from intergen.class_routes import this_system
+            installed = this_system._version(self)
+            if not installed:
+                installed = "I couldn't read the installed release from `/etc/os-release`. Look for `PRETTY_NAME` there."
+            elif entry.id == "igos-release-notes":
+                if re.match(r"This is InterGenOS R001[.]4(?:[ ,]|$)", installed):
+                    installed += " This release updates the system certificate bundle and removes an affected root certificate."
+                elif re.match(r"This is InterGenOS R001[.]5(?:[ ,]|$)", installed):
+                    installed += (" New installations start with a top bar and an app dock."
+                                  " Firefox and Thunderbird are now included by default.")
+            answer = f"{installed}\n\n{answer}"
         if place is not None:
             # Taught for another place: named as not this machine's to read,
             # and nothing offered to run here.
