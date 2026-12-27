@@ -64,6 +64,16 @@ evaluated like every point release. Its Updates entry names this exception and
 lists every change and every package changed, each with its reason. It does not
 reset the drift count: the release after it remains the major release.
 
+**R001.5 goes further than this exception.** It is published past the drift
+limit, and beside fixes of the kinds above it adds functions to programs the
+project itself writes, the assistant among them, and makes ten applications that
+were already offered part of every installation, a web browser and an email
+program among them. It brings no software from outside the project that R001.4
+did not offer, and it changes neither the compiler, the C library nor a
+build-wide setting. Its Updates entry says this and lists every package changed,
+each with its reason. The release after it is a major release, built completely
+from source.
+
 ## Support model: one supported line
 
 InterGenOS is a **curated rolling** distribution with a single supported line:
