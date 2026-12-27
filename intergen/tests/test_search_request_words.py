@@ -137,3 +137,23 @@ def test_the_subject_of_a_remark_survives_a_cancelled_search(chat, earlier):
     assert '"google knows too much about me"' in text
     say("no")
     assert not received and not router._conv.pending_search_offer
+
+
+@pytest.mark.parametrize("mark", [" — ", " – ", " - ", "\n", ": "])
+@pytest.mark.parametrize("terms", [
+    "school closings in Omaha", "the bus timetable", "what buses run today",
+])
+@pytest.mark.parametrize("yes", [False, True])
+def test_marked_terms_displace_an_earlier_question(chat, mark, terms, yes):
+    router, say, received = chat
+    say("What is the price of copper?", prior=True)
+    text = say("search online for this" + mark + terms)
+    if mark == ": ":
+        assert received == [terms] and not router._conv.pending_search_offer
+    else:
+        assert not received
+        assert clarification(text) == router._conv.pending_search_offer == terms
+        assert "price of copper" in text
+    say("yes" if yes else "no")
+    say("yes")
+    assert received == ([terms] if yes or mark == ": " else [])

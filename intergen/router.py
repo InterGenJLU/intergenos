@@ -5532,7 +5532,7 @@ def _asks_for_what_was_said(normalized: str) -> bool:
 # Read the original words before the matcher removes a courtesy, punctuation
 # or a line break. A word inside a name ("it.example", "it's") is no pointer.
 _SEARCH_POINTER = re.compile(
-    r"(?:(?P<lookup>look\s+(?:it|this|that|them|those|these)\s+up)"
+    r"(?:(?P<lookup>look\s+(?P<look_word>it|this|that|them|those|these)\s+up)"
     r"(?P<online>\s+on\s+(?:the\s+)?(?:web|internet))?"
     r"|(?:" + _WEB_SEARCH_PHRASES + r"|google|go\s+online|(?P<bare>search))"
     r"(?:\s+(?:for|(?:to|and)\s+find))?\s+(?P<word>it|this|that|them|those|these))"
@@ -5559,12 +5559,12 @@ class _SearchReference(NamedTuple):
     proposed: str = ""
 
 
-def _introduced_terms(rest: str) -> str:
+def _introduced_terms(rest: str, *, after_this: bool = False) -> str:
     """Read a marked object without turning a separate remark into a query."""
     text = rest.strip()
     if not text:
         return ""
-    marked = "\n" in rest[:len(rest) - len(rest.lstrip())] or text[0] in ":,—–-"
+    marked = after_this or "\n" in rest[:len(rest) - len(rest.lstrip())] or text[0] in ":,—–-"
     dash = text.startswith(("—", "–", "-"))
     if text[0] in ":,—–-":
         text = text[1:].strip()
@@ -5576,11 +5576,12 @@ def _introduced_terms(rest: str) -> str:
     if not _without_search_courtesy(text):
         return ""
     first = text.lower().split(maxsplit=1)[0]
-    # A dash can also introduce a sentence of its own. Keep the
-    # article-led clause reading used for an unmarked reference.
+    # After "this" a marked title can start with an article, and a
+    # question with "when". A separate statement still stays local.
     if (first in _SPEAKS_OF_SOMEONE or first in _JOINS_SOMETHING_ELSE
-            or (dash and _A_CLAUSE_OF_THEIR_OWN_RE.match(" " + text))
-            or re.match(r"(?:also|with|when|once|given|again|instead)\b", text, re.I)
+            or (dash and not after_this and _A_CLAUSE_OF_THEIR_OWN_RE.match(" " + text))
+            or (not after_this and re.match(r"when\b", text, re.I))
+            or re.match(r"(?:also|with|once|given|again|instead)\b", text, re.I)
             or _reads_as_a_statement(text)):
         return ""
     return text
@@ -5624,12 +5625,17 @@ def _search_reference(text: str) -> "_SearchReference | None":
             return None
         return _SearchReference(omitted=before)
     word = (pointer["word"] or "").lower()
-    if word == "this" and (forward := _FORWARD_QUESTION.fullmatch(tail)):
+    # A line break or dash marks a new subject before normalization
+    # can turn it into a reference to the previous offer.
+    this = (word or pointer["look_word"].lower()) == "this"
+    marked = this and bool(re.match(r"[ \t]*[\r\n:—–-]", rest))
+    if word == "this" and not marked and (forward := _FORWARD_QUESTION.fullmatch(tail)):
         return _SearchReference(named=forward[1])
-    if proposed := _introduced_terms(rest):
-        # Leave a direct request with its own terms to the usual
-        # explicit search checks. A title still needs confirmation.
-        if word == "this" and not before and _PERSONS_WORD_RE.match(request):
+    if proposed := _introduced_terms(rest, after_this=marked):
+        # Direct colon requests already have their own subject. Leave
+        # their authorization and dispatch to the ordinary checks.
+        if (word == "this" and not before and _PERSONS_WORD_RE.match(request)
+                and (not marked or tail.startswith(":"))):
             return None
         return _SearchReference(proposed=proposed, omitted=before)
     if part := _SEARCH_QUALIFIER.match(tail):
