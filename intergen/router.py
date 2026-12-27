@@ -1152,6 +1152,30 @@ def _the_persons_own_write(path: str) -> bool:
     return write_file.runs_as_the_person({"path": path})
 
 
+def _unshowable_write_target(typed: str) -> str | None:
+    """Reject a split target before a single line can become the proposed file."""
+    if typed.isprintable():
+        return None
+    from intergen.tools.write_file import PATH_CONTROL, PATH_CONTROL_WORDS
+    text = request_phrase(typed)
+    match, _ = _read_write_ask(text)
+    if match:
+        return PATH_CONTROL_WORDS if PATH_CONTROL.search(match["target"]) else None
+    # An unquoted name stops at whitespace. If the first line alone looks
+    # complete, never let the model make a proposal for just that prefix.
+    cut = PATH_CONTROL.search(text)
+    if cut:
+        first, _ = _read_write_ask(text[:cut.start()])
+        if first and first.re in (_WRITE_CONTENT_FIRST_RE, _WRITE_ADD_RE):
+            return PATH_CONTROL_WORDS
+        # Locate a target before "with ...", preserving the original spans.
+        # This copy is for detection only. Never use it as a file name.
+        found = _WRITE_TARGET_FIRST_RE.match(PATH_CONTROL.sub("_", text))
+        if found and PATH_CONTROL.search(text, *found.span("target")):
+            return PATH_CONTROL_WORDS
+    return None
+
+
 def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     """write_file's {path, content} for a write-to-path ask, or None.
 
@@ -13044,6 +13068,12 @@ class ConversationRouter(RouterInterface):
         # computed so nothing is stale. The seam that handles is captured by the
         # wrapper's "source" attribute; these explain WHY it was taken.
         turn.span = get_tracer().current_span()
+        refusal = _unshowable_write_target(turn.original_input)
+        if refusal:
+            self._conv.clear_offers()
+            return self._direct_answer_result(
+                turn.original_input, refusal, "write_target", "refusal", turn.t0,
+                AnswerLinkage(kind="code", renderer="write_target"))
         return None
 
     def _claim_empty_input(self, turn: "_LadderTurn") -> "Claim":
