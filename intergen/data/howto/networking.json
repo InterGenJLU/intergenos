@@ -359,7 +359,7 @@
       "my wifi network isn't in the list",
       "I can't see my wifi network"
     ],
-    "answer": "Open **Settings → Wi-Fi** and choose **Connect to Hidden Network…** in the menu there. Enter the network's name exactly as the router has it, then its security and its password.\n\nIf the network isn't hidden and still isn't in the list, go closer to the router, see that Airplane Mode is off, and switch Wi-Fi off and on again.",
+    "answer": "Open **Settings → Wi-Fi** and choose **Connect to Hidden Network…**, below **Saved Networks**. Enter the network's name exactly as the router has it, then its security and its password.\n\nIf the network isn't hidden and still isn't in the list, go closer to the router, see that Airplane Mode is off, and switch Wi-Fi off and on again.",
     "doc_source": "GNOME Settings 49, Wi-Fi",
     "requires": []
   },

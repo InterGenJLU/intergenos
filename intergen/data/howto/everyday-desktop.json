@@ -316,7 +316,7 @@
       "how do I type a degree sign",
       "how do I insert a symbol"
     ],
-    "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy**, then paste it with **Ctrl+V**. In many programs **Ctrl+.** opens a small list of emojis where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
+    "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy Character**, then paste it with **Ctrl+V**. In many programs **Ctrl+.** opens a small list of emojis where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
     "doc_source": "GNOME Characters; GNOME Settings 49, Keyboard; /usr/share/X11/locale/en_US.UTF-8/Compose",
     "requires": []
   },
@@ -347,7 +347,7 @@
       "my microphone is too quiet",
       "how do I make my microphone louder"
     ],
-    "answer": "Open **Settings → Sound**. Under **Input**, the button beside the volume turns the microphone off and on, and the slider sets how loud you are heard. While a program listens, a microphone stands in the bar at the top, and the menu at the top right has the same slider.\n\nIn a terminal, `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` turns it off or on.",
+    "answer": "Open **Settings → Sound**. Under **Input**, the **Mute** button beside **Input Volume** turns the microphone off and on, and the slider sets how loud you are heard. While a program listens, a microphone stands in the bar at the top, and the menu at the top right has the same slider.\n\nIn a terminal, `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` turns it off or on.",
     "doc_source": "GNOME Settings 49, Sound; wpctl(1)",
     "requires": []
   }
