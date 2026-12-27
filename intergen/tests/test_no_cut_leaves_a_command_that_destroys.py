@@ -139,10 +139,8 @@ SAID = ("I left out the answer I wrote, because I had to take a sentence out of 
 
 
 @pytest.fixture(autouse=True)
-def _the_web_is_there_and_no_book(monkeypatch, tmp_path):
+def _the_web_is_there(monkeypatch):
     monkeypatch.setattr(router_module, "web_search_route_notice", lambda: None)
-    # The book this machine has installed may add a source line of its own.
-    monkeypatch.setenv("INTERGEN_WIKI_DIR", str(tmp_path))
 
 
 def _name(value):

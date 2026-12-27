@@ -94,6 +94,12 @@ if "IGOS_PUBLIC_LANGUAGE_DENYLIST" not in os.environ and os.path.exists(_REAL_DE
 # reviewable act rather than a silent default.
 os.environ["INTERGEN_PRIVILEGED_ESCALATION"] = "refuse"
 
+# The book a machine has installed adds a source line of its own to an answer,
+# so a case would pass or fail by what that machine has. No case reads the
+# installed book: this folder stands and holds no page list. A case that wants
+# a book names its own folder.
+os.environ["INTERGEN_WIKI_DIR"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "intergen", "tests")
+
 _PROJECT_ROOT = Path(__file__).resolve().parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
