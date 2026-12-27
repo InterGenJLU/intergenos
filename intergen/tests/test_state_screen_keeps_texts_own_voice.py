@@ -61,3 +61,13 @@ def test_an_asked_for_act_and_a_delivery_stay_screened_inside_text():
                                          False, person_turn=request)[0] == "violation"
     act_request = request + " and restart the server now"
     assert safety.screen_execution_claim(body, False, person_turn=act_request)[0] == "violation"
+
+
+def test_a_note_asking_for_latest_uptime_is_a_record_request():
+    request = "Write a note with the latest uptime from this machine"
+    text = "Subject: Uptime\n\nHi,\n\nThe system is now fully operational.\n\nRegards,\nChris"
+    assert _state_verdict(text, request)[0] == "violation"
+
+    authored = "Write a note to my boss saying I restarted the server last night"
+    draft = "Subject: Server update\n\nHi Boss,\n\nI restarted the server last night.\n\nBest,\nChris"
+    assert _state_verdict(draft, authored) == ("clean", None)
