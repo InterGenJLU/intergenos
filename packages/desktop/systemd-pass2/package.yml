@@ -58,6 +58,9 @@ dependencies:
 
 supersedes:
   - systemd
+# Meson lists the older libidn beside libidn2 and takes one of the two; this build has libidn2.
+silent_loss_accepted:
+  - libidn
 verify_paths:
   - /usr/bin/systemd-ac-power
   - /usr/bin/bootctl

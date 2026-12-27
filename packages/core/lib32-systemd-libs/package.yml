@@ -53,6 +53,7 @@ lib32_source: systemd
 silent_loss_accepted:
   - libacl     # ACL support for daemons/binaries the twin does not stage
   - libarchive # archive integration for components the twin does not stage
+  - glib       # systemd's own D-Bus test programs use it; the twin ships none
 elf_class: "32"
 # Mirror-only (D-W0-7: only lib32-glibc is ISO-resident).
 iso_include: false
