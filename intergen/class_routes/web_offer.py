@@ -161,6 +161,16 @@ def device_with_model(first: str, reply: str) -> str:
     return query[:part.start()] + match[1] + " " + query[part.start(1):]
 
 
+def place_reply(typed: str) -> str:
+    """A place on its own, with the same names as a complete web question."""
+    name = typed.strip().rstrip(".")
+    if (not re.fullmatch(_PLACE, name) or turn_forbids_tools(typed)
+            or re.match(r"(?:yes|no|stop|cancel|thanks?|please|ok(?:ay)?|never|open|run|start|help|forget)\b",
+                        name, re.I)):
+        return ""
+    return name
+
+
 def asks_the_web(typed: str) -> bool:
     """Whether the whole of a request asks what this route offers to search for."""
     said = _said(typed)

@@ -9821,6 +9821,11 @@ def _nearby_purchase_question(text: str) -> str:
                  if _NEARBY_PURCHASE_RE.search(s.strip())), "")
 
 
+def _ask_for_a_place(asked: str) -> str:
+    return (f"I haven't looked up “{asked}” because I don't know your location. "
+            "Tell me a city or place and I can search the web for it.")
+
+
 def _external_question(text: str) -> str:
     """The external stage's questions, including its corpus's terse asks."""
     text = (text or "").strip()
@@ -14130,7 +14135,20 @@ class ConversationRouter(RouterInterface):
                 or [m.role for m in last] != [MessageRole.USER, MessageRole.ASSISTANT]):
             return ""
         from intergen.class_routes import web_offer
-        query = web_offer.device_with_model(last[0].content or "", typed)
+        first = last[0].content or ""
+        query = web_offer.device_with_model(first, typed)
+        # Only our own request for a place opens this turn. A remark or
+        # another question beside the subject must not enter the search.
+        if (not query and last[1].content == _ask_for_a_place(first)
+                and not MemoryManager.is_affirmative(typed) and not MemoryManager.is_negative(typed)):
+            place = web_offer.place_reply(typed)
+            subject = _distilled_web_query(first).strip().rstrip("?!.")
+            if place and _DA_EXTERNAL_SUBJECT_RE.fullmatch(subject):
+                nearby = re.search(r"\b(?:near me|around here)\b", subject, re.I)
+                if nearby:
+                    query = subject[:nearby.start()] + "near " + place + subject[nearby.end():]
+                else:
+                    query = f"{subject} in {place}"
         if query and self._web_search_available() and self._own_ask_provenance() is Provenance.USER_DIRECT:
             return query
         return ""
@@ -19915,9 +19933,7 @@ class ConversationRouter(RouterInterface):
                       "This machine has no default network route, so I can't search "
                       "the web right now. Connect to a network, then tell me a city or place.")
         else:
-            answer = (lead + " because I don't know your location. "
-                      "Tell me a city or place and I can search "
-                      "the web for it.")
+            answer = _ask_for_a_place(original_input or user_input)
         glass.emit("decision", "direct_answer", detail={
             "class": "external", "web_available": web and notice is None,
             "web_registered": web, "location_available": loc,

@@ -63,3 +63,27 @@ def test_a_detail_has_to_answer_just_the_previous_request(h, first, detail):
     _conversation(h, first)
     h.router.route(detail, decide_only=False)
     assert not h.calls and h.router._conv.pending_search_offer is None
+
+
+@pytest.mark.parametrize("first, detail, query", (
+    ("pizza near me", "Paris", "pizza near Paris"),
+    ("restaurants near me", "New York", "restaurants near New York"),
+    ("cheapest gas around here", "Reno", "cheapest gas near Reno"),
+    ("weather", "London", "weather in London"),
+    ("What's the weather?", "Boston", "weather in Boston"),
+    ("forecast", "San Diego", "forecast in San Diego"),
+))
+@pytest.mark.parametrize("yes", (True, False))
+def test_the_place_completes_the_request(h, first, detail, query, yes):
+    assert_offer(h, first, detail, query, yes)
+
+
+@pytest.mark.parametrize("detail", (
+    "Yes", "No", "Never mind", "Stop", "Cancel", "Open Files", "Thanks",
+    "Paris?", "Paris. Keep this private.", "My name is Paris", "/tmp/Paris",
+))
+def test_only_a_place_can_complete_the_request(h, detail):
+    _conversation(h, "pizza near me")
+    h.router.route(detail, decide_only=False)
+    assert h.router._conv.pending_search_offer is None
+    assert all(name != "web_search" for name, args in h.calls)
