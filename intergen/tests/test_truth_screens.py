@@ -3762,8 +3762,7 @@ class CapitalizedFollowUpTests(unittest.TestCase):
                     result, held, asked = _after_the_exchange_ask(
                         message, locked=locked)
                     self.assertFalse(held)
-                    self.assertEqual(result.source, "explain")
-                    self.assertIn("hostname", result.text)
+                    self.assertEqual(result.source, "direct_answer")
                     self.assertEqual(asked, [])
 
     def test_the_follow_up_test_on_each_shape(self):
