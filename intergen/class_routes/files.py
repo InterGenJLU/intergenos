@@ -421,7 +421,27 @@ _BARE_ACTION = _form(
     rf'(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|"[\w][\w .-]*\.(?:{_ENDINGS})"|notes)')
 
 
+_ABOUT_FILE = _form(
+    rf"what (?:does|did) (?:my |the )?(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|notes) "
+    r"(?:say|mention|tell me)(?: about [\w -]+)?")
+_FILE_FOLLOW_UP = _form(
+    r"(?:what (?:do i (?:need|have) to|should i) (?:buy|bring|do|remember)"
+    r"|what (?:does|did) (?:it|the file|the note) (?:say|mention)(?: about [\w -]+)?"
+    r"|(?:make|put|say) (?:it|that) (?:in )?(?:one sentence|a single sentence|shorter))")
+
+
+def file_follow_up(text: str) -> bool:
+    return bool(_FILE_FOLLOW_UP.fullmatch(text))
+
+
+def answered_file(question: str, response: str) -> bool:
+    action = named_action(question)
+    return bool(action and action[0] != "remove" and response.startswith("`" + str(Path.home()) + "/"))
+
+
 def named_action(text: str) -> tuple[str, str] | None:
+    if about := _ABOUT_FILE.fullmatch(text):
+        return "analyze_file", about["name"]
     match = _BARE_ACTION.fullmatch(text)
     if not match:
         return None

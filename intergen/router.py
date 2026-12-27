@@ -22132,7 +22132,7 @@ class ConversationRouter(RouterInterface):
         """Use the person's original name for one gated lookup and one target."""
         from intergen.class_routes import files
         from intergen.outside_words import block, plain, quoted
-        from intergen.spotlighting import is_wrapped
+        from intergen.spotlighting import for_the_person, is_wrapped, wrap_ingress_content
 
         typed = self._text_as_typed(user_input) or user_input
         action = files.named_action(typed)
@@ -22163,10 +22163,9 @@ class ConversationRouter(RouterInterface):
                 "tool": "run_command", "args": None, "display": command,
                 "label": f"Permanently delete the file {shown}"}, typed, t0)
 
-        arguments = {"path": path}
-        if tool == "analyze_file":
-            arguments["question"] = "Summarize this file."
-        read = self._run_fixed_call(tool, arguments)
+        # Read once through the registry. Its marked text belongs in a
+        # model prompt. The person sees the file or the screened answer.
+        read = self._run_fixed_call("read_file", {"path": path})
         if read is None or not read.success:
             reason = plain(read.refusal) if read and read.refusal else "The file was not read."
             return answer(f"I found {shown}. {reason}")
@@ -22175,15 +22174,36 @@ class ConversationRouter(RouterInterface):
             return answer(f"I found {shown}. {plain(withheld)}")
         if not is_wrapped(read.content):
             return answer(f"I found {shown}, but I couldn't verify the source of the reply.")
-        # Retain the registry markers in model history. Delivery removes them.
-        # Use a code block so a link or a fence in the file stays plain text.
-        return answer(f"{shown}\n{block(read.content.splitlines())}")
+        if tool == "read_file":
+            body = for_the_person(read.content).removeprefix(f"File: {path} ")
+            body = re.sub(r"^\(\d+ lines\)\n", "", body)
+            body = re.sub(r"^ *\d+\t", "", body, flags=re.MULTILINE)
+            marked = wrap_ingress_content(body, path, "file")
+            result = answer(f"{shown}\n{block(marked.splitlines())}")
+            return dataclasses.replace(result, text=for_the_person(result.text))
+
+        text = self._synthesize_tool_result(
+            typed, "read_file", read.content, raw_output=read.content, success=True, tool_result=read)
+        text, fallbacks = self._screen_synthesis(typed, text, read, source="keyword")
+        if self._last_synthesis_rejection or is_wrapped(text):
+            return answer(f"I found {shown}, but I couldn't give a reliable answer from it.")
+        return self._direct_answer_result(
+            user_input, f"{shown}\n{for_the_person(text)}", "files", "local", t0,
+            linkage=self._synthesis_linkage("read_file", read, True, fallbacks),
+            used_llm=True, tool_results=[read], full_output=read.content)
 
     def _try_file_lifecycle(self, user_input: str, t0: float
                             ) -> "RouteResult | None":
         """M8-4: a create/save ask stages a gated write_file / mkdir OFFER — never a
         narrated completion. Returns a handled offer RouteResult, or None to fall
         through to the model (itself gated under M8-1)."""
+        # Only a question about the last file's contents or a request to
+        # shorten the answer goes to the model without a tool menu.
+        from intergen.class_routes import files
+        if files.file_follow_up(user_input):
+            pair = self._the_talk(latest_pair=True)
+            if len(pair) == 2 and files.answered_file(pair[0].content, pair[1].content):
+                return self._try_llm_freeform(user_input)
         named = self._file_by_name(user_input, t0)
         if named is not None:
             return named
@@ -33080,12 +33100,13 @@ class ConversationRouter(RouterInterface):
         appended as before.
         """
         conv = self._conv if state is None else state
+        from intergen.spotlighting import for_the_person
         hist = conv.history
         if (len(hist) >= 2
                 and hist[-2].role == MessageRole.USER
                 and hist[-2].content == user_input
                 and hist[-1].role == MessageRole.ASSISTANT
-                and hist[-1].content == response):
+                and (hist[-1].content == response or for_the_person(hist[-1].content) == response)):
             return
         opened = conv.turn.get("_turn_exchanges")
         written = (len(conv.transcript) - opened[1]

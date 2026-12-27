@@ -9,7 +9,6 @@ from intergen.class_routes import files
 from intergen.interfaces.types import ToolResult
 from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import _Router
 from intergen.tests.whole_exchange_on_this_machine import router_without_a_model, the_model_drafts
-from intergen.tools.analyze_file import AnalyzeFileTool
 from intergen.tools.run_command import RunCommandTool
 
 
@@ -45,28 +44,46 @@ def _walk(locked, monkeypatch):
 
 
 @pytest.mark.parametrize("locked", (True, False))
-@pytest.mark.parametrize("question", ("read my notes", "summarize my notes.txt"))
+@pytest.mark.parametrize("question", ("read my notes", "summarize my notes.txt",
+                                     "what does my notes.txt say about shopping?"))
 def test_read_and_summary_keep_the_file_and_its_path(home, monkeypatch, question, locked):
+    from intergen.spotlighting import is_wrapped
+
     router, reads, cards = _walk(locked, monkeypatch)
     target = home / "My Documents/notes.txt"
+    target.write_text("buy milk\ncall the dentist\n")
     seen = []
+    the_model_drafts(router, "The list says to buy milk.", locked=locked)
+    chat = router._llm.chat
 
-    def analyze(tool, arguments):
-        seen.append(arguments)
-        return ToolResult(call_id="", name="analyze_file", success=True, content="Shopping list.")
+    def capture(messages, **kwargs):
+        seen.append([message.content for message in messages])
+        return chat(messages, **kwargs)
 
-    monkeypatch.setattr(AnalyzeFileTool, "execute", analyze)
+    monkeypatch.setattr(router._llm, "chat", capture)
     answer = router.route(question)
     assert str(target) in answer.text and "wrong" not in answer.text
     assert not cards and len(reads) == 1 and not router._conv.pending_action_offer
-    if question.startswith("summarize"):
-        assert "Shopping list." in answer.text and seen[0]["path"] == str(target)
-        assert "summar" in seen[0]["question"].lower()
+    assert "UNTRUSTED-INGRESS" not in answer.text and "File: " not in answer.text
+    if question.startswith("read"):
+        assert "buy milk\ncall the dentist" in answer.text and not seen
+        assert is_wrapped(router._conv.history[-1].content)
+        router._append_history(question, answer.text)
+        assert len(router._conv.history) == 2 and is_wrapped(router._conv.history[-1].content)
+        follow_up = "what do I need to buy?"
     else:
-        assert "buy milk" in answer.text and not seen
-    from intergen.spotlighting import for_the_person, is_wrapped
-    assert answer.text in [turn.content for turn in router._conv.history]
-    assert is_wrapped(answer.text) and "<UNTRUSTED-INGRESS" not in for_the_person(answer.text)
+        assert "The list says to buy milk." in answer.text and "dentist" not in answer.text
+        assert answer.used_llm and len(seen) == 1
+        prompt = seen[0][-1]
+        assert is_wrapped(prompt) and "call the dentist" in prompt and question in prompt
+        follow_up = "make it one sentence"
+    seen.clear()
+    follow = router.route(follow_up)
+    assert seen and "buy milk" in follow.text and len(reads) == 1
+    assert any("buy milk" in m for m in seen[0])
+    if question.startswith("read"):
+        assert any(is_wrapped(m) for m in seen[0])
+    assert "UNTRUSTED-INGRESS" not in follow.text and not cards
 
 
 @pytest.mark.parametrize("locked", (True, False))
@@ -153,3 +170,27 @@ def test_extensionless_notes_are_ambiguous_with_a_second_text_format(home, monke
     answer = router.route("read my notes")
     assert "Which" in answer.text and "notes.txt" in answer.text and "notes.md" in answer.text
     assert "buy milk" not in answer.text and not cards
+
+
+@pytest.mark.parametrize("locked", (True, False))
+def test_rejected_summary_does_not_display_the_tool_report(home, monkeypatch, locked):
+    router, reads, cards = _walk(locked, monkeypatch)
+
+    def rejected(question, tool, output, **kwargs):
+        router._last_synthesis_rejection = "quality"
+        return output
+
+    monkeypatch.setattr(router, "_synthesize_tool_result", rejected)
+    result = router.route("summarize my notes.txt")
+    assert "couldn't" in result.text and "buy milk" not in result.text
+    assert "UNTRUSTED-INGRESS" not in result.text and not cards and len(reads) == 1
+
+
+def test_personal_questions_and_other_subjects(home):
+    for lead, end, verb, topic in product(
+            ("", "Please ", "Can you ", "Could you ", "Tell me "),
+            ("", "?", " please", " for me"), ("say", "mention"),
+            ("shopping", "dinner", "rent", "next week", "the trip")):
+        question = f"{lead}what does my notes.txt {verb} about {topic}{end}"
+        assert files.named_action(question) == ("analyze_file", "notes.txt")
+        assert files.named_action(question.replace("my notes.txt", "the manual")) is None
