@@ -203,6 +203,7 @@ def test_a_typed_command_inside_a_sentence_is_acted_on(router):
 
 
 def test_remove_the_x_package_names_x(router):
+    router._installed_here = lambda name: name == "steam"
     calls = capture(router)
     router.route("remove the steam package")
     assert calls == [("manage_packages", {"action": "remove", "package": "steam"})]

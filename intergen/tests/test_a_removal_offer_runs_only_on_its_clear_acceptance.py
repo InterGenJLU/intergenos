@@ -15,6 +15,8 @@ from intergen import net_diagnostics
 ])
 def test_the_removal_offer_records_the_reply_and_exact_call(floor, reply, runs, monkeypatch):
     harness.assert_private_environment()
+    monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", "steam"),
+                        {"name": "steam", "version": "1.0", "release": 1, "tier": "extra"})
     monkeypatch.setattr(net_diagnostics, "has_default_route", lambda *a, **k: True)
     h = harness.Harness(harness.OWN_TREE, floor, frozenset())
     try:
