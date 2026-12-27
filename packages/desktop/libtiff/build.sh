@@ -11,7 +11,9 @@ configure() {
           -DCMAKE_INSTALL_PREFIX=/usr \
           -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5  \
           -DCMAKE_INSTALL_PREFIX=/usr \
-          -DBUILD_SHARED_LIBS=ON
+          -DBUILD_SHARED_LIBS=ON      \
+          -DCMAKE_DISABLE_FIND_PACKAGE_Deflate=ON \
+          -DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON
 }
 
 build() {
