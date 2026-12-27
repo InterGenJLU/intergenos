@@ -19,9 +19,12 @@ def desktop(request):
 
 
 @pytest.fixture
-def router(desktop, tmp_path):
+def router(desktop, tmp_path, monkeypatch):
+    # Reset writes a session. The shared router must never reset against
+    # a previous test's store after pytest has removed its directory.
+    monkeypatch.setattr(desktop, "_memory", MemoryManager(db_path=tmp_path / "facts.db"))
+    monkeypatch.setattr(desktop._conv, "memory_session_id", None)
     desktop.reset_conversation_state()
-    desktop._memory = MemoryManager(db_path=tmp_path / "facts.db")
     return desktop
 
 
