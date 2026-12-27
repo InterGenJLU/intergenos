@@ -156,12 +156,54 @@ def test_a_changed_or_ambiguous_target_is_never_offered(home, monkeypatch):
     assert not cards
 
 
-def test_a_previous_file_read_does_not_supply_a_removal(home, monkeypatch):
-    router, reads, cards = _walk(False, monkeypatch)
-    router.route("read my notes")
+_EARLIER = ("what's in my downloads", "read my notes", "do I have any zip files", "how many files are in my documents folder")
+
+
+@pytest.mark.parametrize("locked", (True, False))
+@pytest.mark.parametrize("earlier", _EARLIER)
+def test_an_earlier_listing_or_reading_stops_no_file_named_after_it(home, monkeypatch, earlier, locked):
+    (home / "Downloads/plan.txt").write_text("paint the fence\n")
+    for request, words in (("read plan.txt", "paint the fence"), ("open plan.txt", "paint the fence"),
+                           ("show me plan.txt", "paint the fence"), ("summarize plan.txt", "The fence is to be painted."),
+                           ("what does plan.txt say about the fence?", "The fence is to be painted."),
+                           ("open holiday.zip", "Double-click"), ("read missing.txt", "no file named")):
+        router, _, cards = _walk(locked, monkeypatch)
+        the_model_drafts(router, "The fence is to be painted.", locked=locked)
+        router.route(earlier)
+        answer = router.route(request)
+        assert words in answer.text and "didn't search" not in answer.text, (earlier, request, answer.text)
+        # And again behind that file, whose text is in the talk now.
+        again = router.route("read my notes")
+        assert "buy milk" in again.text, (earlier, request, again.text)
+        assert not cards and not router._conv.pending_action_offer
+
+
+@pytest.mark.parametrize("locked", (True, False))
+@pytest.mark.parametrize("reply", ("yes", "no"))
+@pytest.mark.parametrize("earlier", _EARLIER)
+def test_a_typed_name_behind_a_listing_is_offered_and_waits_for_the_card(home, monkeypatch, earlier, reply, locked):
+    router, _, cards = _walk(locked, monkeypatch)
+    target = home / "Downloads/holiday.zip"
+    router.route(earlier)
+    answer = router.route("delete holiday.zip")
+    offer = router._conv.pending_action_offer
+    assert str(target) in answer.text and "permanent" in answer.text.lower() and not cards
+    assert offer and shlex.split(offer[0]) == ["rm", "--", str(target)]
+    router.route(reply, review_callback=lambda call, decision: cards.append(call) or "deny")
+    assert [call.arguments for call in cards] == ([{"command": offer[0]}] if reply == "yes" else [])
+    assert target.read_bytes() == b"unchanged" and not router._conv.pending_action_offer
+
+
+@pytest.mark.parametrize("locked", (True, False))
+def test_a_name_taken_from_an_earlier_answer_supplies_no_removal(home, monkeypatch, locked):
+    router, reads, cards = _walk(locked, monkeypatch)
+    router.route("what's in my downloads")
     before = len(reads)
-    router.route("delete holiday.zip")
-    assert len(reads) == before and not cards and not router._conv.pending_action_offer
+    for typed in ("delete it", "delete the holiday one"):
+        router._turn_typed_text = typed
+        answer = router._file_by_name("delete the file holiday.zip in my downloads folder", 0.0)
+        assert "type its full name" in answer.text and len(reads) == before
+        assert not cards and not router._conv.pending_action_offer
 
 
 def test_extensionless_notes_are_ambiguous_with_a_second_text_format(home, monkeypatch):

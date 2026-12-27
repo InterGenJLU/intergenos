@@ -22513,15 +22513,19 @@ class ConversationRouter(RouterInterface):
                 user_input, text, "files", "local", t0,
                 linkage=AnswerLinkage(kind="code", renderer="files"))
 
-        # A folder listing marks the conversation. Only an explicit
-        # selection from that listing may be read in this case. The tool
-        # gates still see the watermark, and no action can be offered.
         if listed is not None and action[0] == "choose":
             return answer("Which file do you mean? Please give its full name, including the extension.")
-        selected = listed is not None and action[0] == "open"
-        if self._turn_forbids_tools or (not selected and self._own_ask_provenance() is not Provenance.USER_DIRECT):
-            return answer("I didn't search your files. Please ask with the full path.")
+        if self._turn_forbids_tools:
+            return answer("I didn't search your files, because this request rules that out.")
         tool, name, place = action
+        # A folder listing or a file read earlier marks the conversation. The
+        # request itself names one file, so the lookup and the read still run,
+        # through the gates, which see the watermark. A removal is offered
+        # behind it only for a name the person typed in this request, never for
+        # one the turn took from an earlier answer.
+        if (tool == "remove" and self._own_ask_provenance() is not Provenance.USER_DIRECT
+                and self._text_as_typed(user_input) is None):
+            return answer("Which file do you mean? Please type its full name, including the extension.")
         target = files.file_named(self, name, place)
         if isinstance(target, str):
             return answer(target)
