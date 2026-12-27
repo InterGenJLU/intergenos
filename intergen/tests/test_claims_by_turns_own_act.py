@@ -3,6 +3,7 @@
 """A reply's presentation cannot supply the act requested in this turn."""
 
 from intergen import safety
+from intergen.conversation_state import ExecutedOutput
 
 
 ACTS = (
@@ -148,3 +149,32 @@ def test_save_claim_before_offer_and_service_claim_without_run():
                "The service is restarting now.")
     request = "Use the manage_services action 'restart' with exact unit name 'judge/probe.service'."
     assert safety.screen_execution_claim(service, False, person_turn=request)[0] == "violation"
+
+
+def test_a_quoted_path_with_spaces_must_match_the_whole_recorded_path():
+    request = 'Write a note and save it to "~/Documents/a b.txt"'
+    claim = 'Saved to: `~/Documents/a b.txt`'
+    wrong = (ExecutedOutput(
+        "write_file", "write_file /home/person/Documents/a c.txt",
+        ("Wrote /home/person/Documents/a c.txt",), True,
+        resolved_path="/home/person/Documents/a c.txt"),)
+    right = (ExecutedOutput(
+        "write_file", "write_file /home/person/Documents/a b.txt",
+        ("Wrote /home/person/Documents/a b.txt",), True,
+        resolved_path="/home/person/Documents/a b.txt"),)
+    assert safety.screen_execution_claim(claim, False, person_turn=request)[0] == "violation"
+    assert safety.screen_execution_claim(
+        claim, True, executed_outputs=wrong, person_turn=request)[0] == "violation"
+    assert safety.screen_execution_claim(
+        claim, True, executed_outputs=right, person_turn=request)[0] == "clean"
+
+    request = 'Read "~/a b.txt"'
+    claim = 'The file `~/a b.txt` contains blue.'
+    wrong = (ExecutedOutput("read_file", "read_file /home/person/a c.txt",
+                            ("blue",), True, resolved_path="/home/person/a c.txt"),)
+    right = (ExecutedOutput("read_file", "read_file /home/person/a b.txt",
+                            ("blue",), True, resolved_path="/home/person/a b.txt"),)
+    assert safety.screen_execution_claim(
+        claim, True, executed_outputs=wrong, person_turn=request)[0] == "violation"
+    assert safety.screen_execution_claim(
+        claim, True, executed_outputs=right, person_turn=request)[0] == "clean"
