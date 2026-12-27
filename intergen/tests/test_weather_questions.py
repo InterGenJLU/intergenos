@@ -69,3 +69,18 @@ def test_live_question_with_a_place_offers_only_that_search(h, monkeypatch, ques
     h._write_back(question, result)
     h.router.route("no", decide_only=False)
     assert not h.calls and h.router._conv.pending_search_offer is None
+
+
+@pytest.mark.parametrize("request_text, path", (
+    ("what is in /scratch/temp/notes.txt", "/scratch/temp/notes.txt"),
+    ("summarize /scratch/temp/mounts.txt", "/scratch/temp/mounts.txt"),
+    ('What is in "/scratch/weather data/report.txt"?', "/scratch/weather data/report.txt"),
+    ("What is in /scratch/forecast/notes.txt?", "/scratch/forecast/notes.txt"),
+))
+def test_live_word_in_a_file_path_stays_with_the_file(h, request_text, path):
+    _conversation(h)
+    result = h.router.route(request_text, decide_only=False)
+    assert result.source not in ("direct_answer_external", "current_data_offer"), result.text
+    assert h.router._conv.pending_search_offer is None
+    assert "web_search" not in str(h.calls)
+    assert path in result.text or path in str(h.calls), (result.source, result.text, h.calls)

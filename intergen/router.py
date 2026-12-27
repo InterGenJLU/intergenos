@@ -9007,6 +9007,20 @@ def _general_weather_question(text: str) -> bool:
                 and _WEATHER_EXPLANATION_RE.search(text))
 
 
+def _external_subject_text(text: str) -> str:
+    """Ignore words inside file names when looking for a live subject.
+
+    Keep the original turn for the file reader and for any separate request.
+    Read a quoted path with spaces as a whole before handling simple paths.
+    """
+    if "/" not in text:
+        return text
+    path = _path_named(text)
+    if path:
+        text = text.replace(path, " ", 1)
+    return _DA_DISK_USAGE_PATH_RE.sub(" ", text)
+
+
 # D2 — EXTERNAL basics (weather / daylight / a nearby place's hours). These are
 # LOCATION-DEPENDENT. The capability surface today: web_search SHIPS (AUTO), but
 # NO location source exists in the tree — so the location-known ack-fetch-report
@@ -17885,12 +17899,13 @@ class ConversationRouter(RouterInterface):
                 reason="a general question about a phenomenon or property"), ())
         # The weather of a named place is live data in every wording the external
         # entry reads ("is it warm in madrid today"); what is usual there failed out above.
-        _weather = _live_weather_of_a_place(text)
-        if not _weather and not _asks_for_external_data(text):
+        subject_text = _external_subject_text(text)
+        _weather = _live_weather_of_a_place(subject_text)
+        if not _weather and not _asks_for_external_data(subject_text):
             return ("declines", _fields(
                 failed_out="_asks_for_external_data", fail_outs_tested=_tested,
                 reason="no question for a named external datum"), ())
-        _subject = _first_named(text, (
+        _subject = _first_named(subject_text, (
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
             ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
             ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE))) or (
@@ -18772,7 +18787,7 @@ class ConversationRouter(RouterInterface):
         is read with the names of ``turn`` where one is given, and the names
         it was read with are left on the turn (_holding_the_names), so the
         later stage reads the machine no more that turn."""
-        text = _external_question(user_input)
+        text = _external_question(_external_subject_text(user_input))
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)
                 or _nearby_purchase_question(text)):
             return None
