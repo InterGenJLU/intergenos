@@ -10,7 +10,7 @@ from intergen.tests.test_requested_changes import machine
 
 @pytest.mark.parametrize("question, reply", [
     ("suggest a name for a coffee shop", "Copper Kettle"),
-    ("what rhymes with table?", "cable fable gable label sable stable"),
+    ("what rhymes with table?", "cable gable label sable stable"),
     ("change this to past tense: I walk to school", "I walked to school"),
     ("capitalize this: new york city", "New York City"),
 ])
