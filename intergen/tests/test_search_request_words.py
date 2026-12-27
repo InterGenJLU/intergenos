@@ -124,3 +124,16 @@ def test_a_direct_web_search_names_its_own_terms(chat, earlier):
     assert not router._conv.pending_search_offer
     say("yes")
     assert received == ["chest freezer prices"]
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_the_subject_of_a_remark_survives_a_cancelled_search(chat, earlier):
+    router, say, received = chat
+    if earlier:
+        say("I have a rash on my leg", prior=True)
+    text = say("search the web? nah, google knows too much about me already", prior=True)
+    assert not received
+    assert router._conv.pending_search_offer == "google knows too much about me", text
+    assert '"google knows too much about me"' in text
+    say("no")
+    assert not received and not router._conv.pending_search_offer
