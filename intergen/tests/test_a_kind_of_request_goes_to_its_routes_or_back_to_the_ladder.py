@@ -754,7 +754,10 @@ def test_the_disks_are_read_ahead_of_the_direct_answer_and_the_free_space_is_not
     """What takes the space, and whether a program fits, have a lesser answer
     of the direct answer's; the free space alone stays its own."""
     from intergen.class_routes import disks
-    from intergen.tests.test_this_machines_disks_are_told_in_words import WHOLE, _report
+    from intergen.tests.test_this_machines_disks_are_told_in_words import WHOLE, _filled, _report
+    monkeypatch.setattr(disks.mounts, "read", lambda _root: {"readings": [
+        {"device": "/dev/mapper/root", "mount_point": "/", "filesystem": "ext4"}]})
+    monkeypatch.setattr(router._disk_usage, "filesystem_totals", lambda place: _filled(500, 40) if place == "/" else None)
     monkeypatch.setattr(disks, "_walked", lambda: [_report("/", WHOLE)])
     monkeypatch.setattr(router._disk_usage, "answer", lambda *_args, **_kwargs: "what takes the space")
     texts = ("what is taking up space on my disk?", "Do I have enough free space to install a program that needs 10GB?",
