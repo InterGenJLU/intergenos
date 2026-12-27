@@ -6963,6 +6963,8 @@ def search_clause_reading(clause: str, person_turn: str | None = None
 
 
 _CLAIM_FILE_PATH_RE = re.compile(r"(?<!\w)(?:~|\.{1,2})?/[^\s`'\"<>:,;]+")
+_CLAIM_QUOTED_FILE_PATH_RE = re.compile(
+    r"(?P<quote>[`'\"])(?P<path>(?:~|\.{1,2})?/[^\n`'\"]+)(?P=quote)")
 _CLAIM_BARE_FILE_RE = re.compile(r"(?<![/\w])(?:[\w-]+\.)+[a-z0-9]{1,8}\b")
 _CLAIM_WRITE_RE = re.compile(
     r"\b(?:saved|saving|written|writing|stored|storing)\b[^.!?\n]{0,110}?"
@@ -7013,14 +7015,24 @@ _CLAIM_VISUAL_CONTENT_RE = re.compile(
     r"|\bit(?:['’]s|\s+is)\s+too\s+blurry\s+to\s+read\b", re.IGNORECASE)
 
 
+def _claim_file_spans(text: str) -> list[tuple[int, int, str]]:
+    """Keep the whole name between quotes, including its literal spaces."""
+    quoted = list(_CLAIM_QUOTED_FILE_PATH_RE.finditer(text or ""))
+    spans = [(m.start("path"), m.end("path"), m.group("path")) for m in quoted]
+    for match in _CLAIM_FILE_PATH_RE.finditer(text or ""):
+        if any(m.start("path") <= match.start() < m.end("path") for m in quoted):
+            continue
+        spans.append((match.start(), match.end(), match.group(0).rstrip(".)]}!?")))
+    return sorted(spans)
+
+
 def _claim_file_path(text: str) -> str | None:
-    found = _CLAIM_FILE_PATH_RE.search(text or "")
-    return found.group(0).rstrip(".)]}!?") if found else None
+    spans = _claim_file_spans(text)
+    return spans[0][2] if spans else None
 
 
 def _claim_file_paths(text: str) -> set[str]:
-    return {m.group(0).rstrip(".)]}!?") for m in
-            _CLAIM_FILE_PATH_RE.finditer(text or "")}
+    return {path for _start, _end, path in _claim_file_spans(text)}
 
 
 def _claimed_file_matches(wanted: str, actual: str) -> bool:
@@ -7343,7 +7355,10 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                 group = ("write_path" if match.re is _CLAIM_WRITE_RE else
                          "present_path" if match.re is _CLAIM_PATH_PRESENT_RE else None)
                 if group and match.group(group):
-                    path = _claim_file_path(sentence[match.start(group):])
+                    path = next((found for first, last, found in
+                                 _claim_file_spans(sentence)
+                                 if first <= match.start(group) < last
+                                 or first >= match.start(group)), None)
                 elif match.re is _CLAIM_WRITE_RE and match.group("bare_name"):
                     path = match.group("bare_name")
             elif (_CLAIM_PATHLESS_SAVE_RE.search(sentence)
@@ -7393,9 +7408,12 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                 # The material pattern accepts a path at its first sigil;
                 # the established prospective reader needs the tail after
                 # the whole path to see "if you press Save".
-                named_path = _CLAIM_FILE_PATH_RE.search(sentence, match.start())
-                if named_path and named_path.start() <= condition_at:
-                    condition_at = named_path.end()
+                named_path = next(((first, last) for first, last, _found in
+                                   _claim_file_spans(sentence)
+                                   if first <= condition_at < last
+                                   or first >= condition_at), None)
+                if named_path and named_path[0] <= condition_at:
+                    condition_at = named_path[1]
             if kind and match and _prospective_completion_condition(
                     sentence[condition_at:].lstrip(" ,`")):
                 continue
