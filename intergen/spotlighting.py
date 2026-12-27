@@ -103,7 +103,9 @@ def wrap_ingress_content(
 
 
 #: The opening marker as wrap_ingress_content writes it, its attributes escaped.
-_OPEN_MARKER = re.compile(r'<UNTRUSTED-INGRESS source="[^"<>]*" source_type="[^"<>]*">\n?')
+# Whatever its fields are called: a model that translates a file's text for the
+# person writes the marker down with it, its fields translated too.
+_OPEN_MARKER = re.compile(r'<UNTRUSTED-INGRESS(?: [\w-]+="[^"<>]*")+>\n?')
 
 
 def for_the_person(text: str) -> str:

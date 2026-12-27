@@ -272,3 +272,13 @@ def test_every_region_loses_its_marks_and_nothing_else():
     assert told.startswith('Before.\n\nfirst <b> & "x"\n\nsecond ')
     assert told.endswith(" still second\n\nAfter.") and "<" + MARK not in told
     assert "</" + MARK not in told
+
+
+def test_a_mark_written_down_in_another_language_goes_too():
+    """Asked to put a file into Spanish, the smallest model put the mark's fields into Spanish as well."""
+    told = spotlighting.for_the_person(
+        'Aquí está:\n\n<UNTRUSTED-INGRESS fuente="/home/person/notes.txt" fuente_tipo="archivo">\nComprar leche.\n'
+        "</UNTRUSTED-INGRESS>\n\nListo.")
+    assert told == "Aquí está:\n\nComprar leche.\n\nListo."
+    named = "The mark `<UNTRUSTED-INGRESS>` stands before text from outside."
+    assert spotlighting.for_the_person(named) == named
