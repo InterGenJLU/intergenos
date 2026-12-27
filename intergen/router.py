@@ -26838,7 +26838,10 @@ class ConversationRouter(RouterInterface):
             at = self._the_persons_message_at(messages)
             if at < len(messages) and messages[at].content == user_input:
                 generation = list(messages)
-                generation[at] = Message(role=MessageRole.USER, content=writing[0])
+                # A file body may be just one word. Keep that distinction
+                # on the question the completion screen actually receives.
+                question = Message if separate else WordsRequest
+                generation[at] = question(role=MessageRole.USER, content=writing[0])
 
         # Synthesis INPUTS for the freeform (no-tool) path (06-11 harness plan
         # "synthesize" seam): WHAT shaped the final answer — whether grounding

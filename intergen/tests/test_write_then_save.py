@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 from intergen.interfaces.types import MessageRole
+from intergen.llm import WordsRequest, question_index
 from intergen.router import _named_draft_save
 from intergen.tests.whole_exchange_on_this_machine import (
     router_without_a_model, the_model_drafts, this_machine)
@@ -59,6 +60,36 @@ def test_only_the_writing_goes_to_the_model(locked, request_text, writing, relat
     assert not path.exists()
 
 
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("question, draft", [
+    (REQUESTS[0][0], "milk eggs bread"),
+    (REQUESTS[5][0], "hello"),
+    ("Write down these things in my Documents: tea, coffee, flour", "tea, coffee, flour"),
+    ("Save a file with the word greetings in it on my desktop", "greetings"),
+])
+def test_a_short_file_body_reaches_the_offer(locked, question, draft, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    router = router_without_a_model(locked=locked)
+    the_model_drafts(router, draft, locked=locked)
+    reply = router._llm.chat
+
+    def screened(messages):
+        result = reply(messages)
+        router._llm._run_semantic_health(result.text, messages)
+        result.semantic_flags = list(router._llm._last_semantic_flags)
+        return result
+
+    with this_machine(router, route=True), mock.patch.object(
+            router._llm, "chat", side_effect=screened) as chat:
+        answer = router.route(question)
+    assert draft in answer.text, answer.text
+    assert router._conv.pending_action_offer[3]["content"] == draft
+    messages = chat.call_args.args[0]
+    assert isinstance(messages[question_index(messages)], WordsRequest)
+    router._llm._run_semantic_health("milk " * 24, messages)
+    assert "repetition_blowup" in router._llm._last_semantic_flags
+
+
 @pytest.fixture
 def private_home():
     with TemporaryDirectory() as home:
@@ -66,7 +97,9 @@ def private_home():
 
 
 @pytest.mark.parametrize("locked, verdict", list(product([True, False], ["deny", "allow_once"])))
-def test_only_a_reviewed_file_receives_the_finished_text(locked, verdict, private_home, monkeypatch):
+@pytest.mark.parametrize("example", [REQUESTS[2], REQUESTS[5]])
+def test_only_a_reviewed_file_receives_the_finished_text(
+        locked, verdict, example, private_home, monkeypatch):
     from intergen.tests import tool_process_fixture as fixture
     from intergen.tests.test_a_write_inside_the_persons_home_runs_as_the_person import (
         _Cell, _no_model_and_no_root)
@@ -76,7 +109,7 @@ def test_only_a_reviewed_file_receives_the_finished_text(locked, verdict, privat
     fixture.write_fake_credentials(tmp_path)
     for variable in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         monkeypatch.setenv(variable, str(tmp_path / variable))
-    question, _, relative, draft = REQUESTS[2]
+    question, _, relative, draft = example
     path = tmp_path / relative
     path.parent.mkdir()
     router = router_without_a_model(locked=locked)
