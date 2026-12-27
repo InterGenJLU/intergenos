@@ -19284,6 +19284,15 @@ class ConversationRouter(RouterInterface):
         self._probe_runs = []
         self._direct_verdicts = []
         text = user_input or ""
+        # Read a follow-up before an isolated day becomes a date question
+        # or a topic becomes a fresh search for the words "about ...".
+        if (turn is not None and not turn.offer_stood and not turn.refused_offer
+                and turn.at_risk is None and not self._conv.with_a_picture
+                and self._turn_text == original_input):
+            from intergen.class_routes import files
+            repeated = files.second_reading(self, turn, self._the_talk(latest_pair=True), original_input)
+            if repeated is not None:
+                return repeated
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
             return None
         if (_UNNAMED_PROBLEM.fullmatch(" ".join((original_input or "").replace("’", "'").split()))

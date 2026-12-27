@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -361,13 +362,14 @@ def _in_home(router, found: re.Match) -> str:  # noqa: ANN001
                       *(f"- {asked.quoted(_shown(name))}" for _, name in rows[:10])])
 
 
-def _inventory(router, folder: Path, tests: list[str]) -> list[tuple[Decimal, Path]] | str:  # noqa: ANN001
+def _inventory(router, folder: Path, tests: list[str], *, shallow: bool = False) -> list[tuple[Decimal, Path]] | str:  # noqa: ANN001
     """Read names with their times. A partial list cannot establish absence."""
     # No file name or topic from the question is used in the command. NUL ends
     # each record even if the name contains a line break.
     select = " -o ".join(rf"-type f {test} -printf '%T@ %p\0'" for test in tests)
     start = "-H" if folder == Path.home() else "-P"
-    command = f"find {start} {shlex.quote(str(folder))} -mindepth 1 -name '.*' -prune -o {select}"
+    depth = "-maxdepth 1 " if shallow else ""
+    command = f"find {start} {shlex.quote(str(folder))} {depth}-mindepth 1 -name '.*' -prune -o {select}"
     failures = []
     output = router._run_fixed_command(command, failures=failures)
     if output is None:
@@ -431,7 +433,11 @@ _ABOUT_FILE = _form(
 _FILE_FOLLOW_UP = _form(
     r"(?:what (?:do i (?:need|have) to|should i) (?:buy|bring|do|remember)"
     r"|what (?:does|did) (?:it|the file|the note) (?:say|mention)(?: about [\w -]+)?"
+    r"|(?:summari[sz]e|explain) (?:it|that|the file)"
+    r"|what(?:'s|’s| is) (?:it|that|the file) about"
+    r"|translate (?:it|that|the file) (?:into|to) [a-z]+"
     r"|(?:make|put|say) (?:it|that) (?:in )?(?:one sentence|a single sentence|shorter))")
+_NEXT = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then)[, ]+)+", re.I)
 
 
 def listed_file(text: str, question: str, reply: str) -> tuple[str, str, str] | None:
@@ -453,7 +459,7 @@ def listed_file(text: str, question: str, reply: str) -> tuple[str, str, str] | 
 
 
 def file_follow_up(text: str) -> bool:
-    return bool(_FILE_FOLLOW_UP.fullmatch(text))
+    return bool(_FILE_FOLLOW_UP.fullmatch(_NEXT.sub("", text)))
 
 
 def answered_file(question: str, response: str) -> bool:
@@ -462,6 +468,11 @@ def answered_file(question: str, response: str) -> bool:
 
 
 def named_action(text: str) -> tuple[str, str, str] | None:
+    # Keep the complete request for a removal. A conversational opening
+    # can introduce a new read, never an action on the previous file.
+    lead = _NEXT.match(text)
+    if lead and re.match(r"(?:read|show|summari[sz]e)\b", text[lead.end():], re.I):
+        text = text[lead.end():]
     if about := _ABOUT_FILE.fullmatch(text):
         return "analyze_file", about["name"], "home"
     match = _BARE_ACTION.fullmatch(text)
@@ -733,6 +744,86 @@ _FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS,
           (_FIND, _of_a_kind), (_HOME_FIND, _in_home), (_UNOPENED, _unopened), (_SOUGHT, _by_name),
           *((form, _stands) for form in _PLACE),
           *((form, lambda router, found: _holds(router, found, True)) for form in (*_LIST, *_ALL)))
+
+
+_NAMES = _form(r"(?:what are they|which ones?|(?:list|name|show)(?: me)? them|(?:show me |give me )?their names)")
+_HOW_MANY = _form(r"how many(?: (?:are there|of them|do i have))?")
+_NEWER = _form(r"which(?: one)? (?:is (?:the )?(?:newer|newest|latest)|was (?:modified|changed) last)")
+_ELSEWHERE = _form(rf"(?:(?:what|how) about )?(?:in )?{_THEIR}{_KNOWN}(?: folder| directory)?")
+_ANOTHER_KIND = _form(rf"(?:(?:what|how) about )?{_THEIR}{_KIND}(?: files?)?")
+_ANOTHER_TOPIC = _form(rf"(?:(?:what|how) about )?{_THEIR}{_PAPER}")
+_ANOTHER_TIME = _form(r"(?:(?:what|how) about )?(today|yesterday|(?:this|last) (?:week|month|year))")
+
+
+def _newest(router, place: str) -> str:  # noqa: ANN001
+    """Compare regular files at the same depth as the previous listing."""
+    try:
+        folder = _search_folder(place)
+    except (OSError, RuntimeError, ValueError):
+        folder = None
+    if folder is None:
+        return "I couldn't verify that folder inside your home folder."
+    rows = _inventory(router, folder, [""], shallow=True)
+    if isinstance(rows, str):
+        return rows
+    if not rows:
+        return "I found no visible regular files directly in that folder."
+    newest = [asked.quoted(_shown(path)) for stamp, path in rows if stamp == rows[0][0]]
+    if len(newest) > 1:
+        return "These files share the latest modification time: " + asked.listed(newest) + "."
+    return f"The most recently modified file in that folder is {newest[0]}."
+
+
+def _repeat(router, question: str, answer: str, reply: str) -> str | None:  # noqa: ANN001
+    """Reuse the question's selection. Never take a search term or path from the answer."""
+    names, count = _NAMES.fullmatch(reply), _HOW_MANY.fullmatch(reply)
+    elsewhere = _ELSEWHERE.fullmatch(reply)
+    kind = _ANOTHER_KIND.fullmatch(reply)
+    if answer.startswith(("The folder ", "Your home folder ")):
+        prior = next((m for form in (_COUNT, *_LIST) if (m := form.fullmatch(question))), None)
+        if prior is None or not prior["known"]:
+            return None
+        if _NEWER.fullmatch(reply):
+            return _newest(router, prior["known"].lower().replace("photos", "pictures"))
+        if elsewhere or names or count:
+            listing = bool(names or (not count and prior.re is not _COUNT))
+            return _holds(router, elsewhere or prior, listing) or "I couldn't read the folder again."
+    if answer.startswith("I found ") and (home := _HOME_FIND.fullmatch(question)):
+        if kind:
+            changed = _HOME_FIND.fullmatch(f"find my {kind['kind']} files")
+            return _in_home(router, changed) if changed else None
+        if names or count or _NEWER.fullmatch(reply):
+            return _in_home(router, home)
+    if answer.startswith("I looked through ") and (found := _FIND.fullmatch(question)):
+        if kind:
+            question = question[:found.start("kind")] + kind["kind"] + question[found.end("kind"):]
+            found = _FIND.fullmatch(question)
+        if found and (kind or count or names):
+            return _of_a_kind(router, found)
+    if answer.startswith("I searched ") and (search := requested(question)):
+        if search.when and (day := _ANOTHER_TIME.fullmatch(reply)):
+            search = replace(search, when=day[1].lower())
+        elif search.words and (topic := _ANOTHER_TOPIC.fullmatch(reply)):
+            search = replace(search, words=topic["paper"].casefold())
+        elif elsewhere:
+            search = replace(search, place=elsewhere["known"].lower().replace("photos", "pictures"))
+        elif not (names or count):
+            return None
+        return _personal(router, search)
+    return None
+
+
+def second_reading(router, turn, pair, typed: str):  # noqa: ANN001, ANN201
+    """A short second question can select another reading, never a file operation."""
+    if len(pair) != 2 or "\n" in typed or len(typed) > 160 or router._turn_forbids_tools:
+        return None
+    from intergen.interfaces.types import MessageRole
+    if (pair[0].role, pair[1].role) != (MessageRole.USER, MessageRole.ASSISTANT):
+        return None
+    question, answer = pair[0].content or "", pair[1].content or ""
+    reply = _NEXT.sub("", " ".join(typed.split()))
+    told = _repeat(router, " ".join(question.split()), answer, reply)
+    return asked.answered(router, turn, told, "files") if told else None
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
