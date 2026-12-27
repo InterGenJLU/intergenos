@@ -1,6 +1,6 @@
 name: modemmanager
 version: "1.24.2"
-release: 4  # r3: preset-enable only the D-Bus activation alias; clear the boot target dependency so the daemon starts on request. r2: require the daemon unit and D-Bus activation file in the shipped payload for desktop mobile broadband.
+release: 4  # r4: The drop-in that lets ModemManager start on request is shipped once, in its unit's directory. The release before also left a copy at the root of the file system; an upgrade removes that copy when it equals this package's file and no package records it.  # r3: preset-enable only the D-Bus activation alias; clear the boot target dependency so the daemon starts on request. r2: require the daemon unit and D-Bus activation file in the shipped payload for desktop mobile broadband.
 content_hash: c350928dd690c9e1
 description: Mobile broadband modem management daemon
 license: GPL-2.0-or-later

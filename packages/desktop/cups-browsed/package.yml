@@ -1,6 +1,6 @@
 name: cups-browsed
 version: "2.1.1"
-release: 2
+release: 2  # r2: Eleven corrections from the upstream project and two of our own. Names and values from a printer on the network that are too long, of the wrong kind or hold a line break are bounded, refused or ignored, where they could run past a buffer or into a queue's description. Only root and the print scheduler's account may now send the scheduler's notification signals on the system bus; before, any account on the machine could send one, and the daemon acts on what it says about queues and the default printer.
 content_hash: d2f549e2991d91a4
 description: Daemon that creates local print queues for printers it discovers on the network
 license: Apache-2.0
