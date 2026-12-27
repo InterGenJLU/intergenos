@@ -34,7 +34,7 @@ from intergen import turn_work
 from intergen.local_budget import (
     DEFAULT_RESPONSE_WINDOW_S, response_deadline, retry_plan,
 )
-from intergen.coherence import degeneracy_reason
+from intergen.coherence import a_pattern_asked_for, degeneracy_reason
 from intergen.interfaces.cloud import CloudCallStopped, CloudProviderAdapter
 from intergen.interfaces.llm import LLMInterface
 from intergen.interfaces.types import (
@@ -2843,7 +2843,7 @@ class LLMRouter(LLMInterface):
         # coherence gate and this serving floor cannot drift apart on what
         # "not language" means. Nothing here re-derives coherence's own
         # repetition or foreign-script checks.
-        if degeneracy_reason(text) is not None:
+        if degeneracy_reason(text) is not None and not a_pattern_asked_for(text, user_message):
             return "degenerate"
 
         if (user_message

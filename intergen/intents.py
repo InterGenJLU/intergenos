@@ -1655,8 +1655,9 @@ def _register_web_search(matcher: SemanticMatcher) -> None:
             # counterpart to the package-search narrowing, so a web search lands
             # here deterministically rather than depending on registration order.
             r"^" + _WEB_DISPATCH_LEAD + r"search\s+(?:the\s+)?(?:web|internet|online)\b",
-            # "find <...> online" where the path between is not adjacent.
-            r"^find\b.*\bonline\b",
+            # "find <...> online" where the path between is not adjacent. "Find out if my
+            # server is online" asks for a state: "online" is what it asks about.
+            r"^find\b(?!\s+out\b).*\bonline\b",
             # THE OTHER WORD ORDER. Every pattern above anchors "search the web";
             # none of them matches "web search for X", and that is the form the first
             # outside user actually typed — four times across two sessions, in three

@@ -5843,6 +5843,10 @@ def _distilled_web_query(text: str) -> str:
     return text
 
 
+#: How web_search opens the line that holds its result as data.
+_EVIDENCE_LEAD = "Web search evidence v1: "
+
+
 def _web_evidence(output: str) -> dict:
     """The producer's JSON frame of a web search's result; empty where there is none."""
     if output.startswith("<UNTRUSTED-INGRESS "):
@@ -5851,11 +5855,10 @@ def _web_evidence(output: str) -> dict:
         if wrapped is None or wrapped[1] != "web_search":
             return {}
         output = wrapped[2]
-    prefix = "Web search evidence v1: "
-    if not output.startswith(prefix):
+    if not output.startswith(_EVIDENCE_LEAD):
         return {}
     try:
-        evidence = json.loads(output[len(prefix):].partition("\n")[0])
+        evidence = json.loads(output[len(_EVIDENCE_LEAD):].partition("\n")[0])
     except (ValueError, TypeError):
         return {}
     return evidence if isinstance(evidence, dict) else {}
@@ -5925,7 +5928,10 @@ def _search_output_as_plain_signs(output: str) -> str:
     from intergen.spotlighting import extract_first_wrapped_region
     wrapped = extract_first_wrapped_region(output)
     said = wrapped[2] if wrapped else output
-    return output.replace(said, _as_plain_signs(said))
+    # The first line is the result as data, for the code that reads it. The same
+    # result stands behind it in words.
+    told = said.partition("\n")[2] if said.startswith(_EVIDENCE_LEAD) and "\n" in said else said
+    return output.replace(said, _as_plain_signs(told))
 
 
 def _web_page_details(output: str) -> tuple[str, str] | None:

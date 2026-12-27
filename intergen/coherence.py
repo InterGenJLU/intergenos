@@ -197,6 +197,23 @@ def degeneracy_reason(text: str) -> str | None:
     return None
 
 
+_PATTERN_ASKED = re.compile(r"\b(?:regex(?:p|es)?|regular\s+expressions?)\b", re.IGNORECASE)
+
+
+def a_pattern_asked_for(text: str, asked: str) -> bool:
+    """A regular expression by itself, where the person asked for one. It is made of signs,
+    so it reads as a smear of them: a right pattern for e-mail addresses was answered with
+    "I didn't manage to put together a response". One line that compiles is a pattern."""
+    if (not _PATTERN_ASKED.search(asked or "") or "\n" in text or len(text) > 400
+            or not any(map(str.isalnum, text))):
+        return False
+    try:
+        re.compile(text.strip("`/ "))
+    except (re.error, RecursionError, OverflowError):
+        return False
+    return True
+
+
 def _unfenced(text: str) -> str:
     """The text with fenced code blocks removed, stripped."""
     return _CODE_FENCE_RE.sub(" ", text or "").strip()

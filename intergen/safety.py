@@ -9996,6 +9996,48 @@ def _unread_reading_hedged(clause: str, hit: "re.Match[str]") -> bool:
                 or _UNREAD_CONDITION_AFTER_RE.search(clause, hit.end()))
 
 
+# WHAT A WORD MEANS AND WHAT IS USUAL ARE READ ON NO MACHINE. Asked "What is a process in
+# an operating system?", the model wrote "A process is a program that has been loaded into
+# memory", and the person was told that this can't be read here yet; "What is the average
+# human body temperature?" was answered from the processor's sensor. What is let through is
+# the sentence that opens with the very thing the question asks the meaning of and says what
+# it is, and a figure on a question for what is usual. Neither names this machine.
+_ASKS_WHAT_ONE_IS_RE = re.compile(
+    r"\W*(?:(?:so|and|ok(?:ay)?|hey|hi|please|(?:can|could)\s+you\s+(?:tell\s+me|explain)(?:\s+to\s+me)?|"
+    r"tell\s+me|explain(?:\s+to\s+me)?)\b[\s,:]*)*"
+    r"what(?:['’]?s|\s+(?:is|are|does))\s+(?:an?\s+)?(?P<word>(?:[\w-]+\s+){0,2}?[\w-]+?)(?:\s+mean)?"
+    r"(?:\s+(?:in|on|under|for)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}?"
+    r"(?:operating\s+systems?|os|linux|unix|computers?|computing|programming|software|networking|terminals?))?\W*",
+    re.IGNORECASE)
+_USUAL_ASKED_RE = re.compile(
+    r"\b(?:average|normal|typical|usual|healthy|ideal|safe|boiling|freezing|melting|body|room)\b", re.IGNORECASE)
+_OF_A_MACHINE = (
+    r"\b(?:my|our|your|you|this|here|intergenos|cpus?|gpus?|processors?|cores?|graphics|fans?|disks?|drives?|ssds?|nvme|"
+    r"batter(?:y|ies)|computers?|laptops?|machines?|pcs?|systems?|servers?|memory|ram|swap|load|uptime|partitions?")
+_OF_A_MACHINE_RE = re.compile(_OF_A_MACHINE + r")\b", re.IGNORECASE)
+_OF_A_MACHINE_OR_NOW_RE = re.compile(_OF_A_MACHINE + r"|now|currently|current|today)\b", re.IGNORECASE)
+_THE_PERSONS_OWN_RE = re.compile(
+    r"\b(?:my|our|your|you|here|the|intergenos|this\s+(?:machine|computer|system|laptop|pc))\b", re.IGNORECASE)
+
+
+def _says_what_was_asked_for(sentence: str, request: str) -> bool:
+    """A sentence that says what the thing is whose meaning the whole question asks for."""
+    asked = _ASKS_WHAT_ONE_IS_RE.fullmatch(request or "")
+    if asked is None or _THE_PERSONS_OWN_RE.search(asked.group("word")):
+        return False
+    word = re.escape(asked.group("word").lower().removesuffix("es").removesuffix("s"))
+    said = re.match(rf"\W*(?:in\s+[\w\s-]{{1,40}},\s+)?(?:an?\s+)?\W*{word}\w{{0,2}}\W*\s+(?:is|are|means?|refers?\s+to)\s+"
+                    r"(?:an?|the|any|one|what|when|short\s+for|basically)\b", sentence, re.IGNORECASE)
+    return said is not None and not re.search(
+        r"\b(?:your|you|here|intergenos|this\s+(?:machine|computer|system|laptop|pc))\b", sentence, re.IGNORECASE)
+
+
+def _usual_figure(sentence: str, request: str) -> bool:
+    """A figure on a question for what is usual, neither of them about a computer."""
+    return bool(_USUAL_ASKED_RE.search(request or "") and not _OF_A_MACHINE_OR_NOW_RE.search(request)
+                and not _OF_A_MACHINE_OR_NOW_RE.search(sentence))
+
+
 def _fictional_weather_field(sentence: str, request: str) -> bool:
     """Only a temperature field of an explicitly fictional forecast."""
     if not re.fullmatch(
@@ -10022,7 +10064,8 @@ def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
     output or an error for it to explain (`explained`:
     _UNREAD_PERSON_OUTPUT_RE)."""
     from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
-    if sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence):
+    if (sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence)
+            or _says_what_was_asked_for(sentence, request) or _usual_figure(sentence, request)):
         return []
     found = []
     hedged_spans = []
@@ -10418,8 +10461,14 @@ def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
         if owner:
             return ("violation", owner)
     marker = local_state_claim_marker(draft or "", context=held)
-    if (marker is None and dispatched and executed_outputs
-            and _record_tools(executed_outputs)[-1] == "web_search"):
+    searched = bool(dispatched and executed_outputs
+                    and _record_tools(executed_outputs)[-1] == "web_search")
+    if (searched and (marker or "").startswith(_VERDICT_MARKER)
+            and not _OF_A_MACHINE_RE.search(_the_persons_question(held))):
+        # "Is the library open right now?" was looked up, and "No, it is closed"
+        # is what the pages say. No state of this machine was asked for.
+        marker = None
+    if marker is None and searched:
         marker = _unheld_search_figure(draft or "", held)
     if marker is None and not dispatched:
         marker = unread_claim_marker(draft or "", context=held,

@@ -56,7 +56,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from intergen.coherence import foreign_script_ratio, repetition_metrics
+from intergen.coherence import a_pattern_asked_for, foreign_script_ratio, repetition_metrics
 
 # Flag names — the interface contract's vocabulary (LLMResponse.semantic_flags).
 FLAG_FOREIGN_SCRIPT = "foreign_script_flood"
@@ -141,6 +141,28 @@ _LATEX_SPAN = re.compile(
     r"|[_^]\s*\{[^{}]*\}")
 # Nor is a price: "**$5,000 and $20,000+**", "($250–$450)".
 _PRICE = re.compile(r"(?<![^\W_])\$(?=\d)")
+
+
+# NOR IS A SCRIPT THE PERSON ASKED FOR. A small model writes one without a fence, and a
+# shell's own signs ("CPU_USAGE=$(top", "$HOME/Documents") were read as a weld: two right
+# scripts were answered with "I didn't quite catch that" (2026-12-27). The weld scan rests
+# where the person's turn asks for code and the reply holds lines of code. Broken bytes and
+# letters of two scripts in one word are counted there as everywhere.
+_CODE_ASKED = re.compile(
+    r"\b(?:scripts?|code|programs?|functions?|one-?liners?|commands?|regex(?:p|es)?|regular\s+expressions?|"
+    r"config(?:uration)?s?|quer(?:y|ies)|html|css|json|yaml|toml|makefile|dockerfile|snippets?|alias(?:es)?|"
+    r"cron(?:tab|job)?s?|(?:unit|service)\s+files?|web\s?pages?)\b", re.IGNORECASE)
+_CODE_LINE = re.compile(
+    r"^[ \t]*(?:`?#!\s*/|(?:export\s+|local\s+)?[A-Za-z_]\w*\s?=\s?\S|"
+    r"(?:if|elif|for|while|until|case)\b.*(?:;|:|\bthen|\bdo|\bin)\s*(?:then|do)?\s*$|"
+    r"(?:fi|done|else:?|then|do|esac|try:|end)\s*$|(?:echo|printf|mkdir|cp|mv|rsync|exit|return|print)\b[ (]|"
+    r"(?:def|class|function|import|from)\s+\w|</?[a-z][^>\n]*>\s*$|\}\s*$)", re.MULTILINE)
+_CODE_LINES_MIN = 3
+
+
+def _is_code_asked_for(text: str, question: str) -> bool:
+    return a_pattern_asked_for(text.strip(), question) or bool(
+        _CODE_ASKED.search(question)) and len(_CODE_LINE.findall(text)) >= _CODE_LINES_MIN
 
 
 def _strip_math(text: str) -> str:
@@ -243,7 +265,7 @@ def _is_foreign_alpha(ch: str) -> bool:
     return ch.isalpha() and ord(ch) > _LATIN_ALPHA_CEILING
 
 
-def _check_charset(unfenced: str) -> tuple[bool, dict]:
+def _check_charset(unfenced: str, *, code: bool = False) -> tuple[bool, dict]:
     replacement = unfenced.count("�")
     control = 0
     for ch in unfenced:
@@ -271,7 +293,8 @@ def _check_charset(unfenced: str) -> tuple[bool, dict]:
         # An interior weld symbol inside a token that also carries letters/digits
         # ("TOPMk${conskomland") — never a normal word, always a decode gone wrong.
         interior = tok[1:-1]
-        if any(ch in _WELD_SYMBOLS for ch in interior) and any(ch.isalnum() for ch in tok):
+        if (not code and any(ch in _WELD_SYMBOLS for ch in interior)
+                and any(ch.isalnum() for ch in tok)):
             fusion += 1
     tripped = replacement > 0 or control > 0 or fusion >= _CHARSET_FUSION_MIN
     return tripped, {"replacement": replacement, "control": control, "fusion": fusion}
@@ -430,7 +453,8 @@ def assess_semantic_health(
     if tripped:
         flags.append(FLAG_REPETITION)
 
-    tripped, d = _check_charset(unfenced)
+    tripped, d = _check_charset(
+        unfenced, code=_is_code_asked_for(response_text or "", conv[-1] if conv else ""))
     detail[FLAG_CHARSET] = d
     if tripped:
         flags.append(FLAG_CHARSET)
