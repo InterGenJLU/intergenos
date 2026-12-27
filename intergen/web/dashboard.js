@@ -287,14 +287,17 @@
       tbody.innerHTML = '<tr><td colspan="4" style="color:var(--text-ghost)">No decisions recorded yet.</td></tr>';
       return;
     }
+    const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
     for (const d of decisions) {
       const tr = document.createElement('tr');
+      const timestamp = typeof d.timestamp === 'string' ? Date.parse(d.timestamp) : NaN;
+      const when = Number.isFinite(timestamp) ? localTime.format(timestamp) : 'Time unavailable';
       const decCls = d.decision === 'allow_once' || d.decision === 'allow_conversation' ? 'allow'
         : d.decision === 'deny' ? 'deny' : 'execute';
       const provCls = d.provenance === 'user_direct' ? 'direct'
         : d.provenance === 'user_implied' ? 'implied' : 'ingress';
       tr.innerHTML = `
-        <td>${esc(d.timestamp || '?')}</td>
+        <td>${esc(when)}</td>
         <td>${esc(d.tool_name || '?')}</td>
         <td class="decision-${decCls}">${esc(d.decision || '?')}</td>
         <td class="prov-${provCls}">${esc(d.provenance || '?')}</td>`;

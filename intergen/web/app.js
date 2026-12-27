@@ -1028,10 +1028,13 @@
   // ── Sessions ───────────────────────────────────────────────────────────
   function renderSessions(sessions) {
     dom.sessionList.innerHTML = '';
+    const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     for (const s of sessions) {
       const el = document.createElement('div');
       el.className = 'session-item' + (s.session_id === state.sessionId ? ' active' : '');
-      el.innerHTML = `${s.is_live ? '<span class="session-badge"></span>' : ''}<div class="session-title">${escapeHTML(s.title || 'Untitled')}</div><div class="session-meta">${escapeHTML(s.updated || '')} · ${escapeHTML(s.category || 'general')}</div>`;
+      const updated = typeof s.updated === 'string' ? Date.parse(s.updated) : NaN;
+      const when = Number.isFinite(updated) ? localTime.format(updated) : 'Time unavailable';
+      el.innerHTML = `${s.is_live ? '<span class="session-badge"></span>' : ''}<div class="session-title">${escapeHTML(s.title || 'Untitled')}</div><div class="session-meta">${escapeHTML(when)} · ${escapeHTML(s.category || 'general')}</div>`;
       el.addEventListener('click', () => {
         state.sessionId = s.session_id;
         state.switchingTo = s.title || s.session_id;

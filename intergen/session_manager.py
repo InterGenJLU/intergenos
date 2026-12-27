@@ -74,22 +74,13 @@ def _detect_category(text: str) -> str:
 
 
 def _generate_title(text: str) -> str:
-    """Generate a session title from the first user message.
-
-    Takes first line or first 80 chars, strips whitespace.
-    Removes leading question words for cleaner titles.
-    """
-    first_line = text.split("\n")[0].strip()
-    if not first_line:
-        return "Untitled"
-    # Strip common question prefixes
-    title = re.sub(r"^(what|how|can you|please|hey|hi|hello)\s+", "",
-                   first_line, flags=re.IGNORECASE).strip()
+    """Keep the opening words of the first line, shortening only the end."""
+    title = text.partition("\n")[0].strip()
     if not title:
-        title = first_line
+        return "Untitled"
     if len(title) > MAX_TITLE_LENGTH:
         title = title[:MAX_TITLE_LENGTH - 3] + "..."
-    return title[0].upper() + title[1:] if title else "Untitled"
+    return title[0].upper() + title[1:]
 
 
 class SessionManager:

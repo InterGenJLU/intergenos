@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from intergen.local_budget import DEFAULT_RESPONSE_WINDOW_S, REPLY_MARGIN_S
@@ -1532,6 +1533,19 @@ def cmd_tools() -> None:
         print(f"  {tool.name:25s} [{safety:7s}]  {tool.description[:50]}")
 
 
+def _recorded_time(value: object) -> str:
+    """Show an audit instant locally, leaving a missing zone explicit."""
+    if not isinstance(value, str):
+        return "Time unavailable"
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            return stamp.strftime("%b %d, %Y %H:%M:%S (zone unknown)")
+        return stamp.astimezone().strftime("%b %d, %Y %H:%M:%S %Z")
+    except (ValueError, OverflowError, OSError):
+        return "Time unavailable"
+
+
 def cmd_tool_log(args: list[str]) -> None:
     """Show or wipe the D-008 RFC §9 dispatch audit log.
 
@@ -1651,9 +1665,9 @@ def cmd_tool_log(args: list[str]) -> None:
     print()
     for r in shown:
         kind = r.get("kind", "tool_dispatch")
+        ts = _recorded_time(r.get("timestamp"))
         if kind == "governance_decision":
             event_type = r.get("event_type", "?")
-            ts = r.get("timestamp", "?")
             summary = r.get("result_summary", "")
             details = r.get("details")
             print(f"  [{ts}] [GOV:{event_type}] {summary}")
@@ -1663,7 +1677,6 @@ def cmd_tool_log(args: list[str]) -> None:
             print()
             continue
 
-        ts = r.get("timestamp", "?")
         name = r.get("tool_name", "?")
         outcome = r.get("user_decision", "?")
         declared = r.get("declared_provenance", "?")
