@@ -1,0 +1,145 @@
+[
+  {
+    "id": "desktop-keyboard-add",
+    "domain": "desktop",
+    "triggers": [
+      "how do I use a Spanish keyboard",
+      "how do I add another input source",
+      "how do I set up a new keyboard language",
+      "how do I type in another language"
+    ],
+    "answer": "Open **Settings → Keyboard** and choose **Add Input Source** under **Input Sources**. Search for your language, choose the layout that matches your keyboard and click **Add**. Press **Super+Space** to switch layouts. On most keyboards, Super is the key with the Windows logo.",
+    "doc_source": "GNOME Settings 49, Keyboard and Input Sources",
+    "requires": []
+  },
+  {
+    "id": "desktop-keyboard-wrong",
+    "domain": "desktop",
+    "triggers": [
+      "my keyboard types the wrong letters",
+      "why is my keyboard typing the wrong characters",
+      "my keyboard types the wrong symbols",
+      "why does my keyboard type different letters than I press"
+    ],
+    "answer": "If you have more than one keyboard layout, press **Super+Space** to switch to the one that matches your keys. In **Settings → Keyboard**, open the menu beside a layout under **Input Sources** and choose **View Keyboard Layout** to compare it with your keyboard. If the layout you need is missing, choose **Add Input Source**.",
+    "doc_source": "GNOME Settings 49, Keyboard and Input Sources",
+    "requires": []
+  },
+  {
+    "id": "desktop-cursor-size",
+    "domain": "desktop",
+    "triggers": [
+      "how do I make the cursor bigger",
+      "how do I make my mouse pointer larger",
+      "how can I increase the size of the cursor",
+      "how do I get a bigger mouse pointer"
+    ],
+    "answer": "Open **Settings → Accessibility → Seeing** and choose **Cursor Size**. Select a larger pointer from the sizes shown.",
+    "doc_source": "GNOME Settings 49, Accessibility and Cursor Size",
+    "requires": []
+  },
+  {
+    "id": "desktop-hotspot",
+    "domain": "desktop",
+    "triggers": [
+      "how do I set up a hotspot",
+      "how do I create a wireless hotspot",
+      "how do I start a Wi-Fi hotspot",
+      "how can I share my internet connection as a hotspot"
+    ],
+    "answer": "To share a wired internet connection, open **Settings → Wi-Fi** and choose **Turn On Wi-Fi Hotspot**. Starting a hotspot disconnects you from Wi-Fi, so you need another way to get online. Check the network name and password, then click **Turn On**. On the other device, join that network using the password shown.",
+    "doc_source": "GNOME Settings 49, Wi-Fi Hotspot",
+    "requires": []
+  },
+  {
+    "id": "desktop-saved-wifi",
+    "domain": "desktop",
+    "triggers": [
+      "how do I see saved wifi passwords",
+      "where do I see saved Wi-Fi passwords",
+      "where can I find my saved wireless passwords",
+      "how do I view saved wifi network passwords"
+    ],
+    "answer": "In **Settings → Wi-Fi**, open **Saved Networks** and click the gear beside the network you want. Under **Security**, select **Show password** if it is available. If asked, authenticate on the computer and keep the password private.",
+    "doc_source": "GNOME Settings 49, Saved Wi-Fi Networks and Network Options",
+    "requires": []
+  },
+  {
+    "id": "desktop-forget-wifi",
+    "domain": "desktop",
+    "triggers": [
+      "how do I remove a wifi network",
+      "how do I remove an old saved wireless network",
+      "how do I delete a saved Wi-Fi connection",
+      "how do I clear a saved wifi network"
+    ],
+    "answer": "Open **Settings → Wi-Fi → Saved Networks** and click the trash icon marked **Forget Network** beside the network you want to remove. Check the network name before you confirm. To reconnect to a protected network, you may need its password again.",
+    "doc_source": "GNOME Settings 49, Saved Wi-Fi Networks",
+    "requires": []
+  },
+  {
+    "id": "desktop-screen-blank",
+    "domain": "desktop",
+    "triggers": [
+      "how do I stop the screen from turning off",
+      "how do I keep my screen on when I am idle",
+      "how do I stop the display going blank",
+      "how do I disable automatic screen blanking"
+    ],
+    "answer": "Open **Settings → Power**, choose **Power Saving** and turn off **Automatic Screen Blank**. To keep the screen on for longer instead, leave that switch on and increase the **Delay**. **Automatic Suspend** can still put the computer to sleep.",
+    "doc_source": "GNOME Settings 49, Power Saving",
+    "requires": []
+  },
+  {
+    "id": "desktop-notifications",
+    "domain": "desktop",
+    "triggers": [
+      "how do I turn off notifications",
+      "how do I silence notifications for an app",
+      "how do I disable notification banners",
+      "how can I mute notifications"
+    ],
+    "answer": "To silence pop-up alerts, open **Settings → Notifications** and turn on **Do Not Disturb**. To turn off notifications from just one app, select it under **App Notifications** and switch off **Notifications**.",
+    "doc_source": "GNOME Settings 49, Notifications",
+    "requires": []
+  },
+  {
+    "id": "desktop-profile-picture",
+    "domain": "desktop",
+    "triggers": [
+      "how do I change my profile picture",
+      "how do I set my account photo",
+      "how do I change the avatar for my user account",
+      "how do I set a picture for my user account"
+    ],
+    "answer": "Open **Settings → System → Users** and click **Change Avatar** beside your picture. Pick one of the pictures shown or choose **Select a File** to use a photo from your computer.",
+    "doc_source": "GNOME Settings 49, Users and Change Avatar",
+    "requires": []
+  },
+  {
+    "id": "desktop-switch-users",
+    "domain": "desktop",
+    "triggers": [
+      "how do I switch users",
+      "how do I switch to another account",
+      "how do I switch to a different user without signing out",
+      "how can I switch between user accounts"
+    ],
+    "answer": "Open the menu at the top right of the desktop, click the power button and choose **Switch User…**. Pick the other account and sign in, leaving your apps open in your own session. The option appears only when there are multiple users and switching is allowed.",
+    "doc_source": "GNOME Shell 49, Power Off menu and Switch User",
+    "requires": []
+  },
+  {
+    "id": "desktop-resolution",
+    "domain": "desktop",
+    "triggers": [
+      "what's my screen resolution",
+      "where can I see my current display resolution",
+      "how do I check my monitor resolution",
+      "which resolution is my monitor using"
+    ],
+    "answer": "Open **Settings → Displays** and look at **Resolution** to see the current width and height in pixels. If you have several displays, select the one you want to check first. I haven't read your screen resolution here.",
+    "doc_source": "GNOME Settings 49, Displays",
+    "requires": []
+  }
+]
