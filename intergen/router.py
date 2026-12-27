@@ -14187,8 +14187,8 @@ class ConversationRouter(RouterInterface):
         if reply is None or reply[0] == "lapsed":
             query = self._search_with_detail(turn.original_input)
             if query:
-                reply = ("changed", str(self._conv.pending_search_offer or ""),
-                         (turn.original_input, query))
+                # The reply is included in the proposed query. Nothing was left out.
+                reply = ("changed", str(self._conv.pending_search_offer or ""), ("", query))
         if reply is None:
             return Claim("pending_search_offer", why=(
                 "skipped", _s, (("reason", "no search offer is staged"),)))

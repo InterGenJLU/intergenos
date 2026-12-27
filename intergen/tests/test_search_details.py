@@ -37,7 +37,9 @@ def assert_offer(h, first, detail, query, yes):
     _conversation(h, first)
     answer = h.router.route(detail, decide_only=False)
     assert not h.calls and h.router._conv.pending_search_offer == query, (answer.source, answer.text)
-    assert f'"{query}"' in answer.text and "nothing has been searched" in answer.text
+    assert f'"{query}"' in answer.text
+    assert "left out" not in answer.text.lower()
+    assert "nothing has been searched" in answer.text or "Nothing has been sent." in answer.text
     h._write_back(detail, answer)
     h.router.route("yes" if yes else "no", decide_only=False)
     assert h.calls == ([["web_search", {"query": query}]] if yes else [])
