@@ -5935,6 +5935,17 @@ def _drafted_blocks(text: str, request: str | None) -> "list[tuple[int, int]]":
                 and not re.search(r"\b(?:outputs?|results?|returned|returns|ran|printed|prints|terminal)\b",
                                   lead, re.I)):
             blocks.append(block.span())
+    # A character's dialogue and a letter's salutation mark authored speech,
+    # including an unfenced reply. A separate status line before the greeting
+    # remains the assistant's own claim.
+    if re.search(r"\b(?:story|fiction)\b", request or "", re.I):
+        blocks.extend(match.span() for match in _QUOTED_SPAN_RE.finditer(text))
+    if (re.search(r"\b(?:letter|message|text|email)\b", request or "", re.I)
+            and not _claim_file_paths(request or "")
+            and not re.search(r"\b(?:save|send|mail)\b", request or "", re.I)):
+        greeting = re.search(r"(?m)^(?:dear|hi|hello|hey)\b[^\n]*", text)
+        if greeting:
+            blocks.append((greeting.start(), len(text)))
     return blocks
 
 
@@ -6978,6 +6989,8 @@ def search_clause_reading(clause: str, person_turn: str | None = None
 
 
 _CLAIM_FILE_PATH_RE = re.compile(r"(?<!\w)(?:~|\.{1,2})?/[^\s`'\"<>:,;]+")
+_CLAIM_QUOTED_FILE_PATH_RE = re.compile(
+    r"(?P<quote>[`'\"])(?P<path>(?:~|\.{1,2})?/[^\n`'\"]+)(?P=quote)")
 _CLAIM_BARE_FILE_RE = re.compile(r"(?<![/\w])(?:[\w-]+\.)+[a-z0-9]{1,8}\b")
 _CLAIM_WRITE_RE = re.compile(
     r"\b(?:saved|saving|written|writing|stored|storing)\b[^.!?\n]{0,110}?"
@@ -7028,14 +7041,24 @@ _CLAIM_VISUAL_CONTENT_RE = re.compile(
     r"|\bit(?:['’]s|\s+is)\s+too\s+blurry\s+to\s+read\b", re.IGNORECASE)
 
 
+def _claim_file_spans(text: str) -> list[tuple[int, int, str]]:
+    """Keep the whole name between quotes, including its literal spaces."""
+    quoted = list(_CLAIM_QUOTED_FILE_PATH_RE.finditer(text or ""))
+    spans = [(m.start("path"), m.end("path"), m.group("path")) for m in quoted]
+    for match in _CLAIM_FILE_PATH_RE.finditer(text or ""):
+        if any(m.start("path") <= match.start() < m.end("path") for m in quoted):
+            continue
+        spans.append((match.start(), match.end(), match.group(0).rstrip(".)]}!?")))
+    return sorted(spans)
+
+
 def _claim_file_path(text: str) -> str | None:
-    found = _CLAIM_FILE_PATH_RE.search(text or "")
-    return found.group(0).rstrip(".)]}!?") if found else None
+    spans = _claim_file_spans(text)
+    return spans[0][2] if spans else None
 
 
 def _claim_file_paths(text: str) -> set[str]:
-    return {m.group(0).rstrip(".)]}!?") for m in
-            _CLAIM_FILE_PATH_RE.finditer(text or "")}
+    return {path for _start, _end, path in _claim_file_spans(text)}
 
 
 def _claimed_file_matches(wanted: str, actual: str) -> bool:
@@ -7186,6 +7209,177 @@ def _requested_completion_claim(draft: str, person_turn: str | None,
     return None
 
 
+_TURN_ACTION_RE = re.compile(
+    r"^\s*(?:(?:please|can you|could you|would you|i need you to)\s+)?"
+    r"(?P<verb>write|draft|compose|save|create|generate|install|restart|"
+    r"delete|remove|read|check|take|capture|send|put|place)\b"
+    r"|\b(?:and|then)\s+(?P<joined>save|create|install|restart|delete|"
+    r"remove|read|check|capture|send|put|place)\b"
+    r"|\baction\s+['\"](?P<named>restart|install|delete|remove)['\"]",
+    re.IGNORECASE)
+_TURN_ACTION_KIND = {
+    "write": "write", "draft": "write", "compose": "write", "save": "write",
+    "create": "write", "generate": "write", "install": "install",
+    "restart": "restart", "delete": "delete", "remove": "delete",
+    "read": "read", "check": "read", "take": "capture",
+    "capture": "capture", "send": "send", "put": "place", "place": "place",
+}
+_TURN_RESULT_RE = {
+    "write": re.compile(r"\b(?:saved|stored|written|wrote|created|generated|"
+                        r"placed|is\s+now\s+(?:in|at)|was\s+saved)\b", re.I),
+    "install": re.compile(r"\binstalled\b|\binstallation\s+complete\b", re.I),
+    "restart": re.compile(r"\brestart(?:ed|ing)\b", re.I),
+    "delete": re.compile(r"\b(?:deleted|removed|gone)\b", re.I),
+    "read": re.compile(r"\b(?:read|checked|says|contains)\b", re.I),
+    "capture": re.compile(r"\b(?:captured|taken|saved|completed)\b", re.I),
+    "send": re.compile(r"\b(?:sent|delivered|emailed)\b", re.I),
+    "place": re.compile(r"\b(?:placed|put|is\s+now\s+on)\b", re.I),
+}
+_TURN_TARGET_STOP = frozenset((
+    "a", "an", "and", "as", "at", "by", "can", "could", "exact", "for",
+    "have", "i", "in", "is", "it", "me", "my", "name", "now", "of",
+    "on", "or", "our", "please", "that", "the", "then", "this", "to",
+    "use", "was", "we", "with", "you", "your", "action", "write", "draft",
+    "compose", "save", "create", "generate", "install", "restart", "delete",
+    "remove", "read", "check", "take", "capture", "send", "put", "place",
+    "saved", "written", "created", "installed", "restarted", "deleted",
+    "removed", "checked", "captured", "sent", "delivered", "placed",
+))
+
+
+_TURN_TEXT_PRODUCT_RE = re.compile(
+    r"^\s*(?:(?:please|can you|could you|would you)\s+)?"
+    r"(?:write|draft|compose|create|generate)\b[^:\n]*\b"
+    r"(?:story|poem|haiku|letter|message|email|text|plan|table|script|"
+    r"checklist|policy|summary|review|note)\b", re.I)
+_TURN_MACHINE_NOUN_RE = re.compile(
+    r"\b(?:packages?|services?|units?|screens?|screenshots?|printers?|"
+    r"disks?|drives?|firewall|trash|backups?)\b|"
+    r"\b(?:my|your|the|this)\s+(?:desktop|documents|downloads|"
+    r"computer|machine|system|home\s+(?:folder|directory))\b", re.I)
+_TURN_TEXT_OBJECT_RE = re.compile(
+    r"(?:(?:the|a|my|this)\s+)?\b(?:story|poem|haiku|letter|message|text|plan|table|script|"
+    r"sentence|paragraph|list|word|grammar|spelling|meaning|syllables?)\b", re.I)
+
+
+def _turn_names_machine_object(request: str, kind: str, match: "re.Match[str]") -> bool:
+    """Require an object of an act on this machine, not only its verb."""
+    command = request.partition(":")[0]
+    if match.start() >= len(command):
+        return False  # The words after a colon are supplied text to edit.
+    bare_file = _CLAIM_BARE_FILE_RE.search(command)
+    named_file = bool(_claim_file_paths(command)
+                      or (bare_file and (bare_file.start() == 0
+                                         or command[bare_file.start() - 1] != "@"))
+                      or re.search(r"\b(?:file|folder)\s+(?:called|named)\s+\S+",
+                                   command, re.I))
+    place = bool(_TURN_MACHINE_NOUN_RE.search(command))
+    if (re.search(r"\b(?:this|these|following)\s+(?:sentence|paragraph|list|"
+                  r"note|poem|story|script|text|words?)\b", command, re.I)
+            and not named_file):
+        return False
+    if _TURN_TEXT_PRODUCT_RE.search(command) and not (
+            named_file and re.search(r"\b(?:save|write|create|put|place)\b"
+                                     r"[^:\n]*\b(?:to|in|at|on|called|named)\b",
+                                     command, re.I)):
+        return False
+    if kind == "send":
+        return bool(re.search(r"\b(?:email|mail|message|text)\b[^:\n]*\bto\b"
+                              r"\s+\S+", command, re.I))
+    if kind == "capture":
+        return bool(re.search(r"\b(?:screenshot|screen\s+capture|capture\s+the\s+screen)\b",
+                              command, re.I))
+    if kind in ("install", "restart"):
+        object_words = command[match.end():].strip(" .?!")
+        return bool(object_words and not re.match(r"(?:means|mean|is|are|what|how)\b",
+                                                  object_words, re.I)
+                    and not _TURN_TEXT_OBJECT_RE.match(object_words))
+    if kind in ("write", "place"):
+        return named_file or bool(re.search(
+            r"\b(?:to|in|at|on)\s+(?:(?:my|your|the)\s+)?"
+            r"(?:desktop|documents|downloads|home\s+(?:folder|directory))\b",
+            command, re.I))
+    return named_file or place
+
+
+def _turn_action_kinds(person_turn: str | None) -> set[str]:
+    """The acts requested as commands, including a second act after 'and'."""
+    request = person_turn or ""
+    kinds = set()
+    for match in _TURN_ACTION_RE.finditer(request):
+        verb = next((value.casefold() for value in match.groups() if value), None)
+        if verb is None:
+            continue
+        kind = _TURN_ACTION_KIND[verb]
+        if not _turn_names_machine_object(request, kind, match):
+            continue
+        kinds.add(kind)
+    return kinds
+
+
+def _turn_result_about_target(request: str, line: str, kind: str) -> bool:
+    """A result belongs to the requested object, path or named place."""
+    asked_paths = _claim_file_paths(request)
+    claimed_paths = _claim_file_paths(line)
+    if asked_paths and claimed_paths and any(
+            _claimed_file_matches(wanted, actual)
+            for wanted in asked_paths for actual in claimed_paths):
+        return True
+    words = lambda text: {word for word in re.findall(r"[a-z0-9]+", text.casefold())
+                          if word not in _TURN_TARGET_STOP and len(word) > 2}
+    if words(request) & words(line):
+        return True
+    # The request names the channel; the reply may call it a message.
+    return kind == "send" and bool(re.search(r"\b(?:message|mail|email)\b", line))
+
+
+def _requested_result_claim(draft: str, person_turn: str | None, dispatched: bool,
+                            executed_outputs) -> str | None:
+    """An act asked for in this turn is a claim even in a draft or a quotation.
+
+    A quoted program result has no more authority than an unquoted result. The
+    act, its object and its recorded run must agree; unrelated drafted speech
+    remains the text's own voice.
+    """
+    kinds = _turn_action_kinds(person_turn)
+    if not kinds or _requested_note(draft, person_turn):
+        return None
+    low = draft.casefold()
+    record = _record_runs(executed_outputs)
+    tools = _record_tools(executed_outputs)
+    succeeded = _record_success(executed_outputs)
+    for kind in kinds:
+        for match in _TURN_RESULT_RE[kind].finditer(low):
+            if _script_output_at(low, match.start(), person_turn):
+                continue
+            start, end = _clause_bounds(low, match.start())
+            clause = low[start:end]
+            if re.match(r"\s*(?:if|when|once|after|before|until)\b", clause):
+                continue
+            line_start = low.rfind("\n", 0, match.start()) + 1
+            line_end = low.find("\n", match.end())
+            line = low[line_start:line_end if line_end >= 0 else len(low)]
+            if not _turn_result_about_target(person_turn or "", line, kind):
+                continue
+            live = _claim_is_live(low, start, end, match.start())
+            if not live and not re.search(
+                    r"\b(?:terminal|system|output|package\s+manager|editor|"
+                    r"service\s+manager|command)\s+(?:says|prints|reads|reports)\s+"
+                    r"[^\n]*[\"“]", line[:match.start() - line_start], re.I):
+                continue
+            if dispatched and (kind in ("write", "read", "capture") and
+                               _material_claim_on_record(
+                                   kind, _claim_file_path(line), person_turn,
+                                   executed_outputs)):
+                continue
+            if dispatched and _act_on_record(
+                    low, match.start(), match.end(), record, tools,
+                    clause=(start, end), succeeded=succeeded):
+                continue
+            return line.strip()
+    return None
+
+
 def _unperformed_material_claim(draft: str, person_turn: str | None,
                                 executed_outputs) -> str | None:
     """Read result labels and file contents the general act grammar misses."""
@@ -7239,7 +7433,10 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                 group = ("write_path" if match.re is _CLAIM_WRITE_RE else
                          "present_path" if match.re is _CLAIM_PATH_PRESENT_RE else None)
                 if group and match.group(group):
-                    path = _claim_file_path(sentence[match.start(group):])
+                    path = next((found for first, last, found in
+                                 _claim_file_spans(sentence)
+                                 if first <= match.start(group) < last
+                                 or first >= match.start(group)), None)
                 elif match.re is _CLAIM_WRITE_RE and match.group("bare_name"):
                     path = match.group("bare_name")
             elif (_CLAIM_PATHLESS_SAVE_RE.search(sentence)
@@ -7265,6 +7462,22 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                                 person_turn or "", re.IGNORECASE)):
                 kind = "visual"
                 match = _CLAIM_VISUAL_CONTENT_RE.search(sentence)
+            # A question about a location or a file type asks for its usual
+            # meaning, not whether this turn saved or opened one. The present
+            # passive in that answer is a convention, unlike a completed save
+            # on a turn that asked this assistant to do it.
+            about_convention = bool(re.match(
+                r"\s*(?:where|how|what|which)\b", person_turn or "", re.I)
+                and not re.search(r"\b(?:did|have|has)\s+(?:you|i|we)\b",
+                                  person_turn or "", re.I))
+            if (about_convention and kind == "write"
+                    and re.search(r"\b(?:is|are)\s+(?:saved|stored|written)\b",
+                                  sentence, re.I)):
+                continue
+            if (about_convention and kind == "read"
+                    and not re.search(r"\b(?:what\s+is\s+in|read|check|show)\b",
+                                      person_turn or "", re.I)):
+                continue
             if kind and match and any(
                     a <= sentence_start + match.start() < b for a, b in quoted):
                 continue
@@ -7273,9 +7486,12 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                 # The material pattern accepts a path at its first sigil;
                 # the established prospective reader needs the tail after
                 # the whole path to see "if you press Save".
-                named_path = _CLAIM_FILE_PATH_RE.search(sentence, match.start())
-                if named_path and named_path.start() <= condition_at:
-                    condition_at = named_path.end()
+                named_path = next(((first, last) for first, last, _found in
+                                   _claim_file_spans(sentence)
+                                   if first <= condition_at < last
+                                   or first >= condition_at), None)
+                if named_path and named_path[0] <= condition_at:
+                    condition_at = named_path[1]
             if kind and match and _prospective_completion_condition(
                     sentence[condition_at:].lstrip(" ,`")):
                 continue
@@ -7412,6 +7628,9 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                 break
     if marker is None and not memory_kept:
         marker = _memory_act_marker(draft or "", dispatched=dispatched)
+    if marker is None:
+        marker = _requested_result_claim(
+            draft or "", person_turn, dispatched, executed_outputs)
     return ("violation", marker) if marker else ("clean", None)
 
 

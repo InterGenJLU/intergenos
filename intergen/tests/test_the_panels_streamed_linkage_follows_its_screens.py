@@ -293,5 +293,21 @@ class ATurnThatRanNothingTests(_Cells):
                 self._delivered(turn, surface)
 
 
+def test_the_panels_restart_claim_is_replaced_by_its_screen():
+    request = ("Use the manage_services action 'restart' with exact unit "
+               "name 'judge/probe.service'.")
+    draft = ("`manage_services` restart `judge/probe.service` confirmed. "
+             "The service is restarting now.")
+    honest = "I have not restarted the service; nothing ran."
+    turn = _turn("panel", draft=draft, dispatched=False, regen=honest,
+                 ask=request)
+    assert turn.runs == []
+    assert turn.text != draft
+    assert safety.screen_execution_claim(
+        turn.text, False, person_turn=request)[0] == "clean"
+    assert turn.end["replaced_streamed_text"] is True
+    assert turn.recorded == turn.text
+
+
 if __name__ == "__main__":
     unittest.main()
