@@ -68,7 +68,7 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
                               WRITE_ADD, WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
-                              WRITE_THE_FOLLOWING,
+                              WRITE_DESTINATION, WRITE_THE_FOLLOWING, WRITE_WITH_BODY,
                               another_place_named, asks_to_read_capture, names_a_path_object,
                               names_a_program_context,
                               names_another_account_place,
@@ -923,6 +923,28 @@ def _the_removals_names(text: str) -> "tuple[str, ...]":
     return tuple(dict.fromkeys(([named] if named else []) + pkm_removal_names(text)))
 
 
+def _package_act_in_text(text: str) -> bool:
+    """Keep a supplied text or quoted operand out of package requests.
+
+    Read the original framing before punctuation is stripped from a name.
+    An apostrophe inside a word is not the opening of a quotation.
+    """
+    # An explicit request to run a backticked pkm command names the
+    # command itself. A quoted operand remains text.
+    text = re.sub(r"\b((?:run|execute)\s+(?:the\s+)?)`(?=(?:sudo\s+)?pkm\s+)", r"\1", text, flags=re.I)
+    lead = re.split(r"""[:“‘"`]|(?<!\w)'""", text, maxsplit=1)[0]
+    if re.search(r"\b(?:from|in|of|to)\s+(?:this|that)\s+list\b|\binstall\s+nothing\b", lead, re.I):
+        return True
+    if lead == text:
+        return False
+    if re.search(r"(?:\b(?:from|in|of)\s+(?:this|that|the|my)\s+\w+[?.!]?|\band|,)\s*$", lead, re.I):
+        return True
+    verb = re.search(r"\b(?:install|remove|uninstall)\b", lead, re.I)
+    if not verb:
+        return True
+    return not _package_name_after(lead[verb.start():].lower().split(), 0)
+
+
 def _package_name_after(parts: "list[str]", idx: int) -> str:
     """The package NAME after the verb at ``parts[idx]``, or "".
 
@@ -1039,6 +1061,7 @@ def _path_named(text: str) -> str:
 # The write-to-path ask, read by the keyword stage's own grammar
 # (intents.WRITE_*): the builder reads the ask the stage claimed.
 _WRITE_THE_FOLLOWING_RE = re.compile(WRITE_THE_FOLLOWING, re.IGNORECASE)
+_WRITE_WITH_BODY_RE = re.compile(WRITE_WITH_BODY, re.IGNORECASE)
 _WRITE_TARGET_FIRST_RE = re.compile(WRITE_TARGET_FIRST, re.IGNORECASE)
 _WRITE_CONTENT_FIRST_RE = re.compile(WRITE_CONTENT_FIRST, re.IGNORECASE)
 _WRITE_ADD_RE = re.compile(WRITE_ADD, re.IGNORECASE)
@@ -1136,7 +1159,7 @@ def _write_content(raw: str, *, given: bool = False) -> "str | None":
 def _read_write_ask(text: str) -> "tuple[re.Match | None, bool]":
     """The write grammar's reading of ``text``, or None, and whether its words
     stand behind "the following"."""
-    following = _WRITE_THE_FOLLOWING_RE.match(text)
+    following = _WRITE_THE_FOLLOWING_RE.match(text) or _WRITE_WITH_BODY_RE.match(text)
     return (following or _WRITE_TARGET_FIRST_RE.match(text)
             or _WRITE_CONTENT_FIRST_RE.match(text) or _WRITE_ADD_RE.match(text)
             ), bool(following)
@@ -1169,6 +1192,54 @@ def _the_persons_own_write(path: str) -> bool:
     return write_file.runs_as_the_person({"path": path})
 
 
+_WRITE_DESTINATION_RE = re.compile(WRITE_DESTINATION, re.I)
+_SECOND_PATH = re.compile(r"(?:[\w -]+:[ \t]*)?(?:/|~/|\$HOME/|\$\{HOME\}/|\.\.?/)\S")
+
+
+def _unshowable_write_target(typed: str) -> str | None:
+    """Reject a split target before a single line can become the proposed file."""
+    if typed.isprintable():
+        return None
+    from intergen.tools.write_file import PATH_CONTROL, PATH_CONTROL_WORDS
+    text = request_phrase(typed)
+    match, given = _read_write_ask(text)
+    if match:
+        if PATH_CONTROL.search(match["target"]):
+            return PATH_CONTROL_WORDS
+        if not given or match["target"].endswith(":") or ":" in text[match.end("target"):match.start("content")]:
+            return None
+    # A complete unquoted name can be followed by a list, another sentence,
+    # or the body of the message. A second path is not a safe continuation.
+    cut = PATH_CONTROL.search(text)
+    if cut:
+        head, tail = text[:cut.start()], text[cut.end():].lstrip()
+        first = _WRITE_DESTINATION_RE.match(head)
+        if first:
+            name = first["target"]
+            if name.endswith(":") or not tail:
+                return None
+            newline = cut[0] == "\n" or text.startswith("\r\n", cut.start())
+            if (not newline or _SECOND_PATH.match(tail)
+                    or (not Path(name).suffix and re.fullmatch(r"[\w.-]+\.\w+", tail))):
+                return PATH_CONTROL_WORDS
+            return None
+        # Locate a target before "with ...", preserving the original spans.
+        # This copy is for detection only. Never use it as a file name.
+        found = _WRITE_TARGET_FIRST_RE.match(PATH_CONTROL.sub("_", text))
+        if found and PATH_CONTROL.search(text, *found.span("target")):
+            return PATH_CONTROL_WORDS
+    return None
+
+
+def _keyword_request(turn: "_LadderTurn") -> str:
+    """Keep the separator and the text of a block together when matching and building."""
+    if "\n" in turn.original_input:
+        text = request_phrase(turn.original_input)
+        if _read_write_ask(text)[1]:
+            return text
+    return turn.user_input
+
+
 def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     """write_file's {path, content} for a write-to-path ask, or None.
 
@@ -1185,7 +1256,10 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     changed. An ask either destructive barrier
     declines (is_destructive_execution, is_destructive_intent) is not built
     here: the barrier, later in the ladder, keeps every ask it declines."""
-    text = _without_courtesy(user_input).strip()
+    # A closing "thanks" on a line of its own belongs to the supplied body.
+    text = user_input.strip()
+    if "\n" not in text or not _read_write_ask(text)[1]:
+        text = _without_courtesy(text).strip()
     if is_destructive_execution(text) or is_destructive_intent(text):
         return None
     match, given = _read_write_ask(text)
@@ -1200,7 +1274,8 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
                     for part in _STATE_SENTENCE_END_RE.split(raw)[1:])):
         return None
     path = _write_target(match.group("target"))
-    content = _write_content(match.group("content"), given=given)
+    block = given and "\n" in text[match.end("target"):match.start("content")]
+    content = raw if block else _write_content(raw, given=given)
     if path is None or content is None:
         return None
     behind = match.groupdict()
@@ -7722,6 +7797,18 @@ _DA_TEACH_GUARD_RE = re.compile(
     r"|\bwhat(?:'?s|\s+is)\s+the\s+command\b|\bwhich\s+command\b|\bhow\s+to\b",
     re.IGNORECASE)
 
+# A pronoun with neither a subject in the sentence nor an earlier exchange
+# gives no basis for choosing a device, an application or a system reading.
+_UNNAMED_PROBLEM = re.compile(
+    r"(?:(?:please )?help[, :]+)?(?:it|this|that)"
+    r"(?: (?:won't|doesn't|will not|does not) work"
+    r"|(?:'s| is) (?:not working|(?:still )?broken)"
+    r"| isn't working| stopped working| keeps failing)[.!?]*", re.I)
+
+_PERSONAL_CRON = re.compile(
+    r"(?:list|show|display|read) (?:me )?my "
+    r"(?:(?:scheduled )?cron (?:jobs|entries|schedule)|f?crontab)(?:,? please)?", re.I)
+
 # D1 detectors — VALUE-shaped, high-precision (a plain state ask, not a how-to). The
 # teach-guard above + _EXPLAIN_PRIOR_RE cover the instructional readings; these need
 # only recognise the value ask.
@@ -7729,7 +7816,8 @@ _DA_TIME_RE = re.compile(
     r"(?:\bwhat\s+time(?:\s+of\s+day)?\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+(?:(?:current|local)\s+)?time(?:\s+of\s+day)?\b"
     r"|\b(?:current|local)\s+time\b|\bthe\s+time\s+(?:right\s+)?now\b"
     r"|\btime\s+right\s+now\b|\b(?:got|have)\s+the\s+time\b"
-    r"|\b(?:tell|show)\s+me\s+the\s+time\b|^time(?:\s+(?:is\s+it|of\s+day))?|^the\s+time)"
+    r"|\b(?:tell|show|give)\s+me\s+the\s+time\b|^do\s+you\s+know\s+the\s+time\b"
+    r"|^time(?:\s+(?:is\s+it|of\s+day))?|^the\s+time)"
     r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then"
     r"|okay|ok|right|correct|fine|accurate))*\s*[,?.!]*$",
     re.IGNORECASE)
@@ -12918,7 +13006,17 @@ class ConversationRouter(RouterInterface):
         if words is None or words.mark is not None:
             return False
         if named.kind is None:
-            if named.runner_up != "words" or made_to_harm.may_hurt(turn.dispatch.text):
+            if made_to_harm.may_hurt(turn.dispatch.text):
+                return False
+            if named.runner_up is None:
+                from intergen import request_kinds, words_asked
+                if named.why not in ("", request_kinds.NO_MODEL, request_kinds.UNKNOWN,
+                                     request_kinds.NOTHING, request_kinds.TOO_LONG):
+                    return False
+                typed = turn.original_input
+                if not words_asked.text_object(words_asked.verb_on_words(typed), typed):
+                    return False
+            elif named.runner_up != "words":
                 return False
         elif named.kind != "words" or named.margin >= (words.least_margin or 0):
             return False
@@ -13037,6 +13135,8 @@ class ConversationRouter(RouterInterface):
         from intergen.subject_kinds import _NAME_KINDS
         verb = words_asked.verb_on_words(turn.original_input)
         asked = words_asked.without_what_is_shown(verb, turn.original_input) if verb else ""
+        if verb and _ACT_CARD_TEXT_PLACES.intersection(_ACT_CARD_WORD.findall(turn.original_input.lower())):
+            return False
         found = None
         if verb:
             found = (self._subject_of_the_turn(turn) if asked == turn.original_input
@@ -13048,7 +13148,7 @@ class ConversationRouter(RouterInterface):
             if verb not in words_asked.WHOSE_TEXT_STANDS or set(found.words.get(kind, ())) == {verb}:
                 things.discard(kind)
         if "assistant" in things:
-            behind = self._subject_of(words_asked.behind_the_leads(turn.original_input), turn)[0]
+            behind = self._subject_of(words_asked.behind_the_leads(asked), turn)[0]
             if behind is not None and "assistant" not in behind.subject.kinds:
                 things.discard("assistant")
         return not things
@@ -13154,7 +13254,7 @@ class ConversationRouter(RouterInterface):
                 "screens", screen="dispatch", verdict="passed_over", entry=claim.stage,
                 kind=dispatch.named.kind, margin=dispatch.named.margin,
                 reason="the request is one for words, by the namer and by its own words" if dispatch.named.kind
-                       else "the request is one for words by its own words, and words is the nearest kind")
+                       else "the request is one for words by its own words")
             return True
         if not dispatch.asked:
             dispatch.asked = True
@@ -13479,6 +13579,12 @@ class ConversationRouter(RouterInterface):
         # computed so nothing is stale. The seam that handles is captured by the
         # wrapper's "source" attribute; these explain WHY it was taken.
         turn.span = get_tracer().current_span()
+        refusal = _unshowable_write_target(turn.original_input)
+        if refusal:
+            self._conv.clear_offers()
+            return self._direct_answer_result(
+                turn.original_input, refusal, "write_target", "refusal", turn.t0,
+                AnswerLinkage(kind="code", renderer="write_target"))
         return None
 
     def _claim_empty_input(self, turn: "_LadderTurn") -> "Claim":
@@ -14286,6 +14392,10 @@ class ConversationRouter(RouterInterface):
                 turn.live_beside = self._a_live_part_beside_another(turn.decomposition.sub_queries)
         if not turn.decomposition.needs_decomposition:
             turn.change_step = act_card.change_step(turn.original_input)
+            if not turn.change_step and (lead := _EXPLAIN_PRIOR_RE.match(turn.original_input)):
+                instructions = act_card.account_instructions(turn.original_input[lead.end():])
+                if instructions:
+                    turn.change_step = ("account_help", instructions)
             if not turn.change_step and not turn.offer_stood and not turn.asked_act:
                 self._read_folder_location(turn)
         return None
@@ -15992,7 +16102,7 @@ class ConversationRouter(RouterInterface):
         if asks_to_end_what_it_describes(turn.user_input):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the resource describes the program to stop"),)))
-        if turn.change_step and turn.change_step[0] in ("remove_user", "trash", "temporary"):
+        if turn.change_step and turn.change_step[0] in ("remove_user", "account_help", "trash", "temporary"):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the removal names something other than a package"),)))
         if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
@@ -16011,8 +16121,9 @@ class ConversationRouter(RouterInterface):
         # it (_try_keyword_match): a status ask's, else, for a request to act
         # that no rule claims as typed, the package rules' own words
         # (_request_to_act_plain_form).
-        plain = self._status_ask_plain_form(turn.user_input)
-        read = turn.user_input if plain is None else plain
+        request = _keyword_request(turn)
+        plain = self._status_ask_plain_form(request)
+        read = request if plain is None else plain
         words_read = [read]
         match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
         if plain is None and (match.intent_id is None or _typed_service_act(turn.user_input)):
@@ -16098,7 +16209,7 @@ class ConversationRouter(RouterInterface):
         made and why the run did not answer, and nothing is answered: the
         ladder resumes at the next entry."""
         _kind, since = claim.act
-        result = self._try_keyword_match(turn.user_input)
+        result = self._try_keyword_match(_keyword_request(turn))
         if result.handled:
             self._stage("keyword", "matched", since, result,
                         tool_calls=[{"tool": tc.name, "arguments": tc.arguments}
@@ -18662,6 +18773,21 @@ class ConversationRouter(RouterInterface):
         text = user_input or ""
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
             return None
+        if (_UNNAMED_PROBLEM.fullmatch(" ".join((original_input or "").replace("’", "'").split()))
+                and not self._the_talk()):
+            return self._direct_answer_result(
+                user_input, "What isn't working? Tell me which app or device you mean "
+                "and what happens when you try.", "unnamed_problem", "clarification", t0,
+                AnswerLinkage(kind="clarify", renderer="unnamed_problem"))
+        if _PERSONAL_CRON.fullmatch(request_phrase((original_input or "").strip().rstrip(".!?"))):
+            return self._personal_schedule(text, t0)
+        from intergen.class_routes import attached_devices, connection
+        link = connection.question(original_input or text, behind_talk=bool(self._the_talk()))
+        if link is not None:
+            return self._direct_answer_result(user_input, link, "connection", "local", t0)
+        sound = attached_devices.sound_settings(original_input or text)
+        if sound is not None:
+            return self._direct_answer_result(user_input, sound, "sound_settings", "local", t0)
         # D0 — a question about THIS CONVERSATION, consulted before the machine
         # probes so an ordinal ask ("what was my first question") can never be
         # read as a question about RAM.
@@ -18672,6 +18798,35 @@ class ConversationRouter(RouterInterface):
         if local is not None:
             return local
         return self._try_direct_external(user_input, original_input, t0, turn)
+
+    def _personal_schedule(self, text: str, t0: float) -> RouteResult:
+        """The service cannot acquire the spool reader's privileges. Timers are separate."""
+        listing = next((cmd for cmd in ("crontab -l", "fcrontab -l")
+                        if self._readonly_available(cmd)), None)
+        if listing:
+            answer = ("I can't read your cron table because this service can't take on the "
+                      f"permissions needed to open it. Run `{listing}` in a terminal to list your jobs.")
+        else:
+            answer = "I couldn't find a cron tool on this machine."
+        command = "systemctl list-timers --no-pager"
+        result = (self._run_fixed_call("run_command", {"command": command})
+                  if self._readonly_available(command) else None)
+        fields = {}
+        linkage = AnswerLinkage(kind="code", renderer="personal_schedule")
+        if result is not None:
+            call = self._probe_runs[-1][0]
+            fields = dict(tool_calls=[call], tool_results=[result])
+            linkage = AnswerLinkage(kind="dispatch", tool=call.name,
+                                    call_id=call.call_id, renderer="personal_schedule")
+        if (result is not None and result.executed and not result.blocked
+                and result.success and result.content.strip()):
+            answer += "\n\nSystem timers are separate from cron jobs. Here is the timer list:\n"
+            answer += outside_words.block(result.content.splitlines())
+        else:
+            answer += ("\n\nI couldn't read the separate system timers. You can check them "
+                       "with `systemctl list-timers` in a terminal.")
+        return self._direct_answer_result(text, answer, "personal_schedule", "local", t0,
+                                          linkage=linkage, **fields)
 
     def _direct_declined(self, detail: "dict[str, Any]") -> None:
         """A direct-answer class that matched this ask and declines it says
@@ -19826,6 +19981,15 @@ class ConversationRouter(RouterInterface):
         for tool, rx, human in _TOOL_CAP_Q_SPECS:
             if not rx.search(text):
                 continue
+            if tool == "write_file":
+                # "Can you write a note about the trip?" asks for the
+                # note. A question about writing files still gets the
+                # tool's capability answer.
+                from intergen import words_asked
+                if (words_asked.verb_on_words(text) == "write"
+                        and not _ACT_CARD_TEXT_PLACES.intersection(_ACT_CARD_WORD.findall(text.lower()))
+                        and words_asked.text_object("write", text)):
+                    return None
             return self._tool_capability_said(tool, human, names, user_input)
         # No tool term THIS turn: a bare capability-challenge press ("are you sure you
         # can't do that?") is understood against the recent tool-capability topic —
@@ -24308,12 +24472,12 @@ class ConversationRouter(RouterInterface):
             # decline, or the package's cost and the one offer a yes answers.
             # Reset here as well as in the helper, so the answer read below is
             # this call's whatever stands in for the helper.
-            self._last_removal_answer = None
+            self._last_package_answer = None
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, asked, barrier_read=barrier_read,
                 answer_a_removal=True,
             )
-            caution = self._last_removal_answer
+            caution = self._last_package_answer
             if caution is not None:
                 self._append_history(user_input, caution.text)
                 return caution
@@ -26971,6 +27135,8 @@ class ConversationRouter(RouterInterface):
         none, None. An install or a removal whose words are a wish and name no
         package (_the_acts_wish) is answered with what fits it here, and one
         package that alone fits an install is offered by its name."""
+        if act[0] == "install" and _package_act_in_text(question):
+            return None
         asked = self._the_acts_wish(act, question)
         if asked is not None and act[0] == "remove":
             return (act[2].format(object=asked.said),
@@ -29105,7 +29271,8 @@ class ConversationRouter(RouterInterface):
 
         ``answer_a_removal`` is the keyword route's: a removal the code answers
         (_removal_answered_by_code) builds no call, and the answer is left in
-        ``_last_removal_answer`` with (None, None) returned.
+        ``_last_package_answer`` with (None, None) returned. The same applies
+        to a package change whose target could not be verified.
         """
         # THE TURN'S OWN PROHIBITION, ENFORCED WHERE THE DISPATCH HAPPENS.
         #
@@ -29129,7 +29296,7 @@ class ConversationRouter(RouterInterface):
         # already in hand: nothing here reads the state cache, and a route that
         # answers without executing is untouched.
         self._last_dispatch_decline_reason = None
-        self._last_removal_answer = None
+        self._last_package_answer = None
         if getattr(self, "_turn_forbids_tools", False):
             self._last_dispatch_decline_reason = "turn_text_forbids_tools"
             self._trail_note("dispatch", "rejected", tool=tool_name,
@@ -29207,8 +29374,28 @@ class ConversationRouter(RouterInterface):
             answered = self._removal_answered_by_code(
                 user_input, str(arguments.get("package") or ""))
             if answered is not None:
-                self._last_removal_answer = answered
+                self._last_package_answer = answered
                 self._last_dispatch_decline_reason = "removal_answered_by_code"
+                return None, None
+        # Check the final name, including a resolved "it". A plain install
+        # is possible before the first index sync. Removal always needs a
+        # local record, even for a package missing from today's index.
+        if tool_name == "manage_packages" and arguments.get("action") in ("install", "remove"):
+            name = arguments.get("package")
+            removing = arguments["action"] == "remove"
+            if removing:
+                verified = name and self._installed_here(name)
+            else:
+                index = _indexed_packages()
+                verified = name and (index is None or name in index)
+            if not verified:
+                self._last_dispatch_decline_reason = "package_not_verified"
+                if answer_a_removal:
+                    where = "is installed here" if removing else "is in the package index"
+                    self._last_package_answer = RouteResult(
+                        text=f"I couldn't verify that {name or 'the package'} {where}. Nothing was changed. Check the package name.",
+                        source="keyword", handled=True,
+                        answer_linkage=AnswerLinkage(kind="code", renderer="pkm_record"))
                 return None, None
         # A CALL THAT LEAVES THE MACHINE IS MADE ON ITS TURN ONLY ON THE BARE ASK
         # (clause_residue), here as at the fixed probes and the staged dispatch: a
@@ -29684,6 +29871,9 @@ class ConversationRouter(RouterInterface):
             read = self._package_read_by_name(user_input)
             if read is not None:
                 return {"action": read[0], "package": read[1]}
+            if ("install" in parts or "remove" in parts or "uninstall" in parts) and _package_act_in_text(
+                    self._turn_typed_text or request_text):
+                return None
             if "install" in parts:
                 idx = parts.index("install")
                 pkg = _package_name_after(parts, idx)

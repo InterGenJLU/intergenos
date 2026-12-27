@@ -329,8 +329,11 @@ ACTS_WALKED = (
 
 
 @pytest.mark.parametrize("request_text, call", ACTS_WALKED, ids=[row[0] for row in ACTS_WALKED])
-def test_a_request_to_act_no_rule_claims_as_typed_is_handed_its_call(walked, request_text, call):  # noqa: ANN001
+def test_a_request_to_act_no_rule_claims_as_typed_is_handed_its_call(walked, request_text, call, monkeypatch):  # noqa: ANN001
     made, _floor = walked
+    if call[1]["action"] == "remove":
+        monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", "steam"),
+                            {"name": "steam", "version": "1.0", "release": 1, "tier": "extra"})
     result = _routed(made, request_text)
     assert (request_text, result.source, _calls(result)) == (request_text, "keyword", [call])  # the request beside
     assert made.model_calls["n"] == 0

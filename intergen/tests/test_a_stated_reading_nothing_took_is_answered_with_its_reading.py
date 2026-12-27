@@ -112,6 +112,10 @@ LOAD_ASKED = f"You asked: “{BUSY.rstrip('?')}”."
 # one text, or one for each floor). The fans are read by the map's reader: the
 # machine whose sensors answer has a fan, the one whose sensors fail has none.
 LOAD = "The load right now is 0.42, 0.37 and 0.30."
+SOUND_OUTPUT = ("I can't read your desktop's sound settings from here. "
+                "Open Settings → Sound and check Output Device. "
+                "In a desktop terminal, `wpctl status` marks the default device with a star under Sinks.")
+
 CLASS = (
     ("fans", "how fast are my fans spinning?", "Your fans are spinning at 1200 RPM.",
      {"sensors": SENSORS}, ("fan",), "both", FANS_SAID),
@@ -157,13 +161,9 @@ CLASS = (
      "Two USB devices are plugged in: a mouse and a flash drive.", {"lsusb": LSUSB}, (),
      "native", "You asked about the USB devices. " + _reading("lsusb", LSUSB[0])),
     ("audio devices", "what is my audio output device?",
-     "Your audio output is the HDMI port on your graphics card.", {}, (), "both",
-     f"You asked about the audio devices. {UNREAD_THEM} In a terminal, this command shows "
-     "them: `wpctl status`"),
+     "Your audio output is the HDMI port on your graphics card.", {}, (), "both", SOUND_OUTPUT),
     ("audio devices", "which speakers am I using?",
-     "Your audio output is the HDMI port on your graphics card.", {}, (), "both",
-     f"You asked about the audio devices. {UNREAD_THEM} In a terminal, this command shows "
-     "them: `wpctl status`"),
+     "Your audio output is the HDMI port on your graphics card.", {}, (), "both", SOUND_OUTPUT),
     ("webcam", "is my camera on?", "Your webcam is working and is in use by Firefox.", {}, (),
      "both", f"You asked about the camera. {UNREAD_IT} In a terminal, this command shows it: "
      "`v4l2-ctl --list-devices`"),

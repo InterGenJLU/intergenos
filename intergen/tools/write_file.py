@@ -14,6 +14,7 @@ import locale
 import logging
 import os
 import pwd
+import re
 import secrets
 import signal
 import stat
@@ -529,6 +530,13 @@ def never_list_refusal(path: Path, *, own_ask: bool,
 NO_FOLDER_WORDS = ("The file was named without the folder it belongs in, and I only write where a "
                    "card can show the whole path, so nothing was written. Say which folder it goes "
                    "in, Documents for example.")
+
+
+# C0, DEL, C1 and the Unicode line and paragraph separators. Keep content
+# separate from the name, including when the content itself spans lines.
+PATH_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+PATH_CONTROL_WORDS = ("I can't write to a file name with a line break or control character. "
+                      "Nothing was written. Please give the file a name on one line.")
 
 
 def _names_no_folder(path_text: Any) -> bool:
@@ -1479,6 +1487,8 @@ class WriteFileTool(BaseTool):
         if error:
             return error
         path_text = arguments.get("path", "")
+        if PATH_CONTROL.search(path_text):
+            return PATH_CONTROL_WORDS
         if not _names_no_folder(path_text):
             return None
         return (f"the path {path_text!r} is relative, and a relative path is "

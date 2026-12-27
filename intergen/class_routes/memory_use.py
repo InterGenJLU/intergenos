@@ -3,6 +3,8 @@ and which programs hold the most (intergen.readings.memory)."""
 
 from __future__ import annotations
 
+import re
+
 from intergen.class_routes import asked
 from intergen.readings import memory
 
@@ -57,8 +59,44 @@ def _whole(words: str, row: dict) -> str:
             "available for programs.")
 
 
+_PROGRAMS = r"(?:apps|applications|programs|processes)"
+_RUNNING = re.compile(
+    rf"(?:(?:which|what) (?:of my |of the )?{_PROGRAMS} are (?:currently )?(?:running|open|active)"
+    r"|what(?:'s| is) (?:currently )?running|what do i have (?:running|open)"
+    rf"|(?:(?:show|list|give me) )?(?:all )?(?:my |the )?(?:running|active|open|background) {_PROGRAMS})"
+    r"(?: in the background)?(?: on (?:this|my|the) (?:computer|system|machine|pc|laptop))?"
+    r"(?: right now| now| at the moment| currently)?")
+
+
+def running_programs(typed: str) -> str | None:
+    """Program names are observable independently of units and desktop windows."""
+    question = asked.in_short(typed)
+    if not _RUNNING.fullmatch(question):
+        return None
+    sample = memory.read("/")
+    programs = [asked.quoted(row["name"]) for row in sample["readings"] if row["kind"] == "program"]
+    if not programs:
+        return ("I couldn't read a list of running programs. Open System Monitor and "
+                "select Processes to see what is running.")
+    count = len(programs)
+    text = (f"I can see {count} running {'program' if count == 1 else 'programs'}"
+            f"{', starting with the largest by memory use' if count > 8 else ''}: {asked.listed(programs)}.")
+    if sample["errors"]:
+        text += " Some processes couldn't be read, so the list may be incomplete."
+    if "open" in question or "background" in question:
+        text += ("The process list doesn't tell me which programs have a window open. "
+                 "Press Super to see the open windows.")
+    if count > 8 or "processes" in question:
+        text += " Open System Monitor → Processes for individual processes."
+    return text
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     words = asked.said(typed)
+    if not getattr(router, "_turn_forbids_tools", False):
+        running = running_programs(typed)
+        if running is not None:
+            return asked.answered(router, turn, running, "running_programs")
     if not asked.holds(words, ("memory", "ram", "swap")) or asked.holds(words, ("free up",)):
         return None  # "free up some memory" asks for a deed, not for the reading
     result = memory.read("/")

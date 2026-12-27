@@ -106,13 +106,19 @@ def _since(said: str) -> datetime:
     return next(when for when in held if when <= now).astimezone()
 
 
-def _logins(_router) -> str | None:  # noqa: ANN001
+def _logins(router, *, current: bool = False) -> str | None:  # noqa: ANN001
     """Who is logged in, from where, and since when. The login manager holds
     every login, and the record that who reads only those with a terminal: a
     command, a file copy or a forwarded port over ssh stands in none."""
+    stopped = asked.ran_nothing(router, "who is logged in")
+    if stopped:
+        return stopped
     read, managed = sessions.read(_ROOT), sessions.managed(_ROOT)
     if read["status"] != "ok" and managed["status"] != "ok":
-        return None
+        if not current:  # The history reader has its own word for a missing snapshot.
+            return None
+        return ("I couldn't read the login manager or the login record, so I can't tell who is signed in. "
+                "Run `loginctl list-sessions` in a terminal to check the current sessions.")
     whole = managed["status"] == "ok"
     since: dict[tuple[str, str], datetime] = {}
     for row in managed["readings"]:
@@ -148,5 +154,8 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     about, words = asked.subject(typed, _SUBJECTS), asked.said(typed)
     if about is None or (about != "logins" and not asked.holds(words, _WHICH)) or re.search(r" on (?:my|the|our) desktop ", words):
         return None
-    told = {"logins": _logins, "driver": _drivers, "desktop": _desktop, "version": _version}[about](router)
+    if about == "logins":
+        told = _logins(router, current=True)
+    else:
+        told = {"driver": _drivers, "desktop": _desktop, "version": _version}[about](router)
     return told and asked.answered(router, turn, told, "this_system")

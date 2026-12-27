@@ -56,6 +56,7 @@ def stage():
         asked.append(name)
         return name in PACKAGE_INDEX
     router._package_in_index = in_index
+    router._installed_here = PACKAGE_INDEX.__contains__
     calls: list = []
 
     def record(call, **_kwargs):

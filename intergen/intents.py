@@ -888,10 +888,22 @@ WRITE_TARGET_FIRST = (
     r"^(?P<verb>create|overwrite|write|save)\s+(?:" + _WRITE_TARGET_INTRO
     + r")?" + _WRITE_TARGET + r"\s+(?:with|containing)\s+(?P<content>.+)$")
 WRITE_THE_FOLLOWING = (
-    r"^(?P<verb>write|save|append|add|put|store)\s+the\s+following\s+"
+    r"^(?P<verb>write|save|append|add|put|store)\s+"
+    r"(?:the\s+following|(?:this|these)(?=[^\n]*\n))\s+"
     r"(?:(?:lines?|text|words?|commands?)\s+)?"
     r"(?:to|into|in)\s+(?:" + _WRITE_AT_ITS_END + _WRITE_TARGET_INTRO + r")?"
     + _WRITE_TARGET + r"\s*(?::|\n)\s*(?P<content>[\s\S]+)$")
+# A target followed by an explicit introduction to a block of text.
+WRITE_WITH_BODY = (
+    r"^(?P<verb>write|save|create|overwrite)\s+(?:to\s+)?(?:"
+    + _WRITE_TARGET_INTRO + r")?" + _WRITE_TARGET
+    + r"[ \t]+(?:with|containing)[ \t]+(?:this|the text|the following)[ \t]*:[ \t]*\r?\n"
+    r"(?P<content>[\s\S]+)$")
+# An incomplete introduction can still name a destination. This is used
+# only to check a line boundary. It never claims a write or supplies text.
+WRITE_DESTINATION = (
+    r"^(?:add|write|save|append|put|store)\s+(?:.+\s+)?(?:to|into|in)\s+"
+    + _WRITE_AT_ITS_END + r"(?:" + _WRITE_TARGET_INTRO + r")?" + _WRITE_TARGET + r"$")
 # "add" is an append, and a verb of every day as well ("add me to the group",
 # "add page numbers to ~/report.pdf"): it is a write only where the request says
 # that what it adds is text, in quotes or by a word for text ("the line ...",
@@ -1059,6 +1071,7 @@ def _register_write_file(matcher: SemanticMatcher) -> None:
             WRITE_CONTENT_FIRST,
             WRITE_TARGET_FIRST,
             WRITE_THE_FOLLOWING,
+            WRITE_WITH_BODY,
             WRITE_ADD,
         ],
         tool_name="write_file",

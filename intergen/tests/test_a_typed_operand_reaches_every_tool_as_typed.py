@@ -131,8 +131,19 @@ class AWriteReachesTheWriteToolAsTyped(_TypedOperandCase):
                     # and after this change: nothing is handed over.
                     continue
                 path = "~/" + content
-                self._dispatches("write_file", f"write hello to {quote}{path}{quote}",
-                                 [("write_file", {"path": path, "content": "hello"})])
+                ask = f"write hello to {quote}{path}{quote}"
+                if "\t" in content or "\n" in content:
+                    for stage in ("keyword", "semantic"):
+                        with self.subTest(ask=ask, path=stage):
+                            instance = self._router()
+                            if stage == "semantic":
+                                self._stand_in_the_embedding_stage(instance, "write_file")
+                            refusal = self._turn(instance, ask)
+                            self.assertEqual(self.dispatched, [])
+                            self.assertIn("file name with a line break or control character", refusal.text)
+                            self.assertIn("Nothing was written", refusal.text)
+                else:
+                    self._dispatches("write_file", ask, [("write_file", {"path": path, "content": "hello"})])
         for word in ("memroy", "dont", "Whats"):
             self._dispatches("write_file", f"write hello to ~/{word}",
                              [("write_file", {"path": "~/" + word, "content": "hello"})])
@@ -142,6 +153,12 @@ class AWriteReachesTheWriteToolAsTyped(_TypedOperandCase):
 
 
 class APackageReachesThePackageToolAsTyped(_TypedOperandCase):
+    def _router(self, printed=None):
+        instance = super()._router(printed)
+        # Only the original spellings are installed, never their corrections.
+        instance._installed_here = {"memroy", "dont", "whats"}.__contains__
+        return instance
+
     # verb -> the act the package builder reads for it
     VERBS = {"install": "install", "remove": "remove", "uninstall": "remove",
              "upgrade": "update", "update": "update"}

@@ -132,6 +132,7 @@ ROWS = (
      "~/enum376-list.txt"),
     ("write_file", "write the following to ~/enum376-list.txt: milk and eggs",
      "path", "~/enum376-list.txt"),
+    ("write_file", "write to ~/list.txt with the text:\nmilk\neggs", "path", "~/list.txt"),
     ("manage_packages", "pkm search gimp", "query", "gimp"),
     ("manage_packages", "package info htop", "package", "htop"),
     ("manage_packages", "search for the package inkscape", "query", "inkscape"),
@@ -392,6 +393,10 @@ def _verdict(stage_, asked, request, key, obj):
                          ids=[f"{r[0]}:{r[1]}" for r in ROWS])
 def test_the_keyword_stage_hands_the_tool_the_object(stage, asked, request_,
                                                      key, obj):
+    if asked == "manage_packages" and request_.startswith(("remove ", "uninstall ")):
+        # The removal cases name an installed package. The separate status
+        # question still exercises the machine without it.
+        stage[0]._pkm_record.installed = lambda name: {"version": "1.0", "release": 1} if name == obj else None
     verdict, built = _verdict(stage, asked, request_, key, obj)
     assert verdict == REMAINDER.get(request_, "CARRIED"), (request_, built)
     installed_answers = {

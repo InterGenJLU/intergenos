@@ -86,9 +86,13 @@ class TheHandOffAndTheRefusals(unittest.TestCase):
         for name, ch in CLASSES.items():
             call = ToolCall(name="write_file", arguments={"path": f"~/notes{ch}txt.sh", "content": "x"},
                             call_id="c", source_of_request=Provenance.USER_DIRECT)
-            _result, told = denied(call)
+            result, told = denied(call)
             with self.subTest(cls=name):
                 self.assertNotIn(ch, told)
+                if name in ("C0 control", "C1 control", "line separator", "paragraph separator"):
+                    self.assertFalse(result.executed)
+                    self.assertIn("nothing ran", told)
+                    continue
                 self.assertIn(f"notes{badge(ch)}txt.sh", told)
 
     def test_a_refusals_own_words_and_a_blocks_words(self):

@@ -50,6 +50,9 @@ _ACCOUNT = re.compile(
 _REMOVE_USER = re.compile(
     r"(?:remove|delete) (?:the |my |a |an )?(?:local |standard )?"
     r"(?:user(?: account)?|account)(?: (?:named |called )?(?!package$|app$|program$)[\w.-]+)?", re.I)
+_REMOVE_USER_STEP = (
+    "In Settings → System → Users, unlock the panel, select the account "
+    "and choose Remove User. Check which files you want to keep first.")
 _TRASH = re.compile(
     r"(?:empty|clear(?: out)?|take out|get rid of|throw (?:away|out)|delete|remove|erase|clean out|purge) "
     r"(?:(?:everything|all (?:the )?(?:items|files)) (?:in|from|inside) |all of )?"
@@ -66,6 +69,14 @@ _CLOSE_PORT = re.compile(
 def _change_words(typed: str) -> str:
     raw = " ".join(typed.split()).rstrip(".!?")
     return re.sub(r"(?:,? (?:now|please|for me)){1,2}$", "", request_phrase(raw), flags=re.I)
+
+
+def account_instructions(task: str) -> str | None:
+    """Only a complete account object, never a package, file or online account."""
+    text = _change_words(task)
+    if text.lower().endswith(" account") and _REMOVE_USER.fullmatch(text):
+        return _REMOVE_USER_STEP
+    return None
 
 
 def unplaced_name(typed: str) -> str | None:
@@ -93,9 +104,7 @@ def change_step(typed: str) -> tuple[str, str] | None:
             "In Settings → System → Users, unlock the panel and choose Add User. "
             "Leave Administrator off for a standard account.")
     if _REMOVE_USER.fullmatch(text):
-        return "remove_user", (
-            "In Settings → System → Users, unlock the panel, select the account "
-            "and choose Remove User. Check which files you want to keep first.")
+        return "remove_user", _REMOVE_USER_STEP
     folder = _UNPLACED.fullmatch(text)
     if folder:
         name = folder["before"] or folder["after"]

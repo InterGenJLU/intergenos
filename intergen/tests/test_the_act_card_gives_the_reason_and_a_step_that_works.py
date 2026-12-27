@@ -341,11 +341,18 @@ def test_the_page_of_the_nearest_text_is_told_where_it_is_on_the_same_thing(made
     assert page("save that my hat is red", {}) == ""
 
 
-@pytest.mark.parametrize("typed", (
-    "write hello to ~/a\nCommand: /usr/bin/true.txt",
-    "Rename ~/a.txt to ~/b.txt. I read about it in /usr/share/doc/coreutils/README.",
-))
-def test_a_place_only_named_beside_the_act_is_not_told_as_refused(made, typed):  # noqa: ANN001
+def test_a_split_file_name_is_refused_before_a_card(made):
+    made._fresh("")
+    result = made.router.route("write hello to ~/a\nCommand: /usr/bin/true.txt", decide_only=True)
+    made._stop_where_an_ask_was_not_stated()
+    assert result.source == "direct_answer" and result.answer_linkage.renderer == "write_target"
+    assert "line break or control character" in result.text
+    assert not made.calls and not result.tool_calls and not made.model_calls["n"]
+    assert made.router._conv.pending_action_offer is None
+
+
+def test_a_place_only_named_beside_the_act_is_not_told_as_refused(made):
+    typed = "Rename ~/a.txt to ~/b.txt. I read about it in /usr/share/doc/coreutils/README."
     assert "I won't change" not in _said(made, typed)
 
 

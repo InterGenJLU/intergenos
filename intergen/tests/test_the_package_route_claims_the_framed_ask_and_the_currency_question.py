@@ -123,6 +123,8 @@ FRAMED = [
 def test_a_framed_install_or_removal_reaches_the_package_route(
         stage, request_, arguments):
     router, calls, _launcher = stage
+    if arguments["action"] == "remove":
+        router._pkm_record = _Record(installed={arguments["package"]: _release("1.0")})
     router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request_)
     assert result.handled and result.source == "keyword", result

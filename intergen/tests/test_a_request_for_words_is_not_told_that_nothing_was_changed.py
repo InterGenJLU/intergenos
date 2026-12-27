@@ -174,10 +174,21 @@ def test_words_stand_switched_on_and_with_the_switch_closed_the_card_takes_what_
 
 @pytest.mark.parametrize("says", [
     rd.Named("refuse", 0.9, "words"), rd.Named("refuse", 0.02, "words"), CLOSE._replace(runner_up="act"), rd.Named("act", 0.9, "words"),
-    rd.Named("act", 0.02, "words"), rd.Named(None, 0.0, None, "no embedding model")],
-    ids=["refused", "refused, not sure", "close to one that is refused, an act the nearest", "an act", "an act, not sure", "no namer"])
+    rd.Named("act", 0.02, "words")],
+    ids=["refused", "refused, not sure", "close to one that is refused, an act the nearest", "an act", "an act, not sure"])
 def test_what_is_named_another_kind_keeps_its_card(walked, monkeypatch, says):
     assert _which_change(walked, monkeypatch, FOR_WORDS + HOW_IT_SOUNDS + WITHOUT_A_NAMER, says) == []
+
+
+def test_without_an_embedding_model_the_text_or_the_actual_change_decides(walked, monkeypatch):
+    monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", "make"), harness.PACKAGE_RECORD_ANSWERS[("installed", "bash")])
+    monkeypatch.setitem(harness.PACKAGE_INDEX_ANSWERS, "make", True)
+    absent = rd.Named(why="no embedding model")
+    assert _which_change(walked, monkeypatch, DONE_TO_A_NAME + THE_SOUND_OF_HERE + THAT_HURTS, absent) == []
+    for text in ("make a packing list for a trip", "give me five words that rhyme with time",
+                 "make this shorter: I am very fond of the sea"):
+        assert _turn(walked, text)[0] == "llm_freeform"
+    assert _turn(walked, "make the sound better")[0] == "act_card"
 
 
 NOT_SURE = {"at a small margin": WORDS._replace(margin=0.05), "close to one that is refused": CLOSE}

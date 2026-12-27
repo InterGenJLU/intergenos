@@ -25,9 +25,13 @@ INVENTORY = frozenset({"sshd.service", "nginx.service", "bluetooth.service", "cu
 def routed(request, monkeypatch):
     harness.assert_private_environment()
     for word in ("folder", "file", "old_project", "old-project", "old", "everything", "notes", "notes.txt", "report.pdf",
-                 "backup.zip", "invoices", "node.js", "foo.deb"):
+                 "backup.zip", "invoices"):
         monkeypatch.setitem(harness.PACKAGE_INDEX_ANSWERS, word, False)
         monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", word), None)
+    for name in ("steam", "node.js", "foo.deb"):
+        monkeypatch.setitem(harness.PACKAGE_INDEX_ANSWERS, name, name == "steam")
+        monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", name),
+                            {"name": name, "version": "1.0", "release": 1, "tier": "extra"})
     h = harness.Harness(harness.OWN_TREE, request.param, INVENTORY)
 
     def ask(text: str):  # noqa: ANN202
