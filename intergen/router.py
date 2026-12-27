@@ -929,6 +929,9 @@ def _package_act_in_text(text: str) -> bool:
     Read the original framing before punctuation is stripped from a name.
     An apostrophe inside a word is not the opening of a quotation.
     """
+    # An explicit request to run a backticked pkm command names the
+    # command itself. A quoted operand remains text.
+    text = re.sub(r"\b((?:run|execute)\s+(?:the\s+)?)`(?=(?:sudo\s+)?pkm\s+)", r"\1", text, flags=re.I)
     lead = re.split(r"""[:“‘"`]|(?<!\w)'""", text, maxsplit=1)[0]
     if re.search(r"\b(?:from|in|of|to)\s+(?:this|that)\s+list\b|\binstall\s+nothing\b", lead, re.I):
         return True

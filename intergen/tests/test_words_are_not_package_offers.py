@@ -26,6 +26,7 @@ def package_state(monkeypatch, request):
     "Remove vlc from this list: music, vlc, video", "Remove vlc from this list",
     "Remove 'vlc' from this sentence: open vlc now",
     "Remove 'vlc'", 'Install "gimp"', "Install “gimp”",
+    "Install `gimp`", "Explain this: `pkm install gimp`",
     "Remove the word: vlc", "Try this: install gimp",
     "Uninstall gimp", "Remove absentapp",
 ])
