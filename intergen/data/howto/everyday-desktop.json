@@ -81,9 +81,9 @@
     "id": "desktop-screen-blank",
     "domain": "desktop",
     "triggers": [
-      "how do I stop the screen from turning off",
+      "how do I stop my display turning off",
       "how do I keep my screen on when I am idle",
-      "how do I stop the display going blank",
+      "how do I prevent my display from going blank",
       "how do I disable automatic screen blanking"
     ],
     "answer": "Open **Settings → Power**, choose **Power Saving** and turn off **Automatic Screen Blank**. To keep the screen on for longer instead, leave that switch on and increase the **Delay**. **Automatic Suspend** can still put the computer to sleep.",
