@@ -7428,6 +7428,10 @@ _UNNAMED_PROBLEM = re.compile(
     r"|(?:'s| is) (?:not working|(?:still )?broken)"
     r"| isn't working| stopped working| keeps failing)[.!?]*", re.I)
 
+_PERSONAL_CRON = re.compile(
+    r"(?:list|show|display|read) (?:me )?my "
+    r"(?:(?:scheduled )?cron (?:jobs|entries|schedule)|f?crontab)(?:,? please)?", re.I)
+
 # D1 detectors — VALUE-shaped, high-precision (a plain state ask, not a how-to). The
 # teach-guard above + _EXPLAIN_PRIOR_RE cover the instructional readings; these need
 # only recognise the value ask.
@@ -18096,6 +18100,8 @@ class ConversationRouter(RouterInterface):
                 user_input, "What isn't working? Tell me which app or device you mean "
                 "and what happens when you try.", "unnamed_problem", "clarification", t0,
                 AnswerLinkage(kind="clarify", renderer="unnamed_problem"))
+        if _PERSONAL_CRON.fullmatch(request_phrase((original_input or "").strip().rstrip(".!?"))):
+            return self._personal_schedule(text, t0)
         # D0 — a question about THIS CONVERSATION, consulted before the machine
         # probes so an ordinal ask ("what was my first question") can never be
         # read as a question about RAM.
@@ -18106,6 +18112,35 @@ class ConversationRouter(RouterInterface):
         if local is not None:
             return local
         return self._try_direct_external(user_input, original_input, t0, turn)
+
+    def _personal_schedule(self, text: str, t0: float) -> RouteResult:
+        """The service cannot acquire the spool reader's privileges. Timers are separate."""
+        listing = next((cmd for cmd in ("crontab -l", "fcrontab -l")
+                        if self._readonly_available(cmd)), None)
+        if listing:
+            answer = ("I can't read your cron table because this service can't take on the "
+                      f"permissions needed to open it. Run `{listing}` in a terminal to list your jobs.")
+        else:
+            answer = "I couldn't find a cron tool on this machine."
+        command = "systemctl list-timers --no-pager"
+        result = (self._run_fixed_call("run_command", {"command": command})
+                  if self._readonly_available(command) else None)
+        fields = {}
+        linkage = AnswerLinkage(kind="code", renderer="personal_schedule")
+        if result is not None:
+            call = self._probe_runs[-1][0]
+            fields = dict(tool_calls=[call], tool_results=[result])
+            linkage = AnswerLinkage(kind="dispatch", tool=call.name,
+                                    call_id=call.call_id, renderer="personal_schedule")
+        if (result is not None and result.executed and not result.blocked
+                and result.success and result.content.strip()):
+            answer += "\n\nSystem timers are separate from cron jobs. Here is the timer list:\n"
+            answer += outside_words.block(result.content.splitlines())
+        else:
+            answer += ("\n\nI couldn't read the separate system timers. You can check them "
+                       "with `systemctl list-timers` in a terminal.")
+        return self._direct_answer_result(text, answer, "personal_schedule", "local", t0,
+                                          linkage=linkage, **fields)
 
     def _direct_declined(self, detail: "dict[str, Any]") -> None:
         """A direct-answer class that matched this ask and declines it says
