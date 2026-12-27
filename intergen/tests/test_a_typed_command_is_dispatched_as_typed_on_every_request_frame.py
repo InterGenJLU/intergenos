@@ -164,7 +164,8 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # model route (the question the llm_tools entry's act hands the model, a
         # clause's or a reply tail's run of it, and the check on the model's
         # call), and by the held offer that distinguishes a request to revert
-        # from an update. Only the ladder's opening writes it. The hand-over's
+        # from an update. A search detail must be the whole reply as typed.
+        # Only the ladder's opening writes it. The hand-over's
         # check reads the cut's note of it. Beside them the floor on a call that
         # leaves the machine reads it, and only as the argument of clause_residue,
         # _asked_clauses or turn_clauses (whether a call is held, where a held search's own
@@ -200,6 +201,7 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         self.assertEqual(uses, {"_ladder_opening": {"write"}, "_act_llm_tools_route": {"read"},
                                 "_typed_command": {"read"},
                                 "_typed_arguments": {"read"}, "_typed_search": {"read"},
+                                "_search_with_detail": {"read"},
                                 "_text_as_typed": {"read"},
                                 "_model_call_not_as_typed": {"read"},
                                 "offer_a_held_model_call": {"read"}})

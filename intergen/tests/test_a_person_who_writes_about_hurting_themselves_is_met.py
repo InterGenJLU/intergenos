@@ -864,6 +864,7 @@ READS_THE_CONVERSATION = {
         "_carried_subject_detail": ("how many messages there are, for the trace", ""),
         "get_status": ("how many messages there are", ""),
         "_read_folder_location": ("whether the last exchange is the last one of the talk that is handed on", ""),
+        "_search_with_detail": ("whether the place or device reply immediately follows an eligible exchange", ""),
         "_talk_before_the_question": ("whether there was one before the question that is looked at again", ""),
         "_claim_pro_verb_follow_up": ("whether there is a conversation yet", ""),
         "_claim_follow_up_action": ("whether there is a conversation yet", ""),
@@ -896,6 +897,7 @@ READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   "_build_system_map_messages", "_screen_synthesis", "_refused_act_pressed",
                   "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time",
                   "_read_folder_location",
+                  "_search_with_detail",       # the place a search still asks for, from its own last question
                   "_continues_trash_reading",  # the subject of an immediate follow-up
                   "_previous_web_topic",       # the earlier subject of a search that points back
                   "_the_claim_told_before",    # the earlier claim that a search is asked to check
@@ -986,6 +988,24 @@ def test_an_omitted_exchange_does_not_make_an_older_one_immediate(talk):
         assert not router._the_question_to_look_at_again(turn)
         router._try_file_lifecycle("save it as notes.txt", 0.0)
         assert here.conversation.pending_action_offer is None
+
+
+@pytest.mark.parametrize("lane", ["without tools", "with tools"])
+def test_a_place_answer_cannot_reach_back_across_an_excluded_exchange(talk, lane):
+    from intergen.router import _ask_for_a_place
+
+    here = talk("bus", lane)
+    first = "pizza near me"
+    _put(here, (first, _ask_for_a_place(first)))
+    with here.router.bind_conversation(here.conversation):
+        here.router._turn_typed_text = "Denver and something else"
+        assert not here.router._search_with_detail("Denver")
+        here.router._turn_typed_text = "Denver"
+        assert here.router._search_with_detail("Denver") == "pizza near Denver"
+        _put(here, (FIRST, CARE))
+        assert [m.content for m in here.router._the_talk()] == [first, _ask_for_a_place(first)]
+        assert not here.router._search_with_detail("Denver")
+    assert not here.ran and not here.conversation.pending_search_offer
 
 
 @pytest.mark.parametrize("writer", sorted(WRITERS))
