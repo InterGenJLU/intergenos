@@ -5546,7 +5546,7 @@ _OFFER_KNOWLEDGE_RE = re.compile(
     r"\b(?:chemical\s+symbol|meaning\s+of|definition\s+of|who\s+wrote|"
     r"what\s+year|thanksgiving\s+this\s+year)\b", re.I)
 _OFFER_LOCAL_SUBJECT_RE = re.compile(
-    r"\bpackage\s+index\b|\b(?:driver|app|application)\s+(?:is\s+)?"
+    r"\b(?:package|mirror|repository|pkm)\s+index\b|\b(?:driver|app|application)\s+(?:is\s+)?"
     r"(?:loaded|installed|running|crashing)\b", re.I)
 _OFFER_TASK_RE = re.compile(
     r"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"

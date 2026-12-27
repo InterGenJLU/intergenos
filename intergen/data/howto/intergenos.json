@@ -461,5 +461,15 @@
     "answer": "Disabling InterGen leaves the downloaded model files in `/var/lib/intergen/models/`. If you enable InterGen again, it can reuse those files without downloading them again.",
     "doc_source": "wiki assistant/privacy.md",
     "requires": []
+  },
+  {
+    "id": "reference-signing",
+    "domain": "intergenos",
+    "triggers": [
+      "Where can I find the private signing key for the repository index?"
+    ],
+    "answer": "The private key that signs the InterGenOS index stays on a hardware token. It is never distributed to clients. Your package manager uses a public key to verify the signature.",
+    "doc_source": "wiki packages/repositories.md",
+    "requires": []
   }
 ]

@@ -74,7 +74,8 @@ def test_a_new_question_changes_the_page(router):
 @pytest.mark.parametrize("question", [
     "Where do I report a security vulnerability in InterGenOS?",
     "Where do I file a Firefox bug report?",
-    "Which file holds the private key for the mirror index?",
+    "Which file holds the private key for my own mirror index?",
+    "Where can I find the private key for my company repository index?",
     "Check the mirror index signature for me.",
     "Which release field is set on this machine?",
     "Which section of the one-page guide explains the network?",
@@ -101,6 +102,7 @@ def test_the_fact_precedes_a_nearby_page_on_a_manual_turn(named_manual, question
 @pytest.mark.parametrize(("question", "subject"), [
     ("Where do I report an InterGenOS bug?", "issues"),
     ("How can I request a feature for InterGenOS?", "issues"),
+    ("Where is the mirror index public key stored?", "index-key"),
     ("Which version field goes in my report?", "report-field"),
     ("Please, which section of the one-page overview helps me decide if InterGenOS is for me?", "overview"),
     ("What would be an example of a binary input in InterGenOS?", "firmware"),
@@ -113,3 +115,24 @@ def test_plain_questions_have_the_same_subject(router, question, subject):
     entry, _ = router._howto.retrieve(question)
     assert entry and entry.id == "reference-" + subject
     assert entry.answer in router.route(question).text
+
+
+@pytest.mark.parametrize("index", ["mirror", "repository", "pkm", "package"])
+def test_an_index_in_the_manual_is_not_a_market_index(router, index):
+    router.reset_conversation_state()
+    question = f"Where can I find the trusted key for the {index} index?"
+    assert router._try_current_data_offer(question, 0) is None
+    assert "/etc/pkm/trusted.gpg" in router.route(question).text
+    assert not router._conv.pending_search_offer
+
+
+@pytest.mark.parametrize("question", [
+    "Where can I find the private key for the mirror index?",
+    "Which file holds the private key for the mirror index?",
+])
+def test_the_private_signing_key_is_not_a_client_key(router, question):
+    router.reset_conversation_state()
+    assert router._try_current_data_offer(question, 0) is None
+    result = router.route(question)
+    assert "hardware token" in result.text and "/etc/pkm/trusted.gpg" not in result.text
+    assert not result.tool_calls and not router._conv.pending_search_offer

@@ -310,6 +310,8 @@ _GUIDE = r"(?:the |our )?(?:intergenos )?one[- ]page (?:guide|overview|summary)"
 _REFERENCE_PATTERNS = {key: re.compile(pattern, re.I) for key, pattern in {
     "reference-groups": rf"(?:(?:{_FILE_QUESTION}|{_ACCOUNTS_FILE}) {_GROUPS}|where are {_GROUPS} (?:defined|stored|listed))",
     "reference-index-key": rf"(?:{_FILE_QUESTION} {_KEY}|where is {_KEY} (?:kept|stored))",
+    "reference-signing": (
+        rf"{_FILE_QUESTION} (?:the )?private (?:signing )?key for (?:the )?{_INDEX}"),
     "reference-models": rf"(?:{_OPT_OUT},? {_MODEL_LOCATION}|{_MODEL_LOCATION} {_OPT_OUT})",
     "reference-offline": (
         r"(?:which|what) package (?:ships|provides|installs|includes|contains|supplies) (?:the )?"
