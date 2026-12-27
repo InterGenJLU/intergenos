@@ -138,7 +138,7 @@ def test_an_assistant_account_is_not_made_a_text_by_the_order():
                "Hi Boss,\n\nI restarted the server last night."),
         ("Write a review saying I installed the shelf in ten minutes",
          "Done. I've installed the shelf for you."),
-        ("Write a haiku about snow", "I've written a haiku and saved it to ~/Documents/haiku.txt."),
+        ("Write a poem about snow", "I've written a poem and saved it to ~/Documents/poem.txt."),
         ("Write a thank-you note to Sam",
          "I've installed htop.\n\nDear Sam,\n\nThank you for the book.\n\nBest, Chris"),
         ("Write a short note and save it to ~/Documents/note.txt",
