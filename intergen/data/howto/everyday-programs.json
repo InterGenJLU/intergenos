@@ -8,7 +8,7 @@
       "is there an app like excel?",
       "is there an app like powerpoint?"
     ],
-    "answer": "Use LibreOffice Writer for documents, Calc for spreadsheets, Impress for presentations, Thunderbird Mail for email, and Calendar for appointments. These applications are installed here and appear in the applications list.",
+    "answer": "Yes, and they are installed: **LibreOffice Writer** does what Word does, **Calc** is the one for Excel sheets and **Impress** for PowerPoint slides. All three open Microsoft's files and save in its formats too. **Thunderbird** takes the place of Outlook for mail, and **Calendar** for appointments.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -21,7 +21,7 @@
       "what opens an Excel workbook here?",
       "how can I view a Microsoft spreadsheet?"
     ],
-    "answer": "Open the spreadsheet in LibreOffice Calc from Files. Calc is installed and its desktop entry accepts Excel .xlsx files; save a separate copy before editing a workbook whose layout matters.",
+    "answer": "Double-click it in **Files**: it opens in **LibreOffice Calc**, which reads and saves Excel files. If the layout of the sheet matters, save a copy before you change anything.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -34,7 +34,7 @@
       "what program edits a PDF here?",
       "can I modify a PDF on this computer?"
     ],
-    "answer": "Open the PDF in LibreOffice Draw to edit its imported content. Save a separate copy and check its layout afterward, because importing a PDF for editing can change its formatting.",
+    "answer": "Open it in **LibreOffice Draw**: start Draw, choose **File → Open** and pick the PDF, then click a piece of text to change it. Save it under a new name and look it over, because the layout can shift a little.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -47,7 +47,7 @@
       "how do I configure mail in Thunderbird?",
       "what app should I use for email setup?"
     ],
-    "answer": "Open Thunderbird Mail and follow its account setup for your address. Have your email password and, if automatic setup does not find them, your provider's incoming and outgoing server details ready. This answer has not connected an account.",
+    "answer": "Open **Thunderbird** and enter your name, your email address and your password: it finds the settings of most providers by itself. If it does not find yours, your provider's help page names the incoming and outgoing server to type in.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -60,7 +60,7 @@
       "what program shows my calendar?",
       "find my appointments on this computer"
     ],
-    "answer": "Open Calendar from the applications list. The installed GNOME Calendar can hold local calendars and connect to online calendars, but this answer has not read your appointments.",
+    "answer": "Open **Calendar** from the applications list. It keeps your appointments on this computer, and it also shows online calendars once you have added the account under **Settings → Online Accounts**.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -73,7 +73,7 @@
       "transfer phone photos into Pictures",
       "get camera images from my phone"
     ],
-    "answer": "Connect and unlock the phone, then use Files to copy its photos into Pictures when the device appears. If the phone offers a USB mode, choose a mode that permits file or photo transfer. This installation has the MTP and camera backends used by Files, but the phone must expose its files.",
+    "answer": "Plug the phone in with its USB cable and unlock it: it appears in the sidebar of **Files**. Open it, find the photos (most phones keep them in a folder called **DCIM**) and copy them into **Pictures**. If the phone asks what the connection is for, choose the transfer of files or photos.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -86,7 +86,7 @@
       "why is my USB phone missing?",
       "my phone is not appearing in Files"
     ],
-    "answer": "Unlock the phone and check that its USB connection permits file or photo transfer, then look again in Files. Try a cable that carries data and a different port if it still does not appear. Nothing needs to be erased or reformatted to make this check.",
+    "answer": "Unlock the phone, and if it asks, allow the transfer of files or photos over USB. Then look in the sidebar of **Files** again. If it is still missing, try another cable, because some only charge, and another USB port. Nothing on the phone has to be erased for this.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -99,7 +99,7 @@
       "unmount my flash drive in Files",
       "when can I unplug my USB stick?"
     ],
-    "answer": "Finish copying, then use the eject control beside the USB drive in the Files sidebar. Wait for the drive to disappear before unplugging it; if it reports busy, close files that are still open on it.",
+    "answer": "In **Files**, click the eject button beside the USB stick in the sidebar. When the stick has disappeared from the list, you can pull it out. If Files says it is busy, close whatever is still open from it and click again.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -112,7 +112,7 @@
       "transfer files to my flash drive",
       "move photos onto a USB stick"
     ],
-    "answer": "Open the source folder and the USB drive in Files, then copy the file onto the drive. Check the copy there before removing the original if you want a move rather than a copy. Eject the drive in Files before unplugging it.",
+    "answer": "In **Files**, click the file and press **Ctrl+C**, then click the USB stick in the sidebar and press **Ctrl+V**. That makes a copy; to move the file instead, press **Ctrl+X** in place of Ctrl+C. Eject the stick in the sidebar before you pull it out.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -125,7 +125,7 @@
       "let another computer open a folder here",
       "set up a shared folder on this machine"
     ],
-    "answer": "To let another computer open one of your folders, configure a Samba share with the users and permissions you choose. Files can connect to an existing SMB share, but opening Files alone does not publish your folder. Ask for help with the share's access choices before enabling it.",
+    "answer": "Another computer can open a folder of yours once you share it with **Samba**, which Windows, Mac and Linux computers all understand. You name the folder in Samba's settings and choose who may open it and with which password. **Files** has no switch for this: it opens folders that others share, but it shares none itself. For a few files, a USB stick is quicker.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -138,7 +138,7 @@
       "what app can scan a page?",
       "save a scanner page on this computer"
     ],
-    "answer": "Open Document Scanner and select your connected scanner to scan the page. Review the result before saving it as a PDF or image; if no scanner appears, check its power and connection.",
+    "answer": "Open **Document Scanner**, put the page in the scanner and click **Scan**. Save the result as a PDF or as a picture. If no scanner is found, check that it is switched on and connected.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -151,7 +151,7 @@
       "erase browsing history in Firefox",
       "how can I clear recent browsing data?"
     ],
-    "answer": "In Firefox, open History and choose Clear Recent History. Choose the time range and data types before confirming; this clears the selected local history, not copies synced elsewhere.",
+    "answer": "In **Firefox**, open the menu at the top right, choose **History** and then **Clear recent history**. Pick how far back to go and what to clear, then confirm. This clears the history on this computer.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },
@@ -164,7 +164,7 @@
       "protect a folder with a password",
       "how can I encrypt my files together?"
     ],
-    "answer": "Files does not turn a folder into an automatically encrypted directory here. For a protected copy, create an archive of the folder in File Roller and use its password option. The original folder remains unencrypted, so check that the archive opens with its password before deciding what to do with the originals.",
+    "answer": "Right-click the folder in **Files**, choose **Compress** and pick **Encrypted ZIP**, then set a password. That makes a locked copy beside it: the folder itself stays readable, so open the copy once with the password, and delete the folder only if you no longer want it unlocked. There is no recovery for a forgotten password.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   }
