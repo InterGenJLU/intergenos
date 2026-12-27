@@ -1023,8 +1023,61 @@ def _archive_kinds(archive_path, root, name):
     return kinds, supersedes
 
 
+def _prepare_directory(root, rel, mode):
+    """Set the directory's mode before the first file can appear inside it.
+
+    Walk from the install root with directory descriptors. A link is never
+    a directory whose permissions the package can change. The deploy has
+    already remapped the system's top-level links and filtered this name.
+    """
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, os.O_PATH | os.O_DIRECTORY)
+    try:
+        # Preserve an existing in-root parent link, just as tarfile does.
+        # Open the resolved components without following any further links.
+        parent, leaf = os.path.split(rel)
+        resolved = (root / parent).resolve()
+        if not resolved.is_relative_to(root):
+            raise OSError("directory parent outside the install root")
+        for part in resolved.relative_to(root).parts:
+            try:
+                child = os.open(part, os.O_PATH | flags, dir_fd=fd)
+            except FileNotFoundError:
+                # An archive may omit an intermediate directory altogether.
+                os.mkdir(part, 0o755, dir_fd=fd)
+                child = os.open(part, os.O_PATH | flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        try:
+            os.mkdir(leaf, mode & 0o755, dir_fd=fd)
+        except FileExistsError:
+            return
+        # The creation mask can be more restrictive than the package.
+        # Retain that restriction when setting sticky or setgid.
+        before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+        mode &= before.st_mode | stat.S_ISVTX | stat.S_ISGID
+        if stat.S_IMODE(before.st_mode) == mode:
+            return
+        directory = os.open(leaf, os.O_RDONLY | flags, dir_fd=fd)
+        try:
+            current = os.fstat(directory)
+            if (not os.path.samestat(before, current)
+                    or before.st_mode != current.st_mode):
+                raise OSError("directory changed during install")
+            os.fchmod(directory, mode)
+            actual = stat.S_IMODE(os.fstat(directory).st_mode)
+            if actual != mode:
+                raise OSError(f"expected {mode:04o}, found {actual:04o}")
+        finally:
+            os.close(directory)
+    except OSError as error:
+        raise OSError(f"cannot set directory mode for /{rel}: {error}") from error
+    finally:
+        os.close(fd)
+
+
 def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None,
-                      reporter=None, counted_as="unpacked"):
+                      reporter=None, counted_as="unpacked", deploy=False):
     """Extract a .tar.gz archive to dest using the PEP 706 'data' filter
     with two pkm-specific relaxations applied via a member-rewriting wrapper.
 
@@ -1101,6 +1154,8 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         counted_as: The word the written entries are counted under
             ("unpacked" for the staging tree, "written into place" for the
             deploy).
+        deploy: Prepare new directories with their package modes. Leave
+            staging readable so the installer can inspect the whole tree.
 
     Returns:
         (success: bool, message: str). On success, message is empty. On
@@ -1337,6 +1392,26 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
             hard_link_landings.update(
                 (id(m), (kind, link)) for m, _, kind, link in landings
                 if m.islnk())
+            if deploy:
+                # tarfile's data filter deliberately clears directory modes.
+                # Use its accepted names and exclusions, keeping the original
+                # permissions separately. Files can precede their parents.
+                modes = {}
+                for member, rel, kind, _ in landings:
+                    if kind != "dir":
+                        continue
+                    directory = member.replace(deep=False)
+                    directory.type = tarfile.DIRTYPE
+                    directory.linkname = ""
+                    if member_filter(directory, str(dest)) is None:
+                        continue
+                    prior = modes.get(rel, 0o755)
+                    access = prior & member.mode & 0o755
+                    flags = (prior | member.mode) & (stat.S_ISVTX | stat.S_ISGID)
+                    modes[rel] = access | flags
+                root = Path(dest).resolve(strict=True)
+                for rel in sorted(modes, key=lambda path: path.count("/")):
+                    _prepare_directory(root, rel, modes[rel])
             writing = _count(counted_as, total=len(members))
             tf.extractall(path=str(dest), filter=member_filter)
             _restore_symlink_target_modes(members, dest)
@@ -3018,10 +3093,8 @@ class PackageInstaller:
             # config-protected /etc/* paths the user has diverged from
             # baseline (handled via .pkmnew sidecars after deploy).
             #
-            # Behavioral note on legacy --no-overwrite-dir and
-            # --keep-directory-symlink: the 'data' filter sets directory
-            # mode to None so existing directories are not chmod-overwritten
-            # (matches --no-overwrite-dir); tarfile.makedir catches
+            # The deploy prepares directory permissions separately because
+            # the data filter clears them. tarfile.makedir catches
             # FileExistsError silently so an existing directory-symlink
             # (e.g. /lib → /usr/lib for usr-merge) is preserved and
             # subsequent file members traverse through it (matches
@@ -3072,6 +3145,7 @@ class PackageInstaller:
             ok, err = _safe_extract_tar(
                 archive_path, self.root, exclude_paths=deploy_excludes,
                 reporter=reporter, counted_as="written into place",
+                deploy=True,
             )
             if ok:
                 ok, err = lay_down_with_the_line(config_plan["with_the_line"])
@@ -3270,8 +3344,7 @@ class PackageInstaller:
                             )
                 if not member.isfile() or not special:
                     # Ownership-only member (or a dir): the chown above (if
-                    # any) cleared no file s-bits worth re-applying here; dir
-                    # modes were set at extract time.
+                    # any) cleared no file s-bits worth re-applying here.
                     continue
                 try:
                     deployed.chmod(member.mode)
