@@ -249,7 +249,7 @@ _NAMES_NO_THING = frozenset(
     "of for from about and or as not so too really quite very just please immediately hey hi hello ok okay well yes yet ever still "
     "already again now currently current today yesterday tonight today's yesterday's since midnight lately recent recently last latest "
     "previous past new first next ago late many much more number count few one two three four five ten "
-    "what what's which who who's when where where's why how how's anything something everything nothing else anyone someone "
+    "what what's which who who's when where where's why how how's anything something everything things looking nothing else anyone someone "
     "right alright fine good great bad wrong off odd strange weird broken broke break failed failing fail fails failure failures error errors "
     "problem problems issue issues trouble troubles bug bugs warning warnings crash crashes crashed crashing "
     "slow slower slowly slowed slowing sluggish lag lags laggy lagging crawling hot loud stuck frozen hanging busy "
