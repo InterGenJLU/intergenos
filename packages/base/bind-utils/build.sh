@@ -11,9 +11,12 @@ configure() {
     set -e
     # --without-jemalloc: jemalloc is extra-tier; a base package must not link a
     #   later-tier library, and the client tools don't need it. Explicit + deterministic.
+    # ac_cv_path_DOXYGEN is stated empty: no API pages are built, whether or not the
+    #   build root has the tool.
     # DoH stays enabled (nghttp2 is in core); libidn2 is autodetected (present in core).
     ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
-        --without-jemalloc
+        --without-jemalloc \
+        ac_cv_path_DOXYGEN=
 }
 
 build() {
