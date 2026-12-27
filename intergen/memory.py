@@ -2483,6 +2483,23 @@ class MemoryManager:
                 }
             return None
 
+    def format_saved_name(self) -> str:
+        """Answer only from the person's own name, never another subject's name."""
+        try:
+            # The extractor preserves key case. A later correction can
+            # update an older row, so creation order alone is insufficient.
+            with self._db_lock:
+                row = self._get_conn().execute(
+                    "SELECT value FROM facts WHERE deleted = 0 AND key = 'name' COLLATE NOCASE "
+                    "ORDER BY COALESCE(updated_at, created_at) DESC LIMIT 1"
+                ).fetchone()
+        except sqlite3.Error:
+            return "I couldn't read my memory to check your name. Please try again."
+        if row:
+            return f"I have your name saved as {row['value']}."
+        return ("I don't have your name saved. To save it, say "
+                "“Remember that my name is …” with your name at the end.")
+
     def format_welcome_back(self) -> str | None:
         """Format a welcome-back message with context from last session.
 

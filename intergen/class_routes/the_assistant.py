@@ -110,6 +110,46 @@ def _kept() -> str:
         "keys that I recognize are left out of both."))
 
 
+# Read whole questions. "What did I install yesterday?" is about software,
+# and "remember my name is ..." is a request to store something.
+_WHEN = (r"(?:earlier(?: today| this (?:morning|week))?|yesterday(?: morning| evening)?|"
+         r"last (?:time|night|week|month)|this morning|the other day|before|just now)")
+_EXCHANGE = (r"(?:what (?:did we (?:talk|chat|speak) about|did we discuss|were we (?:discussing|talking about)"
+             r"|did i (?:ask(?: you)?|say|tell you)|did you (?:say|tell me|ask me))"
+             r"|what (?:we (?:talked about|discussed)|i (?:asked(?: you)?|said|told you)|you said))")
+_SESSION = (r"(?:(?:my|our|the|a|an) )?(?:(?:last|previous|earlier|old|saved|past|prior|recent|other) "
+            r"(?:chats?|conversations?|sessions?|discussions?)|(?:chat|conversation|session) history"
+            rf"|(?:chats?|conversations?|sessions?) (?:from )?{_WHEN})")
+_REOPEN = re.compile(
+    rf"(?:{_EXCHANGE} {_WHEN}|what was (?:my|your) (?:last|previous) (?:question|message)"
+    rf"|(?:do|can|could) you (?:still )?(?:remember|recall) (?:{_EXCHANGE} {_WHEN}|things from {_SESSION})"
+    rf"|(?:do|can|could) you (?:still )?(?:remember|recall) {_SESSION}"
+    rf"|(?:(?:can|could|would|will) (?:you|we|i) |(?:how|where) (?:do|can|could) (?:i|we) )?"
+    rf"(?:see|access|read|find|show me|list|open|reopen|resume|continue|pick up|go back to) {_SESSION}"
+    rf"|where (?:is|are) {_SESSION})")
+_MY_NAME = re.compile(
+    r"(?:(?:do|can|could|would) you (?:still )?(?:remember|recall|know|tell me)"
+    r"|what(?:'s| is)|have you (?:saved|stored|remembered)) my name")
+
+
+def recall_question(typed: str) -> str | None:
+    """Identify the source of a reply without consulting the store."""
+    words = " ".join(typed.casefold().replace("’", "'").split()).rstrip("?.!")
+    words = re.sub(r"^(?:please|hey|hi|okay)[, ]+", "", words).removesuffix(" please")
+    if _MY_NAME.fullmatch(words):
+        return "saved_name"
+    if _REOPEN.fullmatch(words):
+        return "earlier_conversation"
+    return None
+
+
+def earlier_conversation() -> str:
+    """Explain how to reopen a chat without claiming to know its contents."""
+    return ("To reopen an earlier conversation, open **Sessions** (☰) in the browser panel "
+            "and select its title. For a message in this chat, scroll up. "
+            "I haven't opened another conversation to check what was said.\n\n" + _kept())
+
+
 def _serves(router) -> str | None:  # noqa: ANN001
     """The name of the model that answers, as its engine tells it, or None."""
     llm = getattr(router, "_llm", None)

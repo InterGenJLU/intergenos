@@ -14815,8 +14815,8 @@ class ConversationRouter(RouterInterface):
         keep what I tell you" was answered with how to update packages. So is
         the reply that takes or ends the slot's own standing offer: "no" to
         "Want me to remember that?" was answered with how to get the sound
-        back. Any other request, and every request without a store, is left
-        to the entries below with no note."""
+        back. A request to revisit a conversation can be answered even
+        when the fact store is unavailable."""
         if self._memory and self._conv.pending_memory_offer is not None:
             _lapses, reading = self._memory_reading(
                 turn.user_input, asks_back=self._turn_asks_back)
@@ -14827,6 +14827,14 @@ class ConversationRouter(RouterInterface):
                     taken == "offer_declined"
                     and MemoryManager.is_bare_negative(turn.user_input)):
                 return self._claim_memory(turn)
+        # A full question about earlier chats or a saved name needs no
+        # classifier guess. Keep all reads in the memory act.
+        from intergen.class_routes.the_assistant import recall_question
+        recall = recall_question(turn.original_input)
+        if recall:
+            lapses = self._conv.pending_memory_offer is not None
+            return Claim("memory", "firm", answerer="code",
+                         act=("memory_operation", time.monotonic(), lapses, (recall,)))
         if not self._memory or not (
                 MemoryManager.asks_whether_it_keeps_a_memory(turn.original_input)
                 or MemoryManager.remembers_a_fact(turn.user_input)
@@ -20867,7 +20875,19 @@ class ConversationRouter(RouterInterface):
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="memory_template"))
 
-        # Session recall: "what were we working on?" / "what did we do last time?"
+        if operation in ("earlier_conversation", "saved_name"):
+            if operation == "earlier_conversation":
+                from intergen.class_routes.the_assistant import earlier_conversation
+                text = earlier_conversation()
+            elif self._memory is None:
+                text = "My memory is unavailable, so I can't check your saved name."
+            else:
+                text = self._memory.format_saved_name()
+            return RouteResult(text=text, source="memory", handled=True,
+                               answer_linkage=AnswerLinkage(
+                                   kind="code", renderer="memory_template"))
+
+        # A request to resume the last task can use the saved topic.
         if operation == "session_recall":
             welcome = self._memory.format_welcome_back()
             if welcome:
