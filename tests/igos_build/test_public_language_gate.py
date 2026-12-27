@@ -763,6 +763,9 @@ class LandingCollisionTests(unittest.TestCase):
         self.assertEqual(clg.scan_line(f"write a {poem} for me", terms, path), [])
         self.assertEqual(clg.scan_line(f"the {model} model", terms, path), [model])
         self.assertEqual(clg.scan_line(f"# the {model} model", terms, path), [model])
+        self.assertEqual(clg.scan_line(f"the {poem} model", terms, path), [poem])
+        self.assertEqual(clg.scan_line(f"# {poem} model", terms, path), [poem])
+        self.assertEqual(clg.scan_line(poem, terms, path), [poem])
         self.assertEqual(clg.scan_line(f"the {model} model", terms, None), [model])
         self.assertEqual(clg.scan_line(f"write a {poem} for me", terms, "docs/example.md"), [poem])
 
