@@ -1,6 +1,6 @@
 name: ruby
 version: "4.0.9"
-release: 2  # r2: Update to Ruby 4.0.5 for CVE-2026-46727.
+release: 2  # r2: Update to Ruby 4.0.9 for CVE-2026-46727.
 description: Ruby programming language
 license: Ruby
 homepage: ''
