@@ -111,3 +111,61 @@ def test_whole_questions_and_their_near_neighbors():
                  "show me the trash folder and empty it", "show me the trash folder on USB",
                  "search for my trash", "write a story about my trash", "show me trash.txt"):
         assert not _home_trash_question(text)
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("ask,again", [
+    ("Which items are in my Trash?", "And now?"),
+    ("How many trashed items do I have?", "Still empty?"),
+    ("Is there anything left in the bin?", "Check again please."),
+    ("Show me the things I threw away", "Is there anything left in it?"),
+    ("What did I put in the Recycle Bin?", "How about now, is it empty?"),
+    ("Are my deleted files still there?", "What about now?"),
+    ("How much space does my Trash use?", "How big is it now?"),
+    ("How big is the bin on this computer?", "How many items?"),
+    ("How much data is in the wastebasket?", "Can you check again?"),
+    ("How old are the files in my Trash?", "What's there now?"),
+    ("When was the oldest item put in the Trash?", "Is it still empty?"),
+    ("How long have things been in my Trash?", "And is it empty now?"),
+])
+def test_subject_and_fresh_followup(home, locked, ask, again):
+    files, reader = home
+    (files / "private").write_bytes(b"12345678")
+    router = conversation(locked)
+    with this_machine(router, route=True):
+        initial = router.route(ask)
+        (files / "hidden").touch()
+        follow = router.route(again)
+    assert reader.call_count == 2, (initial.text, follow.text)
+    assert "1 item" in initial.text and "2 items" in follow.text
+    if any(word in ask for word in ("space", "big", "data")):
+        assert "8 bytes" in initial.text and "apparent" in initial.text
+    if any(word in ask for word in ("old", "When", "long")):
+        assert "can't tell when" in initial.text
+    for answer in (initial, follow):
+        assert not answer.tool_calls
+        assert "private" not in answer.text and "hidden" not in answer.text
+
+
+def test_trash_reading_requires_one_local_subject():
+    from intergen.router import _home_trash_question as asks
+
+    for text in ("How many items are in my email trash?", "Show me the bin on my PC",
+                 "How big is my kitchen trash?", "Is my phone's Trash full?",
+                 "What is in /bin?", "What is Trash?", "What steps show me the Trash?",
+                 "Show me my discarded files on this computer and my tablet",
+                 "How do I see what is in the Trash?", "How can I empty my bin?",
+                 "Can you empty the bin?", "Please restore my deleted files",
+                 "Are you able to clear my Trash?", "Delete my Trash for good",
+                 "Trash the files", "Show the trash then clear it", "What is in trash.txt?"):
+        assert not asks(text), text
+
+
+def test_changes_are_not_reading_followups(home):
+    _, reader = home
+    router = conversation(True)
+    with this_machine(router, route=True):
+        router.route("How full is my Trash?")
+        for change in ("clear", "empty", "delete it", "restore it", "empty it now"):
+            assert not router._continues_trash_reading(change)
+    assert reader.call_count == 1

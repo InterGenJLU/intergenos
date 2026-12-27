@@ -8744,29 +8744,62 @@ _SYSTEM_READING_ASK_RE = re.compile(
     r"\s*[?!.]*$", re.IGNORECASE)
 
 
-_HOME_TRASH = r"(?:(?:the|my) )?(?:trash(?: (?:folder|bin|can))?|recycle bin|rubbish bin|wastebasket)"
-_TRASH_FOLLOWUP = re.compile(r"(?:and )?is it empty(?: now)?\??", re.I)
-_TRASH_ASK = re.compile(
-    r"(?:please )?(?:(?:can|could|will|would) you (?:please )?)?"
-    r"(?:"
-    rf"(?:show(?: me)?|check|list|let me see) (?:the contents of )?{_HOME_TRASH}"
-    r"|(?:(?:show me|tell me|check) )?(?:"
-    rf"(?:what(?:'s| is)|how many (?:items|files) are) (?:in|inside) {_HOME_TRASH}"
-    rf"|(?:is there anything|are there any (?:items|files)) in {_HOME_TRASH}"
-    rf"|does {_HOME_TRASH} (?:have|contain) anything(?: in it)?"
-    rf"|is {_HOME_TRASH} empty)"
-    rf"|(?:check|tell me|see) (?:if|whether) {_HOME_TRASH} is empty"
-    r")(?: (?:right now|now|please))?"
-)
+# Bind the subject separately from the question. Only the words of a
+# measurement may surround it. An unknown qualifier (a device, an account,
+# a path or a second request) must never select this machine's home folder.
+_TRASH_SUBJECT = re.compile(
+    r"\b(?:trash(?: (?:folder|bin|can))?|(?:recycle |rubbish |recycling )?bin|"
+    r"waste ?basket|(?:trashed|deleted|discarded) (?:files?|items?|things?|folders?)|"
+    r"(?:things|stuff|files|items|what) (?:that )?i (?:threw away|deleted|trashed))\b")
+_TRASH_MEASUREMENT = frozenset("""
+    a an the my our home local here currently now right still today already before
+    can could would will you please just for me i we let see show tell give list
+    look take at check verify find out want know that whether if about there it in inside
+    into on to from of up by and or any more than one no all some much many left
+    how what what's which when did do does is are was were has have been had
+    items item file files entries entry folders folder things thing stuff data
+    contents content anything something everything nothing sitting stored remaining
+    hold holds contain contains put leave remains count number total size
+    space disk storage room bytes use uses using occupy occupying taking taken
+    full big large small nearly almost completely empty clear emptied
+    old older oldest latest last long recent most newest age dates date ago
+""".split())
+_TRASH_READING = re.compile(
+    r"^(?:please )?(?:(?:can|could|would|will) you (?:please )?)?"
+    r"(?:show|tell|give|check|verify|let me see|look|list|see|find out|i want to know|"
+    r"how (?:many|much|big|large|full|old|long)|when|what(?:'s)?|which|"
+    r"is|are|was|were|has|have|does|do i have|any|anything|still)\b")
+_TRASH_FOLLOWUP = re.compile(
+    r"(?:and )?(?:(?:how|what) about now,? )?"
+    r"(?:(?:how|what) about now|now|(?:can you |please )?(?:check|look) again|"
+    r"(?:(?:is it |is (?:the )?folder )(?:still )?|still )(?:empty|full|clear)|"
+    r"(?:is there )?(?:still )?(?:anything|something)(?: left)?(?: in (?:it|there))?|"
+    r"what(?:'s| is) (?:in (?:it|there)|there|left)|how many(?: (?:items|files))?"
+    r"(?: (?:are )?(?:still )?(?:left|in it|there))?|how (?:big|old) (?:is it|are they)|"
+    r"how much (?:space|data)(?: does it (?:use|take up))?)"
+    r"(?: (?:right now|now|please))?[?!.]*", re.I)
 
 
 def _home_trash_question(text: str) -> bool:
-    """Only a whole request for the local folder, never an instruction to empty it."""
+    """Read a local subject, never a command to change it or instructions."""
     said = " ".join(text.casefold().replace("’", "'").split()).rstrip("?.!")
-    return bool(_TRASH_ASK.fullmatch(said))
+    subject = _TRASH_SUBJECT.search(said)
+    if not subject or not _TRASH_READING.match(said):
+        return False
+    # "Empty" and "clear" can be either a state or an instruction.
+    if re.search(r"\b(?:empty|clear)\b", said) and not re.search(
+            r"\b(?:is|was|still|nearly|almost|completely) (?:[a-z]+ ){0,5}(?:empty|clear)$",
+            re.sub(r" (?:right now|now|please)$", "", said)):
+        return False
+    if re.fullmatch(r"(?:what(?:'s| is)|which is) (?:the |a )?(?:trash|recycle bin|bin)", said):
+        return False
+    rest = said[:subject.start()] + " " + said[subject.end():]
+    rest = re.sub(r"\b(?:on )?this (?:computer|machine|pc|laptop|device)\b", "", rest)
+    rest = re.sub(r"\bwhen did i (?:last )?move\b", "when", rest)
+    return set(rest.split()) <= _TRASH_MEASUREMENT
 
 
-def _home_trash_answer() -> str:
+def _home_trash_answer(question: str) -> str:
     """Use the bounded metadata reader. A missing or partial count is not zero."""
     from intergen.readings import trash
 
@@ -8776,10 +8809,18 @@ def _home_trash_answer() -> str:
         count = row["items"]
         summary = ("Your home Trash is empty." if count == 0 else
                    f"Your home Trash contains {count} {'item' if count == 1 else 'items'}.")
+        if re.search(r"\b(?:size|bytes|space|big|large|storage|room|data|how much)\b",
+                     question, re.I):
+            size = row["apparent_bytes"]
+            summary += (f" The regular files have an apparent size of {size:,} "
+                        f"{'byte' if size == 1 else 'bytes'}. Space freed may differ.")
     elif result["status"] == "not present" and row["path"].endswith("/Trash/files"):
         summary = "Your home Trash folder is not present."
     else:
         summary = "I couldn't verify the contents of your home Trash."
+    if re.search(r"\b(?:age|old|oldest|older|newest|recent|last|long|when|date|ago)\b",
+                 question, re.I):
+        summary += " I can't tell when items were moved there."
     return f"{summary} I didn't check other volumes. To see the contents, open Files → Trash."
 
 
@@ -18272,6 +18313,10 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, answer, "another_place", "local", t0, deliver=deliver,
                     linkage=AnswerLinkage(kind="code", renderer="network_storage"))
+        # "In my Trash" names a local folder. Never read it when trying a
+        # remote question with its location removed (deliver=False).
+        if _home_trash_question(text) or self._continues_trash_reading(text):
+            return self._try_system_reading(text, t0) if deliver else None
         from intergen.intents import without_a_local_place
         local = without_a_local_place(text, preserve_scope=True)
         if local != text and (_DA_DISK_USAGE_RE.search(text)
@@ -18286,10 +18331,6 @@ class ConversationRouter(RouterInterface):
                     _state_question(text, _DA_UPDATES_HERE_RE))):
                 return None
             text = local
-        # "In my Trash" names a local folder. Never read it when trying a
-        # remote question with its location removed (deliver=False).
-        if _home_trash_question(text) or _TRASH_FOLLOWUP.fullmatch(text.strip()):
-            return self._try_system_reading(text, t0) if deliver else None
         # The place readers take the "for updates" of "check for updates" for
         # a place. A sentence that is the update question from its first word
         # and ends at this machine names no other one.
@@ -18417,6 +18458,14 @@ class ConversationRouter(RouterInterface):
             return _NO_READING
         return None
 
+    def _continues_trash_reading(self, text: str) -> bool:
+        if not _TRASH_FOLLOWUP.fullmatch(text.strip()):
+            return False
+        last = self._the_talk()[-2:]
+        return (last == self._conv.history[-2:]
+                and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]
+                and _home_trash_question(last[0].content or ""))
+
     def _try_system_reading(self, user_input: str, t0: float, *,
                             record: bool = True) -> "RouteResult | None":
         if getattr(self, "_turn_forbids_tools", False):
@@ -18430,15 +18479,11 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, services.running_list(), "services", "local", t0,
                     linkage=AnswerLinkage(kind="code", renderer="services"), deliver=False)
-        asks_trash = _home_trash_question(user_input)
-        if record and _TRASH_FOLLOWUP.fullmatch(user_input.strip()):
-            last = self._the_talk()[-2:]
-            asks_trash = (last == self._conv.history[-2:]
-                          and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]
-                          and _home_trash_question(last[0].content or ""))
+        asks_trash = _home_trash_question(user_input) or (
+            record and self._continues_trash_reading(user_input))
         if asks_trash and self._own_ask_provenance() is Provenance.USER_DIRECT:
             return self._direct_answer_result(
-                user_input, _home_trash_answer(), "home_trash", "local", t0,
+                user_input, _home_trash_answer(user_input), "home_trash", "local", t0,
                 linkage=AnswerLinkage(kind="code", renderer="home_trash"), deliver=record)
         reading = _system_reading_query(user_input)
         if reading is None:
