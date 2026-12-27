@@ -1,0 +1,171 @@
+[
+  {
+    "id": "everyday-word-app",
+    "domain": "everyday-programs",
+    "triggers": [
+      "is there an app like word?",
+      "what can I use instead of Microsoft Word?",
+      "is there an app like excel?",
+      "is there an app like powerpoint?"
+    ],
+    "answer": "Use LibreOffice Writer for documents, Calc for spreadsheets, and Impress for presentations. All three are installed here and appear in the applications list.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-open-spreadsheet",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I open an excel file?",
+      "open an xlsx spreadsheet",
+      "what opens an Excel workbook here?",
+      "how can I view a Microsoft spreadsheet?"
+    ],
+    "answer": "Open the spreadsheet in LibreOffice Calc from Files. Calc is installed and its desktop entry accepts Excel .xlsx files; save a separate copy before editing a workbook whose layout matters.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-edit-pdf",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I edit a pdf?",
+      "change text in a PDF document",
+      "what program edits a PDF here?",
+      "can I modify a PDF on this computer?"
+    ],
+    "answer": "Open the PDF in LibreOffice Draw to edit its imported content. Save a separate copy and check its layout afterward, because importing a PDF for editing can change its formatting.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-set-up-email",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I set up my email?",
+      "add my email account to this computer",
+      "how do I configure mail in Thunderbird?",
+      "what app should I use for email setup?"
+    ],
+    "answer": "Open Thunderbird Mail and follow its account setup for your address. Have your email password and, if automatic setup does not find them, your provider's incoming and outgoing server details ready. This answer has not connected an account.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-calendar",
+    "domain": "everyday-programs",
+    "triggers": [
+      "where is my calendar?",
+      "how do I open the calendar app?",
+      "what program shows my calendar?",
+      "find my appointments on this computer"
+    ],
+    "answer": "Open Calendar from the applications list. The installed GNOME Calendar can hold local calendars and connect to online calendars, but this answer has not read your appointments.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-import-phone-photos",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I import photos from my phone?",
+      "copy pictures from my phone to this computer",
+      "transfer phone photos into Pictures",
+      "get camera images from my phone"
+    ],
+    "answer": "Connect and unlock the phone, then use Files to copy its photos into Pictures when the device appears. If the phone offers a USB mode, choose a mode that permits file or photo transfer. This installation has the MTP and camera backends used by Files, but the phone must expose its files.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-phone-not-shown",
+    "domain": "everyday-programs",
+    "triggers": [
+      "my phone doesn't show up when I plug it in",
+      "Files cannot see my connected phone",
+      "why is my USB phone missing?",
+      "my phone is not appearing in Files"
+    ],
+    "answer": "Unlock the phone and check that its USB connection permits file or photo transfer, then look again in Files. Try a cable that carries data and a different port if it still does not appear. Nothing needs to be erased or reformatted to make this check.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-eject-usb",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I eject a usb stick?",
+      "safely remove a USB drive",
+      "unmount my flash drive in Files",
+      "when can I unplug my USB stick?"
+    ],
+    "answer": "Finish copying, then use the eject control beside the USB drive in the Files sidebar. Wait for the drive to disappear before unplugging it; if it reports busy, close files that are still open on it.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-move-to-usb",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I move a file to a usb stick?",
+      "put a document onto a USB drive",
+      "transfer files to my flash drive",
+      "move photos onto a USB stick"
+    ],
+    "answer": "Open the source folder and the USB drive in Files, then copy the file onto the drive. Check the copy there before removing the original if you want a move rather than a copy. Eject the drive in Files before unplugging it.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-share-folder",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I share a folder with another computer?",
+      "make my folder available over the network",
+      "let another computer open a folder here",
+      "set up a shared folder on this machine"
+    ],
+    "answer": "To let another computer open one of your folders, configure a Samba share with the users and permissions you choose. Files can connect to an existing SMB share, but opening Files alone does not publish your folder. Ask for help with the share's access choices before enabling it.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-scan-document",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I scan a document?",
+      "scan paper into a PDF",
+      "what app can scan a page?",
+      "save a scanner page on this computer"
+    ],
+    "answer": "Open Document Scanner and select your connected scanner to scan the page. Review the result before saving it as a PDF or image; if no scanner appears, check its power and connection.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-clear-history",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I clear my browser history?",
+      "remove recent Firefox history",
+      "erase browsing history in Firefox",
+      "how can I clear recent browsing data?"
+    ],
+    "answer": "In Firefox, open History and choose Clear Recent History. Choose the time range and data types before confirming; this clears the selected local history, not copies synced elsewhere.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-encrypt-folder",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I encrypt a folder?",
+      "make a password protected archive of a folder",
+      "protect a folder with a password",
+      "how can I encrypt my files together?"
+    ],
+    "answer": "Files does not turn a folder into an automatically encrypted directory here. For a protected copy, create an archive of the folder in File Roller and use its password option. The original folder remains unencrypted, so check that the archive opens with its password before deciding what to do with the originals.",
+    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  }
+]
