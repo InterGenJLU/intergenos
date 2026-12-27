@@ -6698,20 +6698,37 @@ def _expand_named_list(spec: str) -> list[str] | None:
     return parts or None
 
 
-def _default_saved_name(low: str) -> str:
-    """A sensible default filename for a saved draft the user named none for —
-    extension by artifact language, base 'script' for code else 'draft'."""
-    if "python" in low:
-        return "script.py"
-    if "shell" in low or "bash" in low or "sh script" in low:
-        return "script.sh"
-    if "javascript" in low or "node" in low:
-        return "script.js"
-    if "html" in low:
-        return "page.html"
-    if "markdown" in low or "readme" in low:
-        return "notes.md"
-    return ("script.txt" if "script" in low else "draft.txt")
+_DRAFT_SUFFIX = {
+    "python": "py", "python3": "py", "py": "py", "c": "c", "html": "html",
+    "bash": "sh", "sh": "sh", "shell": "sh", "shellscript": "sh",
+    "javascript": "js", "node": "js", "js": "js", "markdown": "md", "md": "md",
+}
+
+
+def _default_saved_name(low: str, draft: str) -> str:
+    """Use the actual draft even when the whole request is 'save it'."""
+    blocks = _draft_blocks(draft)
+    if blocks:
+        # Fence labels are data, never path components. Several blocks of
+        # one language still need a choice before the offer can be staged.
+        suffixes = {_DRAFT_SUFFIX.get(b.language, "txt") for b in blocks}
+        if len(suffixes) == 1 and all(b.language for b in blocks):
+            return "draft." + suffixes.pop()
+    body = (blocks[0].body if blocks and len(blocks) == 1 else draft).lstrip()
+    interpreter = re.match(r"#!\s*(?:/\S*/)?(?:env\s+)?(\w+)(?:\s|$)", body)
+    if interpreter and interpreter[1] in _DRAFT_SUFFIX:
+        return "draft." + _DRAFT_SUFFIX[interpreter[1]]
+    if re.match(r"<(?:!doctype\s+html|html)\b", body, re.I):
+        return "draft.html"
+    if re.match(r"#\s*include\s*<stdio\.h>", body):
+        return "draft.c"
+    # An unlabelled draft can have a language in the writing request.
+    language = re.search(
+        r"\b(python3?|shell|bash|sh|javascript|node|html|markdown|c)\s+"
+        r"(?:script|program|code|file|page|document)\b", low)
+    if language:
+        return "draft." + _DRAFT_SUFFIX[language[1]]
+    return "draft.md" if re.search(r"\b(?:markdown|readme)\b", low) else "draft.txt"
 
 
 # The sentence's own punctuation after a path an ask names ("… at /tmp/notes.txt."
@@ -7063,7 +7080,7 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
                     f"in {path}. Nothing was staged.")
         else:
             parent, default_applied = _dir_parent_from_tail(user_input, home)
-            path = os.path.join(parent, _default_saved_name(low))
+            path = os.path.join(parent, _default_saved_name(low, prior_draft))
         return _draft_offer(path, prior_draft, default_applied)
 
     return None
@@ -7095,11 +7112,16 @@ class _BlockQuestion(NamedTuple):
                  else _PLACE_IN_A_LIST.get(word))
         blocks = _draft_blocks(self.draft)
         if blocks and index is not None and -1 <= index < len(blocks):
-            return blocks[index]
+            return blocks[index].body
         return None
 
 
-def _draft_blocks(draft: str) -> list[str] | None:
+class _DraftBlock(NamedTuple):
+    language: str
+    body: str
+
+
+def _draft_blocks(draft: str) -> list[_DraftBlock] | None:
     """Slice between whole fence lines, retaining indentation and line endings."""
     blocks = []
     fence = ""
@@ -7108,12 +7130,13 @@ def _draft_blocks(draft: str) -> list[str] | None:
         marker = re.fullmatch(r" {0,3}(\x60{3,}|~{3,})(.*)", line.rstrip("\r\n"))
         if marker and not fence:
             fence = marker[1]
+            language = marker[2].strip().split(maxsplit=1)
             start = offset + len(line)
         elif (marker and marker[1].startswith(fence) and not marker[2].strip()):
             body = draft[start:offset]
             if not body.strip():
                 return None
-            blocks.append(body)
+            blocks.append(_DraftBlock(language[0].lower() if language else "", body))
             fence = ""
         offset += len(line)
     return None if fence else blocks
@@ -7189,7 +7212,7 @@ def _draft_offer(path: str, content: str, default_applied: str | None) -> dict:
             spec["choice"] = _BlockQuestion(path, content)
             return spec
         if blocks:
-            return _draft_write(path, blocks[0], default_applied, block=True)
+            return _draft_write(path, blocks[0].body, default_applied, block=True)
     return _draft_write(path, content, default_applied)
 
 

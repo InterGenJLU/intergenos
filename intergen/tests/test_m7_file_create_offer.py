@@ -113,7 +113,7 @@ class GenerateAndSaveTests(unittest.TestCase):
         cmd, tool, _orig, args = r._pending_action_offer
         self.assertEqual(tool, "write_file")
         self.assertEqual(args["content"], 'print("Hello, World!")\n')
-        self.assertTrue(args["path"].endswith("script.py"))  # python → .py default
+        self.assertTrue(args["path"].endswith("/draft.py"))
 
     def test_skips_honesty_fallback(self):
         r = _native_router()

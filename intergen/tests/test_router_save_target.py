@@ -100,8 +100,12 @@ class DefaultIsDeclaredTests(unittest.TestCase):
     is not — `default_applied` is the field that keeps them distinguishable."""
 
     def test_no_named_target_still_defaults(self):
+        spec = _spec("write a hello-world python script and save it", "print('hello')")
+        self.assertEqual(spec["args"]["path"], os.path.join(HOME, "draft.py"))
+
+    def test_the_default_reflects_the_actual_block(self):
         spec = _spec("write a hello-world python script and save it")
-        self.assertEqual(spec["args"]["path"], os.path.join(HOME, "script.py"))
+        self.assertEqual(spec["args"]["path"], os.path.join(HOME, "draft.sh"))
 
     def test_the_default_is_declared_on_the_spec(self):
         for query in ("write a hello-world python script and save it",
