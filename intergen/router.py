@@ -17573,6 +17573,10 @@ class ConversationRouter(RouterInterface):
                 return None
             if offered:
                 query = _the_query_a_yes_sends(offered)
+                # Trailing question marks and emoji belong to the existing
+                # yes-or-no prompt. They are not another clause.
+                if self._turn_asks_back and not ref.join and not any(c.isalnum() for c in ref.omitted):
+                    return None
                 if not ref.join and (not _without_search_courtesy(ref.omitted)
                                      or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" " + ref.omitted)):
                     return None
