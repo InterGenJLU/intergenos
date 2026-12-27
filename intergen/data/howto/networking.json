@@ -188,8 +188,8 @@
       "how do I set up my Brother printer",
       "how do I connect my wireless printer"
     ],
-    "answer": "```\nGUI: Settings -> Printers -> \"Add Printer\" (CUPS + cups-pk-helper handle discovery).\n     Most network/USB printers are auto-detected; pick it and confirm the driver.\nWeb UI (advanced): open http://localhost:631 (CUPS admin) in a browser.\n```",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Open **Welcome** and turn on **Enable Print Services** if it is off. Connect the printer. Open **Settings → Printers**. If the printer is missing, choose **Add Printer**, select the printer and confirm the driver.\n\nSee **Printing** in **Fonts, Input, Bluetooth & Printing** in the offline manual at `/usr/share/doc/intergenos/wiki/index.html` or online at https://wiki.intergenos.org/.",
+    "doc_source": "wiki desktop/peripherals.md",
     "requires": []
   },
   {

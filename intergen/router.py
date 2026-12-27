@@ -15912,14 +15912,19 @@ class ConversationRouter(RouterInterface):
                                       or turn.web_clauses or turn.change_step
                                       or assistant_actor)
             else self._explain_reading(turn.user_input))
-        # A last check is meaningful only immediately after the setup guide.
+        # A request to look that up in the manual and a last setup
+        # check each need the guide immediately before this turn.
+        from intergen.howto import asks_for_manual_again
+        manual_again = asks_for_manual_again(turn.original_input)
         if (answer is None and not text_only and not turn.decomposition.needs_decomposition
                 and not turn.web_clauses and not turn.change_step and not assistant_actor
                 and not turn.forget_in_compound and not turn.live_beside
-                and turn.user_input.lower().startswith(("what", "is ", "am "))
+                and (turn.user_input.lower().startswith(("what", "is ", "am "))
+                     or manual_again)
                 and self._howto is not None):
             talk = self._the_talk()
-            entry = (self._howto.setup_followup(turn.user_input, talk[-1].content or "")
+            query = turn.original_input if manual_again else turn.user_input
+            entry = (self._howto.setup_followup(query, talk[-1].content or "")
                      if talk and talk[-1].role == MessageRole.ASSISTANT else None)
             if entry is not None:
                 prior, answer = True, ("entry", entry, 1.0, None)

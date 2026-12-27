@@ -358,7 +358,7 @@
     "triggers": [
       "Where can I read about this system?"
     ],
-    "answer": "Press **Super**, type **Welcome** and open the app to explore the desktop. Open `/usr/share/doc/intergenos/wiki/index.html` in your browser for the offline manual. Start with **InterGenOS in One Page**, then try the desktop guide. You can ask InterGen about a task as you go, such as “How do I make a backup?”",
+    "answer": "Open `/usr/share/doc/intergenos/wiki/index.html` in your browser for the offline manual, or visit https://wiki.intergenos.org/ to read it online. Start with **InterGenOS in One Page**, then try the desktop guide. To explore the desktop, press **Super**, type **Welcome** and open the app.",
     "doc_source": "wiki start-here/one-page.md",
     "requires": []
   },

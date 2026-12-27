@@ -528,9 +528,21 @@ _FIRST_DAY = re.compile(
     rf"|what (?:do|should|can) (?:i|we) do first (?:on|with) {_DESKTOP}"
     rf"|(?:how|where) (?:do|can|should) (?:i|we) (?:start|begin|get started) (?:on|with) {_DESKTOP})", re.I)
 _TOUR = re.compile(rf"what (?:can|could) (?:i|we) do (?:on|with|using) {_DESKTOP}", re.I)
+_BOOK = r"(?:(?:offline|online|local) )?(?:manual|user (?:manual|guide)|wiki|documentation|docs)"
+_WHERE = r"(?:how|where) (?:do|can|should|could) (?:i|we)"
 _LEARN = re.compile(
-    rf"(?:(?:how|where) (?:do|can|should) (?:i|we) learn (?:to use|about) (?:this|{_DESKTOP})"
-    rf"|where (?:do|can|should) (?:i|we) (?:read about {_DESKTOP}|find the (?:intergenos )?(?:wiki|manual)))", re.I)
+    rf"(?:{_WHERE} learn (?:to use|(?:more )?about) (?:this|{_DESKTOP})"
+    rf"|{_WHERE} read (?:more )?about {_DESKTOP}"
+    rf"|(?:where (?:is|are)|{_WHERE} (?:find|read|open|access)) (?:the )?(?:intergenos )?{_BOOK}"
+    rf"(?: for {_DESKTOP})?(?: offline| online)?"
+    rf"|is there (?:an? |any )?(?:intergenos )?{_BOOK}(?: for {_DESKTOP})?"
+    rf"|does {_DESKTOP} (?:have|come with) (?:an? |any )?{_BOOK})", re.I)
+_PRINTER_SETUP = re.compile(
+    rf"{_HOW} (?:set up|add|connect|configure) (?:a|my|the|this) (?:new )?printer", re.I)
+_MANUAL_AGAIN = re.compile(
+    r"(?:(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:look (?:it|that|this) up in|(?:check|consult)) the (?:manual|wiki)(?: for (?:it|that|this))?"
+    r"|what does the (?:manual|wiki) say about (?:it|that|this))[?!.]*", re.I)
 _NEWER = re.compile(
     rf"(?:is there a (?:new|newer|more recent) (?:intergenos (?:release|version)|(?:release|version) of {_DESKTOP})(?: available)?"
     r"|is this the (?:latest|newest|current) (?:intergenos )?(?:release|version)(?: of intergenos)?"
@@ -538,6 +550,11 @@ _NEWER = re.compile(
 _CHANGES = re.compile(
     rf"(?:what(?:'s| is|s) new (?:in|with) {_RELEASE}|what (?:has )?changed in {_RELEASE}"
     r"|where (?:do|can) i (?:read|find) the (?:intergenos )?release notes)", re.I)
+
+
+def asks_for_manual_again(text: str) -> bool:
+    """A request to check the previous answer in this system's manual."""
+    return _MANUAL_AGAIN.fullmatch(" ".join(text.split())) is not None
 
 
 def first_day_guide(text: str) -> str:
@@ -582,6 +599,8 @@ def named_outright(query: str) -> str:
     guide = first_day_guide(said)
     if guide:
         return guide
+    if _PRINTER_SETUP.fullmatch(said.rstrip("?.!")):
+        return "net-how-do-i-add-a-printer"
     if asks_release_support(said):
         return "igos-release-support"
     # A singular noun with no name asks how to choose one package. Only
@@ -849,8 +868,18 @@ class HowtoCorpus:
         return all(self._reference.is_installed(t) for t in entry.requires)
 
     def setup_followup(self, query: str, previous: str) -> "HowtoEntry | None":
-        """Continue only the checklist just shown in this conversation."""
+        """Continue only the guide just shown in this conversation."""
         said = " ".join(query.casefold().replace("’", "'").split()).rstrip(".?!")
+        if asks_for_manual_again(said):
+            # Only repeat guidance we just showed. A reference to the
+            # manual never renews an offer or runs the action beside it.
+            body, marker, citation = previous.partition("\n\nSource: [")
+            if marker and ("\n" in citation or "](file://" not in citation
+                           or ") · [online](" not in citation or not citation.endswith(")")):
+                return None
+            return next((entry for entry in self._entries
+                         if entry.answer == body and entry.action is None
+                         and entry.doc_source.startswith("wiki ") and self._eligible(entry)), None)
         guide = first_day_guide(said)
         if guide in ("igos-newer-release", "igos-release-notes"):
             source, target = "igos-first-steps", guide
