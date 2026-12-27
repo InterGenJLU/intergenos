@@ -1011,6 +1011,23 @@ def _without_courtesy(text: str) -> str:
 # An absolute path where it starts a word, or a quoted or bracketed one: the
 # object of the read and the analyze grammars ("read /etc/hostname",
 # "analyze the file /etc/fstab").
+_CHECK_SAME_FILE = re.compile(
+    r"^(?:please\s+)?(?:(?:could|can|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:check|read|show(?:\s+me)?|inspect|look\s+at)\s+"
+    r"(?:(?:this|that|the same)\s+file|it again)(?:\s+(?:again|now|please))?[.?!]*$", re.I)
+
+
+def _previous_file_read(previous: str) -> str:
+    """Only the person's single, literal source. The reply supplies no path."""
+    source = re.fullmatch(
+        r"""(?:please\s+)?(?:summarize|analyze|describe|explain|read)\s+"""
+        r"""(?:(?:the|this)\s+)?(?:file\s+)?("/[^"\r\n]+"|'/[^'\r\n]+'|/[\w./-]+)"""
+        r"""(?:\s+(?:please|for me))?[!?]*""", previous.strip(), re.I)
+    if source and read_file_path("read " + source[1]) == source[1].strip("'\""):
+        return "read " + source[1]
+    return ""
+
+
 def _path_named(text: str) -> str:
     """The first absolute path a request names, without the mark that ends
     the sentence after it: "what is in /etc/hostname?" → /etc/hostname,
@@ -13909,8 +13926,22 @@ class ConversationRouter(RouterInterface):
         was an act, a card or a search that still waits for a yes, or a card
         left without one (turn.asked_act): the reply takes nothing up there.
         Whether the question was a look is the walk's to say (NoLook)."""
-        if (not asks_to_look_again(turn.original_input) or turn.asked_act is not None
-                or "search" in dict(self._turn_held_objects)):
+        if turn.asked_act is not None or "search" in dict(self._turn_held_objects):
+            return ""
+        if _CHECK_SAME_FILE.fullmatch(turn.original_input.strip()):
+            last = self._the_talk()[-2:]
+            # A previous file result can mark the next request as implied.
+            # Keep that provenance through the second look and its registry check.
+            if (not self._turn_held_objects and not self._turn_forbids_tools
+                    and self._own_ask_provenance() in (Provenance.USER_DIRECT, Provenance.USER_IMPLIED)
+                    and last == self._conv.history[-2:]
+                    and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]):
+                question = _previous_file_read(last[0].content or "")
+                if question:
+                    return question
+            if "file" in turn.original_input.lower():
+                return ""
+        if not asks_to_look_again(turn.original_input):
             return ""
         return next((m.content for m in reversed(self._the_talk())
                      if m.role == MessageRole.USER and not asks_to_look_again(m.content)), "")
