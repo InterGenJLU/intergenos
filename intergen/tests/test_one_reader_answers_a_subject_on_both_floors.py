@@ -214,8 +214,6 @@ COMMANDS = {"wifi": ("The wifi networks", "nmcli device wifi list"),
 # (the subject, the question, the floors it is asked on): a question the locked
 # floor's entry answers before the stopped reply is asked on the native floor.
 NOT_ITS_READING = (
-    ("wifi", "what is my wifi called?", (True, False)),
-    ("wifi", "what is the name of my wifi?", (True, False)),
     ("wifi", "how fast is my wifi?", (True, False)),
     ("wifi", "what is my wifi speed?", (False,)),
     ("wifi", "who is connected to my wifi?", (True, False)),
@@ -248,6 +246,16 @@ class AReadingAnswersOnlyWhatItsReaderReads(unittest.TestCase):
                                            f"{UNREAD} In a terminal, this command shows them: "
                                            f"`{command}`")
                     self.assertNotIn(read.split(":", 1)[0], text)
+
+    def test_the_name_of_the_wifi_is_the_connection_readers_and_is_never_made_up(self):
+        for question in ("what is my wifi called?", "what is the name of my wifi?"):
+            for locked in (True, False):
+                with self.subTest(question=question, floor="locked" if locked else "native"):
+                    with FixedMachine(*EVERY_PART):
+                        text = _gets(question, NAMED_DRAFTS["wifi"], locked=locked)
+                    self.assertNotIn("HomeNet", text)
+                    self.assertNotIn(WIFI_READ.split(":", 1)[0], text)
+                    self.assertNotIn(ASKED_AS.format(q=question.rstrip("?")), text)
 
     def test_the_wifi_password_gets_its_steps_and_not_the_reading(self):
         for locked in (True, False):
