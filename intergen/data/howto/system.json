@@ -179,7 +179,7 @@
     "triggers": [
       "how do I free up disk space"
     ],
-    "answer": "Empty the **Trash** in **Files** first and look through your **Downloads** folder. **Disk Usage Analyzer** shows which folders are the largest.\n\nIn a terminal, three safe steps free more:\n```\nsudo pkm autoremove          # drop orphaned dependency packages\nsudo pkm cache clean         # prune old cached package archives (keeps current)\njournalctl --disk-usage      # see how much the system logs use\nsudo journalctl --vacuum-size=200M   # cap the journal\n```\nThen find big user files with `du -ah ~ | sort -rh | head -20`.",
+    "answer": "Empty the **Trash** in **Files** first and look through your **Downloads** folder. **Disk Usage Analyzer** shows which folders are the largest.\n\nIn a terminal, three safe steps reclaim more:\n```\nsudo pkm autoremove          # drop orphaned dependency packages\nsudo pkm cache clean         # prune old cached package archives (keeps current)\njournalctl --disk-usage      # see how much the system logs use\nsudo journalctl --vacuum-size=200M   # cap the journal\n```\nThen find big user files with `du -ah ~ | sort -rh | head -20`.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },
