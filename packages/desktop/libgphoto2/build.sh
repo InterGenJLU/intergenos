@@ -19,7 +19,8 @@ configure() {
     ./configure --prefix=/usr \
                 --disable-static \
                 --without-jpeg \
-                --with-gdlib=no
+                --with-gdlib=no \
+                ac_cv_path_DOT=no ac_cv_path_DOXYGEN=no
 }
 
 build() {
