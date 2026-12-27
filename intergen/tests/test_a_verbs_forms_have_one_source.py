@@ -90,6 +90,11 @@ OUTSIDE_THE_LEAF = {
         "D M", "stays",
         "the words by which a question asks whether the internet is needed "
         "(work beside working): a set of words, no mapping of a form to its verb"),
+    ("class_routes/the_assistant.py", "_SENT", "-"): (
+        "D M", "stays",
+        "the words by which a question asks what the assistant sends or "
+        "collects (send beside sending): a set of words, no mapping of a form "
+        "to its verb"),
     ("class_routes/the_assistant.py", "_SUBJECTS", "-"): (
         "D M", "stays",
         "the words that name each subject of a question about the assistant "
