@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from decimal import Decimal
 from pathlib import Path
 
 from intergen.class_routes import asked
@@ -81,6 +82,15 @@ _LIST = (_form(rf"{_SHOW}(?: (?:all|the|names|files|folders|contents?|everything
          _form(rf"(?:what(?:'s|’s| is| are)?|which)(?: (?:the|files|folders|things|and|are|do i have|there))* (?:in|inside) {_FOLDER}"))
 _FIND = _form(rf"(?:find|locate|search for|look for|{_SHOW}|do i have|are there|where are|how many)(?: (?:me|any|all|of|my|the|some))* "
               rf"{_KIND}(?: (?:files?|documents?))?(?: (?:are there|are|do i have|i have|stored|saved|there))? {_WHERE}")
+# Without a location the person's plural collection supplies the scope.
+# Keep folder questions ("where are my photos") with the folder reader.
+_HOME_FIND = _form(
+    rf"(?:find(?: me)?|locate|search for|look for|how many|do i have|(?:{_SHOW}|where are)"
+    r"(?! (?:all (?:of )?)?(?:my|our|the) (?:photos|pictures|videos)\b))"
+    r"(?: all(?: of)?)? (?:my|our) "
+    r"(?:(?P<kind>\.?pdf|picture|photo(?:graph)?|image|song|video|movie)(?:s| files)"
+    r"|(?P<media>music|audio) files|(?P<big>big|large) files|(?P<paper>pdf) documents)"
+    r"(?: do i have)?")
 # Where one of the person's folders is, which its path says, and all they have.
 _PLACE = (_form(rf"(?:where(?:'s|’s| is| are)|find|locate) (?:my|our) {_KNOWN} (?:folder|directory|dir)"),
           _form(r"(?:where(?:'s|’s| is| are)|find|locate) (?:my|our) (?P<known>downloads|documents|pictures|photos|music|videos)"
@@ -318,6 +328,49 @@ def _of_a_kind(router, found: re.Match) -> "str | None":  # noqa: ANN001
             + _some(names, 20, f"{asked.quoted(command)} in a terminal"))
 
 
+def seeks_large_home_files(text: str) -> bool:
+    """A search by size leaves ranking the largest files to the disk reader."""
+    found = _HOME_FIND.match(" ".join(text.split()))
+    return bool(found and found["big"])
+
+
+def _in_home(router, found: re.Match) -> str:  # noqa: ANN001
+    """Read modification times and names together in a single gated search."""
+    if found["big"]:
+        called, tests = "file", ["-size +1G"]
+    else:
+        kind = (found["kind"] or found["media"] or found["paper"]).lower().lstrip(".")
+        called, ends = _KINDS["photo" if kind == "photograph" else kind]
+        tests = [f"-iname '*.{end}'" for end in ends.split()]
+    # NUL ends a record even for a file with a newline in its name.
+    select = " -o ".join(rf"-type f {test} -printf '%T@ %p\0'" for test in tests)
+    home = Path.home()
+    command = f"find -H {shlex.quote(str(home))} -mindepth 1 -name '.*' -prune -o {select}"
+    failures = []
+    output = router._run_fixed_command(command, failures=failures)
+    if output is None:
+        return ("I couldn't finish searching your home folder." if failures else
+                "I couldn't run the search of your home folder.")
+    output = output.removesuffix("\n" + NAMESPACE_FACT)
+    rows = []
+    if output and output != "(no output)":
+        if not output.endswith("\0"):
+            return "I couldn't get the full list. Try a search in one folder."
+        for row in output[:-1].split("\0"):
+            stamp, _, name = row.partition(" ")
+            if not re.fullmatch(r"-?\d+[.,]\d+", stamp) or not Path(name).is_relative_to(home):
+                return "I couldn't read the search results."
+            rows.append((Decimal(stamp.replace(",", ".")), _shown(Path(name))))
+    rows.sort(key=lambda item: (-item[0], item[1]))
+    count = _number(len(rows), called) + (" larger than 1 GiB" if found["big"] else "")
+    text = f"I found {count} in your home folder, hidden items left out."
+    if not rows:
+        return text
+    lead = "The 10 newest" if len(rows) > 10 else "Newest first"
+    return "\n".join([text, f"{lead} by modification time:",
+                      *(f"- {asked.quoted(name)}" for _, name in rows[:10])])
+
+
 def _by_name(router, found: re.Match) -> "str | None":  # noqa: ANN001
     """The files and the folders whose name holds what the request calls one."""
     said = found["titled"]
@@ -424,7 +477,7 @@ def _an_end(router, found: re.Match) -> "str | None":  # noqa: ANN001
 
 
 _FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),
-          (_FIND, _of_a_kind), (_UNOPENED, _unopened), (_SOUGHT, _by_name),
+          (_FIND, _of_a_kind), (_HOME_FIND, _in_home), (_UNOPENED, _unopened), (_SOUGHT, _by_name),
           *((form, _stands) for form in _PLACE),
           *((form, lambda router, found: _holds(router, found, True)) for form in (*_LIST, *_ALL)))
 

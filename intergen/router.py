@@ -8034,6 +8034,10 @@ def _disk_usage_question(text: str) -> str:
     text = (text or "").strip()
     if _STATE_RELAY_FRAME_RE.match(text):
         return ""
+    if _DA_DISK_USAGE_FILES_RE.search(text):
+        from intergen.class_routes.files import seeks_large_home_files
+        if seeks_large_home_files(text):
+            return ""
     bare = _STATE_LEAD_IN_RE.sub("", text)
     if (_DA_DISK_USAGE_RE.search(bare)
             and (_DA_DISK_COMPLAINT_RE.match(bare)
