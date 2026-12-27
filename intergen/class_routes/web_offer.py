@@ -138,6 +138,29 @@ def _query(said: str) -> str:
     return re.split(r",| can you | please| to me", " ".join(words))[0].strip()
 
 
+def device_with_model(first: str, reply: str) -> str:
+    """Complete a device lookup only with a model given as the whole reply."""
+    match = re.fullmatch(
+        r"(?i:it['’]s |it is |mine is |the model is |model: )(?:[Aa]n? )?"
+        r"([\w-]+(?: [\w-]+){0,5})[.!]?", reply.strip())
+    if not match or not any(c.isdigit() for c in match[1]):
+        return ""
+    if not all(re.search(r"[A-Z0-9]", word) for word in match[1].split()):
+        return ""
+    said = _said(first)
+    if not _for_a_device(said) or turn_forbids_tools(first):
+        return ""
+    # Only the original request for an unnamed device. Never copy a
+    # description or a different model into a new offer.
+    query = _query(said)
+    if any(word.lower() not in _A_DEVICE | _OF_THE_MAKERS for word in query.split()):
+        return ""
+    part = re.search(r"\b(?:my|the|this)\s+(\w[\w-]*)\b", query, re.I)
+    if not part or part[1].lower() not in _A_DEVICE:
+        return ""
+    return query[:part.start()] + match[1] + " " + query[part.start(1):]
+
+
 def asks_the_web(typed: str) -> bool:
     """Whether the whole of a request asks what this route offers to search for."""
     said = _said(typed)

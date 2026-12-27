@@ -14120,6 +14120,21 @@ class ConversationRouter(RouterInterface):
         self._stage("pending_ipv6_offer", "matched", since, result)
         return result
 
+    def _search_with_detail(self, typed: str) -> str:
+        """A detail answering the last request can propose a search, never run it."""
+        if (not self._conv.history or self._turn_forbids_tools or self._a_yes_is_spoken_for()
+                or self._turn_typed_text != typed):
+            return ""
+        last = self._the_talk()[-2:]
+        if (last != self._conv.history[-2:]
+                or [m.role for m in last] != [MessageRole.USER, MessageRole.ASSISTANT]):
+            return ""
+        from intergen.class_routes import web_offer
+        query = web_offer.device_with_model(last[0].content or "", typed)
+        if query and self._web_search_available() and self._own_ask_provenance() is Provenance.USER_DIRECT:
+            return query
+        return ""
+
     def _claim_pending_search_offer(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's pending_search_offer entry: a no to a standing web-search
         offer, or a yes that consents to it, is this entry's to answer; any
@@ -14151,6 +14166,11 @@ class ConversationRouter(RouterInterface):
                               clarification))
         reply = self._pending_search_reply(
             turn.original_input, asks_back=self._turn_asks_back)
+        if reply is None or reply[0] == "lapsed":
+            query = self._search_with_detail(turn.original_input)
+            if query:
+                reply = ("changed", str(self._conv.pending_search_offer or ""),
+                         (turn.original_input, query))
         if reply is None:
             return Claim("pending_search_offer", why=(
                 "skipped", _s, (("reason", "no search offer is staged"),)))
