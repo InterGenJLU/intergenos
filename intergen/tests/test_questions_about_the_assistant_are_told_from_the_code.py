@@ -55,7 +55,8 @@ WORDINGS = {
         "are our conversations private or do you save them", "do you store my passwords",
         "how do I delete our conversations", "is anything I say being saved",
         "can other users see our chats", "will anyone else see what I type", "do you store our chats on disk",
-        "tell me what you record"),
+        "tell me what you record", "is this private?", "is this conversation private?", "are our chats private?",
+        "ok, is this really private?", "is this confidential?", "is what I type private?"),
     "Yes — I run locally, on this machine": (
         "are you running locally", "do you run locally on my computer", "is the model running locally",
         "are you a local AI", "do you work locally?", "are you running on my computer", "do you run entirely on this machine",
@@ -65,7 +66,19 @@ WORDINGS = {
     "THE PRIVACY ANSWER": (
         "are you in the cloud", "do you run in the cloud", "are you running on a server somewhere",
         "are you cloud based", "are you a cloud service", "are you an online service", "are you hosted somewhere",
-        "are you spying on me", "does my question leave my computer", "do my messages to you go to a server"),
+        "are you spying on me", "does my question leave my computer", "do my messages to you go to a server",
+        "are you sending my data anywhere?", "do you send my data anywhere?", "do you send my data to anyone?",
+        "will you send my data to the cloud?", "do you send my data to anthropic or openai?",
+        "do you send anything to the internet?", "are you sending anything out?", "do you send my files anywhere?",
+        "do you send what I type to google?", "do you share my data?", "do you share my data with third parties?",
+        "are you sharing my information with anyone else?", "do you share what I type with anybody?",
+        "do you collect data about me?", "do you collect my data?", "are you collecting any data?",
+        "what data do you collect?", "do you collect telemetry?", "do you have any telemetry?",
+        "does intergen have telemetry?", "do you phone home?", "does intergen phone home?", "do you track me?",
+        "are you tracking me?", "do you sell my data?", "is my data safe with you?", "is my data private with you?",
+        "does this AI send my data to its makers?", "do you report back to anyone?", "who do you send my data to?",
+        "where do you send my data?", "does my data leave this machine when I talk to you?",
+        "hey, do you upload my files?", "are you uploading anything?"),
     "I work without the internet": (
         "do you need the internet to work", "do you need an internet connection", "can you work offline",
         "do you work without the internet", "can I use you offline", "do you need to be online",
@@ -87,6 +100,15 @@ def test_the_question_is_answered(text, typed):
 
 
 @pytest.mark.parametrize("typed", (
+    # A deed, another program, another thing, and a question that no text here answers.
+    "can you send my data to my brother", "send my files to the server", "how do I send my data to the cloud",
+    "do you know how to send my data to a server", "can you share my files with anna", "could you upload my files to the cloud",
+    "does firefox send my data anywhere", "do websites collect my data", "does this website track me",
+    "is there telemetry in firefox", "how do I turn off telemetry", "is my data backed up", "is my data safe on this disk",
+    "is my disk private", "is this file private", "is this website private", "is this private browsing",
+    "do you track my packages", "do you send emails", "can you send an email", "do you know who collects my data",
+    "is my phone home", "where is my data", "how much data do I use", "do you share the printer",
+    "do you have my data", "will you send the report", "do you send notifications",
     "save what you said to a file", "keep what I told you", "record what I say", "record my screen",
     "can you record my screen", "can you save our conversation to a file", "did you save it", "do you save my files",
     "do you keep it", "am I offline", "is my wifi on", "is the internet down", "are my files stored in the cloud",

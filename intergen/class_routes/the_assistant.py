@@ -1,5 +1,5 @@
-"""The route of the assistant itself: what it keeps of a talk, whether it runs
-here, what it needs the internet for, what it cannot do, whether it sees the
+"""The route of the assistant itself: what it keeps of a talk, what it sends and
+to whom, whether it runs here, what it needs the internet for, what it cannot do, whether it sees the
 screen (it takes a screenshot where it is asked for one, and looks at it). The
 code knows each of these. A model asked "do you record what I say" said that it
 stores nothing, and every turn is written to a file.
@@ -26,6 +26,9 @@ _SPELLINGS = (
     (re.compile(r" what (?=(?:do|does) )"), " "),
     (re.compile(r" (run|runs|running|work|works|working|you|intergen|model|ai|assistant)(?: \w+ly)? (?:on|in) (?:my|this|the)(?: own)?"
                 r" (?:machine|computer|pc|laptop|hardware|system|box|device) "), r" \1 locally "),
+    # "Is this private?", asked of nothing else, is asked of the talk.
+    (re.compile(r"^((?: (?:hey|hi|so|and|but|ok|okay|well|wait|intergen|please|tell me))*) is this"
+                r" (?:really |actually |completely |totally )?(?:private|confidential|secret) $"), r"\1 is this conversation private "),
 )
 # A question, and one that speaks of the assistant or of what was said to it.
 # "Save what you said" and "can you record my screen" ask for a deed, "how do I
@@ -33,7 +36,8 @@ _SPELLINGS = (
 _ASKS = re.compile(
     r"^(?: (?:hey|hi|so|and|but|ok|okay|well|wait|intergen|please|tell me))*"
     r" (?:do|does|are|is|will|what|what's|which|how|where|when|why|who|can|could) ")
-_A_DEED = re.compile(r" (?:can|could|would) you (?:please )?(?:record|save|store|keep|log|capture|delete|clear|erase) "
+_A_DEED = re.compile(r" (?:can|could|would) you (?:please )?(?:record|save|store|keep|log|capture|delete|clear|erase|send|share|upload|collect) "
+                     r"| how to (?:send|share|upload|sell|collect) "
                      r"| (?:do|can|could|should) i (?:record|save|store|keep|log) (?:what|anything|everything) ")
 _OF_IT = ("you", "your", "intergen", "assistant", "ai", "model", "conversation", "chat", "my question",
           *(f"{all_of} i {said}" for all_of in ("what", "anything", "everything") for said in ("say", "type")))
@@ -46,8 +50,24 @@ _OF_A_TALK = (*_A_TALK, "write", "wrote", "ask", "asked", "tell", "told", "talk"
 # What leaves this machine is asked in these words too.
 _LEAVES = ("cloud", "server", "hosted", "service", "spy on me", "spying on me",
            *(f"{go} {place} {it}" for go in ("leave", "leaves") for place in ("my", "this") for it in ("computer", "machine")))
+# What it sends, shares or collects, in the forms such a question takes: "do you
+# send my data anywhere", "are you collecting anything", "what data do you collect".
+_SENT = (*(f"{goes} {what}" for goes in ("send", "sending", "share", "sharing", "sell", "selling", "upload", "uploading",
+                                        "collect", "collecting", "use", "using")
+           for what in ("my data", "my personal data", "my private data", "my information", "my personal information", "my info",
+                        "my files", "my documents", "my messages", "my questions", "my conversations", "our conversations",
+                        "our chats", "what i say", "what i type", "what i ask", "what i write")),
+         *(f"{goes} {what}" for goes in ("send", "sending", "share", "sharing", "upload", "uploading", "collect", "collecting")
+           for what in ("data", "any data", "personal data", "information", "any information", "anything", "everything", "usage data")),
+         *(f"data do you {goes}" for goes in ("send", "share", "sell", "upload", "collect")),
+         "telemetry", "phone home", "phoning home", "track me", "tracking me", "report back", "reporting back",
+         "my data leave", "my data safe with you", "my data private with you", "my data secure with you")
 _BESIDE = "you your yourself intergen assistant ai model really actually ever always what what's how where when why can could will i'm "
 _SUBJECTS = (
+    ("sent", _SENT, _BESIDE + "who its out off anywhere anyone anybody someone somewhere else third party parties company companies "
+                              "makers developers creators people others internet cloud server web home online google microsoft "
+                              "anthropic openai when talk chat this machine computer background secretly without asking telling "
+                              "permission consent train training"),
     ("kept", ("record", "recording", "recorded", "save", "saving", "saved", "store", "storing", "stored",
               "keep", "keeping", "kept", "log", "logging", "logged", "private", "delete", "clear", "erase",
               "who can read", "who can see", "anyone", "anybody", "other users", "other people"),
@@ -194,7 +214,7 @@ def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
             "Only the user's own account and this machine's administrator can read those files: no other user of this machine, "
             "and no family member with an account of their own. You send them nowhere.",
             "Asked whether you listen, say that you have no microphone and take in only what the user gives you."]
-    if of & {"kept", "here", "internet", "model"}:
+    if of & {"sent", "kept", "here", "internet", "model"}:
         facts.append(here)
     if "internet" in of:
         facts.append("You work without the internet: only a web search, a network check, a software download and a "
@@ -231,7 +251,9 @@ def told(router, typed: str) -> str | None:  # noqa: ANN001
     if not _ASKS.search(words) or _A_DEED.search(words) or not asked.holds(words, _OF_IT):
         return None
     about = asked.subject(words, _SUBJECTS)
-    if about == "kept":
+    if about == "sent":
+        text = router._privacy_answer()
+    elif about == "kept":
         text = _kept() if asked.holds(words, _OF_A_TALK) else None
     elif about == "here":
         text = _here(router, words)
