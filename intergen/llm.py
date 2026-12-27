@@ -529,6 +529,14 @@ def build_system_prompt(query_type: str = "general",
 _DIALECT_OPENERS = ("<function=", "<|action_start|>", "<|plugin|>")
 
 
+class WordsRequest(Message):
+    """A question classified as words at the required margin.
+
+    Only the local response screen uses this distinction. Both request
+    formats send the ordinary role and content.
+    """
+
+
 @dataclass
 class ContextMessage(Message):
     """A user-role message of facts the code supplies for one turn — a
@@ -1042,11 +1050,14 @@ class LLMRouter(LLMInterface):
         grounding blocks are not the person's turn: the screen reads the
         person's words as the question and as the text a reply's script is
         measured against."""
-        self._screen_semantic_health(response_text, self._to_openai_messages(
-            [m for m in messages if not isinstance(m, ContextMessage)]))
+        at = question_index(messages)
+        self._screen_semantic_health(
+            response_text, self._to_openai_messages(
+                [m for m in messages if not isinstance(m, ContextMessage)]),
+            classified_words=at is not None and isinstance(messages[at], WordsRequest))
 
     def _screen_semantic_health(self, response_text: str,
-                                msg_dicts: list[dict]) -> None:
+                                msg_dicts: list[dict], *, classified_words: bool = False) -> None:
         """Screen one generation for corruption (G9), store the flags for the
         serving paths to surface, record the RAW response + which-check in glass
         on a flag, and feed the sink. Never raises into the turn.
@@ -1064,8 +1075,9 @@ class LLMRouter(LLMInterface):
                 if m.get("role") == "system" and isinstance(m.get("content"), str))
             conv = [m["content"] for m in msg_dicts
                     if m.get("role") == "user" and isinstance(m.get("content"), str)]
+            options = {"classified_words": True} if classified_words else {}
             res = assess_semantic_health(
-                response_text, system_prompt=sys_prompt, conversation_texts=conv)
+                response_text, system_prompt=sys_prompt, conversation_texts=conv, **options)
             self._last_semantic_flags = res.flags
             if res.flags:
                 # G9: preserve the RAW response + which check fired.

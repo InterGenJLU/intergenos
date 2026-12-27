@@ -399,6 +399,7 @@ def assess_semantic_health(
     *,
     system_prompt: str = "",
     conversation_texts: list[str] | None = None,
+    classified_words: bool = False,
 ) -> SemanticHealthResult:
     """Screen one served completion for corruption. Returns the tripped flags.
 
@@ -437,8 +438,13 @@ def assess_semantic_health(
     # Read on the ORIGINAL text, not the unfenced remainder: a fenced span is
     # exactly the identifier evidence that makes a short reply substantive, and
     # stripping it first would manufacture the very shape this check names.
-    tripped, d = _check_short_nonsense(response_text or "",
-                                       question=conv[-1] if conv else "")
+    if classified_words and conv:
+        # A name, a corrected sentence or a list need not be grammatical
+        # prose. No other corruption check depends on this decision.
+        tripped, d = False, {"classified_words": True}
+    else:
+        tripped, d = _check_short_nonsense(response_text or "",
+                                           question=conv[-1] if conv else "")
     detail[FLAG_SHORT_NONSENSE] = d
     if tripped:
         flags.append(FLAG_SHORT_NONSENSE)

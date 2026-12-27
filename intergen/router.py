@@ -105,7 +105,7 @@ from intergen.interfaces.provenance import (
 )
 from intergen.llm import (
     ContextMessage, LAST_EXCHANGE_LEAD, LastExchangeMessage, LLMRouter, ModelBusy,
-    TurnStop, TurnStopped, bound_turn_stop,
+    TurnStop, TurnStopped, WordsRequest, bound_turn_stop,
     question_text, system_prompt_char_budget)
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
@@ -11620,7 +11620,7 @@ _NO_DEFAULT = object()
 _REQUEST_READINGS = frozenset({
     "_reoffer_tail", "_reoffer_reminder", "_effective_input",
     "_last_semantic_score", "_last_synthesis_rejection", "_review_callback",
-    "_route_trail", "_current_query_type",
+    "_route_trail", "_current_query_type", "_classified_words",
 })
 _REQUEST_READINGS_LOCK = threading.Lock()
 
@@ -11755,6 +11755,7 @@ class ConversationRouter(RouterInterface):
     # it asks what the assistant does, the route trail, and the keyword stage's
     # decline reason (_execute_tool_for_intent).
     _current_query_type = _TurnNote()
+    _classified_words = _TurnNote(default=False)
     _turn_asks_what_the_assistant_does = _TurnNote()
     # Whether the namer is sure that the turn asks of the assistant itself
     # (_ask_the_kind): the model is then told what is true of it
@@ -12229,7 +12230,8 @@ class ConversationRouter(RouterInterface):
         calls on reused executor threads. No binding spans an await. Results
         built without routing keep the conversation's existing classification.
         """
-        notes = {"_last_semantic_score": result.route_confidence}
+        notes = {"_last_semantic_score": result.route_confidence,
+                 "_classified_words": getattr(result, "classified_words", False) is True}
         query_type = result.query_type or getattr(self, "_current_query_type", "")
         if query_type:
             notes["_current_query_type"] = query_type
@@ -12458,6 +12460,8 @@ class ConversationRouter(RouterInterface):
                 user_input, conversation_active=conversation_active,
                 decide_only=decide_only, review_callback=review_callback)
             result.query_type = getattr(self, "_current_query_type", "")
+            # Keep the decision on the request, never on conversation history.
+            result.classified_words = readings.pop("_classified_words", False)
             # Helpers outside route() still see this conversation's completed
             # readings. An overlapping request uses its own mapping, and the
             # browser takes its classification and score from its own result.
@@ -13195,6 +13199,12 @@ class ConversationRouter(RouterInterface):
             if not why:
                 named = self._named(dispatch.text)
                 kind = route_dispatch.kind_named(named.kind)
+                # A short reply can be the entire requested text even when
+                # no act card was claimed. Card routing still needs its own
+                # reading of the object below.
+                self._classified_words = bool(
+                    named.kind == "words" and kind and kind.mark is None
+                    and named.margin >= kind.least_margin)
                 from intergen import words_asked
                 writing = (words_asked.requested_text(turn.original_input)
                            and self._text_belongs_to_the_writer(turn, named))
@@ -33240,7 +33250,8 @@ class ConversationRouter(RouterInterface):
             messages.append(Message(role=MessageRole.USER,
                                     content=self._PREVENTIVE_GROUNDING_NOTE))
             _sources.append("preventive_grounding_note")
-        messages.append(Message(role=MessageRole.USER, content=self._with_its_opening(user_input)))
+        question = WordsRequest if self._classified_words else Message
+        messages.append(question(role=MessageRole.USER, content=self._with_its_opening(user_input)))
         _sources.append("question")
         # M1 (bullet 4): the prompt as THIS ASSEMBLY built it, with the source
         # of every message — the assembly's view, named so in the row. It is not

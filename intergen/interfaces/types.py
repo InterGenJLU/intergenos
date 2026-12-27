@@ -413,6 +413,8 @@ class RouteResult:
     # What the route found for the model, handed to a decide_only caller that
     # builds the request itself (see HandedOn). None = nothing handed on.
     handed_on: HandedOn | None = None
+    # A deferred writer needs the classifier decision for this request.
+    classified_words: bool = False
 
 
 @dataclass
