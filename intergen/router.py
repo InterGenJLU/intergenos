@@ -3300,6 +3300,19 @@ def _plain_writing(question: str) -> bool:
     if _act_card_described_text_asked(text, asks_for_an_act):
         return True
     words = _ACT_CARD_WORD.findall(text.lower())
+    # A note can be addressed to a person, but "to my desktop" is a
+    # destination. A report on this machine's usage needs a reading, too.
+    for i, word in enumerate(words):
+        if i < 2 or word not in ("my", "this", "the"):
+            continue
+        if (words[i - 1] in ("to", "into", "onto", "on", "in")
+                and _names_this_machine_itself(words[i:i + 2])):
+            return False
+        if (word in ("my", "this") and words[i - 1] in ("on", "of")
+                and re.fullmatch(r"(?:current )?" + _LOCAL_READING_NOUN
+                                 + r"(?: usage| level)?(?: now| today| please| for me)?",
+                                 " ".join(words[i + 1:]))):
+            return False
     # A note can name its recipient without asking for a file.
     if (words[:4] == ["write", "a", "note", "to"] and len(words) > 4
             and not (_ACT_CARD_TEXT_PLACES | _ACT_CARD_TEXT_JOINS).intersection(words)
