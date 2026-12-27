@@ -91,7 +91,7 @@ class NamedTargetIsHonouredTests(unittest.TestCase):
 
     def test_the_draft_content_travels_with_the_named_target(self):
         spec = _spec("write a script and save it to ~/bin/go.sh")
-        self.assertEqual(spec["args"]["content"], DRAFT)
+        self.assertEqual(spec["args"]["content"], "#!/bin/bash\necho hi\n")
         self.assertEqual(spec["tool"], "write_file")
 
 

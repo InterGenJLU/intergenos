@@ -3937,6 +3937,16 @@ def _cut(words: str) -> "tuple[str, str, str]":
     return (words[:opens.start()], opens.group(), words[opens.end():]) if opens else (words, "", "")
 
 
+# Only a final, single file operand. An earlier path or a further request
+# remains visible to every removal check, even when it names the same file.
+_SCRIPT_REQUEST = re.compile(
+    r"(?:write|create|make|draft|compose|generate) (?:me )?(?:(?:a|an|the|my) )?"
+    r"(?:\w+ ){0,3}script (?:to|that|which|for) ")
+_SCRIPT_DESTINATION = re.compile(
+    r"\bsave\s+(?:it|this|that|the\s+script)\s+(?:to|as|into)\s+"
+    r"(?P<quote>['\"]?)(?P<path>~?/(?:[\w-][\w.-]*/)+[\w-][\w.-]*)(?P=quote)[.!?]?$")
+
+
 def its_object_alone(text: str) -> str:
     """``text`` in lower case with the words blanked behind the one named file or
     folder an act in it is on ("in my home folder", "because my disk is full",
@@ -3946,6 +3956,11 @@ def its_object_alone(text: str) -> str:
     t = text.strip().lower()
     if _ERASES_IT.search(t):
         return t
+    if "script" in t and "save" in t:
+        destination = _SCRIPT_DESTINATION.search(t)
+        if destination and _SCRIPT_REQUEST.match(request_openings(t[:destination.start()])[0]):
+            start, end = destination.span("path")
+            t = t[:start] + " " * (end - start) + t[end:]
     own_home = os.path.expanduser("~").rstrip("/").lower()
     if own_home:
         t = re.sub(re.escape(own_home) + r"/(?=\.?\w)", "~/", t)

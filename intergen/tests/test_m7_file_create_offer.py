@@ -112,7 +112,7 @@ class GenerateAndSaveTests(unittest.TestCase):
         self.assertIsNotNone(r._pending_action_offer)
         cmd, tool, _orig, args = r._pending_action_offer
         self.assertEqual(tool, "write_file")
-        self.assertEqual(args["content"], self.ARTIFACT)   # the generated script
+        self.assertEqual(args["content"], 'print("Hello, World!")\n')
         self.assertTrue(args["path"].endswith("script.py"))  # python → .py default
 
     def test_skips_honesty_fallback(self):

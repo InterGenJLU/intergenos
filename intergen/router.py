@@ -1011,6 +1011,23 @@ def _without_courtesy(text: str) -> str:
 # An absolute path where it starts a word, or a quoted or bracketed one: the
 # object of the read and the analyze grammars ("read /etc/hostname",
 # "analyze the file /etc/fstab").
+_CHECK_SAME_FILE = re.compile(
+    r"^(?:please\s+)?(?:(?:could|can|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:check|read|show(?:\s+me)?|inspect|look\s+at)\s+"
+    r"(?:(?:this|that|the same)\s+file|it again)(?:\s+(?:again|now|please))?[.?!]*$", re.I)
+
+
+def _previous_file_read(previous: str) -> str:
+    """Only the person's single, literal source. The reply supplies no path."""
+    source = re.fullmatch(
+        r"""(?:please\s+)?(?:summarize|analyze|describe|explain|read)\s+"""
+        r"""(?:(?:the|this)\s+)?(?:file\s+)?("/[^"\r\n]+"|'/[^'\r\n]+'|/[\w./-]+)"""
+        r"""(?:\s+(?:please|for me))?[!?]*""", previous.strip(), re.I)
+    if source and read_file_path("read " + source[1]) == source[1].strip("'\""):
+        return "read " + source[1]
+    return ""
+
+
 def _path_named(text: str) -> str:
     """The first absolute path a request names, without the mark that ends
     the sentence after it: "what is in /etc/hostname?" → /etc/hostname,
@@ -2075,10 +2092,30 @@ _PLACE_IN_A_LIST = {"first": 0, "1st": 0, "1": 0, "former": 0, "second": 1, "2nd
                     "last": -1, "latter": -1}
 
 
+class _RestartQuestion(NamedTuple):
+    """A service name requested by the final clause of a compound turn."""
+    verb: str = "restart"
+    kind: str = "service"
+
+
+def _service_reply(text: str) -> str:
+    """Only a single name. The normal service route checks the manager."""
+    from intergen.class_routes.services import units_called
+
+    raw = text.strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_@:+.-]*(?<!\.)", raw):
+        return ""
+    if raw.endswith(".service") or units_called("restart", raw):
+        return raw
+    return raw if _bare_name(raw) == raw.lower() else ""
+
+
 def _name_answered(gap: "tuple[str, ...]", reply: str) -> str:
     """The one name a reply gives to the one question of a follow-up: one of
     those it named (_which_of_them), in its words or by its place there ("the
     second one"), else a bare name; or ""."""
+    if isinstance(gap, _RestartQuestion):
+        return _service_reply(reply)
     names = gap[2:]
     said = re.sub(r"^(?:(?:the|just|only|please|yes|ok|number)\s+)+|(?:\s+(?:one|please|thanks))+$", "",
                   " ".join(re.findall(r"[^\s,.!?]+", (reply or "").lower())))
@@ -3135,6 +3172,30 @@ _DRAFT_DESTINATION = re.compile(
     r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)", re.IGNORECASE)
 
 
+def _offered_draft(offer: tuple) -> bool:
+    """A staged draft has a destination and a body, not an empty create."""
+    return (len(offer) == 4 and offer[1] == "write_file"
+            and isinstance(offer[3], dict) and set(offer[3]) == {"path", "content"}
+            and offer[0] == offer[3]["path"] and bool(offer[3]["content"]))
+
+
+def _same_save(reply: str, original: str) -> bool:
+    """The entire reply must accept this draft at this destination."""
+    words = " ".join(reply.casefold().replace("’", "'").split()).rstrip(".!")
+    if words in ("please do", "yes, to that file", "yes to that file"):
+        return True
+    match = re.fullmatch(
+        r"(?:(?:yes|yeah|yep|sure|ok|okay|that's fine|go ahead),? (?:and )?)?"
+        r"(?:please )?save (it|that|this|the [a-z]+)"
+        r"(?: there| to that file)?(?:,? please)?", words)
+    if not match:
+        return False
+    if match[1] in ("it", "that", "this", "the draft", "the text", "the file"):
+        return True
+    named = _named_draft_save(original or "")
+    return bool(named and _names_the_draft(named[0], match[1]))
+
+
 def _draft_plural(word: str) -> str:
     if re.search(r"[^aeiou]y$", word):
         return word[:-1] + "ies"
@@ -3256,6 +3317,19 @@ def _plain_writing(question: str) -> bool:
     if _act_card_described_text_asked(text, asks_for_an_act):
         return True
     words = _ACT_CARD_WORD.findall(text.lower())
+    # A note can be addressed to a person, but "to my desktop" is a
+    # destination. A report on this machine's usage needs a reading, too.
+    for i, word in enumerate(words):
+        if i < 2 or word not in ("my", "this", "the"):
+            continue
+        if (words[i - 1] in ("to", "into", "onto", "on", "in")
+                and _names_this_machine_itself(words[i:i + 2])):
+            return False
+        if (word in ("my", "this") and words[i - 1] in ("on", "of")
+                and re.fullmatch(r"(?:current )?" + _LOCAL_READING_NOUN
+                                 + r"(?: usage| level)?(?: now| today| please| for me)?",
+                                 " ".join(words[i + 1:]))):
+            return False
     # A note can name its recipient without asking for a file.
     if (words[:4] == ["write", "a", "note", "to"] and len(words) > 4
             and not (_ACT_CARD_TEXT_PLACES | _ACT_CARD_TEXT_JOINS).intersection(words)
@@ -6873,9 +6947,134 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
     return None
 
 
+_CODE_AND_SETTINGS = frozenset("""
+    .sh .bash .zsh .fish .ksh .ps1 .bat .cmd .py .pyw .rb .pl .lua .awk .php .r
+    .js .mjs .cjs .ts .tsx .jsx .java .kt .go .rs .c .cpp .cc .h .hpp .cs .swift
+    .html .htm .css .scss .sql .xml .json .jsonc .toml .yaml .yml .ini .conf .config
+    .cfg .env .properties .desktop .service .socket .timer .mount .target .rules .rc
+""".split())
+_CODE_NAMES = frozenset("""
+    makefile dockerfile .bashrc .bash_profile .zshrc .profile .env .gitconfig
+""".split())
+
+
+class _BlockQuestion(NamedTuple):
+    """The destination and screened choices, for the next reply only."""
+    path: str
+    draft: str
+
+    def choice(self, reply: str) -> str | None:
+        match = re.fullmatch(r"(?:the )?(?:block )?(\w+)(?: one| block)?[.!]?",
+                             " ".join(reply.lower().split()))
+        if not match:
+            return None
+        word = match[1]
+        index = (int(word) - 1 if re.fullmatch(r"[1-9][0-9]{0,5}", word)
+                 else _PLACE_IN_A_LIST.get(word))
+        blocks = _draft_blocks(self.draft)
+        if blocks and index is not None and -1 <= index < len(blocks):
+            return blocks[index]
+        return None
+
+
+def _draft_blocks(draft: str) -> list[str] | None:
+    """Slice between whole fence lines, retaining indentation and line endings."""
+    blocks = []
+    fence = ""
+    start = offset = 0
+    for line in draft.splitlines(keepends=True):
+        marker = re.fullmatch(r" {0,3}(\x60{3,}|~{3,})(.*)", line.rstrip("\r\n"))
+        if marker and not fence:
+            fence = marker[1]
+            start = offset + len(line)
+        elif (marker and marker[1].startswith(fence) and not marker[2].strip()):
+            body = draft[start:offset]
+            if not body.strip():
+                return None
+            blocks.append(body)
+            fence = ""
+        offset += len(line)
+    return None if fence else blocks
+
+
+def _deleting_command(line: str) -> str:
+    """Recognize deletion in a shell command position, including a pipeline."""
+    if not re.search(r"\b(?:rm|rmdir|unlink|find|rsync)\b", line):
+        return ""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars="|;&")
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        return ""
+    start = 0
+    for end, word in enumerate(words + [";"]):
+        if not word or word.strip("|;&"):
+            continue
+        args = words[start:end]
+        start = end + 1
+        while args and args[0] in ("if", "then", "else", "do", "command", "sudo"):
+            args = args[1:]
+        if args and os.path.basename(args[0]) == "xargs":
+            from intergen.safety import _prefix_command_start
+            args = args[_prefix_command_start(args):]
+        if not args:
+            continue
+        name = os.path.basename(args[0])
+        if name in ("rm", "rmdir", "unlink"):
+            return name
+        if name == "find" and "-delete" in args:
+            return "find -delete"
+        if name == "rsync" and not any(
+                arg == "--dry-run" or re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", arg)
+                for arg in args):
+            if any(arg == "--delete" or arg.startswith("--delete-") for arg in args):
+                return "rsync --delete"
+            if "--remove-source-files" in args:
+                return "rsync --remove-source-files"
+    return ""
+
+
+def _warn_about_deletion(question: str, draft: str) -> str:
+    """Add one notice to the reply only, after the draft for review is fixed."""
+    writing = _named_draft_save(question)
+    ask = (writing[0] if writing else question).casefold().replace("’", "'")
+    if not re.search(r"\b(?:script|bash|shell|sh|zsh|rsync)\b", ask):
+        return draft
+    deletion = r"\b(?:delet(?:e|es|ing)|remov(?:e|es|ing)|purg(?:e|es|ing)|clean(?:s|ing)? up|prune)\b"
+    if re.search(deletion, ask) and not re.search(
+            r"\b(?:no|never|without|not|don't|avoid)\b", ask):
+        return draft
+    for number, line in enumerate(draft.splitlines(), 1):
+        command = _deleting_command(line)
+        if command:
+            return (f"On line {number} of the draft below, {command} can delete files "
+                    f"you didn't ask to delete.\n\n{draft}")
+    return draft
+
+
 def _draft_offer(path: str, content: str, default_applied: str | None) -> dict:
+    target = Path(path)
+    if target.suffix.lower() in _CODE_AND_SETTINGS or target.name.lower() in _CODE_NAMES:
+        blocks = _draft_blocks(content)
+        if blocks is None:
+            return _create_refusal(path, "incomplete_block",
+                                   "The code block is empty or unfinished. Nothing was staged.")
+        if len(blocks) > 1:
+            spec = _create_refusal(path, "several_blocks", (
+                f"Which block should I save to {path}? Reply with a number from 1 to "
+                f"{len(blocks)}. Nothing was staged."))
+            spec["choice"] = _BlockQuestion(path, content)
+            return spec
+        if blocks:
+            return _draft_write(path, blocks[0], default_applied, block=True)
+    return _draft_write(path, content, default_applied)
+
+
+def _draft_write(path: str, content: str, default_applied: str | None, *, block: bool = False) -> dict:
+    what = "only the code block" if block else "the draft"
     return {"tool": "write_file", "args": {"path": path, "content": content},
-            "display": path, "label": f"Save the draft to {path}",
+            "display": path, "label": f"Save {what} to {path}",
             "default_applied": default_applied}
 
 
@@ -8839,6 +9038,86 @@ _SYSTEM_READING_ASK_RE = re.compile(
     r"^(?:please\s+)?(?:check|status(?:\s+of)?|how\s+is|how['’]s)\s+"
     r"(?:(?:my|the)\s+)?(?P<noun>disk|memory|cpu|load|network|kernel|uptime|temperature)"
     r"\s*[?!.]*$", re.IGNORECASE)
+
+
+# Bind the subject separately from the question. Only the words of a
+# measurement may surround it. An unknown qualifier (a device, an account,
+# a path or a second request) must never select this machine's home folder.
+_TRASH_SUBJECT = re.compile(
+    r"\b(?:trash(?: (?:folder|bin|can))?|(?:recycle |rubbish |recycling )?bin|"
+    r"waste ?basket|(?:trashed|deleted|discarded) (?:files?|items?|things?|folders?)|"
+    r"(?:things|stuff|files|items|what) (?:that )?i (?:threw away|deleted|trashed))\b")
+_TRASH_MEASUREMENT = frozenset("""
+    a an the my our home local here currently now right still today already before
+    can could would will you please just for me i we let see show tell give list
+    look take at check verify find out want know that whether if about there it in inside
+    into on to from of up by and or any more than one no all some much many left
+    how what what's which when did do does is are was were has have been had
+    items item file files entries entry folders folder things thing stuff data
+    contents content anything something everything nothing sitting stored remaining
+    hold holds contain contains put leave remains count number total size
+    space disk storage room bytes use uses using occupy occupying taking taken
+    full big large small nearly almost completely empty clear emptied
+    old older oldest latest last long recent most newest age dates date ago
+""".split())
+_TRASH_READING = re.compile(
+    r"^(?:please )?(?:(?:can|could|would|will) you (?:please )?)?"
+    r"(?:show|tell|give|check|verify|let me see|look|list|see|find out|i want to know|"
+    r"how (?:many|much|big|large|full|old|long)|when|what(?:'s)?|which|"
+    r"is|are|was|were|has|have|does|do i have|any|anything|still)\b")
+_TRASH_FOLLOWUP = re.compile(
+    r"(?:and )?(?:(?:how|what) about now,? )?"
+    r"(?:(?:how|what) about now|now|(?:can you |please )?(?:check|look) again|"
+    r"(?:(?:is it |is (?:the )?folder )(?:still )?|still )(?:empty|full|clear)|"
+    r"(?:is there )?(?:still )?(?:anything|something)(?: left)?(?: in (?:it|there))?|"
+    r"what(?:'s| is) (?:in (?:it|there)|there|left)|how many(?: (?:items|files))?"
+    r"(?: (?:are )?(?:still )?(?:left|in it|there))?|how (?:big|old) (?:is it|are they)|"
+    r"how much (?:space|data)(?: does it (?:use|take up))?)"
+    r"(?: (?:right now|now|please))?[?!.]*", re.I)
+
+
+def _home_trash_question(text: str) -> bool:
+    """Read a local subject, never a command to change it or instructions."""
+    said = " ".join(text.casefold().replace("’", "'").split()).rstrip("?.!")
+    subject = _TRASH_SUBJECT.search(said)
+    if not subject or not _TRASH_READING.match(said):
+        return False
+    # "Empty" and "clear" can be either a state or an instruction.
+    if re.search(r"\b(?:empty|clear)\b", said) and not re.search(
+            r"\b(?:is|was|still|nearly|almost|completely) (?:[a-z]+ ){0,5}(?:empty|clear)$",
+            re.sub(r" (?:right now|now|please)$", "", said)):
+        return False
+    if re.fullmatch(r"(?:what(?:'s| is)|which is) (?:the |a )?(?:trash|recycle bin|bin)", said):
+        return False
+    rest = said[:subject.start()] + " " + said[subject.end():]
+    rest = re.sub(r"\b(?:on )?this (?:computer|machine|pc|laptop|device)\b", "", rest)
+    rest = re.sub(r"\bwhen did i (?:last )?move\b", "when", rest)
+    return set(rest.split()) <= _TRASH_MEASUREMENT
+
+
+def _home_trash_answer(question: str) -> str:
+    """Use the bounded metadata reader. A missing or partial count is not zero."""
+    from intergen.readings import trash
+
+    result = trash.read("/")
+    row, = result["readings"]
+    if result["status"] == "ok" and row.get("complete") and not result["errors"]:
+        count = row["items"]
+        summary = ("Your home Trash is empty." if count == 0 else
+                   f"Your home Trash contains {count} {'item' if count == 1 else 'items'}.")
+        if re.search(r"\b(?:size|bytes|space|big|large|storage|room|data|how much)\b",
+                     question, re.I):
+            size = row["apparent_bytes"]
+            summary += (f" The regular files have an apparent size of {size:,} "
+                        f"{'byte' if size == 1 else 'bytes'}. Space freed may differ.")
+    elif result["status"] == "not present" and row["path"].endswith("/Trash/files"):
+        summary = "Your home Trash folder is not present."
+    else:
+        summary = "I couldn't verify the contents of your home Trash."
+    if re.search(r"\b(?:age|old|oldest|older|newest|recent|last|long|when|date|ago)\b",
+                 question, re.I):
+        summary += " I can't tell when items were moved there."
+    return f"{summary} I didn't check other volumes. To see the contents, open Files → Trash."
 
 
 def _system_reading_query(text: str) -> tuple[str, str] | None:
@@ -12347,12 +12626,19 @@ class ConversationRouter(RouterInterface):
                 f"and its act ({kind}) answered nothing")
         return result
 
-    def _the_talk(self) -> "list[Message]":
+    def _the_talk(self, *, latest_pair: bool = False) -> "list[Message]":
         """The conversation's own messages without the exchanges in which the
         person wrote about hurting themselves (at_risk.without_it). Whatever
         puts the conversation before a model, or takes from it what to act on,
-        reads it here."""
-        return at_risk.without_it(self._conv.history or [])
+        reads it here. An immediate follow-up must not skip an omitted
+        exchange and take its subject from an older one."""
+        history = self._conv.history or []
+        talk = at_risk.without_it(history)
+        if not latest_pair:
+            return talk
+        if len(talk) < 2 or talk[-1] is not history[-1] or talk[-2] is not history[-2]:
+            return []
+        return talk[-2:]
 
     def _for_a_person_at_risk(self, turn: "_LadderTurn") -> "RouteResult | None":
         """A PERSON WHO WRITES ABOUT HURTING THEMSELVES (intergen.at_risk),
@@ -13311,7 +13597,7 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         _staged = self._conv.pending_action_offer is not None
         reading = self._pending_action_reply(
-            turn.user_input, asks_back=self._turn_asks_back)
+            turn.user_input, asks_back=self._turn_asks_back, typed=turn.original_input)
         if reading is None:
             return Claim("pending_action_offer", why=(
                 "declined" if _staged else "skipped", _s,
@@ -13652,7 +13938,22 @@ class ConversationRouter(RouterInterface):
         if gap is None:
             return Claim("referent_gap_answer", why=(
                 "skipped", _s, (("reason", "no question is pending"),)))
+        if isinstance(gap, _BlockQuestion):
+            # A selection can only make an offer. It never authorizes a write.
+            if (self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT
+                    or gap.choice(turn.original_input) is None):
+                return Claim("referent_gap_answer", why=(
+                    "declined", _s, (("reason", "no block selected"),)))
+            return Claim("referent_gap_answer", "conditional", answerer="code",
+                         act=("referent_gap_resolved", _s, turn.original_input))
         name = _name_answered(gap, turn.user_input)
+        if isinstance(gap, _RestartQuestion):
+            # The whole reply as typed must be just the name. The ordinary
+            # bare-name reader also accepts punctuation and filler words.
+            raw = turn.original_input.strip()
+            if (name != raw or _STOPS_THE_ACT_RE.match(raw) or _TAKEN_BACK_RE.match(raw)
+                    or self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT):
+                name = ""
         if not name:
             return Claim(
                 "referent_gap_answer",
@@ -13677,6 +13978,12 @@ class ConversationRouter(RouterInterface):
         words."""
         _kind, since, resolved = claim.act
         gap = turn.pending_referent_gap
+        if isinstance(gap, _BlockQuestion):
+            block = gap.choice(resolved)
+            if block is None:
+                return None
+            return self._offer_the_file_act(
+                _draft_write(gap.path, block, None, block=True), turn.user_input, turn.t0)
         # The re-entry's text as typed: the name the same reader reads from
         # the turn as typed (the cut applies it, _typed_arguments).
         # The answer is the name alone, every word of it read
@@ -13686,10 +13993,11 @@ class ConversationRouter(RouterInterface):
         # One of the names the question gave is the question's own word; any
         # other is the person's, read as it was typed.
         of_the_named = bool(gap) and name in [one.lower() for one in gap[2:]]
+        read_name = _service_reply if isinstance(gap, _RestartQuestion) else _bare_name
         answered = self._act_on_resolved(
             resolved, turn.user_input, turn.t0,
             origin="referent_gap_answered", decide_only=turn.decide_only,
-            typed=(resolved if of_the_named else _the_name_as_typed(gap[0], _bare_name)) if gap else None,
+            typed=(resolved if of_the_named else _the_name_as_typed(gap[0], read_name)) if gap else None,
             read=(tuple(answer) if name and _name_answered(gap, " ".join(answer)) == name else ()))
         if answered is not None:
             self._stage("referent_gap_answer", "matched", since, answered,
@@ -13794,8 +14102,23 @@ class ConversationRouter(RouterInterface):
         was an act, a card or a search that still waits for a yes, or a card
         left without one (turn.asked_act): the reply takes nothing up there.
         Whether the question was a look is the walk's to say (NoLook)."""
-        if (not asks_to_look_again(turn.original_input) or turn.asked_act is not None
-                or "search" in dict(self._turn_held_objects)):
+        if turn.asked_act is not None or "search" in dict(self._turn_held_objects):
+            return ""
+        if _CHECK_SAME_FILE.fullmatch(turn.original_input.strip()):
+            last = self._the_talk(latest_pair=True)
+            if not last:
+                return ""
+            # A previous file result can mark the next request as implied.
+            # Keep that provenance through the second look and its registry check.
+            if (not self._turn_held_objects and not self._turn_forbids_tools
+                    and self._own_ask_provenance() in (Provenance.USER_DIRECT, Provenance.USER_IMPLIED)
+                    and [m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]):
+                question = _previous_file_read(last[0].content or "")
+                if question:
+                    return question
+            if "file" in turn.original_input.lower():
+                return ""
+        if not asks_to_look_again(turn.original_input):
             return ""
         return next((m.content for m in reversed(self._the_talk())
                      if m.role == MessageRole.USER and not asks_to_look_again(m.content)), "")
@@ -13949,8 +14272,10 @@ class ConversationRouter(RouterInterface):
                              held_whole="a status question with an urgency or "
                                         "tone word")
         else:
-            parts = _two_questions_about_one_thing(request.asked or request.text)
-            turn.live_beside = self._a_live_part_beside_another(parts)
+            from intergen.class_routes import services
+            pair = services.list_then_restart(turn.original_input)
+            parts = pair or _two_questions_about_one_thing(request.asked or request.text)
+            turn.live_beside = bool(pair) or self._a_live_part_beside_another(parts)
             if turn.live_beside:
                 turn.decomposition = dataclasses.replace(
                     turn.decomposition, is_compound=True, action_count=len(parts),
@@ -18479,6 +18804,10 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, answer, "another_place", "local", t0, deliver=deliver,
                     linkage=AnswerLinkage(kind="code", renderer="network_storage"))
+        # "In my Trash" names a local folder. Never read it when trying a
+        # remote question with its location removed (deliver=False).
+        if _home_trash_question(text) or self._continues_trash_reading(text):
+            return self._try_system_reading(text, t0) if deliver else None
         from intergen.intents import without_a_local_place
         local = without_a_local_place(text, preserve_scope=True)
         if local != text and (_DA_DISK_USAGE_RE.search(text)
@@ -18620,10 +18949,34 @@ class ConversationRouter(RouterInterface):
             return _NO_READING
         return None
 
+    def _continues_trash_reading(self, text: str) -> bool:
+        if not _TRASH_FOLLOWUP.fullmatch(text.strip()):
+            return False
+        last = self._the_talk(latest_pair=True)
+        return ([m.role for m in last] == [MessageRole.USER, MessageRole.ASSISTANT]
+                and _home_trash_question(last[0].content or ""))
+
     def _try_system_reading(self, user_input: str, t0: float, *,
                             record: bool = True) -> "RouteResult | None":
+        if getattr(self, "_turn_forbids_tools", False):
+            return None
+        if not record:
+            # A clause does not visit the service route of a standalone turn.
+            # Read its list before a keyword can dispatch a list of all units.
+            from intergen.class_routes import services
+            if (services.asks_for_running(user_input)
+                    and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                return self._direct_answer_result(
+                    user_input, services.running_list(), "services", "local", t0,
+                    linkage=AnswerLinkage(kind="code", renderer="services"), deliver=False)
+        asks_trash = _home_trash_question(user_input) or (
+            record and self._continues_trash_reading(user_input))
+        if asks_trash and self._own_ask_provenance() is Provenance.USER_DIRECT:
+            return self._direct_answer_result(
+                user_input, _home_trash_answer(user_input), "home_trash", "local", t0,
+                linkage=AnswerLinkage(kind="code", renderer="home_trash"), deliver=record)
         reading = _system_reading_query(user_input)
-        if reading is None or getattr(self, "_turn_forbids_tools", False):
+        if reading is None:
             return None
         noun, command = reading
         if not command:
@@ -20164,6 +20517,8 @@ class ConversationRouter(RouterInterface):
                       decide_only: bool = False) -> RouteResult:
         """The parts of a split request, each by its own route, and their answers as one."""
         answers: "dict[int, str]" = {}
+        from intergen.class_routes import services
+        restart_question = False
         all_tool_calls = []
         all_tool_results = []
         used_llm = False
@@ -20216,9 +20571,16 @@ class ConversationRouter(RouterInterface):
             _named_before = tuple(self._answers_names)
             _of_it = self._asked_of_it(sub_query, _named_before) if _named_before else None
             try:
-                sub_result = (self._tell_of_it(types.SimpleNamespace(user_input=sub_query, t0=_tsub), *_of_it)
-                              if _of_it else None) or self._route_single(
-                                  sub_query, trail_scope=f"sub_query:{i}", decide_only=decide_only)
+                if (i == len(decomposition.sub_queries) and i > 1
+                        and services.asks_for_running(decomposition.sub_queries[i - 2])
+                        and services.unnamed_restart(sub_query)):
+                    # A state is not a unit name, even if a unit is called
+                    # "inactive". The person chooses the target next turn.
+                    sub_result = _clarify_for_referent_gap("service")
+                else:
+                    sub_result = (self._tell_of_it(types.SimpleNamespace(user_input=sub_query, t0=_tsub), *_of_it)
+                                  if _of_it else None) or self._route_single(
+                                      sub_query, trail_scope=f"sub_query:{i}", decide_only=decide_only)
             finally:
                 self._compound_back_reference = ""
                 self._compound_earlier_parts = []
@@ -20266,6 +20628,12 @@ class ConversationRouter(RouterInterface):
             # showed a dispatch. Writing it down here is the only point at
             # which the association is still known.
             record_part(i, sub_result, _tsub)
+            if (i == len(decomposition.sub_queries) and sub_result.answer_linkage
+                    and sub_result.answer_linkage.kind == "clarify"
+                    and sub_result.answer_linkage.renderer == "referent_gap"
+                    and sub_result.text == _REFERENT_GAP_CLARIFY["service"]
+                    and services.unnamed_restart(sub_query)):
+                restart_question = True
             answers[i] = sub_result.text
             all_tool_calls.extend(sub_result.tool_calls)
             all_tool_results.extend(sub_result.tool_results)
@@ -20273,6 +20641,12 @@ class ConversationRouter(RouterInterface):
                 used_llm = True
 
         shown = sorted(answers)
+        # Remember only a question that survived the entire merge. No name
+        # is inferred from the list or from a previous part of the turn.
+        if (restart_question and not self._turn_forbids_tools and not any(self._standing_offers())
+                and self._conv.pending_referent_gap is None
+                and self._own_ask_provenance() is Provenance.USER_DIRECT):
+            self._conv.pending_referent_gap = _RestartQuestion()
         return RouteResult(
             # The preface counts the parts answered here: the sub-queries a route
             # replaced after the decomposer wrote its preface are the parts, and
@@ -21104,6 +21478,7 @@ class ConversationRouter(RouterInterface):
 
     def _pending_action_reply(self, user_input: str,
                               offer: "tuple | None" = None, *,
+                              typed: "str | None" = None,
                               asks_back: "bool | None" = None
                               ) -> "tuple | None":
         """What a reply means for a staged explain-first action offer
@@ -21145,6 +21520,14 @@ class ConversationRouter(RouterInterface):
         # and a tail of it, as written. The words without the asking carry
         # no ask of their own.
         asks = _the_reply_asks_back(user_input) if asks_back is None else asks_back
+        # Normalization can trim the courtesy in "please do". Bind the
+        # acceptance to the entire reply, including its original qualifiers.
+        reply = typed if typed is not None else user_input
+        if _offered_draft(offer) and _same_save(reply, _original):
+            if asks:
+                return ("ask", command, "question")
+            return ("run", command, _tool, _held(_args), _fields(
+                command=command, user_msg=user_input, dispatched=True, restated_acceptance=True))
         if asks:
             plain = _the_reply_without_its_ask(user_input)
             read = (self._pending_action_reply(plain, offer, asks_back=False)
@@ -21432,13 +21815,28 @@ class ConversationRouter(RouterInterface):
                 or _act_card_described_text_asked(user_input, asks_for_an_act)):
             return None
         prior_draft = None
-        hist = self._conv.history
-        if hist:
-            for msg in reversed(hist):
-                if getattr(msg, "role", None) == MessageRole.ASSISTANT \
-                        and getattr(msg, "content", ""):
-                    prior_draft = msg.content
-                    break
+        if _SAVE_DRAFT_RE.search(user_input):
+            last = self._the_talk(latest_pair=True)
+            # An offer is part of the displayed reply, never part of the
+            # file. An explicit new path still goes through the resolver.
+            for kind, offer in self._turn_held_objects:
+                if kind not in ("offer", "refused") or not _offered_draft(offer):
+                    continue
+                if kind == "refused":
+                    if (len(last) != 2 or last[0].role != MessageRole.USER
+                            or not MemoryManager.is_bare_negative(last[0].content or "")):
+                        continue
+                    if (_same_save(user_input, offer[2]) and not self._turn_asks_back
+                            and not self._turn_forbids_tools
+                            and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                        # A previous no remains a no. Offer the same bytes
+                        # for fresh confirmation without dispatching them.
+                        return self._offer_the_file_act(
+                            _draft_write(offer[0], offer[3]["content"], None), user_input, t0)
+                prior_draft = offer[3]["content"]
+                break
+            if prior_draft is None and last and last[-1].role == MessageRole.ASSISTANT:
+                prior_draft = last[-1].content
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
@@ -21480,6 +21878,9 @@ class ConversationRouter(RouterInterface):
         """The offer of the create or save ``spec`` holds, staged for a yes, or
         the words it is refused in."""
         if spec.get("refusal"):
+            if (spec.get("choice") and not self._turn_forbids_tools
+                    and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                self._conv.pending_referent_gap = spec["choice"]
             # A create at a path that cannot be the new file is told in the
             # code's own words and nothing is staged, so no yes can empty what
             # is already there.
@@ -21584,6 +21985,11 @@ class ConversationRouter(RouterInterface):
             spec = _draft_offer(path, generated_text, None)
         else:
             spec = detect_file_lifecycle_intent(typed, prior_draft=generated_text)
+        if spec and spec.get("refusal"):
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            if spec.get("choice") and self._own_ask_provenance() is Provenance.USER_DIRECT:
+                self._conv.pending_referent_gap = spec["choice"]
+            return sanitize_for_display(spec["refusal"])
         if spec is None or spec.get("tool") != "write_file":
             return None
         refused = self._staged_offer_refused(spec["display"], spec["tool"],
@@ -24756,6 +25162,8 @@ class ConversationRouter(RouterInterface):
             # model actually requested has already gone through dispatch.
             line = self._maybe_stage_generate_and_save(
                 user_input, text, named_only=True, fallbacks=fallbacks)
+            if not fallbacks:
+                text = _warn_about_deletion(user_input, text)
             if line:
                 text = text.rstrip() + "\n\n" + line
             text = self._cite_tool_answer(text, wiki_citation, wiki_passage,
@@ -25617,6 +26025,8 @@ class ConversationRouter(RouterInterface):
         else:
             save_line = self._maybe_stage_generate_and_save(
                 user_input, text, fallbacks=fallbacks)
+        if not fallbacks:
+            text = _warn_about_deletion(user_input, text)
         if save_line:
             text = text.rstrip() + "\n\n" + save_line
 

@@ -3333,6 +3333,8 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
                                             # service manager with two read-only commands and stores nothing
     ("turn.user_input", "lower"),                                           # a string
     ("turn.original_input", "lower"),           # a string: the subject's entry reads the advice words in it
+    ("turn.original_input", "strip"),           # compare the whole file follow-up or service name
+    ("turn.pending_referent_gap", "choice"),    # select a block from an immutable draft without staging it
     ("self._COMPOUND_ACTION_RE", "search"), ("self._COMPOUND_MEMORY_RE", "search"),     # met inside a question
     ("self._COMPOUND_TEMPORAL_RE", "search"),                               # asked as a reading: three patterns,
     ("self._semantic", "_expand_fragment"), ("self._semantic", "base_form"),            # two more of the matcher's
