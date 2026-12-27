@@ -75,7 +75,7 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, wants_one_capture, without_another_place)
-from intergen.memory import (MemoryManager, PointsAt, _FORGET_DECLINED, _RESET_RE,
+from intergen.memory import (MemoryManager, PointsAt, _FORGET_DECLINED, _RESET_RE, asks_for_what_was_told,
                              _ForgetDeclined, _said_as_a_forget,
                              fact_cache_text, fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -19359,6 +19359,11 @@ class ConversationRouter(RouterInterface):
         from intergen.class_routes import attached_devices, connection
         link = connection.question(original_input or text, behind_talk=bool(self._the_talk()))
         if link is not None:
+            told = connection.told_name(original_input or text, self._facts_kept())
+            if told:
+                return self._direct_answer_result(
+                    user_input, told, "connection", "local", t0,
+                    AnswerLinkage(kind="code", renderer="memory_template"))
             return self._direct_answer_result(user_input, link, "connection", "local", t0)
         sound = attached_devices.sound_settings(original_input or text)
         if sound is not None:
@@ -21168,6 +21173,15 @@ class ConversationRouter(RouterInterface):
 
         return RouteResult(handled=False)
 
+    def _facts_kept(self) -> "list[tuple[str, str]]":
+        """What the person asked to have remembered, as (key, value), the newest first."""
+        if getattr(self, "_memory", None) is None:
+            return []
+        try:
+            return [(f.key, f.value) for f in self._memory.list_all()]
+        except Exception:  # a memory-store hiccup must not fail a turn
+            return []
+
     def _answer_from_stored_facts(self, user_input: str, *,
                                   strict: bool = False) -> str | None:
         """The stored facts the question names, rendered as a plain answer, or
@@ -21191,8 +21205,9 @@ class ConversationRouter(RouterInterface):
             if strict:
                 raise
             return None
-        matched = _lexical_fact_match(user_input, facts)
-        if not matched:
+        matched = _lexical_fact_match(re.sub(r"['’]s\b", "", user_input), facts)
+        if not matched or not asks_for_what_was_told(
+                user_input, [tuple(text.split(": ", 1)) for text in matched]):
             return None
         glass.emit("decision", "memory_recall_answer", detail={
             "query": user_input, "matched": len(matched),

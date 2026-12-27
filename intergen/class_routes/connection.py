@@ -129,6 +129,21 @@ _NETWORK_NAME = re.compile(
     rf"|what(?:'?s| is) {_THE_NETWORK}(?:'s)? (?:name|called|ssid)"
     rf"|what(?:'?s| is) the name of {_THE_NETWORK}(?: (?:i'm|i am|we're|we are) (?:on|using|connected to))?"
     r"|what(?:'?s| is) (?:my|the) ssid)")
+_CLOSING_NOW = re.compile(r" (?:right now|now|currently|at the moment)$")
+# The words a person files the network's name under. "Wifi password" is none of them.
+_NAME_KEPT = re.compile(
+    r"(?:(?:my|your|our|the) )?(?:(?:home|house|office|work|guest|own) )?"
+    r"(?:wi-?fi|wireless|network|ssid)(?: (?:network|name|ssid|network name))?(?: is called)?")
+
+
+def told_name(text: str, facts) -> str | None:  # noqa: ANN001
+    """The network's name as the person asked for it to be remembered, where the whole
+    question asks for that name; None otherwise. ``facts`` are (key, value) pairs, the
+    newest first. This machine's own reading holds no name (_online)."""
+    if not _NETWORK_NAME.fullmatch(_CLOSING_NOW.sub("", asked.in_short(text))):
+        return None
+    return next((f"{key[:1].upper()}{key[1:]} is {value.strip()}." for key, value in facts
+                 if _NAME_KEPT.fullmatch(" ".join(key.lower().split()))), None)
 
 
 def question(text: str, *, behind_talk: bool) -> str | None:
@@ -142,7 +157,7 @@ def question(text: str, *, behind_talk: bool) -> str | None:
     if re.fullmatch(r"(?:what|which) (?:web )?browser do i use for the (?:web|internet)", words):
         return ("To see your default browser, open Settings → Apps → Default Apps and look beside Web. "
                 "In a terminal, run `xdg-settings get default-web-browser`.")
-    words = re.sub(r" (?:right now|now|currently|at the moment)$", "", words)
+    words = _CLOSING_NOW.sub("", words)
     name = bool(_NETWORK_NAME.fullmatch(words))
     if not name and not _LINK.fullmatch(words):
         return None

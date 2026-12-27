@@ -155,6 +155,64 @@ _ANOTHERS_AFTER_RE = re.compile(
     r"|\s+of(?-i:(?:\s+[A-Z][\w.-]*)+)\s*$", re.IGNORECASE)
 
 
+# A STORED FACT ANSWERS THE QUESTION THAT ASKS FOR IT, and no other question about the
+# same thing. "My printer is an HP LaserJet" once answered whatever held "my" and
+# "printer": "is my printer on?", "why does my printer print blank pages?", and "can my dog
+# eat grapes?" got "Dog is called Rex." (2026-12-27). A question that asks for what was
+# told has no word left beside the thing's name, what was told of it and the words below,
+# which only ask. A word left over ("slow", "old", "space") is what the question is about,
+# and the store does not know it: the turn goes its own way, with the fact beside it.
+_ONLY_ASKS = frozenset("""
+what whats which who whos whose where wheres when whens a an the my mine our i im me we us you your is are am was were
+be been do does did have has had got get of to in on at from it its that this again still now currently and or so ok
+okay hey hi hello um well please thanks quick question one called named name use using used usually prefer preferred
+preference like liked favorite favourite want choose chose chosen pick picked set default current usual normal normally
+regular main own told tell said say gave give mentioned mention saved save stored store kept keep noted note remember
+remembered recall know remind earlier before kind type sort model brand make thing
+""".split())
+_TOLD_WORD_RE = re.compile(r"[^\W_]+(?:[.-][^\W_]+)*")
+_ASKS_OPENLY_RE = re.compile(
+    r"\b(?:what|which|who|whose|where|when)(?:['’]?s)?\b|\b(?:remind|tell)\s+me\b|"
+    r"\byou\s+(?:still\s+)?(?:know|remember|recall|have)\b|^\W*(?:recall|remember)\b", re.IGNORECASE)
+_ASKS_ANOTHER_THING_RE = re.compile(
+    r"\b(?:how|why)\b|\b(?:who|what)(?:['’]?s|\s+(?:is|has\s+been))?\s+(?:using|used|uses)\b", re.IGNORECASE)
+_ASKS_KINDLY_RE = re.compile(
+    r"\b(?:can|could|would|will)\s+you\s+(?=(?:please\s+)?(?:tell|remind|say|recall|remember)\b)", re.IGNORECASE)
+_SAYS_A_PLACE_RE = re.compile(
+    r"[/~]|\b(?:in|on|at|under|behind|beside|next|near|by|inside|above|below|room|floor|street|road)\b", re.IGNORECASE)
+_SAYS_A_TIME_RE = re.compile(
+    r"\d|\b(?:january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|noon|midnight|morning|evening|tomorrow|spring|summer|autumn|fall|winter)\b",
+    re.IGNORECASE)
+
+
+def _told_words(text: str) -> set[str]:
+    """The words of a text, without a possessive's ending or a plural's."""
+    words = _TOLD_WORD_RE.findall(re.sub(r"['’]s\b", "", text.lower()).replace("'", "").replace("’", ""))
+    return {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words}
+
+
+def asks_for_what_was_told(question: str, facts: "list[tuple[str, str]]") -> bool:
+    """Whether a question asks for these (key, value) facts themselves, the ones it names."""
+    if not facts or _ASKS_ANOTHER_THING_RE.search(question):
+        return False
+    question = _ASKS_KINDLY_RE.sub("", question)
+    asked = _told_words(re.sub(r"\bright\s+now\b", " ", question, flags=re.IGNORECASE))
+    keys = set().union(*(_told_words(key) for key, _ in facts))
+    values = set().union(*(_told_words(value) for _, value in facts))
+    asking = {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in _ONLY_ASKS}
+    if asked - keys - values - asking - _ONLY_ASKS:
+        return False
+    if not _ASKS_OPENLY_RE.search(question):
+        # "Is my dog called Rex?" is settled by what was told. "Is my wifi on?" is not.
+        return bool((asked & values) - keys - asking)
+    if re.match(r"\W*(?:\w+\W+){0,2}?where", question, re.IGNORECASE):
+        return any(_SAYS_A_PLACE_RE.search(value) or _SAYS_A_PLACE_RE.search(key) for key, value in facts)
+    if re.match(r"\W*(?:\w+\W+){0,2}?when", question, re.IGNORECASE):
+        return any(_SAYS_A_TIME_RE.search(value) for _, value in facts)
+    return True
+
+
 def _is_anothers_fact(key: str) -> bool:
     """True when the fact held under ``key`` is another owner's: "son's school"."""
     head = key.rfind(" ") + 1
