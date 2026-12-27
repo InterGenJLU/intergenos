@@ -35,7 +35,7 @@ def _walk(locked, monkeypatch):
     def run(tool, arguments):
         command = arguments["command"]
         reads.append(command)
-        assert shlex.split(command)[0] == "find"
+        assert shlex.split(command)[0] in ("find", "ls")
         return ToolResult(call_id="", name="run_command", success=True,
                           content=_Router()._run_fixed_command(command))
 

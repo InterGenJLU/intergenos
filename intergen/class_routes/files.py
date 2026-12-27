@@ -87,11 +87,11 @@ _FIND = _form(rf"(?:find|locate|search for|look for|{_SHOW}|do i have|are there|
 # Without a location the person's plural collection supplies the scope.
 # Keep folder questions ("where are my photos") with the folder reader.
 _HOME_FIND = _form(
-    rf"(?:find(?: me)?|locate|search for|look for|how many|do i have|(?:{_SHOW}|where are)"
-    r"(?! (?:all (?:of )?)?(?:my|our|the) (?:photos|pictures|videos)\b))"
-    r"(?: all(?: of)?)? (?:my|our) "
-    r"(?:(?P<kind>\.?pdf|picture|photo(?:graph)?|image|song|video|movie)(?:s| files)"
-    r"|(?P<media>music|audio) files|(?P<big>big|large) files|(?P<paper>pdf) documents)"
+    rf"(?:(?:find(?: me)?|locate|search for|look for|how many|do i have|are there|(?:{_SHOW}|where are)"
+    r"(?! (?:all (?:of )?)?(?:my|our|the) (?:photos|pictures|videos|music)\b))"
+    r" (?:all (?:of )?)?(?:my|our|any) |any )"
+    r"(?:(?P<kind>\.?pdf|picture|photo(?:graph)?|image|song|video|movie|spreadsheet|zip)(?:s| files)"
+    r"|(?P<media>music|audio)(?: files)?|(?P<big>big|large) files|(?P<paper>pdf) documents)"
     r"(?: do i have)?")
 # Where one of the person's folders is, which its path says, and all they have.
 _PLACE = (_form(rf"(?:where(?:'s|’s| is| are)|find|locate) (?:my|our) {_KNOWN} (?:folder|directory|dir)"),
@@ -418,7 +418,7 @@ def _search_folder(place: str) -> Path | None:
 _ACTION_PLACE = (r"(?:in|from|on) (?:my |the )?(?:home (?:folder|directory)|"
                  r"computer|downloads|documents|desktop|music|pictures|videos)(?: folder| directory)?")
 _BARE_ACTION = _form(
-    r"(?P<verb>read|show(?: me)?|summari[sz]e|delete|remove) "
+    r"(?P<verb>open|read|show(?: me)?|summari[sz]e|delete|remove) "
     rf"(?:(?:my|the) )?(?:file (?:(?P<before>{_ACTION_PLACE}) )?(?:called |named )?)?"
     rf'(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|"[\w][\w .-]*\.(?:{_ENDINGS})"|notes)'
     rf"(?: (?P<after>{_ACTION_PLACE}))?"
@@ -432,6 +432,24 @@ _FILE_FOLLOW_UP = _form(
     r"(?:what (?:do i (?:need|have) to|should i) (?:buy|bring|do|remember)"
     r"|what (?:does|did) (?:it|the file|the note) (?:say|mention)(?: about [\w -]+)?"
     r"|(?:make|put|say) (?:it|that) (?:in )?(?:one sentence|a single sentence|shorter))")
+
+
+def listed_file(text: str, question: str, reply: str) -> tuple[str, str, str] | None:
+    """An immediate reference to one item of a known folder listing."""
+    choice = re.fullmatch(r"(?:please )?open (?:the )?([\w-]+) one[.?!]*", text, re.I)
+    if not choice:
+        return None
+    for form in _LIST:
+        match = form.fullmatch(question)
+        if not match or not match["known"]:
+            continue
+        names = [name for name in re.findall(r"^- `([\w.-]+)`$", reply, re.M)
+                 if Path(name).stem.casefold() == choice[1].casefold() and "." in name]
+        if len(names) > 1:
+            return "choose", choice[1], "home"
+        if len(names) == 1 and named_action("open " + names[0]):
+            return "open", names[0], match["known"].lower().replace("photos", "pictures")
+    return None
 
 
 def file_follow_up(text: str) -> bool:
@@ -463,6 +481,8 @@ def named_action(text: str) -> tuple[str, str, str] | None:
     if verb in ("remove", "delete"):
         # Never supply a missing extension to an action that changes a file.
         return ("remove", name, place) if "." in name else None
+    if verb == "open" and "." in name:
+        return "open", name, place
     if "." not in name and not re.search(r"\bmy notes\b", text, re.I):
         return None
     return ("analyze_file" if verb.startswith("summari") else "read_file", name, place)

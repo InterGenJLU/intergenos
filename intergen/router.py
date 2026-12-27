@@ -22128,14 +22128,14 @@ class ConversationRouter(RouterInterface):
         return (f"I can {lead} for you. Say yes and I'll go ahead — you'll get the "
                 f"usual confirmation first. {RUNS_ON_THIS_MACHINE}")
 
-    def _file_by_name(self, user_input: str, t0: float) -> "RouteResult | None":
+    def _file_by_name(self, user_input: str, t0: float, listed=None) -> "RouteResult | None":
         """Use the person's original name for one gated lookup and one target."""
         from intergen.class_routes import files
         from intergen.outside_words import block, plain, quoted
         from intergen.spotlighting import for_the_person, is_wrapped, wrap_ingress_content
 
         typed = self._text_as_typed(user_input) or user_input
-        action = files.named_action(typed)
+        action = listed or files.named_action(typed)
         if action is None:
             return None
 
@@ -22144,7 +22144,13 @@ class ConversationRouter(RouterInterface):
                 user_input, text, "files", "local", t0,
                 linkage=AnswerLinkage(kind="code", renderer="files"))
 
-        if self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT:
+        # A folder listing marks the conversation. Only an explicit
+        # selection from that listing may be read in this case. The tool
+        # gates still see the watermark, and no action can be offered.
+        if listed is not None and action[0] == "choose":
+            return answer("Which file do you mean? Please give its full name, including the extension.")
+        selected = listed is not None and action[0] == "open"
+        if self._turn_forbids_tools or (not selected and self._own_ask_provenance() is not Provenance.USER_DIRECT):
             return answer("I didn't search your files. Please ask with the full path.")
         tool, name, place = action
         target = files.file_named(self, name, place)
@@ -22163,6 +22169,10 @@ class ConversationRouter(RouterInterface):
                 "tool": "run_command", "args": None, "display": command,
                 "label": f"Permanently delete the file {shown}"}, typed, t0)
 
+        if tool == "open":
+            if target.suffix.lower() not in (".txt", ".md", ".csv", ".rst", ".py"):
+                return answer(f"I found {shown}. Double-click it in Files to open it.")
+            tool = "read_file"
         # Read once through the registry. Its marked text belongs in a
         # model prompt. The person sees the file or the screened answer.
         read = self._run_fixed_call("read_file", {"path": path})
@@ -22204,7 +22214,13 @@ class ConversationRouter(RouterInterface):
             pair = self._the_talk(latest_pair=True)
             if len(pair) == 2 and files.answered_file(pair[0].content, pair[1].content):
                 return self._try_llm_freeform(user_input)
-        named = self._file_by_name(user_input, t0)
+        listed = None
+        typed = self._text_as_typed(user_input) or user_input
+        if "open" in typed.lower() and "one" in typed.lower():
+            pair = self._the_talk(latest_pair=True)
+            if len(pair) == 2:
+                listed = files.listed_file(typed, pair[0].content, pair[1].content)
+        named = self._file_by_name(user_input, t0, listed)
         if named is not None:
             return named
         note = _note_without_text(user_input)
