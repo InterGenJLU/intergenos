@@ -287,7 +287,7 @@ _POWERS_THE_COMPUTER = re.compile(
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
                         "pkm-update-failure", "pkm-repeat-update", "igos-release-support",
-                        "pkm-package-sources", "igos-first-steps", "igos-after-setup", "igos-final-check"})
+                        "pkm-package-sources", "pkm-update-one", "igos-first-steps", "igos-after-setup", "igos-final-check"})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -478,6 +478,13 @@ def named_outright(query: str) -> str:
     said = " ".join(query.replace("\u2019", "'").split())
     if asks_release_support(said):
         return "igos-release-support"
+    # A singular noun with no name asks how to choose one package. Only
+    # the whole-system guide offers the full upgrade.
+    if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:(?:this|that|one|a|the|a single|a specific) )"
+                    r"(?:package|app|application|program)[?!.]*", said, re.I):
+        return "pkm-update-one"
+    if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:everything|all (?:my )?packages)[?!.]*", said, re.I):
+        return "pkm-update-system"
     setup = installation_question(said)
     if setup:
         return setup

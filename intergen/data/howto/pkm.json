@@ -483,5 +483,18 @@
     "requires": [
       "pkm"
     ]
+  },
+  {
+    "id": "pkm-update-one",
+    "domain": "pkm",
+    "triggers": [
+      "how do I upgrade this package",
+      "how do I update a single package"
+    ],
+    "answer": "Find the installed package name with `pkm list installed`. Replace `<name>` below with that name. Run the two commands separately and review the proposed changes before confirming.\n\n```\nsudo pkm sync\nsudo pkm upgrade <name>\n```\n\nThe first command refreshes the index. The second selects the named package for upgrade.",
+    "doc_source": "wiki packages/package-manager.md; docs/users/package-management.md",
+    "requires": [
+      "pkm"
+    ]
   }
 ]

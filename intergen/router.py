@@ -22651,6 +22651,10 @@ class ConversationRouter(RouterInterface):
                                               candidate.answer)):
                 return False
             if package is not None:
+                # A system-wide action has no package operand. Let the package
+                # teacher resolve the name and build the offer for that name.
+                if candidate.id == "pkm-update-system" and action == "upgrade":
+                    return False
                 taught = set(re.findall(
                     r"\bpkm\s+(?:--?\w[\w-]*\s+)*(install|remove|uninstall|update|upgrade|reinstall)\b",
                     candidate.answer))
