@@ -7,6 +7,11 @@
 
 configure() {
     set -e
+    # GTK before 4.22 scales the cursor image in place, so the image must be a copy,
+    # as on the project's release branch webkitglib/2.54.
+    local view=Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
+    grep -qF 'auto& platformImage = nativeImage->platformImage();' "$view"
+    sed -i 's/auto& platformImage = nativeImage->platformImage();/auto platformImage = nativeImage->platformImage();/' "$view"
     mkdir -vp build
     cd        build
 
