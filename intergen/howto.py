@@ -283,12 +283,65 @@ _POWERS_THE_COMPUTER = re.compile(
     rf"(?:[\s,]+(?:now|please|right\s+now|for\s+me|immediately|again))*\s*[.!?]*", re.IGNORECASE)
 
 
+# Reference questions have two parts: the fact wanted (file, package,
+# example, etc.) and the subject it describes. A page title by itself is
+# insufficient. Match the whole question so a command, a second request or
+# another product cannot acquire an answer by sharing its vocabulary.
+_BOOK_PREFIX = re.compile(
+    r"^(?:(?:according to|in|from) (?:the |our )?(?:intergenos )?(?:manual|wiki|guide|docs)[, ]+"
+    r"|(?:check|consult|look in) the (?:manual|wiki|guide|docs)(?: for me)?(?: and |[, ]+))?"
+    r"(?:(?:please[, ]+)?tell me )?", re.I)
+_FILE_QUESTION = (r"(?:(?:which|what) file "
+                  r"(?:holds|contains|lists|stores|defines)|where (?:do|can) i find)")
+_ACCOUNTS_FILE = r"(?:which|what) file in the accounts guide (?:holds|contains|lists|defines)"
+_GROUPS = r"(?:the )?(?:local group definitions|local groups|definitions of local groups)"
+_INDEX = r"(?:mirror|repository|package|pkm) index"
+_KEY = rf"(?:the )?(?:(?:public|trusted|verification) key for (?:the )?{_INDEX}|{_INDEX} (?:public|verification) key)"
+_MODELS = r"(?:the )?(?:(?:downloaded|local|intergen) )?(?:models|model files)"
+_OPT_OUT = r"(?:(?:after|on) (?:opting out of|disabling|turning off)|(?:after|when|if) i (?:disable|opt out of|turn off)) intergen"
+_MODEL_LOCATION = (rf"(?:where are {_MODELS} (?:kept|stored|left)|"
+                   rf"(?:which|what) (?:folder|directory) (?:still )?(?:holds|contains|stores) {_MODELS})")
+_REPORT = r"(?:an? |the |this |my )?(?:bug |crash |issue )?report"
+_ISSUE = r"(?:bug(?: report)?|feature request)"
+_BINARY = (r"(?:a binary input(?: (?:in|to) intergenos| (?:mentioned |described )?in the introduction)"
+           r"|binary firmware (?:shipped with|included in) intergenos)")
+_GUIDE = r"(?:the |our )?(?:intergenos )?one[- ]page (?:guide|overview|summary)"
+
+_REFERENCE_PATTERNS = {key: re.compile(pattern, re.I) for key, pattern in {
+    "reference-groups": rf"(?:(?:{_FILE_QUESTION}|{_ACCOUNTS_FILE}) {_GROUPS}|where are {_GROUPS} (?:defined|stored|listed))",
+    "reference-index-key": rf"(?:{_FILE_QUESTION} {_KEY}|where is {_KEY} (?:kept|stored))",
+    "reference-models": rf"(?:{_OPT_OUT},? {_MODEL_LOCATION}|{_MODEL_LOCATION} {_OPT_OUT})",
+    "reference-offline": (
+        r"(?:which|what) package (?:ships|provides|installs|includes|contains|supplies) (?:the )?"
+        r"(?:(?:offline|local) (?:intergenos )?(?:wiki|manual|documentation)"
+        r"|(?:local copy of the )?(?:full )?(?:intergenos )?(?:wiki|manual|documentation) for offline (?:use|reading))"),
+    "reference-issues": (
+        r"(?:where|how) (?:do|can|should) (?:i|we) (?:(?:file|submit|send|open|post) (?:an? |my )?(?:ordinary |regular )?"
+        rf"(?:intergenos {_ISSUE}(?: or (?:a )?{_ISSUE})?|{_ISSUE} (?:for|about|in) intergenos)"
+        r"|report (?:an (?:ordinary )?)?intergenos bug|(?:report (?:a |an ordinary )?bug|request a feature) (?:in|for) intergenos)"),
+    "reference-report-field": (
+        r"(?:(?:my |the )?(?:app|program|application) crashed(?:[:,] [^?!;.]{1,120})?[.] )?"
+        r"(?:which|what) (?:os )?(?:version|release) field "
+        rf"(?:goes in {_REPORT}|should i (?:include|put) (?:in|with) {_REPORT}"
+        rf"|does the troubleshooting guide (?:ask for|ask me to include (?:in|with) {_REPORT}))"),
+    # A trailing "for me" may have been stripped as conversational filler.
+    "reference-overview": (
+        rf"(?:which|what) (?:part|section) of {_GUIDE} "
+        r"(?:helps me decide|explains who intergenos is for|should i read)"
+        r"(?: (?:to (?:see|decide|find out) )?(?:if|whether) intergenos is(?: right)?(?: for me)?)?"),
+    "reference-firmware": (
+        rf"(?:what(?: is|'s| would be) (?:an|one|a good) example of {_BINARY}|"
+        r"(?:which|what) example of (?:a )?binary input does the introduction (?:give|mention)"
+        r"(?: for (?:the )?(?:devices|hardware)(?: in my computer)?)?)"),
+}.items()}
+
+
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
                         "pkm-update-failure", "pkm-repeat-update", "igos-release-support",
                         "pkm-package-sources", "pkm-update-one", "igos-first-steps", "igos-after-setup", "igos-final-check",
-                        "igos-desktop-tour", "igos-learn", "igos-newer-release", "igos-release-notes"})
+                        "igos-desktop-tour", "igos-learn", "igos-newer-release", "igos-release-notes", *_REFERENCE_PATTERNS})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -513,9 +566,17 @@ def installation_question(text: str) -> str:
     return ""
 
 
+def _reference_answer(said: str) -> str:
+    question = _BOOK_PREFIX.sub("", said[re.match(_LEAD, said, re.I).end():]).rstrip("?.!")
+    return next((key for key, pattern in _REFERENCE_PATTERNS.items() if pattern.fullmatch(question)), "")
+
+
 def named_outright(query: str) -> str:
     """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
+    reference = _reference_answer(said)
+    if reference:
+        return reference
     guide = first_day_guide(said)
     if guide:
         return guide
