@@ -442,8 +442,8 @@ def _in_words(text: str) -> "list[str]":
 
 def settings_page(typed: str, words, answers) -> str:  # noqa: ANN001
     """The page of Settings that does the act, as our how-to texts name it, or
-    "": the first page whose sentence in ``answers`` holds every word for what
-    the act is on. That must be a device or the network to the subject's reader
+    "": of the pages whose sentence in ``answers`` holds every word for what the
+    act is on, the one called by it, else the first. That must be a device or the network to the subject's reader
     (``words``), or be called a setting: the power is neither, and turning it
     off is no page's act."""
     from intergen.howto import _subject_words
@@ -460,11 +460,12 @@ def settings_page(typed: str, words, answers) -> str:  # noqa: ANN001
         named = said - _A_SETTING
         if not named or named == said and devices.isdisjoint(named):
             continue
-        for answer in answers:
-            for sentence in _SENTENCE_END.split(answer):
-                page = _SETTINGS_PAGE.search(sentence)
-                if page and named.issubset(_in_words(sentence)):
-                    return _the_page(page, named)
+        found = [_the_page(page, named) for answer in answers for sentence in _SENTENCE_END.split(answer)
+                 if (page := _SETTINGS_PAGE.search(sentence)) and named.issubset(_in_words(sentence))]
+        if found:
+            # "switch my network off" is the page called Network, though a
+            # sentence on a saved Wi-Fi network stands before it.
+            return next((one for one in found if named.issuperset(_in_words(one))), found[0])
     return ""
 
 
