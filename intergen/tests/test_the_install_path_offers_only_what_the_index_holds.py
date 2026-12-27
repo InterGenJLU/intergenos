@@ -253,7 +253,9 @@ class APackageActsPurposeIsNoOtherPlace(unittest.TestCase):
                  ("update nginx for the server",
                   "Refresh the package index, then upgrade the package 'nginx'."))
         for typed, opening in cells:
-            for floor, result in _floors(typed).items():
+            with mock.patch.object(router_module.ConversationRouter, "_installed_here", lambda _self, name: name == "nginx"):
+                results = _floors(typed)
+            for floor, result in results.items():
                 with self.subTest(typed=typed, floor=floor):
                     self.assertTrue(result.text.startswith(opening), result.text)
                     self.assertNotIn(HELD, result.text)

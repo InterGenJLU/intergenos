@@ -923,6 +923,25 @@ def _the_removals_names(text: str) -> "tuple[str, ...]":
     return tuple(dict.fromkeys(([named] if named else []) + pkm_removal_names(text)))
 
 
+def _package_act_in_text(text: str) -> bool:
+    """Keep a supplied text or quoted operand out of package requests.
+
+    Read the original framing before punctuation is stripped from a name.
+    An apostrophe inside a word is not the opening of a quotation.
+    """
+    lead = re.split(r"""[:“‘"`]|(?<!\w)'""", text, maxsplit=1)[0]
+    if re.search(r"\b(?:from|in|of|to)\s+(?:this|that)\s+list\b|\binstall\s+nothing\b", lead, re.I):
+        return True
+    if lead == text:
+        return False
+    if re.search(r"(?:\b(?:from|in|of)\s+(?:this|that|the|my)\s+\w+[?.!]?|\band|,)\s*$", lead, re.I):
+        return True
+    verb = re.search(r"\b(?:install|remove|uninstall)\b", lead, re.I)
+    if not verb:
+        return True
+    return not _package_name_after(lead[verb.start():].lower().split(), 0)
+
+
 def _package_name_after(parts: "list[str]", idx: int) -> str:
     """The package NAME after the verb at ``parts[idx]``, or "".
 
@@ -23756,12 +23775,12 @@ class ConversationRouter(RouterInterface):
             # decline, or the package's cost and the one offer a yes answers.
             # Reset here as well as in the helper, so the answer read below is
             # this call's whatever stands in for the helper.
-            self._last_removal_answer = None
+            self._last_package_answer = None
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, asked, barrier_read=barrier_read,
                 answer_a_removal=True,
             )
-            caution = self._last_removal_answer
+            caution = self._last_package_answer
             if caution is not None:
                 self._append_history(user_input, caution.text)
                 return caution
@@ -26415,6 +26434,8 @@ class ConversationRouter(RouterInterface):
         none, None. An install or a removal whose words are a wish and name no
         package (_the_acts_wish) is answered with what fits it here, and one
         package that alone fits an install is offered by its name."""
+        if act[0] == "install" and _package_act_in_text(question):
+            return None
         asked = self._the_acts_wish(act, question)
         if asked is not None and act[0] == "remove":
             return (act[2].format(object=asked.said),
@@ -28549,7 +28570,8 @@ class ConversationRouter(RouterInterface):
 
         ``answer_a_removal`` is the keyword route's: a removal the code answers
         (_removal_answered_by_code) builds no call, and the answer is left in
-        ``_last_removal_answer`` with (None, None) returned.
+        ``_last_package_answer`` with (None, None) returned. The same applies
+        to a package change whose target could not be verified.
         """
         # THE TURN'S OWN PROHIBITION, ENFORCED WHERE THE DISPATCH HAPPENS.
         #
@@ -28573,7 +28595,7 @@ class ConversationRouter(RouterInterface):
         # already in hand: nothing here reads the state cache, and a route that
         # answers without executing is untouched.
         self._last_dispatch_decline_reason = None
-        self._last_removal_answer = None
+        self._last_package_answer = None
         if getattr(self, "_turn_forbids_tools", False):
             self._last_dispatch_decline_reason = "turn_text_forbids_tools"
             self._trail_note("dispatch", "rejected", tool=tool_name,
@@ -28651,8 +28673,28 @@ class ConversationRouter(RouterInterface):
             answered = self._removal_answered_by_code(
                 user_input, str(arguments.get("package") or ""))
             if answered is not None:
-                self._last_removal_answer = answered
+                self._last_package_answer = answered
                 self._last_dispatch_decline_reason = "removal_answered_by_code"
+                return None, None
+        # Check the final name, including a resolved "it". A plain install
+        # is possible before the first index sync. Removal always needs a
+        # local record, even for a package missing from today's index.
+        if tool_name == "manage_packages" and arguments.get("action") in ("install", "remove"):
+            name = arguments.get("package")
+            removing = arguments["action"] == "remove"
+            if removing:
+                verified = name and self._installed_here(name)
+            else:
+                index = _indexed_packages()
+                verified = name and (index is None or name in index)
+            if not verified:
+                self._last_dispatch_decline_reason = "package_not_verified"
+                if answer_a_removal:
+                    where = "is installed here" if removing else "is in the package index"
+                    self._last_package_answer = RouteResult(
+                        text=f"I couldn't verify that {name or 'the package'} {where}. Nothing was changed. Check the package name.",
+                        source="keyword", handled=True,
+                        answer_linkage=AnswerLinkage(kind="code", renderer="pkm_record"))
                 return None, None
         # A CALL THAT LEAVES THE MACHINE IS MADE ON ITS TURN ONLY ON THE BARE ASK
         # (clause_residue), here as at the fixed probes and the staged dispatch: a
@@ -29128,6 +29170,9 @@ class ConversationRouter(RouterInterface):
             read = self._package_read_by_name(user_input)
             if read is not None:
                 return {"action": read[0], "package": read[1]}
+            if ("install" in parts or "remove" in parts or "uninstall" in parts) and _package_act_in_text(
+                    self._turn_typed_text or request_text):
+                return None
             if "install" in parts:
                 idx = parts.index("install")
                 pkg = _package_name_after(parts, idx)
