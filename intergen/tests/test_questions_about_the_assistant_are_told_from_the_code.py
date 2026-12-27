@@ -126,6 +126,22 @@ def test_another_question_or_a_deed_is_left_to_the_ladder(typed):
     assert told(typed) is None
 
 
+@pytest.mark.parametrize("typed", (
+    "can you tell if someone is tracking me", "can you tell if google is tracking me", "can you tell me whether microsoft is collecting my data",
+    "can you tell me who is tracking me", "is anyone tracking me, can you tell", "can you tell if companies are selling my data",
+    "how can you tell if someone is tracking me", "what can you tell me about people tracking me", "can you tell if someone is using my data",
+    "can you tell me if someone collects my data"))
+def test_somebody_elses_tracking_is_no_question_about_the_assistant(typed):
+    assert told(typed) is None
+
+
+@pytest.mark.parametrize("typed", (
+    "are you secretly sending my data to someone", "who are you sharing my data with", "are you tracking me?",
+    "do you share my conversations with anthropic", "do you sell my information to companies"))
+def test_its_own_sending_keeps_the_privacy_answer(typed):
+    assert told(typed) is not None
+
+
 def test_what_is_told_of_the_record_is_what_writes_it(monkeypatch, tmp_path):
     """The file named holds a turn's words, nobody else can read it, and the
     size is the writer's own bound."""

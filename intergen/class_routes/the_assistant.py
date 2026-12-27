@@ -62,6 +62,12 @@ _SENT = (*(f"{goes} {what}" for goes in ("send", "sending", "share", "sharing", 
          *(f"data do you {goes}" for goes in ("send", "share", "sell", "upload", "collect")),
          "telemetry", "phone home", "phoning home", "track me", "tracking me", "report back", "reporting back",
          "my data leave", "my data safe with you", "my data private with you", "my data secure with you")
+# "Can you tell if google is tracking me" asks after somebody else's doing.
+_ANOTHER_DOES = re.compile(
+    r"\b(?:who|someone|somebody|anyone|anybody|people|others|company|companies|google|microsoft|anthropic|openai|makers|developers|creators)"
+    r"(?:'s)? (?:(?:is|are|was|were|will|would|can|could|may|might|has|have|been|be) )*(?:(?:secretly|really|actually|always|ever) )?"
+    r"(?:track|collect|sell|share|use|send|upload|spy)(?:s|ing|ting|ning)?\b|\b(?:who|someone|somebody|anyone|anybody|people|others|"
+    r"company|companies|google|microsoft|anthropic|openai) (?:(?:is|are) )?(?:sharing|using)\b")
 _BESIDE = "you your yourself intergen assistant ai model really actually ever always what what's how where when why can could will i'm "
 _SUBJECTS = (
     ("sent", _SENT, _BESIDE + "who its out off anywhere anyone anybody someone somewhere else third party parties company companies "
@@ -252,7 +258,7 @@ def told(router, typed: str) -> str | None:  # noqa: ANN001
         return None
     about = asked.subject(words, _SUBJECTS)
     if about == "sent":
-        text = router._privacy_answer()
+        text = None if _ANOTHER_DOES.search(words) else router._privacy_answer()
     elif about == "kept":
         text = _kept() if asked.holds(words, _OF_A_TALK) else None
     elif about == "here":
