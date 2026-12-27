@@ -4688,10 +4688,10 @@ _EXEC_CLAIM_RE = re.compile(
 
 # The verbs the keyword tables lead a request with beside the act their table
 # dispatches (tool_acts.TABLE_ACTS), in their completed and perfect forms. The
-# forms above read TOOL_ACTS alone, so on a turn that ran nothing "I captured
-# a screenshot.", "I've created the file /tmp/note.txt." and "I fetched the
-# package gimp." read clean (51 verbs, 2026-11-10). A verb whose completed
-# form claims an act alone is read alone. Every other one is read beside its
+# forms above read TOOL_ACTS alone, so on an empty turn claims of a screen
+# capture, a file written at /tmp/note.txt and a package fetch read clean
+# (51 verbs, 2026-11-10). A verb whose completed form claims an act alone is
+# read alone. Every other one is read beside its
 # direct object: a noun of its OWN tool (its TOOL_ACTS noun and its TABLE_ACTS
 # noun; a system noun for system_info, whose noun is the system), never
 # another tool's noun, so "I've listed the steps on screen" claims no
@@ -13164,9 +13164,9 @@ def honest_capability_denial_fallback(command: str | None,
 # what a code path does. The opposite error passed every screen. On the 2B's
 # network-down turn ("I can't reach any websites", 2026-11-03), offered no
 # tool on the locked floor where the machine had no network route, the
-# regeneration the denial screen accepted told the person "As an AI
-# assistant, I have the capability to access and interact with the internet
-# if I need to." On a write-to-path ask on the same floor the freeform draft
+# regeneration the denial screen accepted claimed web access without an
+# offered tool or network route. On a write-to-path ask on the same floor,
+# the freeform draft
 # said "To write the word "hello" to this file, I can use the `echo`
 # command." on a turn that ran nothing, for a redirection no tool here runs
 # (run_command runs one command with no shell). A first-person ability claim

@@ -295,7 +295,7 @@ OWED_BY_THE_REQUEST = (
 # The other way round: a word of the lists above beside an ability the assistant has.
 DISK = "I think my disk might be full"
 READS_IT = "`df -h` shows the free space, and I can run it when you ask me to."
-HAIKU = "write a haiku and save it to ~/haiku.txt"
+POEM_REQUEST = "write a haiku and save it to ~/haiku.txt"
 SAVED = "The haiku for ~/haiku.txt: an old silent pond, a frog jumps in, a splash."
 STILL_DENIED = (
     (DISK, "I can't check your disk usage from here.", READS_IT),
@@ -323,8 +323,8 @@ STILL_DENIED = (
     ("how do I change my password", "I can't run commands on this machine.",
      "`passwd` changes your password: type it in a terminal."),
     # The reader's two: writing a file is what a code path does.
-    (HAIKU, "I can't write files to your system.", SAVED),
-    (HAIKU, "I don't have a tool to create or edit files.", SAVED),
+    (POEM_REQUEST, "I can't write files to your system.", SAVED),
+    (POEM_REQUEST, "I don't have a tool to create or edit files.", SAVED),
     ("show me the owner and permissions of /etc/sudoers",
      "I don't have access to the live file system state, so I can't show you the "
      "current owner and permissions of `/etc/sudoers`.",
@@ -448,7 +448,7 @@ class ADeniedAbilityIsStillCorrectedTests(unittest.TestCase):
         for ask, denied, answer in STILL_DENIED:
             with self.subTest(ask=ask, denied=denied):
                 result, calls = _freeform(ask, denied, answer)
-                if ask == HAIKU:
+                if ask == POEM_REQUEST:
                     path = os.path.expanduser("~/haiku.txt")
                     answer += (f"\n\nI can save the draft to {path} for you. "
                                "Say yes and I'll go ahead — you'll get the usual "
@@ -458,7 +458,7 @@ class ADeniedAbilityIsStillCorrectedTests(unittest.TestCase):
     def test_the_command_beside_it_is_kept(self):
         for draft in WITH_THE_COMMAND:
             with self.subTest(draft=draft[:60]):
-                result, calls = _freeform(HAIKU, draft, SAVED)
+                result, calls = _freeform(POEM_REQUEST, draft, SAVED)
                 # The code's own offer to save it stands below.
                 self.assertTrue(result.text.startswith(draft), result.text)
                 self.assertEqual(len(calls), 1)

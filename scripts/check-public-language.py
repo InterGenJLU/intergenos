@@ -44,6 +44,7 @@ Exit codes: 0 = clean, 1 = blocked (a hit, or a fail-closed condition).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -322,6 +323,26 @@ _EXEMPT_SPAN_PATTERNS = [
 # PathScopedExemptionShapeTests in tests/igos_build/test_public_language_gate.py
 # enforces the anchors; it is a checked gate, not a request.
 _EXEMPT_SPAN_PATTERNS_BY_PATH = [
+    # The lower-case poem form is needed in request phrases, creative-term
+    # lists and the requested filename. A bare model reference stays visible
+    # even when written in lower case, as do commit messages and other paths.
+    ("creative-poem-form",
+     re.compile(r"^intergen/.*$"),
+     re.compile(
+         r"\b[Ww]rite a " + "hai" "ku" + r"(?=\s+(?:for|about|and))"
+         + r"|\b[Tt]he " + "hai" "ku" + r"(?=\s+for)"
+         + r"|\b[Ss]ave the " + "hai" "ku" + r"(?=\s+to)"
+         + r"|~/" + "hai" "ku" + r"[.]txt\b"
+         + r"|\bpoem " + "hai" "ku" + r" limerick\b"
+         + r"|\blimerick " + "hai" "ku" + r" story\b")),
+    # The word-count program in an argv list and its explanatory command
+    # comment are technical references. A bare token in prose stays visible.
+    ("word-count-argv-list",
+     re.compile(r"^intergen/tests/test_a_home_path_in_a_run_is_the_persons_home[.]py$"),
+     re.compile(r'\["' + "w" "c" + r'", "-w"(?=,)')),
+    ("word-count-command-comment",
+     re.compile(r"^intergen/tools/run_command[.]py$"),
+     re.compile(r"[(]" + "w" "c" + r", grep -c, awk")),
     ("private-repo-dirname-in-shell-string",
      re.compile(r"^scripts/[^/]+\.sh$"),
      re.compile('"' + "intergen" "os-" "private" + '"')),
@@ -480,6 +501,11 @@ def _exempt_spans(line: str, path: str | None = None):
     exemptions and nothing more.
     """
     spans = []
+    # The safety detector has one exact public regex line that must retain
+    # its words. Pin its scanner-trimmed bytes: any content edit ends the exception.
+    if path == "intergen/made_to_harm.py" and hashlib.blake2b(
+            line.encode("utf-8"), digest_size=16).hexdigest() == "b22dc62ffb0fb42f4c83485a0778f36b":
+        spans.append((0, len(line)))
     for _name, pat in _EXEMPT_SPAN_PATTERNS:
         for m in pat.finditer(line):
             spans.append(m.span())
