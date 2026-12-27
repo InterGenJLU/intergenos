@@ -9002,9 +9002,24 @@ _WEATHER_EXPLANATION_RE = re.compile(
 
 
 def _general_weather_question(text: str) -> bool:
-    return bool(_WEATHER_CONCEPT_RE.search(text)
-                and not _WEATHER_CONDITIONS_RE.search(text)
-                and _WEATHER_EXPLANATION_RE.search(text))
+    if not _WEATHER_CONCEPT_RE.search(text) or _WEATHER_CONDITIONS_RE.search(text):
+        return False
+    if _WEATHER_EXPLANATION_RE.search(text):
+        return True
+    # Temperature is a property of the subject the person names. Read it
+    # as local conditions only with a place, time or weather context, or
+    # when the person asks for the reading alone ("how hot is it?").
+    if not re.search(r"\b(?:temp(?:erature)?|how\s+(?:hot|cold|warm))\b", text, re.I):
+        return False
+    if (_THIS_MACHINE_PART_RE.search(text) or _WEATHERS_PLACE_RE.search(text)
+            or _A_WEATHERS_TIME_RE.search(text)
+            or re.search(r"\b(?:weather|forecast|outdoors?|here|there|local|out|air\s+temperature)\b", text, re.I)):
+        return False
+    return not re.search(
+        r"\b(?:how\s+(?:hot|cold|warm)\s+(?:is|was|will|does)\s+it\b"
+        r"|(?:^|what(?:['’]?s|\s+is)?\s+|tell\s+me\s+|check\s+)(?:the\s+)?"
+        r"temp(?:erature)?(?:\s+is\s+it)?(?:\s+in\s+(?:degrees?\s+)?"
+        r"(?:celsius|fahrenheit|kelvin|[cfk]))?\s*[?!.]*$)", text, re.I)
 
 
 def _external_subject_text(text: str) -> str:

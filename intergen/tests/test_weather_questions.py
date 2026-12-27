@@ -84,3 +84,58 @@ def test_live_word_in_a_file_path_stays_with_the_file(h, request_text, path):
     assert h.router._conv.pending_search_offer is None
     assert "web_search" not in str(h.calls)
     assert path in result.text or path in str(h.calls), (result.source, result.text, h.calls)
+
+
+# With a subject, heat is a property of that subject. Keep a bare reading
+# and a question about conditions in a place or at a time on their own route.
+SUBJECTS = (
+    "How hot is the sun?", "What temperature should my oven be for bread?",
+    "How hot is lava?", "What temperature should a fridge be?",
+    "How hot does a skillet get?", "How cold is liquid nitrogen?",
+    "What is the surface temperature of Mars?", "How hot is a candle flame?",
+    "What is the temperature of boiling oil?", "How warm should bath water be?",
+    "What temperature should I bake potatoes at?", "How cold is dry ice?",
+    "What is the temperature inside a volcano?", "How warm should a greenhouse be?",
+    "What temperature should I use for tea?", "How hot is lightning?",
+    "What temperature is best for coffee?", "How cold can a freezer get?",
+    "What temperature does sugar caramelize at?", "What is the temperature of the moon?",
+    "How hot is the Earth's core?", "How warm should the dough be?",
+    "What temperature should I set my iron to?", "How hot can steam get?",
+    "What is the temperature inside a star?", "How cold is outer space?",
+    "What is the temperature of molten glass?", "How hot can a kiln get?",
+    "What temperature should a fish tank be?", "How hot is a light bulb?",
+)
+CONDITIONS = (
+    "How hot is it outside?", "What temperature will it be tomorrow?",
+    "How hot is it in Rome?", "What is the temperature in Paris?",
+    "How hot does it get here?", "How cold is it this weekend?",
+    "What is the temperature right now?", "How hot is it today?",
+    "What's the temperature in London?", "How warm will it be tonight?",
+    "What temperature is it outside?", "How cold is it in Berlin?",
+    "What is the temperature this morning?", "How warm is it in Lisbon?",
+    "What temperature is it here?", "How hot will it get tomorrow?",
+    "What's the temperature in Celsius?", "How cold is it in chicago?",
+    "What temperature is it in Oslo?", "What is the temperature in Madrid?",
+    "How hot is it in new york?", "How warm will it be on Friday?",
+    "What temperature is it today?", "How hot is it in phoenix?",
+    "What is the temperature outside?", "How cold is it tonight?",
+    "What's the temperature?", "How hot will it be this afternoon?",
+    "How cold is it in the garage?", "How hot is it?",
+)
+
+
+@pytest.mark.parametrize("subject, conditions", tuple(zip(SUBJECTS, CONDITIONS, strict=True)))
+def test_heat_of_a_subject_and_local_conditions(h, monkeypatch, subject, conditions):
+    _conversation(h)
+    handed = _model_handed(h, monkeypatch)
+    result = h.router.route(subject, decide_only=False)
+    assert handed and not h.calls and not h.router._conv.pending_search_offer, (subject, result.source)
+    _conversation(h)
+    handed.clear()
+    result = h.router.route(conditions, decide_only=False)
+    assert not handed and not h.calls, (conditions, result.source)
+    if result.source == "current_data_offer":
+        offer = h.router._conv.pending_search_offer
+        assert offer and offer in result.text
+    else:
+        assert result.source == "direct_answer_external" and "city or place" in result.text
