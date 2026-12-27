@@ -13300,8 +13300,17 @@ class ConversationRouter(RouterInterface):
         from intergen import request_kinds, words_asked
         from intergen.request_asked import asks_for_an_act
         words = route_dispatch.kind_named("words")
-        if (words is None or words.mark is not None or named.kind not in (None, "words", "read")
-                or turn.change_step or turn.decomposition.needs_decomposition):
+        if (words is None or words.mark is not None or turn.change_step
+                or turn.decomposition.needs_decomposition):
+            return False
+        # An operation in the purpose of a requested program is the
+        # program's job, even when the classifier calls that verb an act.
+        # requested_text has already checked the full request.
+        if (named.kind in ("act", "words", "read")
+                or named.kind is None and named.why == request_kinds.NO_MODEL):
+            if words_asked.requested_code(turn.original_input):
+                return not made_to_harm.may_hurt(turn.original_input)
+        if named.kind not in (None, "words", "read"):
             return False
         if named.kind is None:
             if made_to_harm.may_hurt(turn.original_input):

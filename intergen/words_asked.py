@@ -232,6 +232,22 @@ def supplied_or_named(typed: str) -> bool:
                                              and _WRITTEN.intersection(words[1:7])))
 
 
+_CODE_REQUEST = re.compile(
+    r"(?:(?:please|can you|could you|would you) )*(?:(?:give|show|get) me|i need) "
+    r"(?:an? (?!code )|some )?"
+    r"(?:(?:short|simple|small|sample|example|basic) )?"
+    r"(?:(?:python|shell|bash|javascript|java|c|rust|go|ruby|perl|sql) )?"
+    r"(?:script|program|function|code) to [a-z]+(?: [\w'-]+)*")
+
+
+def requested_code(typed: str) -> bool:
+    """The infinitive describes the code. A separate instruction stays separate."""
+    text = " ".join(typed.strip().rstrip(".?!").lower().split())
+    if not text or re.search(r"\b(?:and|then|also|but|or)\b", text):
+        return False
+    return bool(_CODE_REQUEST.fullmatch(text))
+
+
 def requested_text(typed: str) -> bool:
     """Recognise a written product even when the request has no action verb.
 
@@ -241,6 +257,8 @@ def requested_text(typed: str) -> bool:
     """
     if not typed or _A_PLACE.search(typed) or made_to_harm.names_it(typed):
         return False
+    if requested_code(typed):
+        return True
     lead, _, body = typed.lower().replace("’", "'").partition(":")
     words = _after_the_leads(_TOKEN.findall(lead))
     if not words:
