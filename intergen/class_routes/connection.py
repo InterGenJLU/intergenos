@@ -5,6 +5,7 @@ network); nothing is sent, and the answer says so where the internet is asked.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from intergen.class_routes import asked
@@ -89,14 +90,59 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     found = result["readings"]
     if about != "online":
         return asked.answered(router, turn, _of(about, found), "connection")
-    up = [f"{_NAMES[row['kind']]} ({row['name']})" for row in found if row["up"] and row["kind"] in _NAMES]
+    return asked.answered(router, turn, _online(found), "connection")
+
+
+def _online(found: list[dict], *, name: bool = False) -> str:
+    up = [f"{_NAMES[row['kind']]} ({asked.plain(row['name'])})" for row in found if row["up"] and row["kind"] in _NAMES]
     if not up:
-        return asked.answered(router, turn, "This machine has no connection over Wi-Fi, a cable or a VPN "
-                              "at the moment.", "connection")
-    # A way out needs no gateway where the link itself leads to one other end.
-    route = min((row for row in network.read("/")["readings"] if row.get("destination") in ("0.0.0.0/0", "::/0")),
-                key=lambda row: not row.get("gateway"), default=None)
+        return "This machine has no connection over Wi-Fi, a cable or a VPN at the moment."
     told = f"This machine is connected by {asked.listed(up)}"
-    told += (f", with a way out to the internet through {route.get('gateway') or route['interface']}." if route
-             else ", but it has no route to the internet.")
-    return asked.answered(router, turn, told + _NOT_SENT, "connection")
+    # A way out needs no gateway where the link itself leads to one other end.
+    routes = network.read("/")
+    route = min((row for row in routes["readings"] if row.get("destination") in ("0.0.0.0/0", "::/0")),
+                key=lambda row: not row.get("gateway"), default=None)
+    if route:
+        via = asked.plain(route.get("gateway") or route["interface"])
+        told += f", with a way out to the internet through {via}."
+    elif routes.get("errors"):
+        told += ", but I couldn't verify the default route."
+    else:
+        told += ", but it has no route to the internet."
+    if name:
+        return (told + " I can see the interface, but not the network name. "
+                "To see the active connection names, run `nmcli connection show --active`.")
+    return told + _NOT_SENT
+
+
+_LINK = re.compile(
+    r"(?:(?:am i|are we|is (?:this|my) (?:computer|machine|laptop|pc)) (?:still )?connected"
+    r"|do (?:i|we) have (?:an? )?(?:(?:internet|network) )?connection"
+    r"|is (?:the |my |our )?(?:internet|web|network|connection|internet connection) "
+    r"(?:working|up|down|connected|available|online))")
+_NETWORK_NAME = re.compile(
+    r"(?:what|which) (?:wi-?fi )?network (?:am i|are we|is (?:this|my) (?:computer|machine|laptop|pc)) "
+    r"(?:on|using|connected to)")
+
+
+def question(text: str, *, behind_talk: bool) -> str | None:
+    """A complete question about connectivity or the web itself, before a search offer."""
+    words = asked.in_short(text)
+    if re.fullmatch(r"what(?:'s| is) the internet", words):
+        return ("The internet is a worldwide network of networks. It carries web pages, "
+                "email and other traffic between computers.")
+    if re.fullmatch(r"what(?:'s| is) the web", words):
+        return "The web is the collection of linked pages and sites you open in a browser over the internet."
+    if re.fullmatch(r"(?:what|which) (?:web )?browser do i use for the (?:web|internet)", words):
+        return ("To see your default browser, open Settings → Apps → Default Apps and look beside Web. "
+                "In a terminal, run `xdg-settings get default-web-browser`.")
+    words = re.sub(r" (?:right now|now|currently|at the moment)$", "", words)
+    name = bool(_NETWORK_NAME.fullmatch(words))
+    if not name and not _LINK.fullmatch(words):
+        return None
+    if behind_talk and re.fullmatch(r"(?:am i|are we) (?:still )?connected", words):
+        return None
+    result = links.read("/")
+    if result["errors"]:
+        return "I couldn't read the network links. Check the network icon in the top bar." + _NOT_SENT
+    return _online(result["readings"], name=name)

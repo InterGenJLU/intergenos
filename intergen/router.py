@@ -18133,6 +18133,10 @@ class ConversationRouter(RouterInterface):
                 AnswerLinkage(kind="clarify", renderer="unnamed_problem"))
         if _PERSONAL_CRON.fullmatch(request_phrase((original_input or "").strip().rstrip(".!?"))):
             return self._personal_schedule(text, t0)
+        from intergen.class_routes import connection
+        link = connection.question(original_input or text, behind_talk=bool(self._the_talk()))
+        if link is not None:
+            return self._direct_answer_result(user_input, link, "connection", "local", t0)
         # D0 — a question about THIS CONVERSATION, consulted before the machine
         # probes so an ordinal ask ("what was my first question") can never be
         # read as a question about RAM.
