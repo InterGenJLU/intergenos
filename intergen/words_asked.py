@@ -55,8 +55,8 @@ _QUALITIES = frozenset(
 # native speaker wrote it", "make it two sentences".
 _SOUNDS_LIKE = frozenset("native human person professional expert lawyer teacher poet child kid adult pirate robot".split())
 _COUNTED_IN = frozenset("word words sentence sentences paragraph paragraphs line lines verse verses".split())
-_A_COUNT = frozenset("a an one two three four five six seven eight nine ten twelve twenty fifty hundred only just under about at most "
-                     "least exactly".split())
+_NUMBERS = frozenset("one two three four five six seven eight nine ten twelve twenty fifty hundred".split())
+_A_COUNT = _NUMBERS | frozenset("a an only just under about at most least exactly".split())
 # What a text is said in or turned into, behind "in", "into" or "as".
 _WAYS_OF_SAYING = frozenset(
     "words word english german french spanish italian portuguese dutch polish latin sentence sentences line lines paragraph paragraphs "
@@ -145,6 +145,13 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
         return False
     # What was said, made to be otherwise.
     if verb == "make" and behind[:1] and behind[0] in _WHAT_WAS_SAID:
+        # A dietary change or a serving count can qualify a recipe.
+        # Consume the entire phrase, so a further act keeps its own route.
+        if behind[1:] in (["vegetarian"], ["vegan"]):
+            return True
+        if (len(behind) == 4 and behind[1] == "for" and behind[3] in ("people", "persons")
+                and (behind[2].isdigit() or behind[2] in _NUMBERS)):
+            return True
         counted = next((at for at, word in enumerate(behind[1:6], 1) if word in _COUNTED_IN), None)
         if (counted or 0) > 1 and all(word in _A_COUNT or word.isdigit() for word in behind[1:counted]):
             return True

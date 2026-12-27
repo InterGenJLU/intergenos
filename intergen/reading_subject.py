@@ -84,9 +84,19 @@ def resolve(typed: str, previous: list[Message], services: tuple[str, ...]) -> R
     asked = _plain(previous[0].content)
     reply = re.sub(r"^(?:can|could|would|will) you (?:please )?", "", words)
     reply = reply.removesuffix(" for me")
+    place = re.fullmatch(r"(?:in|(?:what|how) about(?: in)?) ([\w ,'-]+)", reply)
+    if place and re.fullmatch(r"(?:what time is it|what(?:'s| is) the time)(?: in [\w ,'-]+)?", asked):
+        # Only the local clock's own place table can complete this request.
+        from intergen.router import _zone_named
+        if _zone_named(place[1]):
+            return Resolution(f"what time is it in {place[1]}?")
     if not re.search(r"\b(?:it|them|this|that|those|one)\b", reply):
         return Resolution()
 
+    if re.fullmatch(r"(?:what(?:'s| is)|tell me about) intergenos", asked):
+        author = re.fullmatch(r"who (makes|made|created|built|develops|maintains|owns|is behind) it", reply)
+        if author:
+            return Resolution(f"who {author[1]} InterGenOS?")
     if _UPDATES.fullmatch(asked) and re.fullmatch(r"(?:install|apply) (?:them|those(?: ones)?)", reply):
         if len(previous[1].names) > 1:
             return Resolution(question="Which updates do you want to install?")
