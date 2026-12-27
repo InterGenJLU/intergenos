@@ -5279,6 +5279,9 @@ def _search_reference(text: str) -> "_SearchReference | None":
         before, request = first, last
     rest = request[pointer.end():]
     tail = rest.strip()
+    # "Look this up on the web: ..." introduces its own search terms.
+    if tail.startswith(":") and re.match(_WEB_LOOK_UP_ON, request, re.I):
+        return None
     if not tail.strip(".,?!"):
         return _SearchReference(omitted=before)
     word = (pointer["word"] or "").lower()

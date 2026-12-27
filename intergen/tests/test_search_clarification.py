@@ -236,3 +236,14 @@ def test_an_explanation_beside_a_named_reference_needs_consent(service, search, 
     assert shown == "most current headline on msn.com"
     say("yes")
     assert received == [shown]
+
+
+@pytest.mark.parametrize("where,query", [
+    ("on the web", "how to bake bread"),
+    ("on the internet", "the rust 1.80 release notes"),
+])
+def test_a_colon_can_introduce_the_current_terms(search, where, query):
+    say, received = search
+    say(QUESTION + "?")
+    say(f"look this up {where}: {query}")
+    assert received == [query]
