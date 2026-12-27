@@ -16,6 +16,7 @@ configure() {
           --buildtype=release \
           -Dtests=disabled \
           -Dexamples=disabled \
+          -Dlibdw=disabled \
           -Ddoc=disabled
 }
 
