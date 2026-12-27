@@ -8116,7 +8116,9 @@ _DA_HOSTNAME_RE = re.compile(
     r"|\bwhat(?:'?s|\s+is)\s+(?:my|the|this)\b[^?]*\bhostname\b"
     r"|\bwhat(?:'?s|\s+is)\s+(?:this|my)\s+(?:machine|box|computer|pc|system)"
     r"\s+called\b"
-    r"|\b(?:machine|computer|box|system)\s+name\b",
+    r"|\b(?:machine|computer|box|system)\s+name\b"
+    r"|\bwhat(?:['’]?s|\s+is)\s+(?:(?:my|the|this)\s+(?:machine|box|computer|laptop|pc|system)['’]s\s+name"
+    r"|the\s+name\s+of\s+(?:my|this)\s+(?:machine|box|computer|laptop|pc|system))\b",
     re.IGNORECASE)
 _DA_DISK_RE = re.compile(
     r"\bhow\s+much\s+(?:disk\s+space|space|disk|storage)\b[^?]*"
