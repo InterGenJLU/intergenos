@@ -27,7 +27,6 @@ def chat(session):
 
 @pytest.mark.parametrize("earlier", [False, True])
 @pytest.mark.parametrize("request_text,terms", [
-    ("search the web for this: chest freezer prices", "chest freezer prices"),
     ("google this: best budget laptop 2026", "best budget laptop 2026"),
     ("search for this - cheap flights to rome", "cheap flights to rome"),
     ('search for this "exact phrase here"', "exact phrase here"),

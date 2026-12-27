@@ -5537,6 +5537,9 @@ _SEARCH_POINTER = re.compile(
     r"|(?:" + _WEB_SEARCH_PHRASES + r"|google|go\s+online|(?P<bare>search))"
     r"(?:\s+(?:for|(?:to|and)\s+find))?\s+(?P<word>it|this|that|them|those|these))"
     r"(?![\w'’\-]|\.\w)", re.I)
+_BEFORE_SEARCH_TERMS = re.compile(
+    r"(?:[ \t]+(?:for[ \t]+(?:me|us)|please|online|on[ \t]+(?:google|(?:the[ \t]+)?(?:web|internet)))\b)+"
+    r"(?=[ \t]*[\r\n:,—–\"'“‘(\[-])", re.I)
 _SEARCH_QUALIFIER = re.compile(
     r"(?i:(?:in|near|around|at))\s+[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,3}"
     r"(?:,\s*[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,2})?"
@@ -5599,11 +5602,23 @@ def _search_reference(text: str) -> "_SearchReference | None":
     # "Look this up on the web: ..." introduces its own search terms.
     if tail.startswith(":") and re.match(_WEB_LOOK_UP_ON, request, re.I):
         return None
+    # A courtesy or destination before an introducing mark belongs to
+    # the request. After the mark the same words belong to the subject.
+    frame = _BEFORE_SEARCH_TERMS.match(rest)
+    if frame:
+        introduced = rest[frame.end():]
+        terms = _introduced_terms(introduced)
+        if terms:
+            return _SearchReference(proposed=terms, omitted=before)
+        return _SearchReference(omitted=" … ".join(filter(None, (before, introduced.strip()))))
     # A direction to search an object or consult another source belongs
     # to the ordinary routes, even when an earlier web offer is waiting.
     implicit = pointer["bare"] or (pointer["lookup"] and not pointer["online"])
-    if implicit and re.match(r"(?:in|on|for)\s+", tail, re.I) and _without_search_courtesy(tail):
-        return None
+    if implicit:
+        direction = re.sub(r"^for\s+(?:me|us)\b[\s,]*", "", tail, flags=re.I)
+        if (re.match(r"(?:in|on|for)\s+", direction, re.I)
+                and _without_search_courtesy(direction) and not _SEARCH_QUALIFIER.match(direction)):
+            return None
     if not tail.strip(".,?!"):
         if implicit:
             return None
@@ -5612,6 +5627,10 @@ def _search_reference(text: str) -> "_SearchReference | None":
     if word == "this" and (forward := _FORWARD_QUESTION.fullmatch(tail)):
         return _SearchReference(named=forward[1])
     if proposed := _introduced_terms(rest):
+        # Leave a direct request with its own terms to the usual
+        # explicit search checks. A title still needs confirmation.
+        if word == "this" and not before and _PERSONS_WORD_RE.match(request):
+            return None
         return _SearchReference(proposed=proposed, omitted=before)
     if part := _SEARCH_QUALIFIER.match(tail):
         after = tail[part.end():].strip(" ,;.!?–—-")
@@ -5756,15 +5775,31 @@ def _is_the_persons_word(normalized: str) -> bool:
                 or _WEB_SEARCH_REFERENCE_RE.fullmatch(request))
 
 
+def _weather_search_words(text: str) -> str:
+    """Keep the place and time of a weather question in both offer paths."""
+    return re.sub(r"^what(?:['’]s|\s+is)\s+(?:the\s+)?(weather)\s+like(?=\s+in\s+\S)",
+                  r"\1", text, count=1, flags=re.I)
+
+
 def _distilled_web_query(text: str) -> str:
     """Keep the requested fact and subject when shaping a lookup argument."""
     normalized = SemanticMatcher._normalize_input(text or "")
     target = _web_search_target(normalized, for_query=True)
     if target:
         return target
+    # The keyword route also recognises a verb before a bare noun
+    # phrase. Shape the offer only, without granting permission to run.
+    from intergen.intents import _GOOGLE_AS_A_VERB
+    request = _web_request_text(normalized)
+    verb = re.match(_GOOGLE_AS_A_VERB, request, re.I)
+    if verb:
+        subject = request[verb.end():].strip()
+        if (subject and subject.split()[0].lower() not in _STATEMENT_VERBS
+                and not _POINTING_WORD_RE.match(subject)):
+            return subject
     # A live-data offer carries the original question until it is accepted.
     # Shape only its query; the original still governs offer/answer matching.
-    question = _WEB_SEARCH_REQUEST_FRAME_RE.sub("", normalized, count=1)
+    question = _weather_search_words(_WEB_SEARCH_REQUEST_FRAME_RE.sub("", normalized, count=1))
     question = re.sub(r"^\s*(?:please\s+)?(?:tell|show)\s+me\s+",
                       "", question, count=1, flags=re.IGNORECASE)
     question = _WEB_SEARCH_TAIL_RE.sub("", question).strip()
@@ -18954,6 +18989,8 @@ class ConversationRouter(RouterInterface):
         # would send only the words of the asking, so the person is asked what
         # to look up.
         question = _without_its_limits(user_input or "")
+        if query and omitted is None:
+            query = _weather_search_words(query)
         named = (_distilled_web_query(_merge_named_place(question, "")).strip()
                  if question else "")
         words = [w.strip(".,;:!?\"'") for w in named.lower().split()]

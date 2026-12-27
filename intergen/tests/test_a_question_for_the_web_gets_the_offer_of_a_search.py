@@ -92,7 +92,7 @@ def _ask(asked_of, typed):  # noqa: ANN001, ANN202
     ("where can I buy a freezer near Cullman, AL?", None), ("who is the best dentist in Mobile, AL", None),
     ("what is the best medicare supplement plan in Alabama at the present time?", None),
     # the weather of a named place, with its state and with no capital letter
-    ("how much snow is Millbrook, AL forecast to get this winter?", None), ("what's the weather like in paris", None),
+    ("how much snow is Millbrook, AL forecast to get this winter?", None), ("what's the weather like in paris", "weather in paris"),
     ("what will the weather be like in new york tomorrow", None),
 ])
 def test_the_offer_shows_the_words_a_yes_sends_and_sends_nothing(typed, query):
@@ -144,7 +144,7 @@ def test_without_a_way_out_it_says_so_and_holds_no_offer(monkeypatch):
     monkeypatch.setattr(router, "web_search_route_notice", lambda: "This machine is not connected.")
     asked_of = _Router()
     assert _ask(asked_of, "what's the weather like in paris").text == (
-        "Nothing has been searched for \"weather like in paris\". This machine is not connected.")
+        "Nothing has been searched for \"weather in paris\". This machine is not connected.")
     assert asked_of._conv.pending_search_offer is None
 
 
