@@ -20,6 +20,7 @@ configure() {
           --buildtype=release \
           -Dtests=disabled \
           -Dexamples=disabled \
+          -Dtheora=disabled \
           -Ddoc=disabled \
           --wrap-mode=nodownload
 }
