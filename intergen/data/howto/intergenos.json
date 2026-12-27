@@ -307,5 +307,17 @@
     "requires": [
       "gnome-clocks"
     ]
+  },
+  {
+    "id": "igos-release-support",
+    "domain": "intergenos",
+    "triggers": [
+      "how long is this release supported",
+      "when does support for this version end",
+      "does InterGenOS have LTS releases"
+    ],
+    "answer": "InterGenOS supports only the latest release. There is no fixed end-of-life date. When a new release comes out, support moves to it. The project does not backport fixes to older releases or offer a separate long-term support line.\n\nSee **Release Notes → How updates reach you** in the manual. To check which release was installed, look at `PRETTY_NAME` in `/etc/os-release` and compare it with the latest release announcement. That label alone does not show whether all updates are installed.",
+    "doc_source": "wiki release-notes/README.md; docs/release-policy.md",
+    "requires": []
   }
 ]

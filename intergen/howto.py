@@ -286,7 +286,7 @@ _POWERS_THE_COMPUTER = re.compile(
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
-                        "pkm-update-failure", "pkm-repeat-update"})
+                        "pkm-update-failure", "pkm-repeat-update", "igos-release-support"})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -408,11 +408,39 @@ _KEEPS_IT_FROM_STARTING = re.compile(
 _ONLY_POINTS = re.compile(r"\b(?:it|that|this|them|these|those)\b(?!\s+(?:computer|pc|machine|laptop|system)\b)", re.IGNORECASE)
 
 
+# The release policy has no observation of the local version. Constrain the
+# whole question so "this version of Python" and device support stay separate.
+_RELEASE = (r"(?:inter\s?gen\s?os|(?:my|this|the|our) (?:current |installed )?"
+            r"(?:inter\s?gen\s?os )?(?:version|release|system|os))")
+_END = r"(?:reach (?:its |the )?end[ -]of[ -]life|go eol|stop (?:getting|receiving) (?:security )?updates)"
+_SUPPORT = re.compile(
+    rf"(?:how long (?:is {_RELEASE}|will {_RELEASE} be) (?:still )?supported"
+    rf"(?:,? and when (?:does|will) it {_END})?"
+    rf"|when (?:does|will) {_RELEASE} {_END}"
+    rf"|when (?:does|will) support for {_RELEASE} end"
+    rf"|is {_RELEASE} (?:still )?supported"
+    rf"|how long (?:does|will) {_RELEASE} (?:get|receive) (?:security )?updates"
+    rf"|how long will (?:i|we) (?:get|receive) (?:security )?updates for {_RELEASE}"
+    rf"|what(?:'s| is) the support (?:period|window|policy) for {_RELEASE}"
+    rf"|when is {_RELEASE}'s (?:eol|end[ -]of[ -]life)"
+    r"|what(?:'s| is) the inter\s?gen\s?os support policy"
+    r"|does inter\s?gen\s?os (?:have|offer) (?:lts|long[ -]term support) releases"
+    r"|do older (?:inter\s?gen\s?os )?releases (?:get|receive) security (?:fixes|updates))",
+    re.IGNORECASE)
+
+
+def asks_release_support(text: str) -> bool:
+    """Duration of release support, including the duration of security updates."""
+    return bool(_SUPPORT.fullmatch(" ".join(text.replace("’", "'").split()).rstrip("?.!")))
+
+
 def named_outright(query: str) -> str:
     """The text a turn asks for by naming the assistant itself, the whole computer
     and nothing beside it, the Wi-Fi's password, a virus, or a program kept from
     starting; "" for every other turn."""
     said = " ".join(query.replace("\u2019", "'").split())
+    if asks_release_support(said):
+        return "igos-release-support"
     if _POWERS_THE_COMPUTER.fullmatch(said):
         return "desktop-power-off"
     if not _AND_ANOTHER.search(said, re.match(_LEAD, said, re.IGNORECASE).end()):

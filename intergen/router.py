@@ -14928,6 +14928,11 @@ class ConversationRouter(RouterInterface):
         # In "it says some packages are held back", the pronoun names
         # the source of the message. The message supplies its own subject.
         carried = turn.carried_subject
+        if carried:
+            # "This release" names a subject. "When does it expire?" does not.
+            from intergen.howto import asks_release_support
+            if asks_release_support(turn.user_input):
+                carried = False
         if carried and re.search(
                 r"\bit\s+(?:says?|said|reports?)\s+(?:that\s+)?(?:(?:some|a|the)\s+)?"
                 r"packages?\s+(?:is|are|was|were)\s+(?:being\s+)?(?:held|kept)\s+back\b",
@@ -18563,6 +18568,10 @@ class ConversationRouter(RouterInterface):
         for intent, detector, read, kind in probes:
             if not detector.search(_state_question(text, detector)):
                 continue
+            if intent == "pending_updates":
+                from intergen.howto import asks_release_support
+                if asks_release_support(text):
+                    continue
             since = len(getattr(self, "_probe_runs", None) or [])
             answer = read()
             if not answer:
