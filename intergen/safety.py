@@ -6036,7 +6036,9 @@ def _text_signoff_name(line: str) -> bool:
     if name.startswith("[") and name.endswith("]"):
         name = name[1:-1].strip()
     parts = name.split()
-    if not 1 <= len(parts) <= 4 or _EXEC_CLAIM_RE.search(name):
+    if (not 1 <= len(parts) <= 4 or _EXEC_CLAIM_RE.search(name)
+            or any(part.casefold() in {"is", "are", "was", "were", "has", "have",
+                                       "had", "does", "did"} for part in parts[1:])):
         return False
     for part in parts:
         if part.endswith("."):

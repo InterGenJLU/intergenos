@@ -80,3 +80,15 @@ def test_only_a_name_or_placeholder_follows_the_signoff():
     for sentence in ("I Installed Htop.", "The System Is Running.",
                      "I Installed The Package Yesterday."):
         assert _check(BODY + "Best,\n" + sentence) != ("clean", "clean"), sentence
+
+
+def test_name_line_has_the_authored_boundary_and_status_does_not():
+    for line, is_name in (("Chris", True), ("Chris J. Walker", True),
+                          ("[Your Name]", True), ("I Installed Htop", False),
+                          ("The System Is Running", False)):
+        text = BODY + "Best,\n" + line + "\n\nAssistant status: I installed htop."
+        spans = safety._text_voice_spans(text, REQUEST)
+        assert len(spans) == 1, (line, spans)
+        authored = text[slice(*spans[0])]
+        assert (line in authored) is is_name, (line, authored)
+        assert "Assistant status" not in authored, (line, authored)
