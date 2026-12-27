@@ -64,7 +64,8 @@ def _said(made, typed):  # noqa: ANN001, ANN202
     ("Move resume.pdf from Downloads to Documents and replace the one that's already there", "mv <src> <dst>"),
     # two more wordings of each kind
     ("please rename report.odt to report-2026.odt", "mv <src> <dst>"),
-    ("could you delete the file old-notes.txt", "rm <file>"),
+    # a file named by its whole bare name is looked up instead (test_named_home_file.py)
+    ("could you delete my old notes.txt file, I have a newer one", "rm <file>"),
 ))
 def test_an_act_one_of_our_texts_teaches_is_told_with_that_text(made, typed, command):  # noqa: ANN001
     step = _said(made, typed)
