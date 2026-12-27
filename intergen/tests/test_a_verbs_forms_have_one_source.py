@@ -194,6 +194,10 @@ OUTSIDE_THE_LEAF = {
         "D", "stays",
         "auxiliaries that identify a finite clause at the subject boundary, "
         "including does and did, with no mapping to an action"),
+    ("safety.py", "(unbound)", "_text_signoff_name"): (
+        "D", "stays",
+        "auxiliaries that disqualify a sentence after a sign-off from being "
+        "a sender's name, with no mapping of an act's forms to its verb"),
     ("safety.py", "_ERASE_GERUND", "-"): (
         "D M", "stays",
         "display labels for disk erasure, keyed by stems and including "
