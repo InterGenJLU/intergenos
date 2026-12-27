@@ -590,10 +590,32 @@ def _reference_answer(said: str) -> str:
     return next((key for key, pattern in _REFERENCE_PATTERNS.items() if pattern.fullmatch(question)), "")
 
 
+def everyday_desktop(query: str) -> str:
+    """Recognize a complete desktop question without claiming an action."""
+    said = " ".join(query.replace("’", "'").casefold().split())
+    # The layout language is open-ended. A second physical keyboard
+    # or a keyboard shortcut needs different instructions.
+    language = (r"(?!(?:a|an|the|my|bluetooth|wireless|wired|usb|external|physical|second|new|"
+                r"another|mechanical|gaming|virtual|on-screen)\b)[^\W\d_]+(?:-[^\W\d_]+)*")
+    if re.fullmatch(
+            rf"(?:please,? )?{_HOW} add (?:an? |the )?(?:{language} keyboard(?: layout)?"
+            rf"|keyboard(?: layout)? for {language}){_KINDLY}", said):
+        return "desktop-keyboard-add"
+    if re.fullmatch(
+            rf"(?:please,? )?{_HOW} forget (?:a|the|my|this) (?:wi-?fi|wireless) "
+            rf"(?:network|connection|password){_KINDLY}", said):
+        return "desktop-forget-wifi"
+    if re.fullmatch(
+            rf"(?:what(?:'s| is) my (?:current )?(?:screen|display|monitor) resolution"
+            rf"|what resolution is my (?:screen|display|monitor) using){_KINDLY}", said):
+        return "desktop-resolution"
+    return ""
+
+
 def named_outright(query: str) -> str:
     """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
-    reference = _reference_answer(said)
+    reference = _reference_answer(said) or everyday_desktop(said)
     if reference:
         return reference
     guide = first_day_guide(said)

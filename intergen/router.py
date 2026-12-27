@@ -15139,6 +15139,11 @@ class ConversationRouter(RouterInterface):
         # "clear my memory" with no store can only mean the computer's memory.
         if not self._memory and getattr(verdict, "two_meanings", False):
             forget_in_compound = False
+        if forget_in_compound:
+            from intergen.howto import everyday_desktop
+            if (everyday_desktop(turn.original_input) == "desktop-forget-wifi"
+                    and everyday_desktop(turn.user_input) == "desktop-forget-wifi"):
+                forget_in_compound = False
         if forget_in_compound and self._memory:
             return Claim("forget_in_compound", "firm", answerer="code",
                          declining=(("turn:forget_in_compound", True),),
