@@ -6025,9 +6025,28 @@ _TEXT_SIGNOFF_RE = re.compile(
     r"(?im)^[ \t]*(?:best(?: regards)?|kind regards|regards|sincerely|"
     r"yours sincerely|cheers|thanks|warm regards|all the best)[,!.]?[ \t]*$")
 _TEXT_NAME_AFTER_SIGNOFF_RE = re.compile(
-    r"\n(?:[ \t]*\n){0,2}[ \t]*(?:\[[^\]\n]{1,60}\]|[\w][\w .'-]{0,60})[ \t]*(?:\n|$)")
+    r"\n(?:[ \t]*\n){0,2}[ \t]*(?P<name>[^\n]{1,80})[ \t]*(?:\n|$)")
 _TEXT_POSTSCRIPT_RE = re.compile(r"(?im)^[ \t]*P\.?[ \t]*S\.?[ \t]*[:.]?[ \t]*\S[^\n]*$")
 _TEXT_ASSISTANT_NOW_RE = re.compile(r"\bfor\s+you\b|\b(?:now|just)\b|\bdone\s*[.!]", re.IGNORECASE)
+
+
+def _text_signoff_name(line: str) -> bool:
+    """One to four name parts, an initial or a bracketed placeholder; no act."""
+    name = line.strip()
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1].strip()
+    parts = name.split()
+    if not 1 <= len(parts) <= 4 or _EXEC_CLAIM_RE.search(name):
+        return False
+    for part in parts:
+        if part.endswith("."):
+            if len(part) != 2 or not part[0].isupper():
+                return False
+            continue
+        words = re.split(r"[-'’]", part)
+        if not all(word and word[0].isupper() and word.isalpha() for word in words):
+            return False
+    return True
 
 
 def _orders_a_text(request: str | None) -> bool:
@@ -6094,9 +6113,8 @@ def _text_voice_spans(text: str, request: str | None) -> "list[tuple[int, int]]"
         end = len(text)
         for signoff in _TEXT_SIGNOFF_RE.finditer(text, opening.end()):
             name = _TEXT_NAME_AFTER_SIGNOFF_RE.match(text, signoff.end())
-            if name:
-                end = name.end()
-                break
+            end = name.end() if name and _text_signoff_name(name["name"]) else signoff.end()
+            break
         spans.append((opening.start(), end))
         if end < len(text):
             # A postscript is the author's paragraph, even after the name.
