@@ -2075,6 +2075,12 @@ _PLACE_IN_A_LIST = {"first": 0, "1st": 0, "1": 0, "former": 0, "second": 1, "2nd
                     "last": -1, "latter": -1}
 
 
+class _RestartQuestion(NamedTuple):
+    """A service name requested by the final clause of a compound turn."""
+    verb: str = "restart"
+    kind: str = "service"
+
+
 def _name_answered(gap: "tuple[str, ...]", reply: str) -> str:
     """The one name a reply gives to the one question of a follow-up: one of
     those it named (_which_of_them), in its words or by its place there ("the
@@ -13523,6 +13529,13 @@ class ConversationRouter(RouterInterface):
             return Claim("referent_gap_answer", why=(
                 "skipped", _s, (("reason", "no question is pending"),)))
         name = _name_answered(gap, turn.user_input)
+        if isinstance(gap, _RestartQuestion):
+            # The whole reply as typed must be just the name. The ordinary
+            # bare-name reader also accepts punctuation and filler words.
+            raw = turn.original_input.strip()
+            if (name != raw.lower() or _STOPS_THE_ACT_RE.match(raw) or _TAKEN_BACK_RE.match(raw)
+                    or self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT):
+                name = ""
         if not name:
             return Claim(
                 "referent_gap_answer",
@@ -19967,6 +19980,7 @@ class ConversationRouter(RouterInterface):
                       decide_only: bool = False) -> RouteResult:
         """The parts of a split request, each by its own route, and their answers as one."""
         answers: "dict[int, str]" = {}
+        restart_question = False
         all_tool_calls = []
         all_tool_results = []
         used_llm = False
@@ -20069,6 +20083,15 @@ class ConversationRouter(RouterInterface):
             # showed a dispatch. Writing it down here is the only point at
             # which the association is still known.
             record_part(i, sub_result, _tsub)
+            if (i == len(decomposition.sub_queries) and sub_result.answer_linkage
+                    and sub_result.answer_linkage.kind == "clarify"
+                    and sub_result.answer_linkage.renderer == "referent_gap"
+                    and sub_result.text == _REFERENT_GAP_CLARIFY["service"]
+                    and re.fullmatch(
+                        r"restart\s+(?:it|that|(?:the |that )?(?:one|service)"
+                        r"(?: (?:that['’]s|that is|which is) (?:stopped|failed|inactive))?)[.!]?",
+                        _without_courtesy(sub_query).strip(), re.I)):
+                restart_question = True
             answers[i] = sub_result.text
             all_tool_calls.extend(sub_result.tool_calls)
             all_tool_results.extend(sub_result.tool_results)
@@ -20076,6 +20099,12 @@ class ConversationRouter(RouterInterface):
                 used_llm = True
 
         shown = sorted(answers)
+        # Remember only a question that survived the entire merge. No name
+        # is inferred from the list or from a previous part of the turn.
+        if (restart_question and not self._turn_forbids_tools and not any(self._standing_offers())
+                and self._conv.pending_referent_gap is None
+                and self._own_ask_provenance() is Provenance.USER_DIRECT):
+            self._conv.pending_referent_gap = _RestartQuestion()
         return RouteResult(
             # The preface counts the parts answered here: the sub-queries a route
             # replaced after the decomposer wrote its preface are the parts, and
