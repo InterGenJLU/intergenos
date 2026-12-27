@@ -6005,7 +6005,7 @@ def _drafted_blocks(text: str, request: str | None) -> "list[tuple[int, int]]":
 
 
 _TEXT_ORDER_RE = re.compile(
-    r"\b(?:write|draft|compose)\b"
+    r"(?:^|[:.!?]\s*|\b(?:please|to|you|me)\s+)(?:write|draft|compose)\b"
     r"|\b(?:tell|inform|notify|remind|thank|ask|invite|let)\b[^.?!\n]{0,80}?\b(?:in|with|by|via)\s+"
     r"(?:an?|the)\s+(?:(?:short|quick|brief|polite|formal|friendly)\s+)?"
     r"(?:e-?mail|letter|message|text|note|memo|card|reply|post)\b", re.IGNORECASE)
@@ -6027,7 +6027,8 @@ _TEXT_ASSISTANT_NOW_RE = re.compile(r"\bfor\s+you\b|\b(?:now|just)\b|\bdone\s*[.
 def _orders_a_text(request: str | None) -> bool:
     """Does the turn order a text and no run, script or command?"""
     return bool(_TEXT_ORDER_RE.search(request or "")
-                and not _TEXT_ORDER_RUN_RE.search(request or ""))
+                and not _TEXT_ORDER_RUN_RE.search(request or "")
+                and not _UNREAD_RECORD_ASKED_RE.search(request or ""))
 
 
 def _text_order_names_a_place(request: str) -> bool:
@@ -10291,7 +10292,10 @@ _UNREAD_TEXT_ASKED_RE = re.compile(
 # "Write a list of the updates this machine got" asks for this machine's record and for no text of one's own.
 _UNREAD_RECORD_ASKED_RE = re.compile(
     r"\b(?:list|report|summary|table|history|log)\b.*\b(?:updates?|upgrades?|installs?|installed|log-?ins?|scans?|boots?|errors?|"
-    r"sessions?|downloads?|(?:this|my)\s+(?:machine|computer|laptop|system|pc))\b", re.IGNORECASE | re.DOTALL)
+    r"sessions?|downloads?|(?:this|my)\s+(?:machine|computer|laptop|system|pc))\b"
+    r"|\b(?:result|note|letter)\b.{0,120}?\b(?:(?:last|latest|recent|current)\s+"
+    r"(?:(?:virus|system)\s+)?(?:scan|login|update|backup|snapshot)s?|uptime)\b",
+    re.IGNORECASE | re.DOTALL)
 _UNREAD_RESULT_LINE_RE = re.compile(
     r"\b(?:\d{4}-\d{2}-\d{2}|[a-z]{3}\s+\d{1,2})\s+\d{1,2}:\d{2}|\b\d{1,2}:\d{2}:\d{2}\b|"
     r"^\W*(?:last|latest|previous)\b(?!\s+(?:\w+\s+)?day\b)[^:\n]*:", re.IGNORECASE)
