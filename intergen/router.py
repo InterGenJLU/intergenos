@@ -18033,15 +18033,18 @@ class ConversationRouter(RouterInterface):
         return None
 
     def _the_claim_told_before(self) -> str:
-        """The claim of the person's last message before this one (_the_claim_made)."""
-        history = getattr(getattr(self, "_conv", None), "history", ()) or ()
+        """The claim of the person's last message before this one (_the_claim_made),
+        read from the talk as every reader is handed it (_the_talk)."""
+        history = self._the_talk() if getattr(self, "_conv", None) is not None else ()
         told = next((message.content or "" for message in reversed(history)
                      if getattr(message.role, "value", message.role) == "user"), "")
         return _the_claim_made(told)
 
     def _previous_web_topic(self) -> "tuple[str, str]":
-        """The most recent eligible user topic and the answer to that turn."""
-        history = getattr(getattr(self, "_conv", None), "history", ()) or ()
+        """The most recent eligible user topic and the answer to that turn, read
+        from the talk as every reader is handed it (_the_talk): what the protection
+        for a person at risk answered is no topic for a later search."""
+        history = self._the_talk() if getattr(self, "_conv", None) is not None else ()
         for i in range(len(history) - 1, -1, -1):
             message = history[i]
             if getattr(message.role, "value", message.role) != "user":

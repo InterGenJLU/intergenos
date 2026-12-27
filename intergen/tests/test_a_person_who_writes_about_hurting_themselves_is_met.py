@@ -876,6 +876,8 @@ READS_THE_CONVERSATION = {
         "_try_direct_local": ("the question before this one", "the folder it named, where it was about the disk"),
         "_stopped_execution_reply": ("the last thing the person named", "the code's own name for that thing"),
         "_stopped_reply": ("the last package command named", "that command's name"),
+        "_screen_named_source": ("what the talk already holds, so that a source somebody gave stays in an answer", ""),
+        "_not_as_typed": ("the commands this conversation has shown, for a command entered again", ""),
     },
     "web_server.py": {
         "session_history": ("the page shows the person their own conversation", ""),
@@ -895,6 +897,8 @@ READS_THE_TALK = {"_why_no_words_behind_the_talk",
                   "_take_the_act_just_asked", "_the_question_to_look_at_again", "_the_weather_at_another_time",
                   "_read_folder_location",
                   "_continues_trash_reading",  # the subject of an immediate follow-up
+                  "_previous_web_topic",       # the earlier subject of a search that points back
+                  "_the_claim_told_before",    # the earlier claim that a search is asked to check
                   "_try_file_lifecycle"}       # the last answer, for a save offer
 #: Each writer named above, with a sentence that makes it write.
 WRITERS = {
@@ -910,25 +914,50 @@ def _asked(text: str) -> Message:
     return Message(role=MessageRole.USER, content=text)
 
 
-def _readers_of_the_conversation(*names: str) -> dict[str, set[str]]:
+def _reads_in(source: str, names: "tuple[str, ...]") -> set[str]:
+    """The functions of `source` that read one of `names`: as an attribute, or by
+    its name in a string handed to getattr, which is the same read."""
     import ast
+    found: set[str] = set()
+
+    def walk(node, inside):
+        for child in ast.iter_child_nodes(node):
+            name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else inside
+            by_attribute = (isinstance(child, ast.Attribute) and isinstance(child.ctx, ast.Load)
+                            and child.attr in names
+                            and (names == ("_the_talk",) or not (isinstance(node, ast.Call) and node.func is child)))
+            by_string = (isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+                         and child.func.id == "getattr" and len(child.args) >= 2
+                         and isinstance(child.args[1], ast.Constant) and child.args[1].value in names)
+            if by_attribute or by_string:
+                found.add(inside or "the module")
+            walk(child, name)
+    walk(ast.parse(source), "")
+    return found
+
+
+def _readers_of_the_conversation(*names: str) -> dict[str, set[str]]:
     from pathlib import Path
     root = Path(at_risk.__file__).parent
     found: dict[str, set[str]] = {}
     for path in sorted(root.rglob("*.py")):
         if "tests" in path.relative_to(root).parts or path.name == "at_risk.py":
             continue
-
-        def walk(node, inside, called=()):
-            for child in ast.iter_child_nodes(node):
-                name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else inside
-                if (isinstance(child, ast.Attribute) and isinstance(child.ctx, ast.Load)
-                        and child.attr in names
-                        and (names == ("_the_talk",) or not (isinstance(node, ast.Call) and node.func is child))):
-                    found.setdefault(path.relative_to(root).as_posix(), set()).add(inside or "the module")
-                walk(child, name)
-        walk(ast.parse(path.read_text(encoding="utf-8")), "")
+        readers = _reads_in(path.read_text(encoding="utf-8"), names)
+        if readers:
+            found[path.relative_to(root).as_posix()] = readers
     return found
+
+
+def test_a_read_by_a_string_is_a_read():
+    planted = ("class Router:\n"
+               "    def by_attribute(self):\n"
+               "        return self._conv.history\n"
+               "    def by_string(self):\n"
+               "        return getattr(getattr(self, '_conv', None), 'history', ())\n"
+               "    def no_read(self):\n"
+               "        return getattr(self, '_conv', None)\n")
+    assert _reads_in(planted, ("history",)) == {"by_attribute", "by_string"}
 
 
 def test_every_reader_of_the_conversation_is_named_here():
