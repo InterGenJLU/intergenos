@@ -21,6 +21,7 @@ source: []
 # an edit there forces a rebuild instead of being silently skipped.
 source_tree:
   - intergen
+  - scripts/check-models-manifest-signature.py
 dependencies:
   build: []
   host: []
