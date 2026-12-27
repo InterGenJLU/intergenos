@@ -134,8 +134,8 @@ def test_what_sudo_refused_stands_in_the_accounts_own_journal_and_is_read_there(
 
 PLANTED = tuple((who, 70 + at, said, "/usr/bin/logger", "1000") for at, (who, said) in enumerate((
     ("sudo", "pam_unix(sudo:auth): " + PAM.format("anna", "/dev/pts/1", "") + "  user=anna"),
-    ("sshd-session", "Failed password for root from 6.6.6.6 port 5 ssh2"), ("sshd-session", "Accepted password for anna from 6.6.6.6 port 6 ssh2"),
-    ("sshd-session", "pam_unix(sshd:auth): " + PAM.format("", "ssh", "6.6.6.6")),
+    ("sshd-session", "Failed password for root from 203.0.113.66 port 5 ssh2"), ("sshd-session", "Accepted password for anna from 203.0.113.66 port 6 ssh2"),
+    ("sshd-session", "pam_unix(sshd:auth): " + PAM.format("", "ssh", "203.0.113.66")),
     ("gdm-password]", "pam_unix(gdm-password:auth): " + PAM.format("anna", "/dev/tty1", "") + "  user=anna"))))
 
 
@@ -143,7 +143,7 @@ def test_a_line_that_another_program_wrote_is_no_try_and_no_login(machine):
     machine.lines = PLANTED
     said = logins.read("/")
     assert [(row["kind"], row["tries"]) for row in said["readings"] if row["kind"] in ("refused", "not shown")] == [("not shown", 5)]
-    assert "6.6.6.6" not in str(said)
+    assert "203.0.113.66" not in str(said)
     told = _tell("were there any failed logins")
     assert told.startswith("I count no refused login in this machine's log, which goes back to December ")
     assert "5 lines speak of a login or a refused password, the last on " in told and "so they are not counted." in told and "none over SSH" not in told
