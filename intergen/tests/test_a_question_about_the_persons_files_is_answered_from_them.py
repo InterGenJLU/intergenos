@@ -310,7 +310,7 @@ def test_a_text_under_the_home_folder_is_told_in_short_by_the_file_tools_step(ho
     "What's the last line of the poem?", "how many words are in a novel", "how many words are in the bible",
     "How many files are in my Downloads folder and how old are they?", "find any pdf files on my computer and delete them",
     "is my downloads folder taking up all my space?", "how much space is my home folder using", "list my packages",
-    "which files changed today", "What's the last line of Notes.txt?", "list the largest files on my disk",
+    "which files changed today on my phone", "What's the last line of Notes.txt?", "list the largest files on my disk",
     "find the files in my downloads folder that are encrypted", "summarize my documents folder", "how safe are my files",
     "print my documents", "read my documents", "show music", "get my videos", "play my music", "open my downloads folder",
     "read ~/.ssh/id_ed25519", "summarize ~/.config/app/token", "how many words are in ~/.netrc", "what's in ~/.ssh?",

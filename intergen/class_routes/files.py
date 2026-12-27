@@ -24,11 +24,13 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 from intergen.class_routes import asked
 from intergen.interfaces.semantic import MatchResult
+from intergen.personal_search import Search, period, requested
 from intergen.tool_process import NAMESPACE_FACT
 from intergen.tools.read_file import may_not_be_looked_for
 
@@ -156,6 +158,19 @@ def _in(folder: Path) -> list[Path]:
         return []
 
 
+def _desktop_folder(known: str) -> Path:
+    home = Path.home()
+    name = known.removesuffix("s") if known != "music" else known
+    path, kept = home / (known if known == "music" else name + "s").capitalize(), home / ".config/user-dirs.dirs"
+    if name in ("desktop", "public"):
+        path = home / name.capitalize()
+    try:
+        named = re.search(rf'^XDG_{_DESKTOP_KEEPS[name]}_DIR="(.+)"', kept.read_text(encoding="utf-8"), re.MULTILINE)
+    except (OSError, UnicodeDecodeError):
+        named = None
+    return Path(named[1].replace("$HOME", str(home))) if named else path
+
+
 def _folder(found: re.Match) -> "tuple[str, list[Path]] | None":
     """What the request calls the folder, and every folder that is called so;
     None where its words name none."""
@@ -173,15 +188,7 @@ def _folder(found: re.Match) -> "tuple[str, list[Path]] | None":
         known = held["known"].lower().replace("photos", "pictures")
         if known == "home":
             return "home", [home]
-        name = known.removesuffix("s") if known != "music" else known
-        path, kept = home / (known if known == "music" else name + "s").capitalize(), home / ".config/user-dirs.dirs"
-        if name in ("desktop", "public"):
-            path = home / name.capitalize()
-        try:
-            named = re.search(rf'^XDG_{_DESKTOP_KEEPS[name]}_DIR="(.+)"', kept.read_text(encoding="utf-8"), re.MULTILINE)
-        except (OSError, UnicodeDecodeError):
-            named = None
-        path = Path(named[1].replace("$HOME", str(home))) if named else path
+        path = _desktop_folder(known)
         if path.is_dir():
             return None if _leads_to_hidden(path) else (path.name, [path])
         name = path.name
@@ -342,33 +349,164 @@ def _in_home(router, found: re.Match) -> str:  # noqa: ANN001
         kind = (found["kind"] or found["media"] or found["paper"]).lower().lstrip(".")
         called, ends = _KINDS["photo" if kind == "photograph" else kind]
         tests = [f"-iname '*.{end}'" for end in ends.split()]
-    # NUL ends a record even for a file with a newline in its name.
-    select = " -o ".join(rf"-type f {test} -printf '%T@ %p\0'" for test in tests)
-    home = Path.home()
-    command = f"find -H {shlex.quote(str(home))} -mindepth 1 -name '.*' -prune -o {select}"
-    failures = []
-    output = router._run_fixed_command(command, failures=failures)
-    if output is None:
-        return ("I couldn't finish searching your home folder." if failures else
-                "I couldn't run the search of your home folder.")
-    output = output.removesuffix("\n" + NAMESPACE_FACT)
-    rows = []
-    if output and output != "(no output)":
-        if not output.endswith("\0"):
-            return "I couldn't get the full list. Try a search in one folder."
-        for row in output[:-1].split("\0"):
-            stamp, _, name = row.partition(" ")
-            if not re.fullmatch(r"-?\d+[.,]\d+", stamp) or not Path(name).is_relative_to(home):
-                return "I couldn't read the search results."
-            rows.append((Decimal(stamp.replace(",", ".")), _shown(Path(name))))
-    rows.sort(key=lambda item: (-item[0], item[1]))
+    rows = _inventory(router, Path.home(), tests)
+    if isinstance(rows, str):
+        return rows
     count = _number(len(rows), called) + (" larger than 1 GiB" if found["big"] else "")
     text = f"I found {count} in your home folder, hidden items left out."
     if not rows:
         return text
     lead = "The 10 newest" if len(rows) > 10 else "Newest first"
     return "\n".join([text, f"{lead} by modification time:",
-                      *(f"- {asked.quoted(name)}" for _, name in rows[:10])])
+                      *(f"- {asked.quoted(_shown(name))}" for _, name in rows[:10])])
+
+
+def _inventory(router, folder: Path, tests: list[str]) -> list[tuple[Decimal, Path]] | str:  # noqa: ANN001
+    """Read names with their times. A partial list cannot establish absence."""
+    # No file name or topic from the question is used in the command. NUL ends
+    # each record even if the name contains a line break.
+    select = " -o ".join(rf"-type f {test} -printf '%T@ %p\0'" for test in tests)
+    start = "-H" if folder == Path.home() else "-P"
+    command = f"find {start} {shlex.quote(str(folder))} -mindepth 1 -name '.*' -prune -o {select}"
+    failures = []
+    output = router._run_fixed_command(command, failures=failures)
+    if output is None:
+        if failures:
+            return "I couldn't finish searching that folder."
+        refusal = getattr(router, "_fixed_command_refused", lambda _: None)(command)
+        reason = asked.plain(refusal.refusal) if refusal and refusal.refusal else ""
+        return "I couldn't run the search of that folder." + (f" {reason}" if reason else "")
+    output = output.removesuffix("\n" + NAMESPACE_FACT)
+    state = _state_folder()
+    rows = []
+    if output and output != "(no output)":
+        if not output.endswith("\0"):
+            return "I couldn't get the full list. Try a search in one folder."
+        for row in output[:-1].split("\0"):
+            stamp, _, name = row.partition(" ")
+            path = Path(name)
+            if (not re.fullmatch(r"-?\d+[.,]\d+", stamp) or folder not in path.parents
+                    or _hidden(str(path.relative_to(folder)))):
+                return "I couldn't read the search results."
+            if path.is_relative_to(state) or path.name.startswith(("tool-dispatch.jsonl", "glass.jsonl")):
+                continue
+            rows.append((Decimal(stamp.replace(",", ".")), path))
+    rows.sort(key=lambda item: (-item[0], item[1]))
+    return rows
+
+
+def _state_folder() -> Path:
+    from intergen.glass import default_glass_path
+    return default_glass_path().parent
+
+
+def _search_folder(place: str) -> Path | None:
+    """An explicit place must still be a visible folder inside this home."""
+    home = Path.home()
+    if place == "home":
+        return home
+    folder = _desktop_folder(place)
+    if (home not in folder.parents or _hidden(str(folder.relative_to(home)))
+            or not folder.is_dir() or folder.resolve() != home.resolve() / folder.relative_to(home)
+            or folder.is_relative_to(_state_folder())):
+        return None
+    return folder
+
+
+def _matches_text(router, search: Search, path: Path) -> bool | None:  # noqa: ANN001
+    """Only the file tool reads contents. Keep its header and line numbers out."""
+    try:
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            return None
+    except (OSError, RuntimeError):
+        return None
+    read = router._run_fixed_call("read_file", {"path": str(path)})
+    if read is None or not read.success:
+        if read is not None and "the file has 0 lines" in (read.refusal or ""):
+            return False
+        return None
+    content = read.content
+    if content.startswith("<UNTRUSTED-INGRESS "):
+        from intergen.spotlighting import extract_first_wrapped_region
+        wrapped = extract_first_wrapped_region(content)
+        if wrapped is None or wrapped[1] != "file":
+            return None
+        content = wrapped[2]
+    header, _, body = content.partition("\n")
+    length = re.fullmatch(re.escape(f"File: {path}") + r" \((\d+) lines\)", header)
+    if not length:
+        return None
+    lines = [match[1] for line in body.splitlines() if (match := re.fullmatch(r" *\d+\t(.*)", line))]
+    if len(lines) != int(length[1]):
+        return None
+    return bool(search.score(" ".join(lines)))
+
+
+def _personal(router, search: Search) -> str:  # noqa: ANN001
+    """Filter names locally. Read plain text only when asked about its words."""
+    try:
+        folder = _search_folder(search.place)
+    except (OSError, RuntimeError, ValueError):
+        folder = None
+    if folder is None:
+        return f"I couldn't find a visible {search.place.capitalize()} folder inside your home folder."
+    kind = _KINDS.get(search.kind)
+    tests = [f"-iname '*.{end}'" for end in kind[1].split()] if kind else [""]
+    rows = _inventory(router, folder, tests)
+    if isinstance(rows, str):
+        return rows
+
+    where = "your home folder" if folder == Path.home() else asked.quoted(_shown(folder))
+    what = {"contents": "plain text containing", "topic": "file names and plain text matching",
+            "exact": "file names containing the phrase", "correspondent": "possible letters with file names matching",
+            "nearest": "the closest file names by shared words with"}.get(search.mode, "file names matching")
+    scope = f"I searched {where}, skipping hidden items and links"
+    if search.words:
+        scope += f", for {what} {asked.quoted(search.words)}"
+    if kind:
+        scope += f" ({kind[0]}s)"
+    scope += "."
+    if search.mode in ("contents", "topic"):
+        scope += " I checked contents only in .txt and .md files."
+    if search.mode == "rename":
+        scope += " I can't tell when a file was renamed or when the holiday was. These are ordered by modification time."
+    if search.when:
+        start, end = period(search.when, date.today())
+        scope += (f" I used local modification dates from {start} through {end - timedelta(days=1)}."
+                  " These don't identify who made the change or when a photo was taken.")
+    matches = []
+    reads = omitted = 0
+    for stamp, path in rows:
+        if search.when:
+            try:
+                if not start <= date.fromtimestamp(float(stamp)) < end:
+                    continue
+            except (ValueError, OverflowError, OSError):
+                omitted += 1
+                continue
+        score = 0 if search.mode == "contents" else search.score(path.name)
+        if not score and search.mode in ("contents", "topic") and path.suffix.lower() in (".txt", ".md"):
+            if reads >= 40:
+                omitted += 1
+                continue
+            reads += 1
+            found = _matches_text(router, search, path)
+            if found is None:
+                omitted += 1
+                continue
+            score = int(found)
+        if score:
+            matches.append((score, path))
+    if search.mode == "nearest" and matches:
+        best = max(score for score, _ in matches)
+        matches = [row for row in matches if row[0] == best]
+    if omitted:
+        scope += f" I couldn't check {omitted} files. These results are incomplete."
+    if not matches:
+        return scope + (" No confirmed matches." if omitted else " I found no matches.")
+    order = "The 10 newest" if len(matches) > 10 else "Newest first"
+    return "\n".join([scope, f"I found {_number(len(matches), 'file')}. {order} by modification time.",
+                      *(f"- {asked.quoted(_shown(path))}" for _, path in matches[:10])])
 
 
 def _by_name(router, found: re.Match) -> "str | None":  # noqa: ANN001
@@ -495,4 +633,8 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         if found:
             told = asked.ran_nothing(router, "your files") or tell(router, found)
             return told and asked.answered(router, turn, told, "files")
+    search = requested(typed)
+    if search:
+        told = asked.ran_nothing(router, "your files") or _personal(router, search)
+        return asked.answered(router, turn, told, "files")
     return None

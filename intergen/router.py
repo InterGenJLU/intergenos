@@ -13038,6 +13038,15 @@ class ConversationRouter(RouterInterface):
                     else:
                         asked.update(asked="read", because=why or f"{kind.name} has no route of its own")
                         kind, why = route_dispatch.kind_named("read"), ""
+                # An explicit search of personal files can be labelled web
+                # or memory. Ask the local reader under the usual read guards.
+                from intergen import personal_search
+                if named.kind in ("web", "two", "memory", "manual") and personal_search.requested(dispatch.text):
+                    read = route_dispatch.kind_named("read")
+                    if read and not self._why_no_kind_is_followed(
+                            turn, named._replace(kind="read", margin=1.0), read):
+                        asked = {"asked": "read", "because": "a search of personal files"}
+                        kind, why, over = read, "", ()
                 self._turn_is_of_the_assistant = self._asks_of_the_assistant(turn, named)
         except Exception as error:  # noqa: BLE001 - any failure is the closed side
             why = f"an error: {type(error).__name__}: {error}"
