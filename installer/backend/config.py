@@ -273,11 +273,45 @@ def generate_locale(target, locale="en_US.UTF-8"):
         )
 
 
+# The installer offers the desktop's layouts by the desktop's names. The text
+# console keeps its maps under names of its own: English (UK) is "gb" there and
+# "uk" here. For each layout below the two were compared key by key, and the
+# map named types every plain character on the same key.
+_CONSOLE_MAPS = {
+    "at": "de-latin1-nodeadkeys", "au": "us", "bw": "us", "ca": "cf",
+    "cm": "us", "cn": "us", "de": "de-latin1-nodeadkeys", "dk": "dk",
+    "dz": "fr-pc", "es": "es-cp850", "fi": "fi", "fo": "dk", "fr": "fr",
+    "gb": "uk", "gh": "us", "id": "us", "ie": "ie", "ke": "us", "kr": "us",
+    "lv": "us", "md": "us", "ml": "fr", "ng": "us", "no": "no", "nz": "us",
+    "ph": "us", "pl": "pl", "pt": "pt-latin1", "ro": "ro", "se": "sv-latin1",
+    "tg": "fr-pc", "tm": "sk-prog-qwerty", "tr": "trq", "tw": "us", "us": "us",
+    "za": "us",
+}
+
+
+def console_keymap(target, layout):
+    """The text console's name for a desktop layout, or "us" where the system
+    being installed has no map for it.
+
+    A name the console does not know ends its setup with an error at every
+    start, and the keys stay US English all the same. So the name is looked up
+    among the maps on the target, and what the person gets instead is said."""
+    name = _CONSOLE_MAPS.get(layout, layout)
+    maps = Path(target) / "usr" / "share" / "keymaps"
+    if any(maps.rglob(f"{name}.map*")):
+        return name
+    if name != "us":
+        LOG.warning("keyboard: no text console map named %r under %s for the "
+                    "layout %r; the text console types US English",
+                    name, maps, layout)
+    return "us"
+
+
 def generate_vconsole(target, keymap="us"):
-    """Generate /etc/vconsole.conf."""
+    """Generate /etc/vconsole.conf, with a map the text console has."""
     etc = Path(target) / "etc"
     (etc / "vconsole.conf").write_text(
-        f"KEYMAP={keymap}\n"
+        f"KEYMAP={console_keymap(target, keymap)}\n"
         f"FONT=Lat2-Terminus16\n"
     )
 

@@ -45,6 +45,9 @@ class TheKeyboardPage(unittest.TestCase):
         from installer.backend import config
         with tempfile.TemporaryDirectory() as target:
             (Path(target) / "etc").mkdir()
+            maps = Path(target) / "usr/share/keymaps/i386/qwertz"
+            maps.mkdir(parents=True)
+            (maps / "de-latin1-nodeadkeys.map.gz").touch()
             config.generate_vconsole(target, "de")
             written = (Path(target) / "etc/vconsole.conf").read_text()
         self.assertIn("KEYMAP=de", written)

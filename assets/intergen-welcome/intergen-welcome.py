@@ -2253,8 +2253,8 @@ def build_services_page():
 
     # Required advisory, directly above the toggles.
     advisory = Gtk.Label(
-        label='You will be prompted to provide your root password if you '
-              'choose to enable the services with the toggles below.')
+        label='You will be asked for an administrator password, usually your '
+              'own, if you turn on any of the services below.')
     advisory.add_css_class('page-subtitle')
     advisory.set_wrap(True)
     advisory.set_justify(Gtk.Justification.CENTER)

@@ -102,7 +102,7 @@ def _kept() -> str:
         "",
         whole,
         f"- Those in the browser panel and in the console, whole: the folder {_place(session_manager.SESSIONS_DIR)}. "
-        "They stay until you delete them.",
+        f"They stay until you delete them. A conversation keeps its newest {session_manager.MAX_MESSAGES_PER_SESSION} messages.",
         "- Pieces of them: my logs, my memory and the console's history beside those two, and this system's journal.",
         "",
         "Only your own account and this machine's administrator can read them. To clear the record, delete the files whose "
