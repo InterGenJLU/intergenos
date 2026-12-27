@@ -273,6 +273,9 @@ FORMS = (
      lambda: safety.stopped_act_reply("to close port 22", safety._STOPPED_ACTS[1][4])),
 )
 NOT_SERVED_BY_A_SCREEN = frozenset({"tool_registry.honest_handoff_message"})
+# This trimmer removes a sentence from the model's draft. It writes no
+# replacement reply; a call with any other input remains code-owned here.
+MODEL_DRAFT_ONLY_CALLS = frozenset({"safety.without_the_sentence"})
 # The modules whose functions write the chain's code-owned texts.
 TEXT_MODULES = {"safety": safety, "capability_registry": capability_registry,
                 "tool_registry": tool_registry}
@@ -369,7 +372,15 @@ def _served_by(sources) -> set[str]:
                         continue
                     returns = typing.get_type_hints(obj).get("return")
                     if returns in (str, None) or returns == (str | None):
-                        names.add(f"{module_name}.{called}")
+                        identity = f"{module_name}.{called}"
+                        draft_input = (node.args
+                                       and isinstance(node.args[0], ast.Name)
+                                       and node.args[0].id == "draft"
+                                       and any(arg.arg == "draft"
+                                               for arg in fn.args.args))
+                        if identity in MODEL_DRAFT_ONLY_CALLS and draft_input:
+                            continue
+                        names.add(identity)
     return names
 
 
@@ -404,6 +415,19 @@ class TheTableHoldsEveryCodeOwnedText(unittest.TestCase):
                                honest_new_fallback, create=True):
             self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
                              {"safety.honest_new_fallback"})
+
+    def test_a_sentence_removed_from_model_draft_is_not_code_owned(self):
+        source = ("class Router:\n"
+                  "    def _screen_and_correct_new(self, draft):\n"
+                  "        return without_the_sentence(draft, 'false')\n")
+        self.assertEqual(_served_by(((source, CHAIN[0][1]),)), set())
+
+    def test_a_sentence_removed_from_another_input_still_counts(self):
+        source = ("class Router:\n"
+                  "    def _screen_and_correct_new(self, draft):\n"
+                  "        return without_the_sentence('code-owned text', 'false')\n")
+        self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
+                         {"safety.without_the_sentence"})
 
     def test_a_nested_helper_counts_the_reply_it_returns_not_its_parts(self):
         source = ("class Router:\n"
