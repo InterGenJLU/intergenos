@@ -82,12 +82,29 @@ def _told(here, messages) -> list:  # noqa: ANN001
 
 @pytest.mark.parametrize("lane", LANES)
 @pytest.mark.parametrize("first", FIRSTS)
-def test_behind_a_refusal_or_a_card_every_message_is_told_what_it_was_told(talk, words, first, lane):  # noqa: F811
+def test_behind_a_refusal_or_a_card_every_message_is_told_what_it_was_told(
+        talk, words, first, lane, tmp_path, monkeypatch):  # noqa: F811
+    file_case = first == "a file to be deleted"
+    if file_case:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        target = tmp_path / "Documents/notes.txt"
+        target.parent.mkdir()
+        target.write_text("keep me")
     told, ran = [], []
     for says in (rd.Named(None, 0.0, None, "silent"), rd.Named("words", 1.0, "act")):
         words(says)
         here = talk("bus", lane, answers=(A_NO,) * 8)
+        if file_case:
+            # The generic tool fixture returns a disk report. Supply the
+            # inventory of this home so the first turn actually has an offer.
+            from intergen.tests.test_a_question_about_the_persons_files_is_answered_from_them import _Router
+            reader = _Router()
+            monkeypatch.setattr(here.router, "_run_fixed_command", reader._run_fixed_command)
         told.append(_told(here, (FIRSTS[first], *BEHIND)))
+        if file_case:
+            assert str(target) in told[-1][0][1] and "confirmation" in told[-1][0][1]
+            assert len(reader.ran) == 1 and reader.ran[0].startswith("find ")
+            assert not here.ran and target.read_text() == "keep me"
         ran.append([(call.name, call.arguments) for call in here.ran])
     assert told[1] == told[0]
     assert ran[1] == ran[0]
