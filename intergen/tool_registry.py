@@ -1502,7 +1502,16 @@ def refused_as_written(tool_call: "ToolCall", tool_result: "ToolResult",
     if tool_call.name != "run_command" or not line or line.casefold() in said:
         return ""
     if not getattr(tool_result, "blocked", False):
-        return content if outcome == "shell_refused" else ""
+        if outcome != "shell_refused" or not content:
+            return ""
+        from intergen.tools.run_command import plain_retry
+        # Keep the original quoting and spaces inside arguments. Only
+        # the model's existing retry message may name this suggestion.
+        plain = plain_retry(str(args["command"]))
+        if plain:
+            retry = json.dumps({**args, "command": plain}, ensure_ascii=False)
+            return f"{content} Retry run_command with {retry}."
+        return content
     from intergen.safety import reading_not_run_here
     from intergen.tools.run_command import (_SHELL_CONSTRUCT_CHARS,
                                             SHELL_CONSTRUCT_WORDS)

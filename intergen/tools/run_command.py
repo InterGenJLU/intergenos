@@ -82,6 +82,32 @@ def _signs(command: str) -> Iterator[tuple[int, str, str]]:
             yield at, sign, quote
 
 
+def plain_retry(command: str) -> str:
+    """Suggest one command to the model. Never change the call being checked."""
+    if any(c in command for c in "\n\r\0"):
+        return ""
+    line = command.strip()
+    # Only unquoted operators count. In particular the 2 must start a
+    # word, so removing it cannot change an argument ending in a digit.
+    operators = {at for at, sign, quote in _signs(line)
+                 if not quote and sign in "|> \t"}
+    head = re.search(r"\|[ \t]*head[ \t]+-[0-9]+$", line)
+    if head and head.start() in operators:
+        line = line[:head.start()].rstrip()
+    redirect = re.search(r"[ \t]2>/dev/null(?=[ \t]|$)", line)
+    if redirect and redirect.start() in operators and redirect.start() + 2 in operators:
+        line = (line[:redirect.start()] + line[redirect.end():]).strip()
+    if not line or line == command.strip() or _SHELL_CONSTRUCT_CHARS.intersection(line):
+        return ""
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return ""
+    if not words or not words[0] or classify_command(line) is SafetyTier.BLOCKED:
+        return ""
+    return line
+
+
 def home_written_out(command: str) -> str:
     """The command with the person's home folder in the place of every ~ that is
     a word or begins one with ~/, unquoted: a shell puts it there, and this tool
