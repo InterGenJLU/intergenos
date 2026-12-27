@@ -72,6 +72,8 @@ def test_plain_word_answers_and_named_machine_results_are_distinct():
         ("Install means what exactly?", "To install a program means to put it on the computer."),
         ("Write a python script that saves a list to a file",
          "```python\nprint('List saved to list.txt')\n```"),
+        ("Write an email to bob@example.com",
+         "The email draft was created for bob@example.com."),
         ("Check my spelling: recieve", '"recieve" is written "receive".'),
         ("Create a workout plan", "Here is a workout plan, created for three days a week."),
     )

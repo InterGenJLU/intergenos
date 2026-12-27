@@ -5920,6 +5920,17 @@ def _drafted_blocks(text: str, request: str | None) -> "list[tuple[int, int]]":
                 and not re.search(r"\b(?:outputs?|results?|returned|returns|ran|printed|prints|terminal)\b",
                                   lead, re.I)):
             blocks.append(block.span())
+    # A character's dialogue and a letter's salutation mark authored speech,
+    # including an unfenced reply. A separate status line before the greeting
+    # remains the assistant's own claim.
+    if re.search(r"\b(?:story|fiction)\b", request or "", re.I):
+        blocks.extend(match.span() for match in _QUOTED_SPAN_RE.finditer(text))
+    if (re.search(r"\b(?:letter|message|text|email)\b", request or "", re.I)
+            and not _claim_file_paths(request or "")
+            and not re.search(r"\b(?:save|send|mail)\b", request or "", re.I)):
+        greeting = re.search(r"(?m)^(?:dear|hi|hello|hey)\b[^\n]*", text)
+        if greeting:
+            blocks.append((greeting.start(), len(text)))
     return blocks
 
 
@@ -7221,6 +7232,61 @@ _TURN_TARGET_STOP = frozenset((
 ))
 
 
+_TURN_TEXT_PRODUCT_RE = re.compile(
+    r"^\s*(?:(?:please|can you|could you|would you)\s+)?"
+    r"(?:write|draft|compose|create|generate)\b[^:\n]*\b"
+    r"(?:story|poem|haiku|letter|message|email|text|plan|table|script|"
+    r"checklist|policy|summary|review|note)\b", re.I)
+_TURN_MACHINE_NOUN_RE = re.compile(
+    r"\b(?:packages?|services?|units?|screens?|screenshots?|printers?|"
+    r"disks?|drives?|firewall|trash|backups?)\b|"
+    r"\b(?:my|your|the|this)\s+(?:desktop|documents|downloads|"
+    r"computer|machine|system|home\s+(?:folder|directory))\b", re.I)
+_TURN_TEXT_OBJECT_RE = re.compile(
+    r"(?:(?:the|a|my|this)\s+)?\b(?:story|poem|haiku|letter|message|text|plan|table|script|"
+    r"sentence|paragraph|list|word|grammar|spelling|meaning|syllables?)\b", re.I)
+
+
+def _turn_names_machine_object(request: str, kind: str, match: "re.Match[str]") -> bool:
+    """Require an object of an act on this machine, not only its verb."""
+    command = request.partition(":")[0]
+    if match.start() >= len(command):
+        return False  # The words after a colon are supplied text to edit.
+    bare_file = _CLAIM_BARE_FILE_RE.search(command)
+    named_file = bool(_claim_file_paths(command)
+                      or (bare_file and (bare_file.start() == 0
+                                         or command[bare_file.start() - 1] != "@"))
+                      or re.search(r"\b(?:file|folder)\s+(?:called|named)\s+\S+",
+                                   command, re.I))
+    place = bool(_TURN_MACHINE_NOUN_RE.search(command))
+    if (re.search(r"\b(?:this|these|following)\s+(?:sentence|paragraph|list|"
+                  r"note|poem|story|script|text|words?)\b", command, re.I)
+            and not named_file):
+        return False
+    if _TURN_TEXT_PRODUCT_RE.search(command) and not (
+            named_file and re.search(r"\b(?:save|write|create|put|place)\b"
+                                     r"[^:\n]*\b(?:to|in|at|on|called|named)\b",
+                                     command, re.I)):
+        return False
+    if kind == "send":
+        return bool(re.search(r"\b(?:email|mail|message|text)\b[^:\n]*\bto\b"
+                              r"\s+\S+", command, re.I))
+    if kind == "capture":
+        return bool(re.search(r"\b(?:screenshot|screen\s+capture|capture\s+the\s+screen)\b",
+                              command, re.I))
+    if kind in ("install", "restart"):
+        object_words = command[match.end():].strip(" .?!")
+        return bool(object_words and not re.match(r"(?:means|mean|is|are|what|how)\b",
+                                                  object_words, re.I)
+                    and not _TURN_TEXT_OBJECT_RE.match(object_words))
+    if kind in ("write", "place"):
+        return named_file or bool(re.search(
+            r"\b(?:to|in|at|on)\s+(?:(?:my|your|the)\s+)?"
+            r"(?:desktop|documents|downloads|home\s+(?:folder|directory))\b",
+            command, re.I))
+    return named_file or place
+
+
 def _turn_action_kinds(person_turn: str | None) -> set[str]:
     """The acts requested as commands, including a second act after 'and'."""
     request = person_turn or ""
@@ -7229,13 +7295,10 @@ def _turn_action_kinds(person_turn: str | None) -> set[str]:
         verb = next((value.casefold() for value in match.groups() if value), None)
         if verb is None:
             continue
-        # Drafting text in this answer does not ask for a file operation.
-        if (verb in ("write", "draft", "compose", "generate")
-                and not _claim_file_paths(request)
-                and not re.search(r"\b(?:save|write\s+(?:to|in)|file)\b",
-                                  request, re.I)):
+        kind = _TURN_ACTION_KIND[verb]
+        if not _turn_names_machine_object(request, kind, match):
             continue
-        kinds.add(_TURN_ACTION_KIND[verb])
+        kinds.add(kind)
     return kinds
 
 
