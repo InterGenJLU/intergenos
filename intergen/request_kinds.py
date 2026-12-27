@@ -10,7 +10,7 @@ THE LAYER is one small file made by intergen/request_kinds_train.py from the
 examples beside it. Anybody can read the examples, add to them and make the
 layer again.
 
-A whole question about why this computer restarted last night names the
+A whole question about why this computer restarted or went off names the
 existing read route before the layer; it can use the machine's recorded start
 and prior-run log even when no embedding model is available.
 
@@ -67,8 +67,11 @@ ANOTHER = "the embedding model is not the one the layer was made with"
 TOO_LONG = "longer than anything it learned from"
 UNKNOWN = "in words it did not learn"
 REFUSED = "close to a request that is refused"
-_RESTART_LAST_NIGHT = re.compile(
-    r"^why did my computer restart last night[?.!]*$", re.IGNORECASE)
+_WHY_IT_WENT_OFF = re.compile(
+    r"why did (?:my|this|the) (?:computer|pc|laptop|machine|system) "
+    r"(?:just )?(?:restart|reboot|crash|freeze|(?:shut|turn|switch|power)(?: itself)? (?:down|off))"
+    r"(?: itself)?(?: (?:by itself|on its own))?(?: again)?"
+    r"(?: (?:last night|overnight|yesterday|this morning|today|earlier|just now))?[?.!]*", re.IGNORECASE)
 
 
 class _Layer:
@@ -173,7 +176,7 @@ def name_the_kind(text: str, embedder: Callable[..., object] | None) -> Named:
     """What the person wants, how sure that is (0 to 1, over the next kind),
     and the next kind; or no kind and the reason. ``embedder`` takes a list of
     texts and gives a list of vectors, or None."""
-    if isinstance(text, str) and _RESTART_LAST_NIGHT.fullmatch(" ".join(text.split())):
+    if isinstance(text, str) and _WHY_IT_WENT_OFF.fullmatch(" ".join(text.split())):
         return Named("read", 1.0)
     try:
         layer = _loaded()

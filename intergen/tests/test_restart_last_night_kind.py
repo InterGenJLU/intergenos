@@ -35,3 +35,17 @@ def test_the_existing_reader_answers_after_kind_selection(router, monkeypatch):
     result = router.route(QUESTION)
     assert not result.used_llm
     assert "last time this machine went off" in result.text.lower()
+
+
+@pytest.mark.parametrize("question", (
+    "why did this laptop reboot?", "Why did my computer shut down by itself?", "why did my pc turn itself off last night",
+    "why did the machine crash yesterday?", "why did my computer restart itself overnight?"))
+def test_the_ways_people_ask_it(question):
+    assert request_kinds.name_the_kind(question, None).kind == "read"
+
+
+@pytest.mark.parametrize("question", (
+    "why did my computer restart so slowly?", "why did my computer restart the download?", "restart my computer",
+    "why should I restart my computer after an update?", "why did my browser crash?", "shut down my computer tonight"))
+def test_what_only_shares_the_words_is_left_to_the_layer(question):
+    assert request_kinds.name_the_kind(question, None).kind is None
