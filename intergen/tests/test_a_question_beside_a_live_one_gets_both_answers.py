@@ -14,6 +14,7 @@ from unittest import mock
 
 from intergen.interfaces.types import MessageRole
 from intergen.tests.test_a_wish_for_what_was_offered_is_a_yes import talk
+from intergen.tests.whole_exchange_on_this_machine import with_default_route
 
 PAIRS = (
     # the message, what the model is asked, the search shown
@@ -119,6 +120,7 @@ class AQuestionBesideALiveOneGetsBothAnswers(unittest.TestCase):
                 self.assertEqual(router._standing_offers(), (None,) * 4)
                 self.assertIsNone(router._compound_offers_before)
 
+    @with_default_route()
     def test_a_search_the_model_wants_in_a_later_part_makes_no_second_offer(self):
         _result, _calls, router = talk("what's your name?")
         router._compound_offers_before = router._standing_offers()

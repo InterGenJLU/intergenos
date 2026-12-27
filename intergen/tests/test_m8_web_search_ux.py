@@ -41,6 +41,7 @@ from intergen.router import (ConversationRouter, detect_file_lifecycle_intent,
                              _WEB_CAP_Q_RE)
 from intergen.tools.web_search import WebSearchTool, render_search_results
 from intergen.tool_registry import ToolRegistry
+from intergen.tests.whole_exchange_on_this_machine import with_default_route
 
 
 def _cap_router(*, with_web: bool):
@@ -62,6 +63,7 @@ NAMED_QUERY = 'I searched the web for "observatory opening hours".\n\n'
 
 
 class M8CapabilityQuestionTests(unittest.TestCase):
+    @with_default_route()
     def test_grounded_yes_when_web_search_registered(self):
         r = _cap_router(with_web=True)
         res = r._try_capability_question("can you search the internet?", 0.0)

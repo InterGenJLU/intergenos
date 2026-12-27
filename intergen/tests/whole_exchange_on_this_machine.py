@@ -78,6 +78,11 @@ THIS_MACHINE = {
     "zones": []}
 
 
+def with_default_route():
+    """Give an offer test a route without depending on the host's network."""
+    return mock.patch.object(net_diagnostics, "has_default_route", lambda: True)
+
+
 def router_without_a_model(*, locked: bool) -> ConversationRouter:
     """A real router with no model behind it: every model call fails until the exchange gives the model its draft.
     The locked floor is TIER_1 with its dispatch locked; the native floor TIER_2."""
