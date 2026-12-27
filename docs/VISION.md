@@ -42,7 +42,7 @@ Packages compiled from source with deliberate choices. The default install ships
 **Target triple:** `x86_64-igos-linux-gnu` (carrying forward from the original builds)
 
 **Core toolchain (LFS 13.0):**
-- Linux kernel 6.18.10
+- Linux kernel 6.18.71 (the book names 6.18.10; the kernel follows the 6.18 long-term series for its security fixes)
 - GCC 15.2.0
 - glibc 2.43
 - Binutils 2.46.0
@@ -332,7 +332,7 @@ Full research archives in [docs/research/](research/INDEX.md) (180+ documents ac
 27. ☑ Forge GUI frontend (GTK4 + libadwaita; Welcome → Disk → User → Install → Done) — authored in-tree; live-session validation continuing
 28. ☑ FLUX-generated branding (theming canonical assets — logo, icon theme, cursor; no Plymouth, per the project's transparent-boot design). The boot menu's polish has since landed as its own package, `packages/desktop/intergenos-grub-theme`: a theme that suppresses the menu border so the brand mark stays visible, twelve resolution-matched backgrounds and a runtime selector that picks one from the mode GRUB negotiates. The login screen takes its appearance from the shell stylesheet in `packages/desktop/intergenos-theme`; no separate greeter-branding package exists in the tree.
 29. ☑ Application roadmap Phase 1 — 9 install-helpers shipping (Brave, Chrome, Claude Code, Discord, Edge, Signal, Spotify, VS Code, Zoom). Steam has since landed as well, with the 32-bit and Proton stack it needs (`packages/extra/steam`, `gaming`, `ge-proton`, `wine`, `dxvk`, `gamescope`, `lib32-*`). ChatGPT and Codex have landed as well.
-30. ☑ Application roadmap Phase 2 — Firefox 140.9.0esr, Audacity 3.7.7, Transmission 4.1.3, Rhythmbox 3.4.9 + LV2 plugin host stack landed, and LibreOffice, Thunderbird, GIMP and Inkscape have since landed too. VLC is not packaged; `mpv` and `celluloid` are the shipped video players.
+30. ☑ Application roadmap Phase 2 — Firefox 153.9.0esr, Audacity 3.7.7, Transmission 4.1.3, Rhythmbox 3.4.9 + LV2 plugin host stack landed, and LibreOffice, Thunderbird, GIMP and Inkscape have since landed too. VLC is not packaged; `mpv` and `celluloid` are the shipped video players.
 31. ☐ Multi-DE with config isolation (KDE Plasma, COSMIC)
 32. ☑ AI Tier 1 + Tier 2 integration — `intergen daemon` + console live; hardware-tier detection and `intergen ask` (tool-calling) validated end-to-end on a bare-metal install. The Tier-2 9B ships and auto-selects on capable hardware, and vision — screenshot/image understanding — ships on every tier. All three tiers, and their paired vision projectors, are SHA-256-pinned in the signed model manifest, and the Tier-3 35B has been served on high-end GPU hardware. The Tier-3 NATIVE DISPATCH LANE is what remains unshipped: `SHIPPED_LOGIC_LANES` in `intergen/dispatch_policy.py` holds Tier 2 alone, so a machine serving the 35B decides actions through the code-owned locked path
 33. ☑ InterGen Sentinel security scanning (Local-Rules floor; separate Local-Qwen classifier when available; no connected cloud scanner) — scan policy wired into the tool registry, tool-dispatch decisions audited
