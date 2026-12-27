@@ -535,6 +535,9 @@ class ACallThatRanNothingIsToldAsThePanelTellsIt(unittest.TestCase):
 CHAT_CALLERS = {
     "_try_llm_freeform": "the first reply: its name is set before anything "
                          "reads it, and it is delivered as the client wrote it",
+    "_without_the_page": "the question asked once more without its wiki page: a "
+                         "reply of the client's own is read by its code-owned name "
+                         "and dropped, and the first answer stands",
     "_regeneration_reply": "every screen's regeneration asks through it; its "
                            "reply goes back to the regeneration that asked, "
                            "which returns it only through "
@@ -613,13 +616,13 @@ def _regeneration_returns(source):
 
 
 class EveryReplyOfTheClientIsAccountedFor(unittest.TestCase):
-    """The router's chat() callers are the classified four, and a screen's
+    """The router's chat() callers are the classified five, and a screen's
     regeneration reaches the turn only through _accepted_regeneration, the one
     place a regeneration's code-owned name is read."""
 
     SOURCE = Path(router_module.__file__).read_text(encoding="utf-8")
 
-    def test_the_callers_of_chat_are_the_classified_four(self):
+    def test_the_callers_of_chat_are_the_classified_five(self):
         self.assertEqual(_chat_callers(self.SOURCE), set(CHAT_CALLERS))
 
     def test_no_regeneration_returns_a_replys_text_but_through_the_one_reader(self):

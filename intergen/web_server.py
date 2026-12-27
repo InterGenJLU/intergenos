@@ -3997,6 +3997,22 @@ class WebServer:
         def _client_text() -> bool:
             return self._bound(ctx, self._router._client_text_in_hand,
                                _code_owned, turn=route_result)
+        # What the draft tells of a wiki page that the person does not see: the
+        # question is asked once more without the page, as on the route.
+        if not _dispatched and not _client_text() and self._bound(
+                ctx, self._router._tells_of_the_page, full_response, messages,
+                turn=route_result):
+            _page_ctx = glass.bind_context()
+            _again = await loop.run_in_executor(
+                None,
+                lambda: _page_ctx.run(
+                    self._bound, ctx, self._router._without_the_page,
+                    full_response, messages, turn=route_result))
+            if _again:
+                full_response = _initial_model_draft = _again
+                kept_answer_reasons.append(
+                    "the page found for the question does not cover it, so it was "
+                    "answered without that page")
         if not _dispatched and not _client_text():
             _kept = self._bound(
                 ctx, self._router._without_what_is_stopped, full_response, messages,

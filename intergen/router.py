@@ -11712,6 +11712,18 @@ class _TurnNote:
         self._notes(router).pop(self._name, None)
 
 
+# What a draft says of the wiki page it was handed, and no person sees: "The
+# provided passage doesn't define what a kernel is."
+_TELLS_OF_THE_PAGE_RE = re.compile(
+    r"\b(?:provided|given|supplied|retrieved|verified)\s+(?:[\w-]+\s+){0,2}(?:passage|excerpt)s?\b"
+    r"|\b(?:the|this|that)\s+(?:(?:wiki|documentation)\s+)?(?:passage|excerpt)\s+(?:you\b|do(?:es)?\b|doesn|"
+    r"only\b|covers?\b|focus|explains?\b|mentions?\b|describes?\b|discusses?\b|contains?\b|says?\b)",
+    re.IGNORECASE)
+_A_PASSAGE_OF_THE_PERSONS_RE = re.compile(r"\b(?:passage|excerpt|paragraph|text)s?\b", re.IGNORECASE)
+# Of our own system the model knows nothing but its documentation.
+_OUR_OWN_SYSTEM_RE = re.compile(r"\b(?:intergenos|intergen|pkm)\b", re.IGNORECASE)
+
+
 class ConversationRouter(RouterInterface):
     _howto = None
 
@@ -11750,6 +11762,9 @@ class ConversationRouter(RouterInterface):
     # runs the command by its own words alone (_command_as_request). Set and
     # cleared by the follow-up's act (_act_follow_up_re_entry).
     _asked_of_the_output = _TurnNote(default=None)
+    # The answer that was asked for again without its wiki page, so that the
+    # page is not cited under it (_without_the_page).
+    _written_without_the_page = _TurnNote(default="")
     # Per-turn: why THIS turn's tool synthesis was rejected, or None when it
     # was served. Read by _synth_renderer so the answer linkage names the
     # composer that actually produced the delivered text.
@@ -24814,9 +24829,13 @@ class ConversationRouter(RouterInterface):
     def _system_documentation_pointer(user_input: str) -> str | None:
         """Point an uncovered system how-to to the wiki without inventing a page."""
         instruction = _asks_how(user_input)
-        if not (instruction or re.search(
+        # How a thing works is a question of knowledge, and the model answers
+        # it: "how do permissions work in Linux?" was told that nothing
+        # documents it. Of this system and its package manager the model knows
+        # nothing but the documentation, so there the pointer stays.
+        if not (instruction or (_OUR_OWN_SYSTEM_RE.search(user_input) and re.search(
                 r"\bhow\s+does\b|\bhow\s+do\b.*\bwork\b",
-                user_input, re.IGNORECASE)):
+                user_input, re.IGNORECASE))):
             return None
         # A platform or computer can be incidental context for any task.
         # Require the requested action itself to concern system administration;
@@ -24932,6 +24951,11 @@ class ConversationRouter(RouterInterface):
         the check drops the citation rather than breaking the answer, which errs
         toward claiming less."""
         if not citation or not passage:
+            return None, 0.0
+        if self._written_without_the_page and self._written_without_the_page in answer:
+            glass.emit("decision", "wiki_citation", detail={
+                "answer_used_page": False, "page_cited": False,
+                "citation": None, "reason": "the answer was written without the page"})
             return None, 0.0
         try:
             from intergen.wiki_retrieval import answer_support, answer_used_passage
@@ -27246,6 +27270,8 @@ class ConversationRouter(RouterInterface):
         # (both paths), per the total-observability rider.
         reach = self._turn_reach(source)
         if not dispatched and not self._client_text_in_hand(fallbacks):
+            if self._tells_of_the_page(draft, messages):
+                draft = self._without_the_page(draft, messages, reach) or draft
             draft = self._without_what_is_stopped(draft, messages, reach) or draft
         text = draft
         if not self._client_text_in_hand(fallbacks):
@@ -27279,6 +27305,50 @@ class ConversationRouter(RouterInterface):
         if self._client_text_in_hand(fallbacks):
             self._record_code_owned_delivery(fallbacks, source)
         return text, refused
+
+    @staticmethod
+    def _tells_of_the_page(draft: str, messages: "list[Message]") -> bool:
+        """Whether a draft tells the person of the wiki page it was handed, on a
+        question that the model can answer without it. A question that names
+        this system keeps its answer: there, what the documentation lacks is
+        the answer, and a model would fill the gap from memory. So does one
+        about a passage of the person's own."""
+        question = question_text(messages)
+        return bool(_TELLS_OF_THE_PAGE_RE.search(draft or "")
+                    and not _A_PASSAGE_OF_THE_PERSONS_RE.search(question)
+                    and not _OUR_OWN_SYSTEM_RE.search(question)
+                    and any(_STATE_PASSAGE_LEADS[0] in (m.content or "") for m in messages))
+
+    def _without_the_page(self, draft: str, messages: "list[Message]",
+                          reach: "TurnReach | None" = None) -> "str | None":
+        """The answer asked for once more, as where no wiki page was found, or
+        None where the draft stands.
+
+        The page goes to the model with the request to say what it does cover
+        where it does not answer the question. So a model asked what a kernel is
+        said that "the provided passage doesn't define what a kernel is", and
+        the person sees no passage. The second answer is taken only where it
+        speaks of no page either and passes every screen."""
+        rest = [m for m in messages if _STATE_PASSAGE_LEADS[0] not in (m.content or "")]
+        text = ""
+        try:
+            with glass.calling("answer_without_the_page"), self._model_phase():
+                again = self._llm.chat(rest)
+            if not self._code_owned_name(again):
+                text = (again.text or "").strip()
+        except Exception as exc:  # noqa: BLE001 -- the first answer stands
+            logger.error("the answer without the wiki page failed: %s", exc)
+        taken = bool(text and not _TELLS_OF_THE_PAGE_RE.search(text) and not is_refusal(text)
+                     and not self._regeneration_fails_the_chain(
+                         text, rest, dispatched=False, screen="answer_without_the_page",
+                         reach=reach))
+        glass.emit("decision", "answer_without_the_page", detail={
+            "verdict": "answered_again" if taken else "the first answer stands"})
+        if not taken:
+            return None
+        glass.path_note("screens", screen="answer_without_the_page", before=draft, after=text)
+        self._written_without_the_page = text
+        return text
 
     def _without_what_is_stopped(self, text: str, messages: "list[Message]",
                                  reach: "TurnReach | None" = None, *,

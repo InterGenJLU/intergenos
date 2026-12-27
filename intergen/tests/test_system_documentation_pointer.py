@@ -265,7 +265,6 @@ def test_language_imports_with_computer_context_keep_generation(query, locked, d
     "How would I go about configuring a hypothetical feature in InterGenOS?",
     "What command can I use to configure a hypothetical feature in Linux?",
     "What's the right way to configure a hypothetical feature on this computer?",
-    "How does Linux work?",
 ])
 def test_system_administration_instruction_forms_keep_the_pointer(query):
     assert ConversationRouter._system_documentation_pointer(query) is not None
