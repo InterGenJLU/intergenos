@@ -72,7 +72,8 @@ def test_a_file_or_folder_goes_the_deletes_way(routed, text):
 ])
 def test_a_files_name_and_a_place_of_the_persons_own_go_the_deletes_way(routed, text):
     way = routed(text)
-    if text in ("remove notes.txt", "please remove report.pdf", 'remove "notes.txt"', "I want to remove notes.txt"):
+    if text in ("can you remove notes.txt from my documents", "remove notes.txt from my computer",
+                "remove notes.txt", "please remove report.pdf", 'remove "notes.txt"', "I want to remove notes.txt"):
         assert way == ("direct_answer", [])  # The closed file lookup gives its own answer.
     else:
         assert way[0] in {"locked": ("act_card", "llm_freeform"), "native": ("llm_tools",)}[routed.floor] and way[1] == []

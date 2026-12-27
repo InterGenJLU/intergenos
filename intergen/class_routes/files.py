@@ -415,10 +415,14 @@ def _search_folder(place: str) -> Path | None:
 
 # A bare name carries no directory. Resolve it only when the whole request
 # supplies one file and an operation. An explicit path stays with its own tool.
+_ACTION_PLACE = (r"(?:in|from|on) (?:my |the )?(?:home (?:folder|directory)|"
+                 r"computer|downloads|documents|desktop|music|pictures|videos)(?: folder| directory)?")
 _BARE_ACTION = _form(
     r"(?P<verb>read|show(?: me)?|summari[sz]e|delete|remove) "
-    r"(?:(?:my|the) )?(?:file (?:called |named )?)?"
-    rf'(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|"[\w][\w .-]*\.(?:{_ENDINGS})"|notes)')
+    rf"(?:(?:my|the) )?(?:file (?:(?P<before>{_ACTION_PLACE}) )?(?:called |named )?)?"
+    rf'(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|"[\w][\w .-]*\.(?:{_ENDINGS})"|notes)'
+    rf"(?: (?P<after>{_ACTION_PLACE}))?"
+    r"(?: (?P<reason>to free up (?:disk )?space|because my disk is full))?")
 
 
 _ABOUT_FILE = _form(
@@ -439,23 +443,32 @@ def answered_file(question: str, response: str) -> bool:
     return bool(action and action[0] != "remove" and response.startswith("`" + str(Path.home()) + "/"))
 
 
-def named_action(text: str) -> tuple[str, str] | None:
+def named_action(text: str) -> tuple[str, str, str] | None:
     if about := _ABOUT_FILE.fullmatch(text):
-        return "analyze_file", about["name"]
+        return "analyze_file", about["name"], "home"
     match = _BARE_ACTION.fullmatch(text)
     if not match:
         return None
     name = match["name"].strip('"')
     verb = match["verb"].lower()
+    if match["before"] and match["after"]:
+        return None
+    place = "home"
+    if location := match["before"] or match["after"]:
+        folder = re.search(r"\b(downloads|documents|desktop|music|pictures|videos)\b", location.lower())
+        if folder:
+            place = folder[1]
+    if match["reason"] and verb not in ("remove", "delete"):
+        return None
     if verb in ("remove", "delete"):
         # Never supply a missing extension to an action that changes a file.
-        return ("remove", name) if "." in name else None
+        return ("remove", name, place) if "." in name else None
     if "." not in name and not re.search(r"\bmy notes\b", text, re.I):
         return None
-    return ("analyze_file" if verb.startswith("summari") else "read_file", name)
+    return ("analyze_file" if verb.startswith("summari") else "read_file", name, place)
 
 
-def file_named(router, name: str) -> Path | str:  # noqa: ANN001
+def file_named(router, name: str, place: str) -> Path | str:  # noqa: ANN001
     """One visible regular file, or why none was selected. Never use cwd."""
     home = Path.home()
     if home == Path("/") or not home.is_absolute():
@@ -467,7 +480,13 @@ def file_named(router, name: str) -> Path | str:  # noqa: ANN001
         tests = [f"-iname '*.{ending}'"]
     else:
         tests = ["-iname notes", "-iname notes.txt", "-iname notes.md"]
-    rows = _inventory(router, home, tests)
+    try:
+        folder = _search_folder(place)
+    except (OSError, RuntimeError, ValueError):
+        folder = None
+    if folder is None:
+        return f"I couldn't find a visible {place.capitalize()} folder inside your home folder."
+    rows = _inventory(router, folder, tests)
     if isinstance(rows, str):
         return rows
     names = {name.casefold()}
@@ -475,7 +494,7 @@ def file_named(router, name: str) -> Path | str:  # noqa: ANN001
         names.update(("notes.txt", "notes.md"))
     matches = [path for _, path in rows if path.name.casefold() in names]
     if not matches:
-        return f"I found no file named {asked.quoted(name)} under {asked.quoted(str(home))} among visible files."
+        return f"I found no file named {asked.quoted(name)} under {asked.quoted(str(folder))} among visible files."
     if len(matches) > 1:
         listed = "\n".join(f"- {asked.quoted(str(path))}" for path in matches[:10])
         return (f"I found {len(matches)} possible files. Which one do you mean? "

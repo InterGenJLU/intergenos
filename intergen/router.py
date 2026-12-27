@@ -22146,8 +22146,8 @@ class ConversationRouter(RouterInterface):
 
         if self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT:
             return answer("I didn't search your files. Please ask with the full path.")
-        tool, name = action
-        target = files.file_named(self, name)
+        tool, name, place = action
+        target = files.file_named(self, name, place)
         if isinstance(target, str):
             return answer(target)
         path = str(target)

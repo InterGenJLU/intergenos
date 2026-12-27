@@ -192,5 +192,29 @@ def test_personal_questions_and_other_subjects(home):
             ("", "?", " please", " for me"), ("say", "mention"),
             ("shopping", "dinner", "rent", "next week", "the trip")):
         question = f"{lead}what does my notes.txt {verb} about {topic}{end}"
-        assert files.named_action(question) == ("analyze_file", "notes.txt")
+        assert files.named_action(question) == ("analyze_file", "notes.txt", "home")
         assert files.named_action(question.replace("my notes.txt", "the manual")) is None
+
+
+@pytest.mark.parametrize("locked", (True, False))
+def test_removal_uses_only_the_named_folder(home, monkeypatch, locked):
+    target = home / "Downloads/holiday.zip"
+    second = home / "My Documents/holiday.zip"
+    second.touch()
+    router, reads, cards = _walk(locked, monkeypatch)
+    answer = router.route("delete the file holiday.zip in my Downloads folder to free up disk space")
+    assert str(target) in answer.text and str(second) not in answer.text
+    assert router._conv.pending_action_offer and not cards
+    assert str(target.parent) in shlex.split(reads[0])
+    router.route("no")
+    assert target.exists() and second.exists() and not router._conv.pending_action_offer
+    router, reads, cards = _walk(locked, monkeypatch)
+    answer = router.route("delete the file in my home folder called holiday.zip")
+    assert str(target) in answer.text and str(second) in answer.text
+    assert not router._conv.pending_action_offer and not cards
+
+
+def test_two_places_or_an_extra_action_cannot_select_a_target():
+    for text in ("delete the file in my home folder called notes.txt from Downloads",
+                 "delete notes.txt on my phone", "delete notes.txt because my disk is full and reboot"):
+        assert files.named_action(text) is None
