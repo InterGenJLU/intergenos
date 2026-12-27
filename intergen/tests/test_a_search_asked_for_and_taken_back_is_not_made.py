@@ -219,7 +219,7 @@ def test_a_search_whose_words_hold_such_a_word_is_sent_at_once(walked, said):
 
 
 @pytest.mark.parametrize("said, query", [("search the web for no-bake cookies", "no-bake cookies"), ("look up why there is no sound", "why there is no sound"),
-                                         ("google no country for old men", "google no country for old men")])
+                                         ("google no country for old men", "no country for old men")])
 def test_a_search_that_is_shown_first_is_shown_as_before(walked, said, query):
     _result, sent, router = _say(walked, said)
     assert (sent, str(router._conv.pending_search_offer)) == ([], query)

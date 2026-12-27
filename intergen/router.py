@@ -5610,7 +5610,7 @@ def _search_reference(text: str) -> "_SearchReference | None":
         terms = _introduced_terms(introduced)
         if terms:
             return _SearchReference(proposed=terms, omitted=before)
-        return _SearchReference(omitted=" … ".join(filter(None, (before, introduced.strip()))))
+        return _SearchReference(omitted=" … ".join(filter(None, (before, tail))))
     # A direction to search an object or consult another source belongs
     # to the ordinary routes, even when an earlier web offer is waiting.
     implicit = pointer["bare"] or (pointer["lookup"] and not pointer["online"])
@@ -5794,8 +5794,10 @@ def _distilled_web_query(text: str) -> str:
     verb = re.match(_GOOGLE_AS_A_VERB, request, re.I)
     if verb:
         subject = request[verb.end():].strip()
+        # A report of what a product shows names the product in full.
         if (subject and subject.split()[0].lower() not in _STATEMENT_VERBS
-                and not _POINTING_WORD_RE.match(subject)):
+                and not _POINTING_WORD_RE.match(subject)
+                and not re.match(r"(?:\S+\s+){1,3}shows\b", subject, re.I)):
             return subject
     # A live-data offer carries the original question until it is accepted.
     # Shape only its query; the original still governs offer/answer matching.

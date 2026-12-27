@@ -20,6 +20,7 @@ from intergen.tests.test_search_terms_after_a_pointer import chat, session  # no
     ("what's the weather like in Boston this weekend?", "weather in Boston this weekend"),
     ("google best pizza in Omaha", "best pizza in Omaha"),
     ("google the capital of France", "the capital of France"),
+    ("google no country for old men", "no country for old men"),
     ("please google cheap flights to Chicago", "cheap flights to Chicago"),
     ("what is the weather like in São Paulo?", "weather in São Paulo"),
     ("look that up online: bus times", "bus times"),
@@ -87,6 +88,16 @@ def test_a_separate_statement_stays_here(chat, words):
     assert not received and not router._conv.pending_search_offer
     say("yes")
     assert not received
+
+
+def test_the_whole_aside_is_disclosed(chat):
+    router, say, received = chat
+    say(QUESTION + "?")
+    text = say("google this for me, my train is late")
+    assert clarification(text) == QUESTION and '"for me, my train is late"' in text
+    assert not received
+    say("yes")
+    assert received == [QUESTION]
 
 
 @pytest.mark.parametrize("words,suffix", [
