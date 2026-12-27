@@ -40,8 +40,10 @@ VARIANTS = {
 }
 VARIANTS.update({
     "everyday-word-app": (
-        "Is there a program like Word?", "Do you have an app like Word?",
-        "What app is like Word here?", "Which installed app works like Word?"),
+        "Is there a program like Microsoft Word?",
+        "Do you have an app similar to Excel?",
+        "Do we have something instead of PowerPoint?",
+        "Is there an app like Outlook?"),
     "everyday-calendar": (
         "How can I open the calendar app?", "How should I open the calendar app?",
         "How do I open Calendar on this computer?",
@@ -78,9 +80,7 @@ def test_question_finds_its_curated_entry(entry_id, question):
     assert entry is not None and entry.id == entry_id, (question, entry)
 
 
-@pytest.mark.parametrize("entry_id, question", [
-    row for row in QUESTIONS if row[0] != "everyday-word-app"
-])
+@pytest.mark.parametrize("entry_id, question", QUESTIONS)
 def test_router_serves_the_entry_without_a_model(router, entry_id, question):
     expected = next((entry for entry in router._howto._entries
                      if entry.id == entry_id), None)
@@ -103,7 +103,7 @@ def test_four_unlisted_wordings_retrieve_the_same_entry(entry_id):
 
 @pytest.mark.parametrize("entry_id, question", [
     (entry_id, question) for entry_id, wordings in VARIANTS.items()
-    for question in wordings if entry_id != "everyday-word-app"
+    for question in wordings
 ])
 def test_four_unlisted_wordings_reach_the_router_entry(router, entry_id, question):
     expected = next(entry for entry in router._howto._entries if entry.id == entry_id)

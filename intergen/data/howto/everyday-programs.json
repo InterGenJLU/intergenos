@@ -8,7 +8,7 @@
       "is there an app like excel?",
       "is there an app like powerpoint?"
     ],
-    "answer": "Use LibreOffice Writer for documents, Calc for spreadsheets, and Impress for presentations. All three are installed here and appear in the applications list.",
+    "answer": "Use LibreOffice Writer for documents, Calc for spreadsheets, Impress for presentations, Thunderbird Mail for email, and Calendar for appointments. These applications are installed here and appear in the applications list.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
     "requires": []
   },

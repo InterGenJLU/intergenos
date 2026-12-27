@@ -539,6 +539,11 @@ _LEARN = re.compile(
     rf"|does {_DESKTOP} (?:have|come with) (?:an? |any )?{_BOOK})", re.I)
 _PRINTER_SETUP = re.compile(
     rf"{_HOW} (?:set up|add|connect|configure) (?:a|my|the|this) (?:new )?printer", re.I)
+_EVERYDAY_PROGRAM = re.compile(
+    r"(?:is there|do (?:you|we) have) "
+    r"(?:an? (?:app|program)|something) "
+    r"(?:like|similar to|instead of) "
+    r"(?:microsoft )?(?:word|excel|powerpoint|outlook|office)", re.I)
 _MANUAL_AGAIN = re.compile(
     r"(?:(?:(?:can|could|would) you )?(?:please )?"
     r"(?:look (?:it|that|this) up in|(?:check|consult)) the (?:manual|wiki)(?: for (?:it|that|this))?"
@@ -612,6 +617,12 @@ def everyday_desktop(query: str) -> str:
     return ""
 
 
+def everyday_program(query: str) -> str:
+    """Name the installed-program guide only for a whole alternative request."""
+    said = " ".join(query.replace("\u2019", "'").split()).rstrip("?.!")
+    return "everyday-word-app" if _EVERYDAY_PROGRAM.fullmatch(said) else ""
+
+
 def named_outright(query: str) -> str:
     """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
@@ -621,6 +632,8 @@ def named_outright(query: str) -> str:
     guide = first_day_guide(said)
     if guide:
         return guide
+    if (program := everyday_program(said)):
+        return program
     if _PRINTER_SETUP.fullmatch(said.rstrip("?.!")):
         return "net-how-do-i-add-a-printer"
     if asks_release_support(said):
