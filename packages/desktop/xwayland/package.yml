@@ -22,6 +22,7 @@ dependencies:
   - xkeyboard-config
   - xkbcomp
   - font-util
+  - libdecor
   - libei
   - libgcrypt
   - libtirpc
@@ -38,6 +39,7 @@ dependencies:
   - libXfont2
   - xkeyboard-config
   - xkbcomp
+  - libdecor
   - libei
   - libgcrypt
   - libtirpc

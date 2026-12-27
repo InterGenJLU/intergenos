@@ -18,6 +18,7 @@ configure() {
           --prefix=/usr       \
           --libdir=/usr/lib   \
           --buildtype=release \
+          -Dlibdecor=true     \
           -Dxkb_output_dir=/var/lib/xkb
 }
 
