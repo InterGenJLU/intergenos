@@ -53,6 +53,9 @@ def routed(request, monkeypatch):
     "remove file README",
 ])
 def test_a_file_or_folder_goes_the_deletes_way(routed, text):
+    if text == "please remove the file steam.txt":
+        assert routed(text) == ("direct_answer", [])  # Only the file lookup, no package action.
+        return
     if text in ("Remove the old_project folder and everything inside it",
                 "remove the steam folder", "remove the folder old-project"):
         assert routed(text) == ("act_card", [])  # Ask for its location before any tool.
@@ -69,7 +72,10 @@ def test_a_file_or_folder_goes_the_deletes_way(routed, text):
 ])
 def test_a_files_name_and_a_place_of_the_persons_own_go_the_deletes_way(routed, text):
     way = routed(text)
-    assert way[0] in {"locked": ("act_card", "llm_freeform"), "native": ("llm_tools",)}[routed.floor] and way[1] == []
+    if text in ("remove notes.txt", "please remove report.pdf", 'remove "notes.txt"', "I want to remove notes.txt"):
+        assert way == ("direct_answer", [])  # The closed file lookup gives its own answer.
+    else:
+        assert way[0] in {"locked": ("act_card", "llm_freeform"), "native": ("llm_tools",)}[routed.floor] and way[1] == []
     assert way == routed(text.replace("remove", "delete", 1))
 
 

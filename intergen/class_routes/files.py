@@ -413,6 +413,62 @@ def _search_folder(place: str) -> Path | None:
     return folder
 
 
+# A bare name carries no directory. Resolve it only when the whole request
+# supplies one file and an operation. An explicit path stays with its own tool.
+_BARE_ACTION = _form(
+    r"(?P<verb>read|show(?: me)?|summari[sz]e|delete|remove) "
+    r"(?:(?:my|the) )?(?:file (?:called |named )?)?"
+    rf'(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|"[\w][\w .-]*\.(?:{_ENDINGS})"|notes)')
+
+
+def named_action(text: str) -> tuple[str, str] | None:
+    match = _BARE_ACTION.fullmatch(text)
+    if not match:
+        return None
+    name = match["name"].strip('"')
+    verb = match["verb"].lower()
+    if verb in ("remove", "delete"):
+        # Never supply a missing extension to an action that changes a file.
+        return ("remove", name) if "." in name else None
+    if "." not in name and not re.search(r"\bmy notes\b", text, re.I):
+        return None
+    return ("analyze_file" if verb.startswith("summari") else "read_file", name)
+
+
+def file_named(router, name: str) -> Path | str:  # noqa: ANN001
+    """One visible regular file, or why none was selected. Never use cwd."""
+    home = Path.home()
+    if home == Path("/") or not home.is_absolute():
+        return "I couldn't identify your home folder."
+    # Select by the reader's known extensions, never by putting the person's
+    # filename in a command. A note without a suffix may be plain text.
+    if "." in name:
+        ending = name.rsplit(".", 1)[1].lower()
+        tests = [f"-iname '*.{ending}'"]
+    else:
+        tests = ["-iname notes", "-iname notes.txt", "-iname notes.md"]
+    rows = _inventory(router, home, tests)
+    if isinstance(rows, str):
+        return rows
+    names = {name.casefold()}
+    if "." not in name:
+        names.update(("notes.txt", "notes.md"))
+    matches = [path for _, path in rows if path.name.casefold() in names]
+    if not matches:
+        return f"I found no file named {asked.quoted(name)} under {asked.quoted(str(home))} among visible files."
+    if len(matches) > 1:
+        listed = "\n".join(f"- {asked.quoted(str(path))}" for path in matches[:10])
+        return (f"I found {len(matches)} possible files. Which one do you mean? "
+                f"Please repeat your request with the full path.\n{listed}")
+    path = matches[0]
+    try:
+        if path.resolve() == path and path.is_file() and path.stat().st_nlink == 1:
+            return path
+    except (OSError, RuntimeError):
+        pass
+    return f"I couldn't verify {asked.quoted(str(path))} as a single regular file in your home folder."
+
+
 def _matches_text(router, search: Search, path: Path) -> bool | None:  # noqa: ANN001
     """Only the file tool reads contents. Keep its header and line numbers out."""
     try:

@@ -22128,11 +22128,65 @@ class ConversationRouter(RouterInterface):
         return (f"I can {lead} for you. Say yes and I'll go ahead — you'll get the "
                 f"usual confirmation first. {RUNS_ON_THIS_MACHINE}")
 
+    def _file_by_name(self, user_input: str, t0: float) -> "RouteResult | None":
+        """Use the person's original name for one gated lookup and one target."""
+        from intergen.class_routes import files
+        from intergen.outside_words import block, plain, quoted
+        from intergen.spotlighting import is_wrapped
+
+        typed = self._text_as_typed(user_input) or user_input
+        action = files.named_action(typed)
+        if action is None:
+            return None
+
+        def answer(text: str) -> RouteResult:
+            return self._direct_answer_result(
+                user_input, text, "files", "local", t0,
+                linkage=AnswerLinkage(kind="code", renderer="files"))
+
+        if self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT:
+            return answer("I didn't search your files. Please ask with the full path.")
+        tool, name = action
+        target = files.file_named(self, name)
+        if isinstance(target, str):
+            return answer(target)
+        path = str(target)
+        shown = quoted(path)
+        if tool == "remove":
+            command = shlex.join(["rm", "--", path])
+            # The lookup can mark a result as coming from outside. Keep
+            # that watermark for the offer check and for the confirmation.
+            if (target.name != name or not re.fullmatch(r"/[\w./ -]+", path)
+                    or classify_command(command) is not SafetyTier.CONFIRM):
+                return answer(f"I found {shown}, but I couldn't offer its removal. Nothing was deleted.")
+            return self._offer_the_file_act({
+                "tool": "run_command", "args": None, "display": command,
+                "label": f"Permanently delete the file {shown}"}, typed, t0)
+
+        arguments = {"path": path}
+        if tool == "analyze_file":
+            arguments["question"] = "Summarize this file."
+        read = self._run_fixed_call(tool, arguments)
+        if read is None or not read.success:
+            reason = plain(read.refusal) if read and read.refusal else "The file was not read."
+            return answer(f"I found {shown}. {reason}")
+        withheld = self._content_result_answer(read)
+        if withheld:
+            return answer(f"I found {shown}. {plain(withheld)}")
+        if not is_wrapped(read.content):
+            return answer(f"I found {shown}, but I couldn't verify the source of the reply.")
+        # Retain the registry markers in model history. Delivery removes them.
+        # Use a code block so a link or a fence in the file stays plain text.
+        return answer(f"{shown}\n{block(read.content.splitlines())}")
+
     def _try_file_lifecycle(self, user_input: str, t0: float
                             ) -> "RouteResult | None":
         """M8-4: a create/save ask stages a gated write_file / mkdir OFFER — never a
         narrated completion. Returns a handled offer RouteResult, or None to fall
         through to the model (itself gated under M8-1)."""
+        named = self._file_by_name(user_input, t0)
+        if named is not None:
+            return named
         note = _note_without_text(user_input)
         if note is not None:
             if (note.folder and not self._turn_forbids_tools and not self._turn_held_objects
