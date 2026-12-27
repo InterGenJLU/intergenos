@@ -4479,8 +4479,18 @@ def _search_taken_back(text: str) -> "tuple[str, str] | None":
     places += [found.end() for found in _A_CLAUSE_OPENS_RE.finditer(text, end)]
     taken = None
     for at in places[:50]:      # what stands further behind is no answer to the search
+        # A remark after "later" cannot turn a deferral into an offer.
+        if (named and at == named.end() and re.search(r"\b(?:it|that|this|them)\b", named.group(), re.I)
+                and re.match(r"later\b", text[at:], re.I)):
+            taken = ("later", at + len("later"))
+            break
         found = _TAKEN_BACK_RE.match(text, at)
         if found is None:
+            continue
+        # "When we moved" describes a circumstance. It supplies neither
+        # a time to run the search nor words to send with it.
+        if (found["time"] and re.match(r"when\s", found["time"], re.I)
+                and re.search(r"\b(?:\w+ed|lost|had|did|was|were|is|are)\b", found["time"], re.I)):
             continue
         before = re.findall(r"\w+", text[end:at].lower())
         names = any(word not in _WEB_SEARCH_EMPTY_WORDS for word in before)
@@ -4802,6 +4812,13 @@ def _another_in_its_place(offered: str, tail: str) -> "tuple[str, str | None] | 
     if read is None:
         return None
     other, question = read["other"].strip(), offered.strip().rstrip("?.! ")
+    # "But in Reno" and "but for 2026" qualify a question without a place
+    # or year. Neither replaces the thing whose price was asked for.
+    if read["but"] and read["how"] and not read["instead"]:
+        qualifier = f"{read['how']} {other}"
+        if (_SEARCH_QUALIFIER.fullmatch(qualifier) and not _NAMED_PLACE_RE.search(question)
+                and not _YEAR_RE.search(question)):
+            return other, f"{question} {qualifier}"
     if not (read["but"] or read["instead"]):
         if _A_PLACE_ALONE_RE.fullmatch(f"{read['how']} {other}") is None or other.lower() in question.lower():
             return None
@@ -5222,6 +5239,92 @@ def _asks_for_what_was_said(normalized: str) -> bool:
     text = _web_request_text(normalized or "")
     verb = _WEB_SEARCH_VERB_RE.match(text)
     return verb is not None and _only_points_back_behind(text[verb.end():])
+
+
+# Read the original words before the matcher removes a courtesy, punctuation
+# or a line break. A word inside a name ("it.example", "it's") is no pointer.
+_SEARCH_POINTER = re.compile(
+    r"(?:look\s+(?:it|this|that|them|those|these)\s+up(?:\s+on\s+(?:the\s+)?(?:web|internet))?"
+    r"|(?:" + _WEB_SEARCH_PHRASES + r"|google|go\s+online|search)"
+    r"(?:\s+(?:for|(?:to|and)\s+find))?\s+(?P<word>it|this|that|them|those|these))"
+    r"(?![\w'’\-]|\.\w)", re.I)
+_SEARCH_QUALIFIER = re.compile(
+    r"(?i:(?:in|near|around|at))\s+[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,3}"
+    r"(?:,\s*[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,2})?"
+    r"|(?i:for|in)\s+(?:19|20)\d{2}|(?i:on|from)\s+[A-Z][\w-]*(?:\.[a-z]+)*")
+_FORWARD_QUESTION = re.compile(
+    r"(?:(?:again|for\s+me)\s*)?[:,]?\s*((?:how|what|when|where|why|who|which)\s+.+)", re.I)
+_POINTER_ASIDE = re.compile(
+    r"(?:when|once|whenever|despite|given|even|also|with|without|alongside|about|for|in|near|at|on|from"
+    r"|me|you|bc|b/c|cos|tho|btw|fyi|due\s+to|according\s+to|what|how|where|why|who)\b", re.I)
+
+
+class _SearchReference(NamedTuple):
+    """Only a qualification may join the earlier subject. A name stands alone."""
+    named: str = ""
+    join: str = ""
+    omitted: str = ""
+
+
+def _search_reference(text: str) -> "_SearchReference | None":
+    request = _web_request_text(text)
+    pointer = _SEARCH_POINTER.match(request)
+    before = ""
+    if not pointer:
+        # A remark before the request is local too. Leave independent
+        # requests to the normal clause reader.
+        first, mark, last = request.rpartition(". ")
+        if not mark or not (pointer := _SEARCH_POINTER.match(last)):
+            return None
+        before, request = first, last
+    rest = request[pointer.end():]
+    tail = rest.strip()
+    # "Look this up on the web: ..." introduces its own search terms.
+    if tail.startswith(":") and re.match(_WEB_LOOK_UP_ON, request, re.I):
+        return None
+    if not tail.strip(".,?!"):
+        return _SearchReference(omitted=before)
+    word = (pointer["word"] or "").lower()
+    if word == "this" and (forward := _FORWARD_QUESTION.fullmatch(tail)):
+        return _SearchReference(named=forward[1])
+    if part := _SEARCH_QUALIFIER.match(tail):
+        after = tail[part.end():].strip(" ,;.!?–—-")
+        if (not after or _OPENS_SOMETHING_ELSE_RE.match(" " + after)
+                or tail[part.end():].lstrip().startswith((",", ";", "–", "—"))):
+            return _SearchReference(join=part.group(), omitted=after)
+    # "This if statement" and "this and that" name things in this
+    # request. A pronoun followed by a clause points back.
+    named = word and re.match(
+        r"(?:(?:if|with)\s+(?:statement|clause)|and\s+(?:that|the\s+other|us)"
+        r"|because\s+of\s+\w+\s+(?:song|movie|film|lyrics)|i\s+(?:promise|believe|would|love|know)"
+        r"|(?-i:[A-Z]/[A-Z]))\b", tail, re.I)
+    first = tail.lower().split(maxsplit=1)[0]
+    aside = (not word or not tail[0].isalnum() or "\n" in rest[:1]
+             or first in _JOINS_SOMETHING_ELSE or first in _SPEAKS_OF_SOMEONE
+             or first in ("again", "instead", "quickly") or _POINTER_ASIDE.match(tail)
+             or _only_points_back(request[pointer.start("word"):]))
+    if named or not aside:
+        return _SearchReference(named=request[pointer.start("word"):])
+    omitted = tail.lstrip(".,;?!- ")
+    if not _without_search_courtesy(omitted):
+        omitted = ""
+    if omitted.startswith(("(", "[")) and omitted[-1:] not in (")", "]"):
+        omitted = omitted[1:]
+    return _SearchReference(omitted=" … ".join(filter(None, (before, omitted))))
+
+
+def _words_replaced(old: str, new: str) -> str:
+    """Name the part of a shown question that a changed wish replaced."""
+    before, after = old.split(), new.split()
+    start = 0
+    while start < min(len(before), len(after)) and before[start] == after[start]:
+        start += 1
+    if start and before[start - 1].lower() in ("a", "an", "the"):
+        start -= 1
+    while start < min(len(before), len(after)) and before[-1] == after[-1]:
+        before.pop()
+        after.pop()
+    return " ".join(before[start:])
 
 
 def _web_search_target(normalized: str, *, for_query: bool = False
@@ -13313,6 +13416,13 @@ class ConversationRouter(RouterInterface):
         if taken is not None and not taken[1]:
             return Claim("pending_search_offer", "firm", answerer="code",
                          act=("search_offer_declined", _s, str(self._conv.pending_search_offer or ""), taken[0]))
+        # Read what a reference adds before an offer can consume it as a
+        # yes, or the normalizer can turn the added words into a new search.
+        clarification = self._search_to_clarify(turn.original_input)
+        if clarification is not None:
+            return Claim("pending_search_offer", "firm", answerer="code",
+                         act=("search_offer_changed", _s, str(self._conv.pending_search_offer or ""),
+                              clarification))
         reply = self._pending_search_reply(
             turn.original_input, asks_back=self._turn_asks_back)
         if reply is None:
@@ -13389,8 +13499,8 @@ class ConversationRouter(RouterInterface):
         user_input = turn.original_input
         glass.emit("decision", "search_offer_changed", detail={
             "offered_query": offered, "user_msg": user_input, "query": question})
-        if question:
-            text = self._offer_a_held_search(user_input, question)
+        if question is not None:
+            text = self._offer_a_held_search(question, question, omitted=other)
         else:
             self._conv.pending_search_offer = None
             text = (f'I have not searched the web. Ask the whole question with "{other}" '
@@ -17403,12 +17513,11 @@ class ConversationRouter(RouterInterface):
                      if getattr(message.role, "value", message.role) == "user"), "")
         return _the_claim_made(told)
 
-    def _previous_web_query(self, subject: str = "") -> str:
-        """Resolve a lookup reference from the most recent user topic: the
-        search that message asks for (_search_of_an_earlier_message), never
-        the message, and to be shown first where the message says more."""
+    def _previous_web_topic(self) -> "tuple[str, str]":
+        """The most recent eligible user topic and the answer to that turn."""
         history = getattr(getattr(self, "_conv", None), "history", ()) or ()
-        for message in reversed(history):
+        for i in range(len(history) - 1, -1, -1):
+            message = history[i]
             if getattr(message.role, "value", message.role) != "user":
                 continue
             text = message.content or ""
@@ -17416,13 +17525,80 @@ class ConversationRouter(RouterInterface):
                     or MemoryManager.is_bare_negative(text)):
                 continue
             if _web_search_target(text) or _names_a_live_subject(text):
-                query = _search_of_an_earlier_message(text)
-                if subject and not (_content_words(subject) & _content_words(query)):
-                    return ""
-                return query
+                answer = history[i + 1] if i + 1 < len(history) else None
+                return text, (answer.content or "") if answer and answer.role == MessageRole.ASSISTANT else ""
             if not depends_on_an_earlier_turn(text):
-                return ""
-        return ""
+                break
+        return "", ""
+
+    def _search_to_clarify(self, text: str) -> "tuple[str, str] | None":
+        """Words set aside and the proposed query. An empty query asks
+        for terms. None leaves the turn to the existing offer and ask rules."""
+        ref = _search_reference(text)
+        offered = self._conv.pending_search_offer
+        if ref is None:
+            request = _web_request_text(text)
+            link = _WEB_SEARCH_EXPLANATION_TAIL_RE.search(request)
+            if not link or not _CHECKS_AN_EARLIER_CLAIM_RE.fullmatch(request[:link.start()]):
+                return None
+            ref = _SearchReference(omitted=link.group().strip())
+            query = _the_query_a_yes_sends(offered) if offered else self._the_claim_told_before()
+        else:
+            if ref.named:
+                # A noun followed by a request for an explanation can refer
+                # to the earlier question. Its full wording must be shown.
+                explanation = _WEB_SEARCH_EXPLANATION_TAIL_RE.search(ref.named)
+                if not explanation:
+                    return None
+                name = ref.named[:explanation.start()]
+                if not re.fullmatch(r"(?:that|this)\s+\w+", name, re.I):
+                    return None
+                topic, _ = self._previous_web_topic()
+                subject = (_the_query_a_yes_sends(offered) if offered
+                           else _search_of_an_earlier_message(topic))
+                words = _content_words(name)
+                if not words or not words < _content_words(subject):
+                    return None
+                if _registry_names_no_such_tool(self._tools, "web_search") or turn_forbids_tools(subject):
+                    return "", ""
+                return explanation.group().strip(), str(subject)
+            # A second request with its own subject belongs to the normal
+            # clause reader. A second pointer supplies no such subject.
+            if ref.omitted and any(
+                    _web_search_target(SemanticMatcher._normalize_input(clause))
+                    for clause in turn_clauses(ref.omitted) if _SEARCH_WORD_AT_START_RE.match(clause)):
+                return None
+            if (ref.omitted and re.match(r"look\s+\w+\s+up\.\s", text, re.I)
+                    and _QUESTION_WORD_RE.match(ref.omitted)):
+                return None
+            if offered:
+                query = _the_query_a_yes_sends(offered)
+                # Trailing question marks and emoji belong to the existing
+                # yes-or-no prompt. They are not another clause.
+                if self._turn_asks_back and not ref.join and not any(c.isalnum() for c in ref.omitted):
+                    return None
+                if not ref.join and (not _without_search_courtesy(ref.omitted)
+                                     or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" " + ref.omitted)):
+                    return None
+            else:
+                topic, answer = self._previous_web_topic()
+                query = _search_of_an_earlier_message(topic) if topic else ""
+                if (query and topic.count("?") > 1
+                        and sum(bool(_the_asking_part(part)) for part in _question_clauses(topic)) > 1
+                        and f'"{query}"' not in answer):
+                    return "", ""
+                if (not ref.join and not ref.omitted and query and not isinstance(query, _EarlierSearchToShow)
+                        and _WEB_SEARCH_REFERENCE_RE.fullmatch(_web_request_text(text))):
+                    return None
+                if isinstance(query, _EarlierSearchToShow) and query and query in topic:
+                    left, _, right = topic.partition(query)
+                    omitted = (left.strip() + " " + right.lstrip("?!., ")).strip()
+                    ref = ref._replace(omitted=" … ".join(filter(None, (omitted, ref.omitted))))
+        if _registry_names_no_such_tool(self._tools, "web_search"):
+            return None
+        if not query or turn_forbids_tools(query):
+            return "", ""
+        return ref.omitted, " ".join(filter(None, (str(query), ref.join)))
 
     def _explicit_search_reading(self, user_input: str,
                                  embedding_says: "bool | None" = None
@@ -17539,19 +17715,30 @@ class ConversationRouter(RouterInterface):
                 "", _web_request_text(normalized))
             if _CHECKS_AN_EARLIER_CLAIM_RE.fullmatch(request):
                 return self._the_claim_told_before(), True, own
-            reference = _WEB_SEARCH_REFERENCE_RE.fullmatch(request) or _asks_for_what_was_said(normalized)
-            if reference or (target and re.search(
-                    r"\b(?:it|that|this|them|those|these)\b", request, re.IGNORECASE)):
-                previous = self._previous_web_query(target or "")
-                # A search that names something of its own keeps its own words
-                # ("search the web for tax software that runs on linux"): the
-                # earlier one stands in for a bare reference, or for a search
-                # that names less than it ("search the web for that weather"), a
-                # limit on it aside.
-                if reference or _content_words(_without_its_limits(target)) < _content_words(previous):
-                    if isinstance(previous, _EarlierSearchToShow):
-                        return previous, True, own
-                    target = previous or target
+            ref = _search_reference(user_input)
+            if ref and ref.named:
+                # Word overlap is never permission to substitute an earlier
+                # message for a name the person supplied on this turn.
+                if _WEB_SEARCH_VERB_RE.match(request) or request.lower().startswith("google "):
+                    target = own = _WEB_SEARCH_TAIL_RE.sub("", ref.named).strip()
+                    # A limit in its own clause already holds this lookup.
+                    # Only a single noun pointing into the previous question
+                    # ("that headline") can take its subject on that offer.
+                    name = _without_its_limits(target)
+                    if (name != target and re.fullmatch(r"(?:that|this)\s+\w+", name, re.I)
+                            and _ask_held_by_its_words(user_input)
+                            and clause_residue(user_input, a_search=True) is not None):
+                        topic, _ = self._previous_web_topic()
+                        previous = _search_of_an_earlier_message(topic) if topic else ""
+                        words = _content_words(name)
+                        if words and words < _content_words(previous):
+                            target = previous
+            elif _WEB_SEARCH_REFERENCE_RE.fullmatch(request) or _asks_for_what_was_said(normalized):
+                topic, _ = self._previous_web_topic()
+                previous = _search_of_an_earlier_message(topic) if topic else ""
+                if isinstance(previous, _EarlierSearchToShow):
+                    return previous, True, own
+                target = previous or target
             if not target:
                 return None, True, None
             # The request parser has identified an explicit lookup. Match that
@@ -17961,7 +18148,8 @@ class ConversationRouter(RouterInterface):
             self._record(result, t0, "current_data_offer")
         return result
 
-    def _offer_a_held_search(self, user_input: str, query: "str | None" = None) -> str:
+    def _offer_a_held_search(self, user_input: str, query: "str | None" = None, *,
+                             omitted: "str | None" = None) -> str:
         """The offer made when the registry held a web search the model wanted
         and the person never asked for (tool_registry, the section above
         CallOrigin).
@@ -18008,9 +18196,16 @@ class ConversationRouter(RouterInterface):
                     "Ask for it on its own and I will run it.")
         if query and str(query).strip():
             shown = _without_its_limits(str(query))
+            if omitted is not None and (not shown.isprintable() or '"' in shown):
+                self._conv.pending_search_offer = None
+                return "Nothing has been sent. What exact words would you like me to look up?"
             self._conv.pending_search_offer = _SearchQueryAsShown(shown)
             glass.emit("decision", "held_search_offer", detail={
                 "offered_query": shown, "held_call_query": True})
+            if omitted is not None:
+                left = f" I left out {json.dumps(omitted, ensure_ascii=False)}." if omitted else ""
+                return (f'Did you mean to search the web for "{shown}"?{left} Nothing has been sent. '
+                        'Say yes to search for exactly those words, or tell me the search terms.')
             return (f"I can search the web for \"{shown}\" — nothing has been searched "
                     "yet. Want me to look it up? Say yes and I will search for exactly that.")
         self._conv.pending_search_offer = question
@@ -20799,8 +20994,13 @@ class ConversationRouter(RouterInterface):
                     if plain else None)
             if read is not None and read[0] == "accepted":
                 return "ask", offered, None
+        ref = _search_reference(user_input)
+        if ref and ref.named:
+            return "lapsed", offered, ()
         said = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub("", user_input)
-        if _says_yes_to_the_offered_search(said, str(offered)):
+        if (_says_yes_to_the_offered_search(said, str(offered))
+                or (ref and not ref.join and not ref.omitted
+                    and _points_to_the_offered_search(_without_search_courtesy(said)))):
             # "Google it" or "search the web" right after an offer points to
             # the words the offer has just shown: it is that offer's yes. So is
             # a yes with nothing but another yes or a thanks behind it.
@@ -20814,7 +21014,8 @@ class ConversationRouter(RouterInterface):
         # the search it asks for is offered in its own words.
         changed = _another_in_its_place(str(offered), tail)
         if changed is not None:
-            return "changed", offered, changed
+            other, question = changed
+            return "changed", offered, (_words_replaced(str(offered), question) if question else other, question)
         # A lookup tail is consent to the OFFERED lookup only where it names no
         # other subject: "yes, search for it" is, "yes, search for flights to
         # rome" is not (it once sent the offered question and dropped this

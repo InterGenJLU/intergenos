@@ -320,16 +320,22 @@ class ConversationalSearchRequests(unittest.TestCase):
             "The headline is available at https://example.com/news.")
         result = router.route(
             "Can you web search that headline and tell me about it?")
+        # Resolving the noun and setting aside the explanation changes the
+        # words. The person sees the resulting search before accepting it.
+        self.assertEqual(executed, [])
+        self.assertIn('"most current headline on msn.com"', result.text)
+        self.assertIn("and tell me about it", result.text)
+        result = router.route("yes")
         self.assertEqual(executed, ["web_search"])
         self.assertEqual(result.tool_calls[0].arguments["query"],
                          "most current headline on msn.com")
         self.assertIsNone(router._conv.pending_search_offer)
 
-    def test_a_named_followup_after_the_framing_it_drops_sends_the_search(self):
+    def test_a_named_followup_after_the_framing_it_drops_asks_before_sending(self):
         # The recorded wording says "no" in "I have no idea", a framing
         # sentence the explicit search drops before its request: its negator
-        # reader skips exactly that sentence, so the search the follow-up
-        # names is sent.
+        # reader skips exactly that sentence. The changed search still
+        # needs its own yes because the explanation is left out.
         router, _registry, executed = _build_router()
         router._append_history(
             "What's the most current headline on msn.com?",
@@ -337,6 +343,10 @@ class ConversationalSearchRequests(unittest.TestCase):
         result = router.route(
             "hmmm... I have no idea what that is. "
             "Can you web search that headline and tell me about it?")
+        self.assertEqual(executed, [])
+        self.assertIn('"most current headline on msn.com"', result.text)
+        self.assertIn("and tell me about it", result.text)
+        result = router.route("yes")
         self.assertEqual(executed, ["web_search"])
         self.assertEqual(result.tool_calls[0].arguments["query"],
                          "most current headline on msn.com")
