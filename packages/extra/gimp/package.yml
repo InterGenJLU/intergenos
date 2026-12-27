@@ -76,6 +76,7 @@ dependencies:
   runtime:
   - libmypaint       # NEEDED libmypaint.so.0 (gimp-3.2 + gimp-console-3.2; step-4.75 sweep, ge9b-06)
   - mypaint-brushes  # runtime brush data (gimp loads at startup)
+  - fribidi          # NEEDED libfribidi.so.0, linked directly since 3.2.8
 
 tests:
   enabled: true
