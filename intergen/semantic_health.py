@@ -347,6 +347,8 @@ def _check_short_nonsense(text: str, question: str = "") -> tuple[bool, dict]:
     six-word bag answered yes-or-no questions with no yes or no, and a reply to
     a request that is not a question has no question to answer. With no
     question at all — a readiness probe's "Hello" — nothing changes.
+    A requested text can itself be the whole answer, including a single
+    word. Read only the last user turn, as for the question above.
     """
     t = (text or "").strip()
     words = t.split()
@@ -385,6 +387,10 @@ def _check_short_nonsense(text: str, question: str = "") -> tuple[bool, dict]:
     tripped = not (detail["has_verb"] or detail["has_digit"]
                    or detail["has_identifier"] or detail["terminated"]
                    or detail["answers_question"])
+    if tripped and question:
+        from intergen.words_asked import requested_text
+        detail["requested_text"] = requested_text(question)
+        tripped = not detail["requested_text"]
     return tripped, detail
 
 

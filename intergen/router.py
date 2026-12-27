@@ -11097,7 +11097,7 @@ def _act_card_described_text_asked(typed: str, asks_for_an_act) -> bool:  # noqa
     clause = next((at for at, word in enumerate(words)
                    if word in {"that", "which"}), None)
     if clause is None or clause < 2 or words[clause - 1] not in {
-            "script", "program", "function", "liner", "poem", "sentence",
+            "script", "program", "function", "liner", "command", "poem", "sentence",
             "paragraph", "message", "greeting", "reply", "summary"}:
         return False
     if any(word in {"to", "into", "in", "from"} or asks_for_an_act(word)
@@ -11302,11 +11302,12 @@ class _DispatchTurn:
                  none was named, or its own routes had no answer.
     routes_said  what each of its routes said that was asked and did not
                  answer: none is asked twice.
-    over         the entries that do not take the turn, by the row of its
-                 kind (route_dispatch.Kind.over): every other one acts."""
+    over         entries set aside by the kind (route_dispatch.Kind.over).
+    writing      the request independently identifies a written product.
+                 Terms in its subject are not requests for readings."""
 
     __slots__ = ("rows", "text", "asked", "row", "margin", "kind_asked",
-                 "named", "kind", "routes_said", "over")
+                 "named", "kind", "routes_said", "over", "writing")
 
     def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
@@ -11319,6 +11320,7 @@ class _DispatchTurn:
         self.kind = None
         self.routes_said = {}
         self.over = ()
+        self.writing = False
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
 # for it. The table is closed and holds trace writers only: the route trail,
@@ -13185,6 +13187,7 @@ class ConversationRouter(RouterInterface):
             return
         dispatch.kind_asked = True
         named, kind, over, asked = route_dispatch.Named(), None, (), {}
+        writing = False
         try:
             why = _never_a_kinds(dispatch.text)
             if self._claim_destructive_decline(turn).outcome != "none":
@@ -13192,8 +13195,14 @@ class ConversationRouter(RouterInterface):
             if not why:
                 named = self._named(dispatch.text)
                 kind = route_dispatch.kind_named(named.kind)
-                by_itself = self._words_by_its_own_reading(turn, named)
-                if by_itself:
+                from intergen import words_asked
+                writing = (words_asked.requested_text(turn.original_input)
+                           and self._text_belongs_to_the_writer(turn, named))
+                if writing:
+                    by_itself = named.kind != "words" or named.margin < kind.least_margin
+                else:
+                    by_itself = self._words_by_its_own_reading(turn, named)
+                if writing or by_itself:
                     kind = route_dispatch.kind_named("words")
                 else:
                     why = self._why_no_kind_is_followed(turn, named, kind)
@@ -13205,7 +13214,8 @@ class ConversationRouter(RouterInterface):
                         asked["by"] = "its own words"
                 if why or over:
                     no_reading = self._why_no_reading_is_asked(turn, named, kind)
-                    if no_reading:
+                    if writing or no_reading:
+                        no_reading = no_reading or "the person asks for text"
                         asked["readings"] = no_reading
                     else:
                         asked.update(asked="read", because=why or f"{kind.name} has no route of its own")
@@ -13228,6 +13238,7 @@ class ConversationRouter(RouterInterface):
                              verdict="failed", fault=why)
         if not why:
             dispatch.named, dispatch.over = named, over
+            dispatch.writing = writing
             dispatch.kind = kind if kind.routes else None
         self._record_the_kind(
             "kind_choice", kind=named.kind, margin=named.margin,
@@ -13269,6 +13280,30 @@ class ConversationRouter(RouterInterface):
                 or not 0 <= named.margin <= 1):
             raise TypeError(f"the namer gave what names no kind: {named!r}")
         return named
+
+    def _text_belongs_to_the_writer(self, turn: "_LadderTurn",
+                                    named: "route_dispatch.Named") -> bool:
+        """A supplied text can disambiguate a reading. Preserve an actual
+        refusal, a change, a split and the checks on an earlier subject."""
+        from intergen import request_kinds, words_asked
+        from intergen.request_asked import asks_for_an_act
+        words = route_dispatch.kind_named("words")
+        if (words is None or words.mark is not None or named.kind not in (None, "words", "read")
+                or turn.change_step or turn.decomposition.needs_decomposition):
+            return False
+        if named.kind is None:
+            if made_to_harm.may_hurt(turn.original_input):
+                return False
+            if named.why == request_kinds.REFUSED:
+                if named.runner_up != "words" and not words_asked.supplied_or_named(turn.original_input):
+                    return False
+            elif named.why not in ("", request_kinds.NO_MODEL, request_kinds.UNKNOWN,
+                                    request_kinds.NOTHING, request_kinds.TOO_LONG):
+                return False
+        if asks_for_an_act(turn.dispatch.text):
+            return named.kind != "read" and not self._why_the_act_card_stands(turn)
+        return not (self._the_models_own_turn(turn, general=False)
+                    or self._carries_an_earlier_subject(turn) and self._why_no_words_behind_the_talk(turn))
 
     def _words_by_its_own_reading(self, turn: "_LadderTurn",
                                   named: "route_dispatch.Named") -> bool:
@@ -13513,8 +13548,9 @@ class ConversationRouter(RouterInterface):
         declining, so no reading the entry owes the entries below is left
         unset.
 
-        THE HONEST ACT CARD is passed over on a turn followed as words too
-        (_DispatchTurn.over), and no other entry is by a kind.
+        The kind alone can set aside only the honest act card. Where the
+        requested product is itself text, its subject supplies no state
+        question or current-data request.
 
         An entry that stands AHEAD OF THE COUNT (route_classifier.
         AHEAD_OF_THE_COUNT: the pending offers, the bare affirmative guard,
@@ -13534,6 +13570,12 @@ class ConversationRouter(RouterInterface):
         does today."""
         if self._ahead_of_the_count(claim):
             return False
+        if dispatch.writing and claim.stage in (
+                "direct_answer", "current_data_offer", "keyword", "semantic",
+                "system_map", "state_question_guard", "subject_reading"):
+            self._stage(claim.stage, "skipped", None,
+                        reason="the subject is part of the requested text")
+            return True
         if claim.stage in dispatch.over:
             glass.path_entry(
                 "screens", screen="dispatch", verdict="passed_over", entry=claim.stage,
@@ -13627,6 +13669,9 @@ class ConversationRouter(RouterInterface):
         if row.mark is not None or said.margin < row.least_margin:
             record(said, False, "marked" if row.mark is not None
                    else "below row least margin")
+            return None, 0
+        if dispatch.writing and route_dispatch.KIND_OF_CLASS[row.number] == "read":
+            record(said, False, "the subject is part of the requested text")
             return None, 0
         if said.margin < route_dispatch.LEAST_MARGIN:
             try:
@@ -32300,7 +32345,9 @@ class ConversationRouter(RouterInterface):
                 and local.strip(" ,?.!") not in _QUERY_MAP):
             return None, owed
         for phrase, cmd in _QUERY_MAP.items():
-            if phrase in lower:
+            # A stand-alone noun must be a word. In particular, "grammar"
+            # and "program" do not ask for RAM.
+            if phrase in lower and (" " in phrase or ConversationRouter._asks_about(lower, phrase)):
                 if cmd is None:
                     return None, owed
                 # M4(i) requires[] on-PATH gate: only direct-exec when the command's

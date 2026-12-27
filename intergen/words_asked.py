@@ -67,7 +67,7 @@ _WAYS_OF_SAYING = frozenset(
 _TEXTS = frozenset(
     "poem poems limerick haiku story stories tale tales essay letter letters email emails mail invitation joke jokes song lyrics verse "
     "riddle riddles speech toast eulogy outline introduction conclusion summary paragraph paragraphs sentence sentences line lines "
-    "advice tip tips idea ideas suggestion suggestions example examples explanation overview comparison definition synonym synonyms "
+    "advice tip tips idea ideas suggestion suggestions example examples explanation overview comparison definition synonym synonyms antonym antonyms "
     "slogan slogans headline headlines caption captions title titles quote quotes list plan itinerary recipe recipes quiz questions "
     "words usernames nicknames table greeting regex css html heading comments ending beginning tone wording grammar spelling punctuation typos "
     "dialogue plot character characters description biography bio review answer reply response apology complaint "
@@ -75,7 +75,7 @@ _TEXTS = frozenset(
 # What only "write" makes of words, and what only "make up" and "give" do: a
 # page, a note, a function and a name are made on a machine too.
 _WRITTEN = frozenset("page note formula function message text post article report blog summary snippet query countdown ad advertisement".split())
-_THOUGHT_UP = frozenset("name names word".split())
+_THOUGHT_UP = frozenset("name names word message".split())
 _CHANGED = frozenset("ending beginning opening tone wording title headline grammar spelling punctuation typos sentence paragraph verse "
                      "style plot character text".split())
 # A text that tells of things there are, and what such a text may be and tell
@@ -94,7 +94,7 @@ _OF_THE_WORLD = frozenset(
     "painters composers philosophers kings queens proverbs metaphors idioms jokes riddles facts".split())
 _HERE = frozenset("all every everything each installed running open connected available current enabled active mounted latest last recent".split())
 _OURS = frozenset("my our your his her their".split())
-_ENDS_THE_OBJECT = frozenset("for about to with on of that which who in into from where when so but because by at as and or than".split())
+_ENDS_THE_OBJECT = frozenset("for about to with on of that which who in into from where when so but because by at as and or than saying".split())
 _LAUGH = frozenset("laugh smile giggle cry think".split())
 # A path, a word that opens as one, and a file by its name.
 _A_PLACE = re.compile(r"(?<!\S)[~$./\\][\w./\\~-]|\w/\w+/|\b[\w-]+\.[a-z][a-z0-9]{0,4}\b(?!\.)", re.IGNORECASE)
@@ -176,6 +176,9 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
     return bool(named) and named[-1] in texts and _tells_of_the_world(verb, behind)
 
 
+_PASSAGE = re.compile(r"""[:?]|(?<!\w)["'‘“]""")
+
+
 def text_object(verb: str, typed: str) -> bool:
     """A named text or supplied passage can stand on its own when the
     classifier abstains. An unqualified pronoun still needs context.
@@ -184,7 +187,7 @@ def text_object(verb: str, typed: str) -> bool:
     """
     if not verb:
         return False
-    lead = re.split(r"""[:?]|(?<!\w)["'‘“]""", typed.lower(), maxsplit=1)[0]
+    lead = _PASSAGE.split(typed.lower(), maxsplit=1)[0]
     words = _after_the_leads(_TOKEN.findall(lead))
     if not words or words[0] != verb:
         return False
@@ -193,6 +196,46 @@ def text_object(verb: str, typed: str) -> bool:
     if verb in WHOSE_TEXT_STANDS:
         return False
     return bool((_TEXTS | _WRITTEN | _THOUGHT_UP | {"schedule"}).intersection(words[1:]))
+
+
+def supplied_or_named(typed: str) -> bool:
+    """Evidence independent of a close classifier decision. A bare pronoun
+    or an instruction about an existing object needs the original checks.
+    """
+    lead, *body = _PASSAGE.split(typed.lower(), maxsplit=1)
+    words = _after_the_leads(_TOKEN.findall(lead))
+    return bool(body and body[0].strip() or (words[:1] in (["write"], ["give"])
+                                             and _WRITTEN.intersection(words[1:7])))
+
+
+def requested_text(typed: str) -> bool:
+    """Recognise a written product even when the request has no action verb.
+
+    Read the instruction separately from its example. A slot to complete,
+    a quoted choice or a grammatical correction describes the example.
+    The topic of the example need not itself be about language.
+    """
+    if not typed or _A_PLACE.search(typed) or made_to_harm.names_it(typed):
+        return False
+    lead, _, body = typed.lower().replace("’", "'").partition(":")
+    words = _after_the_leads(_TOKEN.findall(lead))
+    if not words:
+        return False
+    first = words[0]
+    if first == "translate":
+        return len(words) > 1 and not (_COMMANDS | {"save", "run"}).intersection(words)
+    if first in _ACT or first in _COMMANDS:
+        return text_object(verb_on_words(typed), typed)
+    if (_ACT | _COMMANDS).intersection(words):
+        return False
+    if first == "suggest":
+        return _is_done_to_words("write", words[1:])
+    if body.strip():
+        if {"grammar", "spelling", "punctuation", "sentence", "paragraph"}.intersection(words):
+            return True
+        if "blank" in words or ("or" in words and ("__" in body or "word" in words)):
+            return True
+    return ("word" in words and ("rhyme" in words or "rhymes" in words or "another" in words))
 
 
 def verb_on_words(typed: str) -> str:
@@ -230,14 +273,15 @@ def without_what_is_shown(verb: str, typed: str) -> str:
         # The recipient and topic can name things on the machine. Read the
         # text requested, keeping a destination that could be a place.
         if verb == "write":
-            asked = re.split(r"\s+(?:about|for|that|which)\s+", asked, maxsplit=1, flags=re.I)[0]
+            asked = re.split(r"\s+(?:about|for|that|which|saying)\s+", asked, maxsplit=1, flags=re.I)[0]
             if re.search(r"\b(?:ad|advertisement)\s+to\b", asked, re.I):
                 asked = re.split(r"\s+to\s+", asked, maxsplit=1, flags=re.I)[0]
-            asked = re.sub(r"\bthank[ -]you\s+", "", asked, flags=re.I)
         elif verb == "give":
             asked = re.split(r"\s+(?:that|which)\s+", asked, maxsplit=1, flags=re.I)[0]
         elif verb == "make":
             asked = asked.partition("?")[0]
+        if verb in ("write", "give"):
+            asked = re.sub(r"\bthank[ -]you\s+", "", asked, flags=re.I)
     return _SOUNDS.sub(r"\1", asked)
 
 
