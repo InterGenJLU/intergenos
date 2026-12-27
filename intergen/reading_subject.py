@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Complete the missing object of a request about the preceding reading.
+
+The previous question supplies the scope. A reply can select a file from a
+listing, but prose in an answer never supplies a command, path or service.
+Return ordinary requests to the router. This module has no tools or offers.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import NamedTuple
+
+from intergen.interfaces.types import Message, MessageRole
+
+
+class Resolution(NamedTuple):
+    request: str = ""
+    question: str = ""
+    action: str = ""
+
+
+_POINT = r"(?:it|that(?: one)?|this one|them|those(?: ones)?)"
+_MACHINE = r"(?:(?:this|my|the) )?(?:computer|machine|pc|laptop|system)"
+_UPDATES = re.compile(
+    r"(?:(?:are there|do (?:i|we) have|show me|list|check for) "
+    r"(?:(?:any|new|the|available|pending|system|software) )*updates(?: available| pending)?"
+    r"|(?:what|which) updates (?:are (?:pending|available)|do i have))")
+_COMPUTER = re.compile(
+    rf"(?:how (?:old is {_MACHINE}|long has {_MACHINE} been (?:on|up|running))"
+    rf"|when (?:did {_MACHINE} (?:start|boot)|was {_MACHINE} (?:started|booted))"
+    r"|(?:what's|what is) (?:my |the )?uptime|uptime)")
+_CONTENTS = re.compile(
+    r"(?:what(?:'s| is| files are) (?:in|inside)|list(?: the contents of)?|show(?: me)?(?: what's in)?) "
+    r"(?:(?:the|my) )?(?P<place>trash|recycle bin|documents|downloads|desktop|pictures|music|videos)"
+    r"(?: folder| directory)?")
+_STATUS = re.compile(
+    r"(?:is|are) (?:the )?([\w-]+)(?: (?:and|or) ([\w-]+))?(?: services?)? (?:running|active|up)")
+_SWITCH = re.compile(rf"(?:turn|switch) (?:{_POINT} (on|off)|(on|off) {_POINT})")
+_SETTING = re.compile(
+    r"how (?:do|can) i ((?:set|change) (?:my|the) (?:desktop )?(?:background|wallpaper))")
+_FILES = re.compile(
+    r"(?:do i have|are there|show me|find|list) (?:any |my |all )?([a-z0-9]+?)s?(?: files?)?"
+    r"(?: on (?:this|my) (?:computer|machine))?")
+
+
+def _plain(text: str) -> str:
+    words = " ".join(text.lower().replace("’", "'").split()).rstrip("!?.")
+    words = re.sub(r"^(?:and |then )?(?:please,? )?", "", words)
+    return re.sub(r",? please$", "", words)
+
+
+def _selected(folder: str, selector: str | None, answer: str) -> Resolution:
+    """Only use an item from a complete listing in the folder asked for."""
+    header, _, body = answer.partition("\n")
+    count = re.fullmatch(rf"The folder `~/{folder.capitalize()}` holds (\d+) files? and no folders:", header)
+    entries = body.splitlines()
+    if not count or str(len(entries)) != count[1]:
+        return Resolution()
+    matches = []
+    for line in entries:
+        entry = re.fullmatch(r"- `([A-Za-z0-9][A-Za-z0-9_-]*)\.([a-zA-Z0-9]{1,10})`", line)
+        if not entry:
+            return Resolution()
+        if not selector or entry[1].lower() == selector:
+            matches.append(f"{entry[1]}.{entry[2]}")
+    if len(matches) > 1:
+        return Resolution(question="Which file do you mean? Please give its full name.")
+    if matches:
+        return Resolution(f"open the file {matches[0]} in my {folder} folder")
+    return Resolution()
+
+
+def resolve(typed: str, previous: list[Message], services: tuple[str, ...]) -> Resolution:
+    """Read only complete questions and replies, never part of a compound."""
+    words = _plain(typed)
+    if re.fullmatch(r"is (?:my|the) (?:disk|drive) (?:nearly|almost) full", words):
+        return Resolution("how much disk space do I have?")
+    if re.fullmatch(rf"(?:and )?the name of {_MACHINE}", words):
+        return Resolution("what is the name of this computer?")
+    if ([m.role for m in previous] != [MessageRole.USER, MessageRole.ASSISTANT]
+            or not previous[1].content):
+        return Resolution()
+    asked = _plain(previous[0].content)
+    reply = re.sub(r"^(?:can|could|would|will) you (?:please )?", "", words)
+    reply = reply.removesuffix(" for me")
+    if not re.search(r"\b(?:it|them|this|that|those|one)\b", reply):
+        return Resolution()
+
+    if _UPDATES.fullmatch(asked) and re.fullmatch(r"(?:install|apply) (?:them|those(?: ones)?)", reply):
+        if len(previous[1].names) > 1:
+            return Resolution(question="Which updates do you want to install?")
+        return Resolution(action="install the updates")
+    if _COMPUTER.fullmatch(asked):
+        if re.fullmatch(rf"(?:restart|reboot) {_POINT}", reply):
+            return Resolution("restart my computer")
+        hardware = re.fullmatch(rf"(what (?:processor|cpu)|how much (?:memory|ram)) does {_POINT} have", reply)
+        if hardware:
+            return Resolution(f"{hardware[1]} does this computer have?")
+    status = _STATUS.fullmatch(asked)
+    switch = _SWITCH.fullmatch(reply)
+    if switch and status:
+        if status[2] or len(previous[1].names) > 1:
+            return Resolution(question="Which service do you mean? Please give its name.")
+        if status[1] in services and status[1] != "bluetooth":
+            action = "start" if "on" in switch.groups() else "stop"
+            return Resolution(action=f"{action} {status[1]}")
+    radio = re.fullmatch(r"(?:what is|what's|tell me about) (bluetooth|wi-fi|wifi)", asked)
+    state = re.fullmatch(rf"is {_POINT} ((?:turned |switched )?(?:on|off|enabled|disabled))", reply)
+    if radio and state:
+        return Resolution(f"is {radio[1]} {state[1]}?")
+    setting = _SETTING.fullmatch(asked)
+    if setting and re.fullmatch(rf"do {_POINT}", reply):
+        return Resolution(f"can you {setting[1]} for me?")
+
+    contents = _CONTENTS.fullmatch(asked)
+    if contents:
+        place = contents["place"]
+        if place in ("trash", "recycle bin"):
+            if re.fullmatch(rf"(?:empty|clear) {_POINT}", reply):
+                return Resolution("empty the trash")
+            return Resolution()
+        if re.fullmatch(r"(?:which|what) (?:one|of them) is (?:the )?(?:biggest|largest)", reply):
+            return Resolution(f"what are the largest files in my {place} folder?")
+        chosen = re.fullmatch(rf"open (?:the ([a-z0-9_-]+) one|{_POINT})", reply)
+        if chosen:
+            return _selected(place, chosen[1], previous[1].content)
+    if re.fullmatch(rf"(?:where (?:is|are)|where's) {_POINT}(?: saved| located)?", reply):
+        from intergen.class_routes import files
+        found = _FILES.fullmatch(asked)
+        if found and found[1] in files._KINDS:
+            return Resolution(f"where are my {found[1]} files on this computer?")
+    return Resolution()

@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, NamedTuple
 
 from intergen import at_risk
+from intergen import reading_subject
 from intergen import glass
 from intergen import made_to_harm
 from intergen import persona
@@ -11494,7 +11495,7 @@ class _LadderTurn:
         "lower_input_raw", "original_input", "pending_referent_gap",
         "refused_offer", "route_compound_whole", "span", "subject_names",
         "system_noun_teach", "t0", "web_clauses", "asked_act", "offer_stood", "live_beside",
-        "located_removal",
+        "located_removal", "reading_action",
     )
 
     def __init__(self, user_input: str, *, decide_only: bool,
@@ -11510,6 +11511,7 @@ class _LadderTurn:
         self.subject_names = None
         self.change_step = None
         self.located_removal = None
+        self.reading_action = ""
         self.asked_act = None
         # Whether an offer, a question or an act of the turn before stood open
         # as this one came.
@@ -13873,8 +13875,9 @@ class ConversationRouter(RouterInterface):
         # through it, as the turn's yes does.
         self._turn_asks_back = _the_reply_asks_back(self._turn_text)
         self._turn_accepted = None
+        talk = self._the_talk()
         self._turn_previous_ask = next(
-            (m.content for m in reversed(self._the_talk())
+            (m.content for m in reversed(talk)
              if getattr(m, "role", None) == MessageRole.USER), "") or ""
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
@@ -13911,6 +13914,23 @@ class ConversationRouter(RouterInterface):
         # message is kept as the service writes it, without its outer spaces.
         self._turn_exchanges = (turn.user_input.strip(), len(self._conv.transcript))
         self._answers_names = ()
+        # Keep the words above for consent, provenance and the transcript.
+        # Only the request the ordinary routes read gets its missing object.
+        # A filtered-out exchange must never expose an older subject.
+        resolved = reading_subject.Resolution()
+        if (not turn.offer_stood and not turn.refused_offer and not conv.with_a_picture
+                and not self._turn_forbids_tools and turn.at_risk is None):
+            last = talk[-2:]
+            if len(last) != 2 or last[-1] is not conv.history[-1] or last[0] is not conv.history[-2]:
+                last = []
+            resolved = reading_subject.resolve(turn.user_input, last, self._KNOWN_SERVICES)
+            # A service or package operand needs the existing re-entry's
+            # typed-argument check. It isn't a literal in this message.
+            turn.reading_action = resolved.action
+            if resolved.request:
+                turn.user_input = resolved.request
+                if turn.dispatch is not None:
+                    turn.dispatch.text = resolved.request
         turn.user_input = strip_command_frame(turn.user_input)
         self._current_query_type = self._classify_query_type(turn.user_input)
         self._trail_note("classify", "info", query_type=self._current_query_type)
@@ -13925,6 +13945,10 @@ class ConversationRouter(RouterInterface):
             return self._direct_answer_result(
                 turn.original_input, refusal, "write_target", "refusal", turn.t0,
                 AnswerLinkage(kind="code", renderer="write_target"))
+        if resolved.question:
+            return self._direct_answer_result(
+                turn.original_input, resolved.question, "reading_subject", "local", turn.t0,
+                AnswerLinkage(kind="code", renderer="reading_subject"))
         return None
 
     def _claim_empty_input(self, turn: "_LadderTurn") -> "Claim":
@@ -15339,6 +15363,12 @@ class ConversationRouter(RouterInterface):
                          gates=("turn_forbids_tools", "registry"),
                          declining=(("note:_reoffer_reminder", None),),
                          act=("asked_act_changed", _s, _held(spec), how))
+        if turn.reading_action:
+            return Claim("follow_up_action", "conditional", answerer="re-entry",
+                         arguments=(("text", turn.reading_action),), gates=LADDER_GATES,
+                         declining=(("turn:carried_subject", True),),
+                         act=("follow_up_re_entry", _s, turn.reading_action,
+                              "follow_up:reading", True))
         of_it = self._asked_of_it(turn.user_input)
         if of_it is not None:
             return Claim("follow_up_action", "conditional", answerer="code",
@@ -15559,11 +15589,11 @@ class ConversationRouter(RouterInterface):
                 acted = self._act_on_resolved(
                     resolved, turn.user_input, turn.t0, origin=origin,
                     decide_only=turn.decide_only, typed=typed,
-                    # A change's reader read the reply whole: the words that take
-                    # the first ask back and the one name.
+                    # Both readers match the entire reply, including the
+                    # position of the switch in "turn it off".
                     read=accepted_clauses + (
                         tuple(turn_clauses(self._turn_typed_text or ""))
-                        if origin == "follow_up:changed_act" else _follow_up_clauses_read(
+                        if origin in ("follow_up:changed_act", "follow_up:reading") else _follow_up_clauses_read(
                             turn_clauses(self._turn_typed_text or ""), resolved=resolved)))
         finally:
             self._asked_of_the_output = None
