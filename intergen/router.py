@@ -2168,6 +2168,43 @@ _PLACE_IN_A_LIST = {"first": 0, "1st": 0, "1": 0, "former": 0, "second": 1, "2nd
                     "last": -1, "latter": -1}
 
 
+class _NoteQuestion(NamedTuple):
+    """The place named for a new note whose words are still missing."""
+    folder: str
+
+
+def _note_without_text(text: str) -> _NoteQuestion | None:
+    """A destination alone does not supply the text. Match the whole request."""
+    match = re.fullmatch(
+        r"(?:(?:can|could|would|will) you )?(?:please )?"
+        r"(?:write|make|create|leave|put|draft) (?:me )?a "
+        r"(?:(?:short|quick|new|brief|little) )?note"
+        r"(?: (?:to|on|onto|in|into) (?:(?:my|this|the) )?"
+        r"(?P<folder>desktop|documents|downloads)(?: folder)?)?"
+        r"(?: for me)?(?:,? please)?[.?!]*", " ".join(text.lower().split()))
+    return _NoteQuestion(match["folder"] or "") if match else None
+
+
+def _note_reply(text: str) -> str:
+    """Only the person's words, never a yes, cancellation or new request."""
+    from intergen.request_asked import asks_for_an_act
+
+    raw = text.strip()
+    intro = re.match(r"(?:(?:it should say|it should read|say)[:,]?|write:)\s+", raw, re.I)
+    if intro:
+        raw = raw[intro.end():]
+    quoted = _unquoted(raw)
+    if quoted is not None:
+        return quoted
+    if (not intro and (MemoryManager.is_bare_affirmative(raw) or MemoryManager.is_bare_negative(raw)
+                       or _STOPS_THE_ACT_RE.match(raw) or _TAKEN_BACK_RE.match(raw)
+                       or _the_reply_asks_back(raw) or _REQUEST_FRAME_RE.match(raw)
+                       or _IMPERATIVE_START_RE.match(raw) or _WRITING_ASKED_RE.match(raw)
+                       or _declines_the_save(raw) or asks_for_an_act(raw))):
+        return ""
+    return raw
+
+
 class _RestartQuestion(NamedTuple):
     """A service name requested by the final clause of a compound turn."""
     verb: str = "restart"
@@ -14060,6 +14097,14 @@ class ConversationRouter(RouterInterface):
         if gap is None:
             return Claim("referent_gap_answer", why=(
                 "skipped", _s, (("reason", "no question is pending"),)))
+        if isinstance(gap, _NoteQuestion):
+            words = _note_reply(turn.original_input)
+            if (not words or self._turn_forbids_tools
+                    or self._own_ask_provenance() is not Provenance.USER_DIRECT):
+                return Claim("referent_gap_answer", why=(
+                    "declined", _s, (("reason", "no note text"),)))
+            return Claim("referent_gap_answer", "conditional", answerer="code",
+                         act=("referent_gap_resolved", _s, words))
         if isinstance(gap, _BlockQuestion):
             # A selection can only make an offer. It never authorizes a write.
             if (self._turn_forbids_tools or self._own_ask_provenance() is not Provenance.USER_DIRECT
@@ -14100,6 +14145,10 @@ class ConversationRouter(RouterInterface):
         words."""
         _kind, since, resolved = claim.act
         gap = turn.pending_referent_gap
+        if isinstance(gap, _NoteQuestion):
+            folder = _home_folder_named(gap.folder, os.path.expanduser("~"))
+            spec = _create_offer_or_refusal(os.path.join(folder, "draft.txt"), None, False, resolved)
+            return self._offer_the_file_act(spec, turn.user_input, turn.t0)
         if isinstance(gap, _BlockQuestion):
             block = gap.choice(resolved)
             if block is None:
@@ -19994,7 +20043,8 @@ class ConversationRouter(RouterInterface):
         text = user_input or ""
         frame = bool(_CAP_Q_FRAME_RE.search(text)
                      or _TOOL_CAP_CHALLENGE_RE.search(text))
-        if not frame or _CAP_Q_TARGET_RE.search(text) or asks_to_read_capture(text):
+        if (not frame or _CAP_Q_TARGET_RE.search(text) or asks_to_read_capture(text)
+                or _note_without_text(text)):
             return None
         request = read_request_frame(text)
         if request.concrete_action:
@@ -22023,6 +22073,15 @@ class ConversationRouter(RouterInterface):
         """M8-4: a create/save ask stages a gated write_file / mkdir OFFER — never a
         narrated completion. Returns a handled offer RouteResult, or None to fall
         through to the model (itself gated under M8-1)."""
+        note = _note_without_text(user_input)
+        if note is not None:
+            if (note.folder and not self._turn_forbids_tools and not self._turn_held_objects
+                    and _note_without_text(self._text_as_typed(user_input) or user_input) == note
+                    and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                self._conv.pending_referent_gap = note
+            return self._direct_answer_result(
+                user_input, "What should it say?", "note_text", "local", t0,
+                linkage=AnswerLinkage(kind="code", renderer="note_text"))
         try:
             from intergen.request_asked import asks_for_an_act
         except ImportError:     # absent: no described text is read, as in _subject_of_the_turn
