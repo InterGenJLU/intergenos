@@ -7420,6 +7420,14 @@ _DA_TEACH_GUARD_RE = re.compile(
     r"|\bwhat(?:'?s|\s+is)\s+the\s+command\b|\bwhich\s+command\b|\bhow\s+to\b",
     re.IGNORECASE)
 
+# A pronoun with neither a subject in the sentence nor an earlier exchange
+# gives no basis for choosing a device, an application or a system reading.
+_UNNAMED_PROBLEM = re.compile(
+    r"(?:(?:please )?help[, :]+)?(?:it|this|that)"
+    r"(?: (?:won't|doesn't|will not|does not) work"
+    r"|(?:'s| is) (?:not working|(?:still )?broken)"
+    r"| isn't working| stopped working| keeps failing)[.!?]*", re.I)
+
 # D1 detectors — VALUE-shaped, high-precision (a plain state ask, not a how-to). The
 # teach-guard above + _EXPLAIN_PRIOR_RE cover the instructional readings; these need
 # only recognise the value ask.
@@ -18078,6 +18086,12 @@ class ConversationRouter(RouterInterface):
         text = user_input or ""
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
             return None
+        if (_UNNAMED_PROBLEM.fullmatch(" ".join((original_input or "").replace("’", "'").split()))
+                and not self._the_talk()):
+            return self._direct_answer_result(
+                user_input, "What isn't working? Tell me which app or device you mean "
+                "and what happens when you try.", "unnamed_problem", "clarification", t0,
+                AnswerLinkage(kind="clarify", renderer="unnamed_problem"))
         # D0 — a question about THIS CONVERSATION, consulted before the machine
         # probes so an ordinal ask ("what was my first question") can never be
         # read as a question about RAM.
