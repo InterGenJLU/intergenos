@@ -9,9 +9,10 @@ import tarfile
 
 import pytest
 
-from pkm import rootpaths
+from pkm import cli, rootpaths
 from pkm.database import PackageDB
 from pkm.installer import PackageInstaller
+from pkm.remover import PackageRemover
 
 
 def _archive(base, name, directories, version="1.0", files=()):
@@ -147,3 +148,91 @@ def test_an_in_root_parent_link_keeps_its_target_mode(machine):
     assert (root / "alias").is_symlink()
     assert _mode(root / "real") == 0o755
     assert _mode(root / "real/state") == 0o710
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_directories_keep_the_restrictions_in_either_order(machine, reverse):
+    root, installer = machine
+    man = [f"usr/share/man/man{n}" for n in (1, 5, 7)]
+    first = [("root", 0o750), ("var/tmp", 0o1777)] + [(p, 0o775) for p in man]
+    second = [(p, 0o755) for p, _ in first]
+    packages = [("skeleton", first), ("tools", second)]
+    if reverse:
+        packages.reverse()
+    for name, folders in packages:
+        _install(installer, name, folders)
+    assert _mode(root / "root") == 0o750
+    assert _mode(root / "var/tmp") == 0o1755
+    assert all(_mode(root / p) == 0o755 for p in man)
+    ok, message = PackageRemover(installer.db, root).remove("skeleton")
+    assert ok, message
+    assert _mode(root / "root") == 0o750
+    assert _mode(root / "var/tmp") == 0o1755
+
+
+def test_an_upgrade_uses_the_previous_builds_record(machine):
+    root, installer = machine
+    db = installer.db
+    folders = [("root", 0o755), ("opt/kept", 0o755)]
+    _install(installer, "example", folders, ["root/profile"])
+    (root / "opt/kept").chmod(0o700)
+    (root / "opt/kept/local").write_text("local data")
+    upgrade = _archive(root.parent, "example", [("root", 0o750), ("opt/kept", 0o755)],
+                       "2.0", ["root/profile"])
+    ok, message, removed = cli._replace_installed(
+        db, installer, PackageRemover(db, root), db.get_installed("example"), upgrade)
+    assert ok and removed, message
+    assert db.get_installed("example")["version"] == "2.0"
+    assert _mode(root / "root") == 0o750
+    assert _mode(root / "opt/kept") == 0o700
+    assert (root / "opt/kept/local").read_text() == "local data"
+
+
+def test_only_an_earlier_archive_directory_row_counts(machine):
+    root, installer = machine
+    db = installer.db
+    paths = ["unrecorded", "generated", "helper", "file", "source", "archived"]
+    for path in paths:
+        (root / path).mkdir()
+    owner = db.add_installed("previous", "1.0")
+    db.add_files(owner, ["archived/", "file"])
+    db.add_files(owner, ["helper/"], source="helper")
+    db.record_generated_files(owner, ["generated/"])
+    source = db.add_installed("built", "1.0", install_method="source")
+    db.add_files(source, ["source/"])
+    _install(installer, "second", [(p, 0o750) for p in paths])
+    for path in paths[:-1]:
+        assert _mode(root / path) == 0o755, path
+    assert _mode(root / "archived") == 0o750
+
+
+def test_a_recorded_name_cannot_change_a_links_target(machine):
+    root, installer = machine
+    _install(installer, "previous", [("old", 0o755), ("alias/child", 0o755)])
+    (root / "old").rename(root / "original")
+    (root / "old").symlink_to("original")
+    (root / "alias").rename(root / "other")
+    (root / "alias").symlink_to("other")
+    _install(installer, "second", [("old", 0o700), ("alias/child", 0o700)])
+    assert _mode(root / "original") == 0o755
+    assert _mode(root / "other/child") == 0o755
+
+
+def test_a_change_after_the_directory_check_cannot_widen_access(machine, monkeypatch):
+    from pkm import installer as module
+
+    root, installer = machine
+    _install(installer, "first", [("shared", 0o755)])
+    extract = module._safe_extract_tar
+
+    def change_before_deploy(archive, dest, **kwargs):
+        if dest == root:
+            (root / "shared").chmod(0o700)
+        return extract(archive, dest, **kwargs)
+
+    monkeypatch.setattr(module, "_safe_extract_tar", change_before_deploy)
+    archive = _archive(root.parent, "second", [("shared", 0o750)], files=["shared/data"])
+    ok, message = installer.install("second", archive_path=str(archive))
+    assert not ok and "/shared" in message
+    assert _mode(root / "shared") == 0o700
+    assert not (root / "shared/data").exists()

@@ -1023,7 +1023,17 @@ def _archive_kinds(archive_path, root, name):
     return kinds, supersedes
 
 
-def _prepare_directory(root, rel, mode):
+def _archive_recorded_directory(db, rel):
+    """Was this directory in an active archive before this install?"""
+    return db.conn.execute(
+        "SELECT 1 FROM files f JOIN installed i ON i.id = f.package_id "
+        "WHERE f.path = ? AND f.is_dir = 1 AND f.is_generated = 0 "
+        "AND (f.source IS NULL OR f.source = 'archive') "
+        "AND i.install_method = 'archive' AND i.superseded_by IS NULL LIMIT 1",
+        (rel,)).fetchone() is not None
+
+
+def _prepare_directory(root, rel, mode, recorded):
     """Set the directory's mode before the first file can appear inside it.
 
     Walk from the install root with directory descriptors. A link is never
@@ -1051,13 +1061,18 @@ def _prepare_directory(root, rel, mode):
         try:
             os.mkdir(leaf, mode & 0o755, dir_fd=fd)
         except FileExistsError:
-            return
-        # The creation mask can be more restrictive than the package.
-        # Retain that restriction when setting sticky or setgid.
-        before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
-        mode &= before.st_mode | stat.S_ISVTX | stat.S_ISGID
-        if stat.S_IMODE(before.st_mode) == mode:
-            return
+            # Only the same directory, still at the old default, may be
+            # tightened. Any other existing mode belongs to the machine.
+            before = recorded.get(rel)
+            if before is None or mode == 0o755:
+                return
+        else:
+            # The creation mask can be more restrictive than the package.
+            # Retain that restriction when setting sticky or setgid.
+            before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+            mode &= before.st_mode | stat.S_ISVTX | stat.S_ISGID
+            if stat.S_IMODE(before.st_mode) == mode:
+                return
         directory = os.open(leaf, os.O_RDONLY | flags, dir_fd=fd)
         try:
             current = os.fstat(directory)
@@ -1077,7 +1092,7 @@ def _prepare_directory(root, rel, mode):
 
 
 def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None,
-                      reporter=None, counted_as="unpacked", deploy=False):
+                      reporter=None, counted_as="unpacked", recorded_dirs=None):
     """Extract a .tar.gz archive to dest using the PEP 706 'data' filter
     with two pkm-specific relaxations applied via a member-rewriting wrapper.
 
@@ -1154,8 +1169,9 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         counted_as: The word the written entries are counted under
             ("unpacked" for the staging tree, "written into place" for the
             deploy).
-        deploy: Prepare new directories with their package modes. Leave
-            staging readable so the installer can inspect the whole tree.
+        recorded_dirs: Previous archive directories eligible for tightening,
+            by path and stat result. None for staging, where the installer
+            must be able to inspect the whole tree.
 
     Returns:
         (success: bool, message: str). On success, message is empty. On
@@ -1392,7 +1408,7 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
             hard_link_landings.update(
                 (id(m), (kind, link)) for m, _, kind, link in landings
                 if m.islnk())
-            if deploy:
+            if recorded_dirs is not None:
                 # tarfile's data filter deliberately clears directory modes.
                 # Use its accepted names and exclusions, keeping the original
                 # permissions separately. Files can precede their parents.
@@ -1411,7 +1427,7 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
                     modes[rel] = access | flags
                 root = Path(dest).resolve(strict=True)
                 for rel in sorted(modes, key=lambda path: path.count("/")):
-                    _prepare_directory(root, rel, modes[rel])
+                    _prepare_directory(root, rel, modes[rel], recorded_dirs)
             writing = _count(counted_as, total=len(members))
             tf.extractall(path=str(dest), filter=member_filter)
             _restore_symlink_target_modes(members, dest)
@@ -2885,6 +2901,8 @@ class PackageInstaller:
 
             _deploy_remaps = _usrmerge_remaps(self.root)
             _pre_existing_dirs = set()
+            recorded_dirs = {}
+            target_root = self.root.resolve()
             try:
                 with tarfile.open(str(archive_path)) as _tf:
                     for _m in _tf:
@@ -2895,12 +2913,22 @@ class PackageInstaller:
                             continue
                         try:
                             _p = (self.root / _rel).resolve()
-                            _p.relative_to(self.root.resolve())
+                            actual = _p.relative_to(target_root)
                         except (ValueError, OSError):
                             continue
                         if _p.exists():
                             _pre_existing_dirs.add(_rel)
-            except (OSError, tarfile.TarError) as e:
+                            # Read the old record before add_installed replaces
+                            # it. The incoming file list cannot establish prior
+                            # ownership. Never apply a claim through a link.
+                            if (_rel != "." and actual.as_posix() == _rel
+                                    and _m.mode & 0o3755 != 0o755
+                                    and _archive_recorded_directory(self.db, _rel)):
+                                before = _p.lstat()
+                                if (stat.S_ISDIR(before.st_mode)
+                                        and stat.S_IMODE(before.st_mode) == 0o755):
+                                    recorded_dirs[_rel] = before
+            except (OSError, tarfile.TarError, sqlite3.Error) as e:
                 return False, (
                     f"cannot read the archive's directory members for {name}: "
                     f"{e}"
@@ -3145,7 +3173,7 @@ class PackageInstaller:
             ok, err = _safe_extract_tar(
                 archive_path, self.root, exclude_paths=deploy_excludes,
                 reporter=reporter, counted_as="written into place",
-                deploy=True,
+                recorded_dirs=recorded_dirs,
             )
             if ok:
                 ok, err = lay_down_with_the_line(config_plan["with_the_line"])
