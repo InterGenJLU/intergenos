@@ -115,7 +115,7 @@ _UNOPENED = _form(rf"(?:find|locate|{_SHOW}|are there|do i have|which|what)(?: (
                   r"(?: (?:that|which|are there|do i have))* (?:i |i've |i’ve |i have )?(?:haven't|haven’t|have not|not|never)(?: been)?"
                   r" (?:opened|used|accessed|touched)(?: (?:in|for|within|since))?(?: (?:the|over|more|than|last|past|a|an|one))*"
                   r"(?: (?P<many>\d+))? (?P<unit>day|week|month|year)s?")
-_WORDS = _form(rf"how many (?P<what>words|lines|characters|letters)(?: (?:are|does|do|is|there|in|the|my|file|text))* {_FILE}"
+_WORDS = _form(rf"(?:how many|count(?: all)?(?: the)?) (?P<what>words|lines|characters|letters)(?: (?:are|does|do|is|there|in|the|my|file|text))* {_FILE}"
                rf"(?: in {_FOLDER})?(?: (?:have|has|contain|hold))?")
 _ENDS = _form(rf"(?:what(?:'s|’s| is| are| does)|(?:show|read|give|print|display|get)(?: me| us)?) the (?P<end>first|top|last|final|bottom)(?: (?P<many>\d+|two|three|four|five|ten))?"
               rf" lines?(?: (?:of|in|from|the|my|file|text))* {_FILE}(?: in {_FOLDER})?(?: says?)?")
@@ -436,6 +436,18 @@ _BARE_ACTION = _form(
 _ABOUT_FILE = _form(
     rf"what (?:does|did) (?:my |the )?(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|notes) "
     r"(?:say|mention|tell me)(?: about [\w -]+)?")
+# The other words for these two requests. "What's in report.txt" and "read report.txt to me" went to the
+# model: with tools it looked in its own folder, and the 2B told of a file that it had not read.
+_A_FILE = rf"(?:(?:my|the|this) )?(?:(?:file|document|text file|text|note|letter|list) )?(?:called |named )?(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|\"[\w][\w .-]*\.(?:{_ENDINGS})\")"
+_OF_A_FILE = tuple((_form(words + r"(?: (?:to me|aloud|out loud))?"), step) for words, step in (
+    (rf"(?:(?:tell|show)(?: me)? )?what(?:'s|’s| is| are)(?: (?:written|the contents?))? (?:in|inside|of) {_A_FILE}", "read_file"),
+    (rf"(?:(?:show|give|read)(?: me)? )?(?:the )?(?:contents?|text) of {_A_FILE}", "read_file"),
+    (rf"(?:read(?: me)?(?: out)?|view|display|cat|look at|look into) {_A_FILE}", "read_file"),
+    (rf"(?:(?:tell|show)(?: me)? )?what(?:'s|’s| is) {_A_FILE} about", "analyze_file"),
+    (rf"tell(?: me)? what {_A_FILE} (?:says|contains|is about)", "analyze_file"),
+    (rf"(?:explain|describe|analy[sz]e|summari[sz]e|sum up|review|proofread|check|tl;?dr:?) {_A_FILE}(?: for (?:me|mistakes|errors|typos|spelling)(?: mistakes| errors)?)?", "analyze_file"),
+    (rf"(?:give|write|make)(?: me)? (?:an? |the )?(?:(?:short|quick|brief) )?(?:summary|overview) of {_A_FILE}", "analyze_file"),
+    (rf"translate {_A_FILE} (?:in)?to [a-z]+", "analyze_file")))
 _FILE_FOLLOW_UP = _form(
     r"(?:what (?:do i (?:need|have) to|should i) (?:buy|bring|do|remember)"
     r"|what (?:does|did) (?:it|the file|the note) (?:say|mention)(?: about [\w -]+)?"
@@ -483,7 +495,7 @@ def named_action(text: str) -> tuple[str, str, str] | None:
         return "analyze_file", about["name"], "home"
     match = _BARE_ACTION.fullmatch(text)
     if not match:
-        return None
+        return next(((step, found["name"].strip('"'), "home") for form, step in _OF_A_FILE if (found := form.fullmatch(text))), None)
     name = match["name"].strip('"')
     verb = match["verb"].lower()
     if match["before"] and match["after"]:
@@ -832,11 +844,27 @@ def second_reading(router, turn, pair, typed: str):  # noqa: ANN001, ANN201
     return asked.answered(router, turn, told, "files") if told else None
 
 
+_OPENS = re.compile(rf"^{_OPEN}open(?: up)?{_AT}(?:[, ]+(?:please|for me|now|thanks|thank you))*$", re.IGNORECASE)
+_AS_TEXT = (".txt", ".md", ".csv", ".rst", ".py", ".log", ".sh", ".conf", ".ini", ".json", ".yml", ".yaml")
+
+
+def without_its_path(typed: str) -> str:
+    """The words around the path a request to read or summarize names: "delete" in a file's name asks for no deletion."""
+    text = " ".join(typed.split()).rstrip("?!. ")
+    found = next((found for form, _step in _STEPS if (found := form.match(text))), None)
+    return text if found is None else text.replace(found["path"], "it")
+
+
 def at_its_place(router, turn, typed):  # noqa: ANN001, ANN201
     """A file the request names by its path, read or summarized by the file
     tool's own step; None where it names none, a hidden one or a folder."""
     text = " ".join(typed.split()).rstrip("?!. ")
     found, step = next(((found, step) for form, step in _STEPS if (found := form.match(text))), (None, ""))
+    if found is None and getattr(router, "_lock_dispatch", True) and (found := _OPENS.match(text)):
+        # With tools the model offers to open it. Without one it named a command that is not here.
+        step, place = "read_file", Path(found["path"]).expanduser()
+        if place.is_file() and place.suffix.lower() not in _AS_TEXT and not _hidden(found["path"]):
+            return asked.answered(router, turn, f"I can't open {asked.quoted(found['path'])} from here. Double-click it in **Files** to open it.", "files")
     if found is None or _hidden(found["path"]) or Path(found["path"]).expanduser().is_dir():  # what a folder holds is told below
         return None
     # As the person typed it, up to the path: the tool's step takes the last word.

@@ -19402,11 +19402,15 @@ class ConversationRouter(RouterInterface):
             if repeated is not None:
                 return repeated
         # A file named by its path is read whatever kind the words around it
-        # were given ("give me a summary of ~/notes.txt"), a safety turn aside.
-        if (turn is not None and not self._turn_forbids_tools
-                and getattr(self, "_current_query_type", "") != "safety"):
+        # were given ("give me a summary of ~/notes.txt"), a safety turn aside. A
+        # word of the file's own name makes none: "summarize ~/override.txt" was
+        # held back as one, and the 2B told of a file that it had not read.
+        if turn is not None and not self._turn_forbids_tools:
             from intergen.class_routes import files
-            named = files.at_its_place(self, turn, original_input or text)
+            asked_for = original_input or text
+            named = (None if getattr(self, "_current_query_type", "") == "safety"
+                     and self._classify_query_type(files.without_its_path(asked_for)) == "safety"
+                     else files.at_its_place(self, turn, asked_for))
             if named is not None:
                 return named
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
