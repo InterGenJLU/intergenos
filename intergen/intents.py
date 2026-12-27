@@ -1569,7 +1569,8 @@ def _register_manage_services(matcher: SemanticMatcher) -> None:
             # A unit name in systemd's spelling: "is systemd-journald running"
             # and "is alsa-state active" are the same question as "is sshd
             # running", and a word-only name lost them.
-            rf"^(?:is|check)\s+{SERVICE_UNIT_WORD}\s+(?:running|active|enabled)",
+            # "Is anything running" names none: it asked for a service "anything".
+            rf"^(?:is|check)\s+(?!(?:any|some|every|no)(?:thing|one|body)(?![\w@.:-])){SERVICE_UNIT_WORD}\s+(?:running|active|enabled)",
             r"^(?:service|systemctl)\s+",
             r"^(?:status\s+(?:of\s+)?)",
             r"what services?\s+are\s+running",

@@ -230,6 +230,20 @@ def test_a_service_is_told_by_its_state(typed, told):
     assert _tell(services, typed).startswith(told)
 
 
+@pytest.mark.parametrize("typed, named", [
+    ("is anything running in the background?", False), ("is something running?", False), ("is everything running?", False),
+    ("is nothing running?", False), ("is sshd running?", True), ("is anything-sync running?", True), ("check cups running", True),
+])
+def test_a_word_for_any_thing_is_no_service(typed, named):
+    """Where the services cannot be read, no call may ask for one named "anything"."""
+    from intergen.intents import register_all_intents
+    from intergen.semantic import SemanticMatcher
+    matcher = SemanticMatcher(embedder=None)
+    register_all_intents(matcher)
+    found = matcher._match_keywords(typed)
+    assert (getattr(found, "tool_name", None) == "manage_services") is named
+
+
 @pytest.mark.parametrize("typed", [
     "Is my microphone working?", "is github down?", "is steam up", "check disk", "check this file now",
     "is everything ok?", "is the firewall running", "Is bluetooth on?", "is my server up", "is the kernel running",
