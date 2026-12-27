@@ -46,3 +46,10 @@ def test_person_can_forbid_the_session_query(machine, records):
     for source in records:
         source.assert_not_called()
     assert "ran nothing" in answer.text and not machine.calls
+
+
+def test_a_history_reading_can_still_identify_a_missing_snapshot(machine, records):
+    machine._fresh("")
+    reply = machine.router.route("Is anyone trying to log in?")
+    assert "Who is logged in now I have not read." in reply.text
+    assert this_system._logins(machine.router) is None
