@@ -17,7 +17,7 @@ from unittest import mock
 import pytest
 
 from intergen.interfaces.types import Message, MessageRole
-from intergen.router import ConversationRouter
+from intergen.router import ConversationRouter, _general_reading_question
 from intergen.tests.test_the_tool_route_reads_the_text_as_typed import _Reply, _Turns, _WS
 from intergen.tests.test_wiki_citation_provenance import _FakeRetrieval
 from intergen.web_server import ConnectionContext, WebServer
@@ -47,6 +47,25 @@ def test_how_a_thing_works_is_no_missing_document(question):
 @pytest.mark.parametrize("question", OF_OUR_SYSTEM)
 def test_of_this_system_the_pointer_stays(question):
     assert ConversationRouter._system_documentation_pointer(question) is not None
+
+
+@pytest.mark.parametrize("question", (
+    "what is a partition?", "what's a hard drive?", "What is a swap partition?", "what is an ssd?", "what is a file system?"))
+def test_a_word_asked_for_reads_no_disk(question):
+    assert _general_reading_question(question)
+
+
+@pytest.mark.parametrize("question", (
+    "how much space is on my partition?", "what is my partition?", "is my disk full?", "what's on a usb drive of mine?"))
+def test_a_question_about_the_persons_own_disk_still_reads_it(question):
+    assert not _general_reading_question(question)
+
+
+def test_what_a_package_is_comes_from_the_manual():
+    asked = _Asked(locked=True)
+    for question in ("what is a package?", "What are packages?"):
+        assert asked.turns.route(question).text.startswith("A package is one piece of software")
+    assert not asked.asked
 
 
 def _is_the_page(messages):

@@ -496,5 +496,18 @@
     "requires": [
       "pkm"
     ]
+  },
+  {
+    "id": "pkm-what-is-a-package",
+    "domain": "pkm",
+    "triggers": [
+      "what is a package",
+      "what is a software package",
+      "what does package mean",
+      "what are packages"
+    ],
+    "answer": "A package is one piece of software in one file, with a list of everything it puts on your computer. Programs come as packages, and so do the parts that programs share. **pkm** installs, updates and removes them, and it checks each one against the project's signed list before it installs it. `pkm list installed` shows what you have.",
+    "doc_source": "pkm",
+    "requires": []
   }
 ]

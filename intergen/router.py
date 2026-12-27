@@ -9179,6 +9179,11 @@ def _general_reading_question(text: str) -> bool:
         # "the date of the election" asks about an event; "the time for
         # paris" and "the date for that server" name a clock's place.
         return True
+    # "what is a partition?" asks what the word means: the smallest size told
+    # the free space on the root filesystem.
+    if re.fullmatch(r"what(?:'s|\s+is)\s+an?\s+(?:(?:root|boot|swap|disk|hard)\s+)?"
+                    r"(?:partition|file\s*system|disk|drive|ssd)", text):
+        return True
     if not re.search(r"\b" + noun + r"\b", text):
         return False
     # Each gap is a bounded run of words: nested lazy gaps tried every split
