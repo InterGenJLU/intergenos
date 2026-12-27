@@ -113,6 +113,7 @@ _LOOK = re.compile(
     r"overall|system|machine|computer|health) )*"
     r"(?:status|state|health|overview|summary|report)(?: (?:overview|summary|report))?"
     rf"(?: (?:of|on|for|about) {_THE_MACHINE})"
+    r"|(?:give|get|show|tell) (?:me|us) (?:(?:a|the|quick|short|brief|full|current|overall) )*status(?: report)?"
     rf"|run {_A_CHECK}(?: (?:of|on|for) {_THE_MACHINE})?|give {_THE_MACHINE} {_A_CHECK})"
     r"(?: (?:please|now|right now|today))*")
 

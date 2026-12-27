@@ -44,6 +44,21 @@ _SUBJECTS = (
                    "{} ok", "{} okay", "{} healthy", "{} health", "{}'s health", "{}'s status", "{}'s state"))),
      "doing running smoothly well fine good right full quick short general overall summary report what what's something make see run perform "
      "scan find look"),
+    # Keep the words that describe a report separate from properties of a
+    # running or working machine. A summary alone can be about a text.
+    ("state", ("status", "status report", "health report",
+               *(f"{request} {machine}" for machine in _MACHINE
+                 for request in ("summary of", "summary on", "summarize", "check on"))),
+     "quick short brief full general overall"),
+    ("state", ("how's everything", "how are things", "is all well",
+               *(f"{opening} {machine}" for machine in _MACHINE
+                 for opening in ("how healthy is", "how", "how's", "how's it going with",
+                                 "anything i should know about", "what shape is")),
+               *(f"{machine} {condition}" for machine in _MACHINE
+                 for condition in (*_GOOD, "in good shape", "need attention", "need any attention",
+                                   "working properly", "working right", "working well",
+                                   *(f"running {word}" for word in (*_GOOD, "smoothly", "well"))))),
+     "doing looking going holding up"),
     ("failed", (*(f"{what} {how}" for what in ("anything", "something", "what's", "what has", "what", "service",
                                                "services", "unit") for how in ("failing", "failed", "broken")),
                 "failed service", "failing service", "failed unit"), "which what's been"),
