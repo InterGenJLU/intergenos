@@ -53,7 +53,8 @@ _SUBJECTS = (
     ("all", ("services", "daemons"), "running run up on active started working healthy ok okay background system what "
                                      "which what's"),
     ("everything", ("what's running", "running processes", "running programs", "running apps", "processes are running",
-                    "programs are running", "apps are running"), "what which background"),
+                    "programs are running", "apps are running", "anything running", "anything else running",
+                    "something running", "running anything"), "what which background"),
 )
 
 

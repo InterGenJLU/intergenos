@@ -219,6 +219,9 @@ def this_machine(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
     ("Are all my background services healthy?", "4 system services are running on this machine, and none"),
     ("What services are running on my system?", "4 system services are running on this machine: sshd, cups, avahi-daemon, "
                                                "NetworkManager. None has failed."),
+    ("is anything running in the background?", "3 programs are running on this machine. These hold the most memory: firefox"),
+    ("please is anything running in the background right now?", "3 programs are running on this machine."),
+    ("Is anything else running on this computer?", "3 programs are running on this machine."),
     ("What's running on my system right now?", "3 programs are running on this machine. These hold the most "
                                               "memory: firefox (3.0 GiB), gnome-shell (512 MiB), python3 (1 MiB). "
                                               "4 system services are running on this machine: sshd, cups"),
@@ -231,6 +234,7 @@ def test_a_service_is_told_by_its_state(typed, told):
     "Is my microphone working?", "is github down?", "is steam up", "check disk", "check this file now",
     "is everything ok?", "is the firewall running", "Is bluetooth on?", "is my server up", "is the kernel running",
     "is my backup running", "why is sshd running?", "is nginx running on web1", "how do I restart cups",
+    "is anything running on port 8080", "is anything running late", "is anything wrong", "is anything playing",
     "what's running on port 8080", "What kernel am I running?", "is the service running", "which services failed", "is gone running",
 ])
 def test_what_names_no_service_of_this_machine_goes_on(typed):
