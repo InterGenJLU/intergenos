@@ -5532,8 +5532,9 @@ def _asks_for_what_was_said(normalized: str) -> bool:
 # Read the original words before the matcher removes a courtesy, punctuation
 # or a line break. A word inside a name ("it.example", "it's") is no pointer.
 _SEARCH_POINTER = re.compile(
-    r"(?:look\s+(?:it|this|that|them|those|these)\s+up(?:\s+on\s+(?:the\s+)?(?:web|internet))?"
-    r"|(?:" + _WEB_SEARCH_PHRASES + r"|google|go\s+online|search)"
+    r"(?:(?P<lookup>look\s+(?:it|this|that|them|those|these)\s+up)"
+    r"(?P<online>\s+on\s+(?:the\s+)?(?:web|internet))?"
+    r"|(?:" + _WEB_SEARCH_PHRASES + r"|google|go\s+online|(?P<bare>search))"
     r"(?:\s+(?:for|(?:to|and)\s+find))?\s+(?P<word>it|this|that|them|those|these))"
     r"(?![\w'’\-]|\.\w)", re.I)
 _SEARCH_QUALIFIER = re.compile(
@@ -5552,6 +5553,34 @@ class _SearchReference(NamedTuple):
     named: str = ""
     join: str = ""
     omitted: str = ""
+    proposed: str = ""
+
+
+def _introduced_terms(rest: str) -> str:
+    """Read a marked object without turning a separate remark into a query."""
+    text = rest.strip()
+    if not text:
+        return ""
+    marked = "\n" in rest[:len(rest) - len(rest.lstrip())] or text[0] in ":,—–-"
+    dash = text.startswith(("—", "–", "-"))
+    if text[0] in ":,—–-":
+        text = text[1:].strip()
+    pairs = {'"': '"', "'": "'", "“": "”", "‘": "’", "(": ")", "[": "]"}
+    if len(text) > 1 and pairs.get(text[0]) == text[-1]:
+        text = text[1:-1].strip()
+    elif not marked:
+        return ""
+    if not _without_search_courtesy(text):
+        return ""
+    first = text.lower().split(maxsplit=1)[0]
+    # A dash can also introduce a sentence of its own. Keep the
+    # article-led clause reading used for an unmarked reference.
+    if (first in _SPEAKS_OF_SOMEONE or first in _JOINS_SOMETHING_ELSE
+            or (dash and _A_CLAUSE_OF_THEIR_OWN_RE.match(" " + text))
+            or re.match(r"(?:also|with|when|once|given|again|instead)\b", text, re.I)
+            or _reads_as_a_statement(text)):
+        return ""
+    return text
 
 
 def _search_reference(text: str) -> "_SearchReference | None":
@@ -5570,16 +5599,30 @@ def _search_reference(text: str) -> "_SearchReference | None":
     # "Look this up on the web: ..." introduces its own search terms.
     if tail.startswith(":") and re.match(_WEB_LOOK_UP_ON, request, re.I):
         return None
+    # A direction to search an object or consult another source belongs
+    # to the ordinary routes, even when an earlier web offer is waiting.
+    implicit = pointer["bare"] or (pointer["lookup"] and not pointer["online"])
+    if implicit and re.match(r"(?:in|on|for)\s+", tail, re.I) and _without_search_courtesy(tail):
+        return None
     if not tail.strip(".,?!"):
+        if implicit:
+            return None
         return _SearchReference(omitted=before)
     word = (pointer["word"] or "").lower()
     if word == "this" and (forward := _FORWARD_QUESTION.fullmatch(tail)):
         return _SearchReference(named=forward[1])
+    if proposed := _introduced_terms(rest):
+        return _SearchReference(proposed=proposed, omitted=before)
     if part := _SEARCH_QUALIFIER.match(tail):
         after = tail[part.end():].strip(" ,;.!?–—-")
         if (not after or _OPENS_SOMETHING_ELSE_RE.match(" " + after)
                 or tail[part.end():].lstrip().startswith((",", ";", "–", "—"))):
             return _SearchReference(join=part.group(), omitted=after)
+    # Relative clauses and an audience can be part of a title. Keep
+    # its opening word and show the whole candidate before using it.
+    if word and ((word in ("those", "these", "them") and re.match(r"who\s+", tail, re.I))
+                 or (word == "it" and re.fullmatch(r"for\s+\w+s", tail, re.I))):
+        return _SearchReference(proposed=request[pointer.start("word"):], omitted=before)
     # "This if statement" and "this and that" name things in this
     # request. A pronoun followed by a clause points back.
     named = word and re.match(
@@ -18265,6 +18308,16 @@ class ConversationRouter(RouterInterface):
                 return None
             ref = _SearchReference(omitted=link.group().strip())
             query = _the_query_a_yes_sends(offered) if offered else self._the_claim_told_before()
+        elif ref.proposed:
+            # The current words replace an older subject, even if a yes
+            # would otherwise accept that subject without another question.
+            if offered:
+                previous = _the_query_a_yes_sends(offered)
+            else:
+                topic, _ = self._previous_web_topic()
+                previous = _search_of_an_earlier_message(topic) if topic else ""
+            query = ref.proposed
+            ref = ref._replace(omitted=" … ".join(filter(None, (previous, ref.omitted))))
         else:
             if ref.named:
                 # A noun followed by a request for an explanation can refer
