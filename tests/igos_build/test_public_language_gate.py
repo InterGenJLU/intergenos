@@ -754,5 +754,42 @@ class PathScopedExemptionShapeTests(unittest.TestCase):
                 f"the carve must not apply under any other path: {other!r}")
 
 
+class LandingCollisionTests(unittest.TestCase):
+    def test_poem_word_is_lowercase_and_path_scoped(self):
+        poem = "hai" + "ku"
+        model = poem.title()
+        terms = _compiled(poem)
+        path = "intergen/tests/poem_request.py"
+        self.assertEqual(clg.scan_line(f"write a {poem} for me", terms, path), [])
+        self.assertEqual(clg.scan_line(f"the {model} model", terms, path), [model])
+        self.assertEqual(clg.scan_line(f"# the {model} model", terms, path), [model])
+        self.assertEqual(clg.scan_line(f"the {model} model", terms, None), [model])
+        self.assertEqual(clg.scan_line(f"write a {poem} for me", terms, "docs/example.md"), [poem])
+
+    def test_program_name_stays_visible_outside_its_argv_and_comment(self):
+        count = "w" + "c"
+        terms = _compiled(count)
+        argv_path = "intergen/tests/test_a_home_path_in_a_run_is_the_persons_home.py"
+        comment_path = "intergen/tools/run_command.py"
+        argv = f'("{count} -w ~/Documents/Draft.txt", ["{count}", "-w", "/tmp/Draft.txt"], [])'
+        comment = f"#: counts files ({count}, grep -c, awk)"
+        self.assertEqual(clg.scan_line(argv, terms, argv_path), [])
+        self.assertEqual(clg.scan_line(comment, terms, comment_path), [])
+        self.assertEqual(clg.scan_line(f"# {count} reviewed the change", terms, comment_path), [count])
+        self.assertEqual(clg.scan_line(argv, terms, "docs/example.md"), [count])
+
+    def test_exact_detector_line_is_the_only_detector_exception(self):
+        term = "black" + "mail"
+        terms = _compiled(term)
+        path = "intergen/made_to_harm.py"
+        lines = (REPO_ROOT / path).read_text().splitlines()
+        detector = [line for line in lines if term in line]
+        self.assertEqual(len(detector), 1)
+        line = detector[0]
+        self.assertEqual(clg.scan_line(line, terms, path), [])
+        self.assertEqual(clg.scan_line(line + " # changed", terms, path), [term])
+        self.assertEqual(clg.scan_line(line, terms, "docs/example.md"), [term])
+
+
 if __name__ == "__main__":
     unittest.main()
