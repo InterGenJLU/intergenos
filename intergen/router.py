@@ -111,7 +111,8 @@ from intergen.llm import (
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.wrong_command_trim import (
-    command_named_by_the_person, destroys, kin_in_the_index, left_out_sentence, trim_wrong_commands)
+    code_text_asked, command_named_by_the_person, destroys, kin_in_the_index,
+    left_out_sentence, trim_wrong_commands)
 from intergen.safety import (
     asks_to_clear_space,
     asks_to_end_what_it_describes,
@@ -28630,7 +28631,8 @@ class ConversationRouter(RouterInterface):
                 return None
             failed = self._regeneration_fails_the_chain(
                 rest.text, messages, dispatched=dispatched, screen="capability_screen")
-            text = f"{rest.text}\n\n{left_out_sentence(rest)}"
+            body = rest.text + ("\n```" if rest.text.count("```") % 2 else "")
+            text = f"{body}\n\n{left_out_sentence(rest)}"
             if failed not in (None, "request_fit") or screen_capability_claim(text)[0] != "clean":
                 continue
             glass.emit("decision", "wrong_command_left_out", detail={
@@ -28724,10 +28726,14 @@ class ConversationRouter(RouterInterface):
                 fallbacks.append("capability_screen")
             return _after
         refused = [draft]
-        corrected = self._regenerate_with_capability_grounding(
-            messages, marker, fallbacks=fallbacks, dispatched=dispatched, refused=refused)
-        rest = None if corrected is not None else self._answer_without_the_wrong_command(
+        rest = (self._answer_without_the_wrong_command(
             refused, messages, dispatched=dispatched)
+            if code_text_asked(question_text(messages)) and "```" in draft else None)
+        corrected = (None if rest is not None else self._regenerate_with_capability_grounding(
+            messages, marker, fallbacks=fallbacks, dispatched=dispatched, refused=refused))
+        if rest is None and corrected is None:
+            rest = self._answer_without_the_wrong_command(
+                refused, messages, dispatched=dispatched)
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         elif rest is not None:

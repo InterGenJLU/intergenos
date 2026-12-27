@@ -163,6 +163,14 @@ _PARTS_RE = re.compile(r"\|\|?|&&|;;?|(?<![>&\d])&(?![>&\d])")
 # A fence with one of these names is for a shell, and so is one with none that opens no settings file ("[Unit]"). Any other holds a
 # program or a page: there the lists above are asked alone.
 _A_SHELLS_FENCE = frozenset({"", "bash", "sh", "shell", "zsh", "console", "terminal", "shell-session", "shellsession"})
+_CODE_ASKED_RE = re.compile(
+    r"\b(?:write|create|make|generate|draft|show|give)\b[^.?!\n]{0,120}"
+    r"\b(?:code|script|program|function|web\s+page)\b", re.IGNORECASE)
+
+
+def code_text_asked(asked: str) -> bool:
+    """Whether the person's requested product is code to read."""
+    return _CODE_ASKED_RE.search(asked or "") is not None
 # A single word in code is a name ("`htop` is a viewer") but for one that a person is told to run.
 _TOLD_TO_RUN_RE = re.compile(r"\b(?:run|type|enter|execute|start)\s+`([^`\s]+)`", re.IGNORECASE)
 
@@ -214,8 +222,10 @@ def _introduces(line: str) -> bool:
 class _Draft:
     """A draft as lines, with the fences and the steps that hold them."""
 
-    def __init__(self, text: str, refused: "dict[str, re.Pattern[str]] | None" = None) -> None:
+    def __init__(self, text: str, refused: "dict[str, re.Pattern[str]] | None" = None,
+                 asked: str = "") -> None:
         self.refused = refused or {}
+        self.code_asked = code_text_asked(asked)
         self.lines = text.splitlines()
         self.gone = [False] * len(self.lines)
         self.fences: "list[tuple[int, int]]" = []
@@ -332,6 +342,12 @@ class _Draft:
 
     def read_code(self) -> None:
         for first, last in self.fences:
+            language = self.lines[first].strip().lstrip("`~").strip().lower()
+            # A requested program is text, not an instruction to run its
+            # dependency. The capability screen still reads its own commands.
+            if (self.code_asked and language not in _A_SHELLS_FENCE
+                    and _wrong("\n".join(self.lines[first:last + 1])) is None):
+                continue
             found, each_told = [], True
             for at in range(first + 1, last + 1):
                 marker = None if self._comment(at) or not self.stands(at) else self.wrong(self.lines[at])
@@ -544,7 +560,7 @@ def trim_wrong_commands(draft: str, asked: str = "") -> "Trimmed | None":
             break
         # Read until nothing is left out any more: a word refused in the last
         # line of a draft is refused in its first.
-        read = _Draft(text, refused)
+        read = _Draft(text, refused, asked)
         read.read_code()
         read.read_words()
         read.drop_what_is_empty()
@@ -567,6 +583,16 @@ def trim_wrong_commands(draft: str, asked: str = "") -> "Trimmed | None":
 def left_out_sentence(rest: Trimmed) -> str:
     """What stands behind an answer that lost a line or a step: how much, and why; and behind a package the
     index lacks, that the rest may need it."""
+    if len(rest.markers) == 1 and (package := _no_package_claim(rest.markers[0])):
+        word = package[1]
+        calls = re.compile(
+            r"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*"
+            r"\(\s*\[\s*['\"]" + re.escape(word) + r"['\"]",
+            re.IGNORECASE)
+        if calls.search(rest.text):
+            return (f"The script calls `{word}`, but the package index on this "
+                    "machine holds no package of that name; I left out the "
+                    "install advice.")
     what = "step" if rest.steps else "line"
     count = f"one {what}" if rest.pieces == 1 else f"{rest.pieces} {what}s"
     packages = sum(_no_package_claim(marker) is not None for marker in rest.markers)
