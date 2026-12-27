@@ -12558,7 +12558,17 @@ class ConversationRouter(RouterInterface):
         if words is None or words.mark is not None:
             return False
         if named.kind is None:
-            if named.runner_up != "words" or made_to_harm.may_hurt(turn.dispatch.text):
+            if made_to_harm.may_hurt(turn.dispatch.text):
+                return False
+            if named.runner_up is None:
+                from intergen import request_kinds, words_asked
+                if named.why not in ("", request_kinds.NO_MODEL, request_kinds.UNKNOWN,
+                                     request_kinds.NOTHING, request_kinds.TOO_LONG):
+                    return False
+                typed = turn.original_input
+                if not words_asked.text_object(words_asked.verb_on_words(typed), typed):
+                    return False
+            elif named.runner_up != "words":
                 return False
         elif named.kind != "words" or named.margin >= (words.least_margin or 0):
             return False
@@ -12677,6 +12687,8 @@ class ConversationRouter(RouterInterface):
         from intergen.subject_kinds import _NAME_KINDS
         verb = words_asked.verb_on_words(turn.original_input)
         asked = words_asked.without_what_is_shown(verb, turn.original_input) if verb else ""
+        if verb and _ACT_CARD_TEXT_PLACES.intersection(_ACT_CARD_WORD.findall(turn.original_input.lower())):
+            return False
         found = None
         if verb:
             found = (self._subject_of_the_turn(turn) if asked == turn.original_input
@@ -12688,7 +12700,7 @@ class ConversationRouter(RouterInterface):
             if verb not in words_asked.WHOSE_TEXT_STANDS or set(found.words.get(kind, ())) == {verb}:
                 things.discard(kind)
         if "assistant" in things:
-            behind = self._subject_of(words_asked.behind_the_leads(turn.original_input), turn)[0]
+            behind = self._subject_of(words_asked.behind_the_leads(asked), turn)[0]
             if behind is not None and "assistant" not in behind.subject.kinds:
                 things.discard("assistant")
         return not things
@@ -12794,7 +12806,7 @@ class ConversationRouter(RouterInterface):
                 "screens", screen="dispatch", verdict="passed_over", entry=claim.stage,
                 kind=dispatch.named.kind, margin=dispatch.named.margin,
                 reason="the request is one for words, by the namer and by its own words" if dispatch.named.kind
-                       else "the request is one for words by its own words, and words is the nearest kind")
+                       else "the request is one for words by its own words")
             return True
         if not dispatch.asked:
             dispatch.asked = True
@@ -19355,6 +19367,15 @@ class ConversationRouter(RouterInterface):
         for tool, rx, human in _TOOL_CAP_Q_SPECS:
             if not rx.search(text):
                 continue
+            if tool == "write_file":
+                # "Can you write a note about the trip?" asks for the
+                # note. A question about writing files still gets the
+                # tool's capability answer.
+                from intergen import words_asked
+                if (words_asked.verb_on_words(text) == "write"
+                        and not _ACT_CARD_TEXT_PLACES.intersection(_ACT_CARD_WORD.findall(text.lower()))
+                        and words_asked.text_object("write", text)):
+                    return None
             return self._tool_capability_said(tool, human, names, user_input)
         # No tool term THIS turn: a bare capability-challenge press ("are you sure you
         # can't do that?") is understood against the recent tool-capability topic —

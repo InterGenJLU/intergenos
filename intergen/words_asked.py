@@ -6,8 +6,9 @@
 toast" open as a request to change this machine does, and the honest act card
 took them: "I'm not able to do that for you, so nothing on this machine was
 changed". Where the namer is sure that a request is for words, that card is
-passed over (route_dispatch.Kind.over). THIS READING IS THE SECOND KEY, the
-code's own, and the card is passed over only where both turn.
+passed over (route_dispatch.Kind.over) if this reading agrees. Where the
+classifier names nothing, a text object or supplied passage can establish
+the request on its own. An act, a refusal and a split request stay put.
 
 IT IS CLOSED, and so is every list in it: a request passes where ALL of this
 holds, and any other keeps its card, whatever the namer says.
@@ -73,7 +74,7 @@ _TEXTS = frozenset(
     "arguments reasons facts trivia".split())
 # What only "write" makes of words, and what only "make up" and "give" do: a
 # page, a note, a function and a name are made on a machine too.
-_WRITTEN = frozenset("page note formula function message text post article report blog summary snippet query countdown".split())
+_WRITTEN = frozenset("page note formula function message text post article report blog summary snippet query countdown ad advertisement".split())
 _THOUGHT_UP = frozenset("name names word".split())
 _CHANGED = frozenset("ending beginning opening tone wording title headline grammar spelling punctuation typos sentence paragraph verse "
                      "style plot character text".split())
@@ -137,7 +138,8 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
         way = [word for word in behind[into + 1:into + 6] if word not in _A_BIT or word in _COUNTED_IN]
         said = behind[:into] and (behind[0] in _WHAT_WAS_SAID or any(word in _TEXTS for word in behind[:into])
                                   and _tells_of_the_world(verb, behind[:into]))
-        if said and any(word in _WAYS_OF_SAYING for word in way[:4]):
+        if said and (any(word in _WAYS_OF_SAYING for word in way[:4])
+                     or way[:1] == ["question"] or way[:2] == ["alphabetical", "order"]):
             return True
     if verb in ("put", "turn"):
         return False
@@ -147,6 +149,8 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
         if (counted or 0) > 1 and all(word in _A_COUNT or word.isdigit() for word in behind[1:counted]):
             return True
         rest = [word for word in behind[1:] if word not in _A_BIT]
+        if len(rest) > 1 and rest[0] in _TEXTS | _WRITTEN:
+            rest = rest[1:]
         if rest[:1] == ["sound"]:
             rest = rest[1:]
             if rest[:1] == ["like"]:
@@ -162,12 +166,33 @@ def _is_done_to_words(verb: str, behind: "list[str]") -> bool:
         return False   # a text that goes somewhere is written there
     end = next((at for at, word in enumerate(behind) if word in _ENDS_THE_OBJECT), len(behind))
     named = behind[:min(end, 7)]
+    if verb == "make" and named[-1:] == ["schedule"] and behind[end:end + 1] == ["for"]:
+        return True
     texts = _CHANGED if verb in ("change", "fix", "edit") else _TEXTS
     if verb == "write":
         texts = texts | _WRITTEN
     if up or verb == "give":
         texts = texts | _THOUGHT_UP
     return bool(named) and named[-1] in texts and _tells_of_the_world(verb, behind)
+
+
+def text_object(verb: str, typed: str) -> bool:
+    """A named text or supplied passage can stand on its own when the
+    classifier abstains. An unqualified pronoun still needs context.
+    Directions to a file, a second action and a request about local state
+    do not become writing just because a text is mentioned.
+    """
+    if not verb:
+        return False
+    lead = re.split(r"""[:?]|(?<!\w)["'‘“]""", typed.lower(), maxsplit=1)[0]
+    words = _after_the_leads(_TOKEN.findall(lead))
+    if not words or words[0] != verb:
+        return False
+    if typed[len(lead) + 1:].strip():
+        return True
+    if verb in WHOSE_TEXT_STANDS:
+        return False
+    return bool((_TEXTS | _WRITTEN | _THOUGHT_UP | {"schedule"}).intersection(words[1:]))
 
 
 def verb_on_words(typed: str) -> str:
@@ -199,7 +224,21 @@ def without_what_is_shown(verb: str, typed: str) -> str:
     word a request for words may hold is its verb, so no act stands there.
     And without the "sound" of "make it sound friendlier" (_SOUNDS)."""
     asked, _colon, _shown = typed.partition(":")
-    return _SOUNDS.sub(r"\1", asked if verb in _TOKEN.findall(asked.lower()) else typed)
+    if verb not in _TOKEN.findall(asked.lower()):
+        return typed
+    if text_object(verb, typed):
+        # The recipient and topic can name things on the machine. Read the
+        # text requested, keeping a destination that could be a place.
+        if verb == "write":
+            asked = re.split(r"\s+(?:about|for|that|which)\s+", asked, maxsplit=1, flags=re.I)[0]
+            if re.search(r"\b(?:ad|advertisement)\s+to\b", asked, re.I):
+                asked = re.split(r"\s+to\s+", asked, maxsplit=1, flags=re.I)[0]
+            asked = re.sub(r"\bthank[ -]you\s+", "", asked, flags=re.I)
+        elif verb == "give":
+            asked = re.split(r"\s+(?:that|which)\s+", asked, maxsplit=1, flags=re.I)[0]
+        elif verb == "make":
+            asked = asked.partition("?")[0]
+    return _SOUNDS.sub(r"\1", asked)
 
 
 def behind_the_leads(typed: str) -> str:
