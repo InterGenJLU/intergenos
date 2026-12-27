@@ -3155,6 +3155,30 @@ _DRAFT_DESTINATION = re.compile(
     r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)", re.IGNORECASE)
 
 
+def _offered_draft(offer: tuple) -> bool:
+    """A staged draft has a destination and a body, not an empty create."""
+    return (len(offer) == 4 and offer[1] == "write_file"
+            and isinstance(offer[3], dict) and set(offer[3]) == {"path", "content"}
+            and offer[0] == offer[3]["path"] and bool(offer[3]["content"]))
+
+
+def _same_save(reply: str, original: str) -> bool:
+    """The entire reply must accept this draft at this destination."""
+    words = " ".join(reply.casefold().replace("’", "'").split()).rstrip(".!")
+    if words in ("please do", "yes, to that file", "yes to that file"):
+        return True
+    match = re.fullmatch(
+        r"(?:(?:yes|yeah|yep|sure|ok|okay|that's fine|go ahead),? (?:and )?)?"
+        r"(?:please )?save (it|that|this|the [a-z]+)"
+        r"(?: there| to that file)?(?:,? please)?", words)
+    if not match:
+        return False
+    if match[1] in ("it", "that", "this", "the draft", "the text", "the file"):
+        return True
+    named = _named_draft_save(original or "")
+    return bool(named and _names_the_draft(named[0], match[1]))
+
+
 def _draft_plural(word: str) -> str:
     if re.search(r"[^aeiou]y$", word):
         return word[:-1] + "ies"
@@ -13374,7 +13398,7 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         _staged = self._conv.pending_action_offer is not None
         reading = self._pending_action_reply(
-            turn.user_input, asks_back=self._turn_asks_back)
+            turn.user_input, asks_back=self._turn_asks_back, typed=turn.original_input)
         if reading is None:
             return Claim("pending_action_offer", why=(
                 "declined" if _staged else "skipped", _s,
@@ -21136,6 +21160,7 @@ class ConversationRouter(RouterInterface):
 
     def _pending_action_reply(self, user_input: str,
                               offer: "tuple | None" = None, *,
+                              typed: "str | None" = None,
                               asks_back: "bool | None" = None
                               ) -> "tuple | None":
         """What a reply means for a staged explain-first action offer
@@ -21177,6 +21202,14 @@ class ConversationRouter(RouterInterface):
         # and a tail of it, as written. The words without the asking carry
         # no ask of their own.
         asks = _the_reply_asks_back(user_input) if asks_back is None else asks_back
+        # Normalization can trim the courtesy in "please do". Bind the
+        # acceptance to the entire reply, including its original qualifiers.
+        reply = typed if typed is not None else user_input
+        if _offered_draft(offer) and _same_save(reply, _original):
+            if asks:
+                return ("ask", command, "question")
+            return ("run", command, _tool, _held(_args), _fields(
+                command=command, user_msg=user_input, dispatched=True, restated_acceptance=True))
         if asks:
             plain = _the_reply_without_its_ask(user_input)
             read = (self._pending_action_reply(plain, offer, asks_back=False)
@@ -21465,7 +21498,27 @@ class ConversationRouter(RouterInterface):
             return None
         prior_draft = None
         hist = self._conv.history
-        if hist:
+        if _SAVE_DRAFT_RE.search(user_input):
+            # An offer is part of the displayed reply, never part of the
+            # file. An explicit new path still goes through the resolver.
+            for kind, offer in self._turn_held_objects:
+                if kind not in ("offer", "refused") or not _offered_draft(offer):
+                    continue
+                if kind == "refused":
+                    last = self._the_talk()[-2:]
+                    if (len(last) != 2 or last[0].role != MessageRole.USER
+                            or not MemoryManager.is_bare_negative(last[0].content or "")):
+                        continue
+                    if (_same_save(user_input, offer[2]) and not self._turn_asks_back
+                            and not self._turn_forbids_tools
+                            and self._own_ask_provenance() is Provenance.USER_DIRECT):
+                        # A previous no remains a no. Offer the same bytes
+                        # for fresh confirmation without dispatching them.
+                        return self._offer_the_file_act(
+                            _draft_write(offer[0], offer[3]["content"], None), user_input, t0)
+                prior_draft = offer[3]["content"]
+                break
+        if hist and prior_draft is None:
             for msg in reversed(hist):
                 if getattr(msg, "role", None) == MessageRole.ASSISTANT \
                         and getattr(msg, "content", ""):
