@@ -52,7 +52,7 @@
       "I just installed InterGenOS, what now",
       "what are the first steps after the installation"
     ],
-    "answer": "After the installation, in this order:\n\n```\nsudo pkm sync                          # refresh the signed package index\nsudo pkm upgrade --all                 # install the updates\nsudo pkm verify --all                  # check the installed files against their records\nsystemctl is-active nftables.service   # \"active\": the firewall is on\n```\n\nThen set up a backup: attach an external disk and choose it in the **Chronicle** app. None of these checks has been run by this explanation.",
+    "answer": "At first login, open **Welcome** and choose your desktop settings. To bring a new installation up to date, run these commands one at a time. Review each result before going on.\n\n```\nsudo pkm sync            # refresh the signed package index\nsudo pkm upgrade --all   # review and install available updates\nsudo pkm verify --all    # compare installed files with package records\n```\n\nCheck differences and undetermined results before relying on the installation. Inspect the active firewall with `sudo nft list ruleset`. Check that the input chain blocks unsolicited connections. Run `systemctl --failed` to check for failed units.\n\nChoose an external backup drive in **Chronicle** and check `chronicle list user-data` for a recent capture.",
     "doc_source": "wiki start-here/one-page.md; packages/package-manager.md",
     "requires": [
       "pkm"
@@ -318,6 +318,28 @@
     ],
     "answer": "InterGenOS supports only the latest release. There is no fixed end-of-life date. When a new release comes out, support moves to it. The project does not backport fixes to older releases or offer a separate long-term support line.\n\nSee **Release Notes → How updates reach you** in the manual. To check which release was installed, look at `PRETTY_NAME` in `/etc/os-release` and compare it with the latest release announcement. That label alone does not show whether all updates are installed.",
     "doc_source": "wiki release-notes/README.md; docs/release-policy.md",
+    "requires": []
+  },
+  {
+    "id": "igos-after-setup",
+    "domain": "intergenos",
+    "triggers": [
+      "what comes after the updates and account setup"
+    ],
+    "answer": "With your account and updates in place, run `sudo pkm verify --all` to check installed files. Review any differences and anything marked undetermined. Inspect the active firewall rules with `sudo nft list ruleset` and check that the input chain blocks unsolicited connections.\n\nSet up a backup on an external drive in **Chronicle**. Check `chronicle list user-data` for a recent capture before you rely on it.",
+    "doc_source": "wiki verify/first-checks.md; wiki sysadmin/backups-chronicle.md",
+    "requires": [
+      "pkm"
+    ]
+  },
+  {
+    "id": "igos-final-check",
+    "domain": "intergenos",
+    "triggers": [
+      "what is the last check before I finish setup"
+    ],
+    "answer": "Run `systemctl --failed` to list units that failed. For each one, replace `<unit>` with its name in `journalctl -b -u <unit>` to read the log for this boot. An empty list means no units are currently marked failed. It does not verify your backup or the contents of installed files.",
+    "doc_source": "wiki troubleshooting/methodology.md",
     "requires": []
   }
 ]

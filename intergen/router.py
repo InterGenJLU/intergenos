@@ -14930,8 +14930,8 @@ class ConversationRouter(RouterInterface):
         carried = turn.carried_subject
         if carried:
             # "This release" names a subject. "When does it expire?" does not.
-            from intergen.howto import asks_release_support
-            if asks_release_support(turn.user_input):
+            from intergen.howto import asks_release_support, installation_question
+            if asks_release_support(turn.user_input) or installation_question(turn.user_input):
                 carried = False
         if carried and re.search(
                 r"\bit\s+(?:says?|said|reports?)\s+(?:that\s+)?(?:(?:some|a|the)\s+)?"
@@ -14958,6 +14958,19 @@ class ConversationRouter(RouterInterface):
                                       or turn.web_clauses or turn.change_step
                                       or assistant_actor)
             else self._explain_reading(turn.user_input))
+        # A last check is meaningful only immediately after the setup guide.
+        if (answer is None and not text_only and not turn.decomposition.needs_decomposition
+                and not turn.web_clauses and not turn.change_step and not assistant_actor
+                and not turn.forget_in_compound and not turn.live_beside
+                and turn.user_input.lower().startswith("what")
+                and self._conv.transcript and self._howto is not None):
+            entry = self._howto.setup_followup(turn.user_input, self._conv.transcript[-1][1])
+            if entry is not None:
+                prior, answer = True, ("entry", entry, 1.0, None)
+                records += (("path_entry", ("retrieval",), (
+                    ("store", "howto"), ("query", turn.user_input),
+                    ("backend", "setup_followup"), ("admitted", True),
+                    ("entry", entry.id), ("score", 1.0), ("prior", True))),)
         # The offer that expired on this very turn identifies the update.
         # A question about it neither accepts the offer nor stages it again.
         if carried and not (turn.forget_in_compound or compound or turn.live_beside
@@ -19355,6 +19368,9 @@ class ConversationRouter(RouterInterface):
             return None
         token = m.group(1).lower()
         if token in _CMD_Q_STOPWORDS:
+            return None
+        from intergen.howto import asks_package_sources
+        if asks_package_sources(text):
             return None
         status, answer = answer_command_capability_question(token)
         if answer is None:  # 'exists' — a real subcommand; keep the existing path

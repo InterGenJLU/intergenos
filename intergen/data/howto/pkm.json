@@ -470,5 +470,18 @@
     "requires": [
       "pkm"
     ]
+  },
+  {
+    "id": "pkm-package-sources",
+    "domain": "pkm",
+    "triggers": [
+      "how do I configure the pkm repositories",
+      "how do I set up package sources"
+    ],
+    "answer": "A fresh InterGenOS installation already has an official package source. Open `/etc/pkm/repos.conf` to review the mirror address. The default is `repo.intergenos.org`. You can leave it as it is.\n\nRun `sudo pkm sync` to download and verify the signed package index. If verification fails, stop and check the mirror settings. A sync refreshes the list of available packages without installing them.",
+    "doc_source": "wiki security/self-hosting.md; docs/users/package-management.md",
+    "requires": [
+      "pkm"
+    ]
   }
 ]

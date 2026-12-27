@@ -286,7 +286,8 @@ _POWERS_THE_COMPUTER = re.compile(
 # What such a turn names and nothing else does: these texts stand in no index, so
 # "how do I turn that off" is not drawn to the one on the assistant.
 NAMED_ONLY = frozenset({"igos-assistant-off", "igos-timer", "igos-calendar-entry",
-                        "pkm-update-failure", "pkm-repeat-update", "igos-release-support"})
+                        "pkm-update-failure", "pkm-repeat-update", "igos-release-support",
+                        "pkm-package-sources", "igos-after-setup", "igos-final-check"})
 # What the assistant does itself where it has tools: "lock the screen" gets the
 # command to approve there, and these texts answer only who asks how. Where it has
 # none, the act card teaches from them.
@@ -434,13 +435,47 @@ def asks_release_support(text: str) -> bool:
     return bool(_SUPPORT.fullmatch(" ".join(text.replace("’", "'").split()).rstrip("?.!")))
 
 
+_INSTALL = r"(?:a |my |the |this )?(?:(?:new|fresh|brand[ -]new|clean) )?(?:inter\s?gen\s?os )?install(?:ation)?"
+_HOW = r"how (?:(?:do|can|should) (?:i|we)|to)"
+_SOURCES = re.compile(
+    rf"{_HOW} (?:set up|configure) (?:my |the )?(?:pkm|package(?: manager)?) "
+    rf"(?:sources|repositories|repos)(?: (?:after|on|following) {_INSTALL})?", re.IGNORECASE)
+_INSTALLED = re.compile(
+    rf"{_HOW} (?:check|verify|make sure) (?:that )?(?:everything|the system|all packages|inter\s?gen\s?os)"
+    r"(?: was| were)? installed (?:correctly|properly|successfully)", re.IGNORECASE)
+_CHECKLIST = re.compile(
+    rf"(?:what(?:'s| is) the (?:recommended )?first[ -]boot checklist"
+    rf"|what(?:'s| is) the first thing (?:i|we) should (?:set up|do) on {_INSTALL}"
+    rf"|what (?:should|do) (?:i|we) (?:do|set up)(?: first)? (?:on|after) {_INSTALL}"
+    rf"|(?:{_HOW}|what are the steps to) (?:finish setting up(?: and locking down)?|secure|lock down) {_INSTALL})",
+    re.IGNORECASE)
+
+
+def asks_package_sources(text: str) -> bool:
+    """In a setup question 'pkm repositories' names the source of packages."""
+    return bool(_SOURCES.fullmatch(" ".join(text.split()).rstrip("?.!")))
+
+
+def installation_question(text: str) -> str:
+    """Name the task only when the whole question is about the installation."""
+    said = " ".join(text.replace("’", "'").split()).rstrip("?.!")
+    if asks_package_sources(said):
+        return "pkm-package-sources"
+    if _INSTALLED.fullmatch(said):
+        return "pkm-verify"
+    if _CHECKLIST.fullmatch(said):
+        return "igos-first-steps"
+    return ""
+
+
 def named_outright(query: str) -> str:
-    """The text a turn asks for by naming the assistant itself, the whole computer
-    and nothing beside it, the Wi-Fi's password, a virus, or a program kept from
-    starting; "" for every other turn."""
+    """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
     if asks_release_support(said):
         return "igos-release-support"
+    setup = installation_question(said)
+    if setup:
+        return setup
     if _POWERS_THE_COMPUTER.fullmatch(said):
         return "desktop-power-off"
     if not _AND_ANOTHER.search(said, re.match(_LEAD, said, re.IGNORECASE).end()):
@@ -694,6 +729,25 @@ class HowtoCorpus:
         if not entry.requires or self._reference is None:
             return True
         return all(self._reference.is_installed(t) for t in entry.requires)
+
+    def setup_followup(self, query: str, previous: str) -> "HowtoEntry | None":
+        """Continue only the checklist just shown in this conversation."""
+        said = " ".join(query.casefold().replace("’", "'").split()).rstrip(".?!")
+        if re.fullmatch(r"what (?:comes|do i do) after (?:i've |i have |i )?"
+                        r"(?:done the updates|updated(?: the system)?) and "
+                        r"(?:created|set up) my account", said):
+            source, target = "igos-first-steps", "igos-after-setup"
+        elif re.fullmatch(r"what(?:'s| is) the last thing (?:i should|to) check"
+                          r"(?: before i (?:call it done|finish))?", said):
+            source, target = "igos-after-setup", "igos-final-check"
+        else:
+            return None
+        for entry in self._entries:
+            if entry.id == source and (previous == entry.answer
+                                       or previous.startswith(entry.answer + "\n\n")):
+                return next((e for e in self._entries if e.id == target
+                             and e.action is None and self._eligible(e)), None)
+        return None
 
     def update_followup(self, query: str) -> "HowtoEntry | None":
         """Resolve a reference to the update just offered, never a new action."""
