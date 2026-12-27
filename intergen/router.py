@@ -3255,6 +3255,15 @@ def _offered_draft(offer: tuple) -> bool:
             and offer[0] == offer[3]["path"] and bool(offer[3]["content"]))
 
 
+def _declines_the_save(reply: str) -> bool:
+    """An entire refusal, with no other request or question after it."""
+    words = " ".join(reply.casefold().replace("’", "'").split())
+    return bool(re.fullmatch(
+        r"(?:no,? )?(?:please )?(?:(?:do not|don't|dont)(?: bother to)?|no need to|"
+        r"(?:there's|there is) no need to|never) save (?:it|this|that|the draft|the file)"
+        r"(?:,? (?:please|thanks|thank you|for now))?[,.!]*", words))
+
+
 def _same_save(reply: str, original: str) -> bool:
     """The entire reply must accept this draft at this destination."""
     words = " ".join(reply.casefold().replace("’", "'").split()).rstrip(".!")
@@ -21728,6 +21737,8 @@ class ConversationRouter(RouterInterface):
         # Normalization can trim the courtesy in "please do". Bind the
         # acceptance to the entire reply, including its original qualifiers.
         reply = typed if typed is not None else user_input
+        if _offered_draft(offer) and _declines_the_save(reply):
+            return ("declined", command)
         if _offered_draft(offer) and _same_save(reply, _original):
             if asks:
                 return ("ask", command, "question")
@@ -21905,6 +21916,8 @@ class ConversationRouter(RouterInterface):
         glass.emit("decision", "offer_decline", detail={
             "command": command, "user_msg": user_input})
         said = "No problem — I won't run it."
+        if offer and _offered_draft(offer) and _declines_the_save(user_input):
+            said = "Okay."
         if _STOPS_THE_ACT_RE.match(user_input):
             # "Stop" is told what stopped, by the act's own object.
             from intergen.consent_dialog_sanitize import sanitize_for_display
@@ -22020,6 +22033,10 @@ class ConversationRouter(RouterInterface):
                 or _act_card_described_text_asked(user_input, asks_for_an_act)):
             return None
         prior_draft = None
+        if _declines_the_save(user_input):
+            return self._direct_answer_result(
+                user_input, "Okay.", "save_declined", "local", t0,
+                linkage=AnswerLinkage(kind="code", renderer="offer_declined"))
         if _SAVE_DRAFT_RE.search(user_input):
             last = self._the_talk(latest_pair=True)
             # An offer is part of the displayed reply, never part of the
