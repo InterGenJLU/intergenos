@@ -6840,6 +6840,62 @@ def _draft_blocks(draft: str) -> list[str] | None:
     return None if fence else blocks
 
 
+def _deleting_command(line: str) -> str:
+    """Recognize deletion in a shell command position, including a pipeline."""
+    if not re.search(r"\b(?:rm|rmdir|unlink|find|rsync)\b", line):
+        return ""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars="|;&")
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        return ""
+    start = 0
+    for end, word in enumerate(words + [";"]):
+        if not word or word.strip("|;&"):
+            continue
+        args = words[start:end]
+        start = end + 1
+        while args and args[0] in ("if", "then", "else", "do", "command", "sudo"):
+            args = args[1:]
+        if args and os.path.basename(args[0]) == "xargs":
+            from intergen.safety import _prefix_command_start
+            args = args[_prefix_command_start(args):]
+        if not args:
+            continue
+        name = os.path.basename(args[0])
+        if name in ("rm", "rmdir", "unlink"):
+            return name
+        if name == "find" and "-delete" in args:
+            return "find -delete"
+        if name == "rsync" and not any(
+                arg == "--dry-run" or re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", arg)
+                for arg in args):
+            if any(arg == "--delete" or arg.startswith("--delete-") for arg in args):
+                return "rsync --delete"
+            if "--remove-source-files" in args:
+                return "rsync --remove-source-files"
+    return ""
+
+
+def _warn_about_deletion(question: str, draft: str) -> str:
+    """Add one notice to the reply only, after the draft for review is fixed."""
+    writing = _named_draft_save(question)
+    ask = (writing[0] if writing else question).casefold().replace("’", "'")
+    if not re.search(r"\b(?:script|bash|shell|sh|zsh|rsync)\b", ask):
+        return draft
+    deletion = r"\b(?:delet(?:e|es|ing)|remov(?:e|es|ing)|purg(?:e|es|ing)|clean(?:s|ing)? up|prune)\b"
+    if re.search(deletion, ask) and not re.search(
+            r"\b(?:no|never|without|not|don't|avoid)\b", ask):
+        return draft
+    for number, line in enumerate(draft.splitlines(), 1):
+        command = _deleting_command(line)
+        if command:
+            return (f"On line {number} of the draft below, {command} can delete files "
+                    f"you didn't ask to delete.\n\n{draft}")
+    return draft
+
+
 def _draft_offer(path: str, content: str, default_applied: str | None) -> dict:
     target = Path(path)
     if target.suffix.lower() in _CODE_AND_SETTINGS or target.name.lower() in _CODE_NAMES:
@@ -24740,6 +24796,8 @@ class ConversationRouter(RouterInterface):
             # model actually requested has already gone through dispatch.
             line = self._maybe_stage_generate_and_save(
                 user_input, text, named_only=True, fallbacks=fallbacks)
+            if not fallbacks:
+                text = _warn_about_deletion(user_input, text)
             if line:
                 text = text.rstrip() + "\n\n" + line
             text = self._cite_tool_answer(text, wiki_citation, wiki_passage,
@@ -25601,6 +25659,8 @@ class ConversationRouter(RouterInterface):
         else:
             save_line = self._maybe_stage_generate_and_save(
                 user_input, text, fallbacks=fallbacks)
+        if not fallbacks:
+            text = _warn_about_deletion(user_input, text)
         if save_line:
             text = text.rstrip() + "\n\n" + save_line
 
