@@ -144,7 +144,8 @@ def _stopped(layout, *, locked):
     d, c = next((d, c) for d, c in _cases() if c["n"] == "25")
     with _Sysfs(layout) as sysfs:
         result, _screens, _regens, _streamed = _route_recorded(
-            d["draft"], d["draft"], c["question"], locked=locked)
+            # The slip of the recorded question is read as "temperature" by now.
+            d["draft"], d["draft"], c["question"].replace("tempeature", "tempeerature"), locked=locked)
     return result, sysfs.ran
 
 

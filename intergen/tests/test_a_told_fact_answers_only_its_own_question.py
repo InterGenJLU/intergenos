@@ -65,7 +65,10 @@ def remembering(machine, tmp_path, monkeypatch):  # noqa: F811
     return machine
 
 
-def test_through_the_whole_route(remembering):
+def test_through_the_whole_route(remembering, monkeypatch):
+    # "Why does my printer keep stopping?" looks at this machine's services.
+    from intergen.class_routes import services
+    monkeypatch.setattr(services.unit, "listed", lambda _root: {"errors": ["not read here"], "readings": []})
     # A question about an update reads the package record, which this machine does not have.
     other = tuple(form for form in ASKS_SOMETHING_ELSE if "updat" not in form)
     for key in ("printer", "wifi network", "backup drive", "dog", "favorite color"):

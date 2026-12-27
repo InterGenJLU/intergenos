@@ -8881,9 +8881,13 @@ def _indexed_packages() -> "frozenset[str] | None":
 
 
 def _the_persons_question(context) -> str:
-    """The person's message: the last text of the context."""
-    return next((c for c in reversed(tuple(context or ()))
-                 if isinstance(c, str)), "")
+    """The person's message: the last text of the context. Where they said that
+    they did not follow ("huh?"), it is the question whose answer is told again."""
+    from intergen.request_asked import TELL_IT_AGAIN
+    said = [c for c in context or () if isinstance(c, str)]
+    if len(said) > 2 and said[-1] == TELL_IT_AGAIN:
+        return said[-3]
+    return said[-1] if said else ""
 
 
 def _verdict_question(question: str
@@ -10020,14 +10024,24 @@ _THE_PERSONS_OWN_RE = re.compile(
     r"\b(?:my|our|your|you|here|the|intergenos|this\s+(?:machine|computer|system|laptop|pc))\b", re.IGNORECASE)
 
 
+# Words of a definition that speak of anybody and of any computer.
+_ANYBODYS_RE = re.compile(
+    r"\b(?:on|in|of|by|to|from|for|through|inside|within)\s+(?:your|the|a)\s+(?:own\s+)?(?:computer|machine|system|pc|laptop|device|operating\s+system|screen|disk)\b(?!['’]s)"
+    r"|\b(?:lets?|allows?|helps?|enables?|gives?|tells?|shows?)\s+you\b|\b(?:when|where|that|which|if|as|before|after)\s+you\b"
+    r"|\byou\s+(?:can|could|may|use|type|run|open|see|want|need|write|start|give)\b", re.IGNORECASE)
+
+
 def _says_what_was_asked_for(sentence: str, request: str) -> bool:
     """A sentence that says what the thing is whose meaning the whole question asks for."""
     asked = _ASKS_WHAT_ONE_IS_RE.fullmatch(request or "")
     if asked is None or _THE_PERSONS_OWN_RE.search(asked.group("word")):
         return False
+    sentence = _ANYBODYS_RE.sub(" ", sentence)
     word = re.escape(asked.group("word").lower().removesuffix("es").removesuffix("s"))
     said = re.match(rf"\W*(?:in\s+[\w\s-]{{1,40}},\s+)?(?:an?\s+)?\W*{word}\w{{0,2}}\W*\s+(?:is|are|means?|refers?\s+to)\s+"
                     r"(?:an?|the|any|one|what|when|short\s+for|basically)\b", sentence, re.IGNORECASE)
+    if said is None:   # the sentence behind it, "It's the active instance of a program": a figure would be a reading
+        said = re.match(r"\W*(?:it(?:['’]s|\s+is)|they(?:['’]re|\s+are))\s+(?:an?|the|basically|simply|like|what)\b(?!.*\d)", sentence, re.IGNORECASE)
     return said is not None and not re.search(
         r"\b(?:your|you|here|intergenos|this\s+(?:machine|computer|system|laptop|pc))\b", sentence, re.IGNORECASE)
 
@@ -10397,7 +10411,7 @@ def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str 
     held = [t for t in (context or ()) if isinstance(t, str)]
     if not held or any(_STATE_DATA_LEAD in t for t in held):
         return None
-    person = held[-1]
+    person = _the_persons_question(held)
     stated = "\n".join(held[:-1] + [_figures_stated(person)])
     handed_dates, handed_times = _unread_dates(stated), _unread_times(stated)
     handed_figures, stated_figures = _unread_figures("\n".join(held)), _unread_figures(stated)

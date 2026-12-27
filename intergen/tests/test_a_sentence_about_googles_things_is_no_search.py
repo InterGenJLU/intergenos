@@ -17,7 +17,9 @@ class ASentenceAboutGooglesThingsIsNoSearch(unittest.TestCase):
                       "google play store is down", "google home mini won't connect"):
             with self.subTest(words):
                 result, calls, _router = talk(words)
-                self.assertEqual((calls, result.source), ([], "llm_freeform"))
+                self.assertEqual(calls, [])
+                # A slow browser has its text in the manual.
+                self.assertIn(result.source, ("llm_freeform", "explain") if "slow" in words else ("llm_freeform",))
 
     def test_google_as_a_verb_still_searches(self):
         for words in ("google chest freezer prices", "google how tall is the Eiffel Tower",

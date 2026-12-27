@@ -373,6 +373,9 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "pkm-preview-updates": (r"(?:check|list|see|preview|show)\b.*\b(?:updates?|upgrades?|upgraded|upgradable)", r"automatic(?:ally)?|timer|firmware|browser|install (?:all |the )?updates"),
     "pkm-hold-kernel": (r"kernel(?=.*\b(?:held|hold|pin|upgraded)\b)|(?:hold|pin|keep)\b.*\bkernel", r"boot|rollback|downgrade|remove|uninstall"),
     "pkm-package-files": (r"(?:files?|folder|contents|where)\b.*\b(?:package|firefox|program)|(?:package|firefox|program)\b.*\b(?:files?|folder|stored|installed)", r"remove|delete|profile|download|cache|history"),
+    "users-password-manager": (r"passwords?|logins?", r"wi-?fi|wireless|sudo|root|forgot(?:ten)?|change|reset"),
+    "system-restore-documents": (r"files?|documents?|photos?|pictures?|folders?|deleted?|trash|backups?|chronicle|version", r"package|packages|kernel"),
+    "net-is-a-server-up": (r"servers?|web ?sites?|sites?|nas|host", r"install|set up|setup|start|restart|stop|web server|nfs|share|sharing"),
     "igos-clocks-countdown": (r"timer|countdown", r"systemd|service|update|boot|script|python|disable|remove|stop"),
     "igos-set-alarm": (r"alarm", r"systemd|service|script|python|disable|remove|stop|home|security"),
     "files-empty-trash": (r"(?:empty|clear)\b.*\btrash", r"restore|recover|undo|automatically|without|script"),
@@ -573,6 +576,12 @@ _UPDATE_COMMANDS = re.compile(
     r"(?: in a (?:code|command) block)?(?:,? (?:and |with )(?:a |one )?(?:short )?comments?(?: (?:on|for|to|beside) (?:each|every)(?: (?:one|line|command))?)?)?", re.I)
 
 
+# "Find out if my server is online": the model tried an address of its own.
+_IS_A_SERVER_UP = re.compile(
+    r"(?:(?:(?:can|could|would) you )?(?:please )?(?:find out|check|see|tell me) (?:if|whether) (?:my|the|our) (?:home |own )?(?:server|web ?site|site|nas)(?: is|'s)?"
+    r"|is (?:my|the|our) (?:home |own )?(?:server|web ?site|site|nas)) (?:currently |still )?(?:up|online|down|offline|reachable|alive|responding)(?: (?:right )?now)?", re.I)
+
+
 def asks_for_manual_again(text: str) -> bool:
     """A request to check the previous answer in this system's manual."""
     return _MANUAL_AGAIN.fullmatch(" ".join(text.split())) is not None
@@ -640,7 +649,7 @@ def everyday_program(query: str) -> str:
 
 
 # The openings of a question, as the texts here list them.
-_A_QUESTION = re.compile(r"(?:what|which|how|where|when|why|who|is|are|can|could|do|does|should|show me the|walk me through)\b")
+_A_QUESTION = re.compile(r"(?:what|which|how|where|when|why|who|is|are|can|could|do|does|should|show me the|walk me through|find out (?:if|whether)|check (?:if|whether))\b")
 
 
 def _listed_form(text: str) -> str:
@@ -665,6 +674,8 @@ def named_outright(query: str) -> str:
         return "net-how-do-i-add-a-printer"
     if asks_release_support(said):
         return "igos-release-support"
+    if _IS_A_SERVER_UP.fullmatch(said.rstrip("?.!")):
+        return "net-is-a-server-up"
     # A singular noun with no name asks how to choose one package. Only
     # the whole-system guide offers the full upgrade.
     if re.fullmatch(rf"{_HOW} (?:update|upgrade) (?:(?:this|that|one|a|the|a single|a specific) )"

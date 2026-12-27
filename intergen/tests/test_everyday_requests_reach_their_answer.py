@@ -7,6 +7,8 @@ written, "check for updates and install them" was split and asked which package 
 meant, and "will you remember this tomorrow" was taken as a request to remember."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from intergen import howto
@@ -89,7 +91,7 @@ def test_the_command_of_one_thing_is_not_the_update_of_all(said):
     assert not howto.named_outright(said)
 
 
-CORPUS = howto.HowtoCorpus(embedder=None)
+CORPUS = howto.HowtoCorpus(embedder=None, data_dir=Path(howto.__file__).resolve().parent / "data" / "howto")
 QUESTIONS = [(entry, trigger) for entry in CORPUS._entries for trigger in entry.triggers if howto._listed_form(trigger)]
 
 
@@ -104,7 +106,8 @@ def test_a_question_a_text_lists_is_that_texts():
     assert CORPUS.own_question("what should I set up first for my printer") is None
 
 
-def test_a_question_that_is_listed_does_not_reach_the_model(machine):  # noqa: F811
+def test_a_question_that_is_listed_does_not_reach_the_model(machine, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(machine.router, "_howto", CORPUS)
     for said in ("how to add someone to the system", "what if the system update fails", "how do I repeat the system update"):
         machine._fresh("")
         assert machine.router.route(said).source == "explain", said
@@ -212,3 +215,124 @@ def test_another_request_about_a_path_is_not_a_reading_of_it(machine, said):  # 
 
 def _calls(machine):  # noqa: F811
     return [(call[0], call[1]) if isinstance(call, (tuple, list)) else (call.name, call.arguments) for call in machine.calls]
+
+
+LSBLK = ('{"blockdevices":[{"name":"sda","size":8001563222016,"type":"disk","fstype":null,"mountpoints":[null],"fsroots":[null],"model":"WDC WD80",'
+         '"children":[{"name":"sda1","size":8001560773120,"type":"part","fstype":"ext4","mountpoints":["/data"],"fsroots":["/"],"model":null}]},'
+         '{"name":"nvme0n1","size":2000398934016,"type":"disk","fstype":null,"mountpoints":[null],"fsroots":[null],"model":"CT2000"}]}')
+
+
+@pytest.mark.parametrize("said, tells", [
+    *((said, True) for said in ("what disks do I have", "what drives do I have?", "which disks are in this computer", "how many disks do I have",
+                                "list my disks", "show me all my drives", "what drives are connected", "what hard drives does this computer have")),
+    *((said, False) for said in ("how do I add a disk", "what disk should I buy", "list my network drives", "which disk is the fastest",
+                                 "what disks do I have to format", "show me how to mount my drives"))])
+def test_which_disks_there_are_is_read(monkeypatch, said, tells):
+    from types import SimpleNamespace
+    from intergen.class_routes import asked, disks
+    monkeypatch.setattr(asked, "ran_nothing", lambda _router, _what: None)
+    monkeypatch.setattr(asked, "answered", lambda _router, _turn, told, _route: told)
+    told = disks.answer(SimpleNamespace(_run_fixed_command=lambda _command: LSBLK), None, said)
+    assert bool(told and told.startswith("This machine has 2 disks with 1 partition.") and "WDC WD80" in told) is tells, (said, told)
+
+
+PROCESS = ("A process is a program that is running on your computer at any given time. It's the active instance of a program — think of it as "
+           "the program with its own memory space and resources, doing work.")
+
+
+@pytest.mark.parametrize("request_text, draft", [
+    ("what is a process in an operating system?", PROCESS), ("What is a process?", PROCESS),
+    ("what is a daemon", "A daemon is a program that runs in the background of your system. It is the one that waits until you need it."),
+    ("what is a service?", "A service is a program that is active while you use the computer.")])
+def test_a_definition_may_speak_of_your_computer(request_text, draft):
+    from intergen.safety import screen_local_state_claim
+    assert screen_local_state_claim(draft, dispatched=False, context=("You are InterGen.", request_text)) == ("clean", None)
+
+
+@pytest.mark.parametrize("sentence, request_text", [
+    ("Your firewall is a program that is active.", "what is a firewall?"), ("It's the 4 GB partition in use.", "what is swap?"),
+    ("A process is a program, and your firewall is running.", "what is a process?"), ("The uptime is the 3 days here.", "what is my uptime?")])
+def test_a_state_of_this_machine_is_no_definition(sentence, request_text):
+    from intergen.safety import _says_what_was_asked_for
+    assert not _says_what_was_asked_for(sentence, request_text)
+
+
+def test_a_question_of_two_halves_that_is_listed_is_not_split(machine, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(machine.router, "_howto", CORPUS)
+    machine._fresh("")
+    reply = machine.router.route("where are my files and how do I browse them?")
+    assert reply.source == "explain" and "Open **Files**" in reply.text and "two questions" not in reply.text
+
+
+def test_whether_a_server_answers_has_its_text():
+    for said in ("find out if my server is online", "is my website down?", "check if my server is online"):
+        assert CORPUS.own_question(said).id == "net-is-a-server-up"
+    for other in ("is my internet online", "how do I set up a web server", "find out if my printer is online"):
+        found, _score = CORPUS.retrieve(other)
+        assert found is None or found.id != "net-is-a-server-up", other
+
+
+def test_a_file_to_delete_is_called_a_file(machine, tmp_path, monkeypatch):  # noqa: F811
+    if not machine.router._lock_dispatch:
+        pytest.skip("with tools the request is carried out behind a card")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "Downloads" / "old").mkdir(parents=True)
+    (tmp_path / "Downloads" / "holiday.zip").write_text("x")
+    for path, says, command in (("~/Downloads/holiday.zip", "that file", "`rm -- "), ("~/Downloads/old", "that folder and its contents", "`rm -r -- ")):
+        machine._fresh("")
+        told = machine.router.route(f"delete {path}").text
+        assert says in told and command in told and "Trash" in told and "Nothing was deleted" in told, told
+
+
+def test_a_retelling_is_read_by_the_question_before_it():
+    from intergen.request_asked import TELL_IT_AGAIN
+    from intergen.safety import _the_persons_question, screen_local_state_claim
+    talk = ("You are InterGen.", "what is a process?", "A program in execution.", TELL_IT_AGAIN)
+    assert _the_persons_question(talk) == "what is a process?" and _the_persons_question(talk[:2]) == "what is a process?"
+    assert _the_persons_question(()) == "" and _the_persons_question((TELL_IT_AGAIN,)) == TELL_IT_AGAIN
+    assert screen_local_state_claim(PROCESS, dispatched=False, context=talk) == ("clean", None)
+
+
+@pytest.mark.parametrize("said, common", [
+    *((said, True) for said in ("what is a virtual machine", "What is a kernel?", "what's a firewall", "What is a pipe in Unix?", "what is an authentication token?",
+                                "can you explain what is a daemon in computing?")),
+    *((said, False) for said in ("what is a pkm hold", "what is a virtual machine on my computer", "what is InterGenOS", "what is the kernel version",
+                                 "what is a good way to try InterGenOS", "how do I make a virtual machine", "what is a forge manifest"))])
+def test_what_a_common_thing_is_takes_no_page_of_this_systems_wiki(said, common):
+    from intergen.router import _ASKS_FOR_A_COMMON_THING_RE
+    assert (_ASKS_FOR_A_COMMON_THING_RE.fullmatch(said) is not None) is common
+
+
+@pytest.mark.parametrize("draft", ["The context you provided doesn't define what a kernel *is*—it only describes how kernel fixes land.",
+                                   "Based on the provided context, a kernel is not defined."])
+def test_a_draft_that_speaks_of_its_page_is_known(draft):
+    from intergen.router import _TELLS_OF_THE_PAGE_RE
+    assert _TELLS_OF_THE_PAGE_RE.search(draft)
+    assert not _TELLS_OF_THE_PAGE_RE.search("The kernel gives each program its own context, and switches between them.")
+
+
+@pytest.mark.parametrize("said, served", [
+    *((said, True) for said in ("find out if my server is online", "is my website down?", "check if my nas is up right now", "can you tell me if the server is reachable")),
+    *((said, False) for said in ("is my web server running", "is the server fast", "is my printer online", "restart my server", "is steam down"))])
+def test_whether_a_server_answers_is_told_how_to_see(said, served):
+    assert (howto.named_outright(said) == "net-is-a-server-up") is served
+
+
+@pytest.mark.parametrize("said, looked_up", [("what is a virtual machine?", False), ("how does the installer check a package?", True)])
+def test_no_page_is_looked_up_for_a_common_thing_or_a_retelling(machine, monkeypatch, said, looked_up):  # noqa: F811
+    from types import SimpleNamespace
+    from intergen.request_asked import TELL_IT_AGAIN
+    asked_for = []
+    monkeypatch.setattr(machine.router, "_wiki_retrieval", SimpleNamespace(retrieve=lambda text: asked_for.append(text)))
+    machine.router._wiki_grounding(said)
+    assert bool(asked_for) is looked_up
+    del asked_for[:]
+    machine.router._wiki_grounding(TELL_IT_AGAIN)
+    assert not asked_for
+
+
+@pytest.mark.parametrize("said", ["which printer should I use", "which browser should I use", "sure, later", "how do I get my car back later"])
+def test_a_text_is_not_found_by_the_words_around_its_thing(said):
+    """Where the embedder is down the texts are found by their words alone."""
+    found, _score = CORPUS.retrieve(said)
+    assert found is None or found.id not in ("users-password-manager", "system-restore-documents"), (said, found.id)

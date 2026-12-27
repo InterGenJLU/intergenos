@@ -285,5 +285,25 @@
     "answer": "For NFS sharing, one computer exports a folder and the other mounts that share. I don't have verified setup steps for both sides in the local manual. The `libnfs` client library alone does not provide an NFS server. Share only the folder you intend to expose, and limit access to the other computer.",
     "doc_source": "packages/desktop/libnfs/package.yml",
     "requires": []
+  },
+  {
+    "id": "net-is-a-server-up",
+    "domain": "networking",
+    "triggers": [
+      "how do I check if my server is online",
+      "find out if my server is online",
+      "check if my server is online",
+      "is my server online",
+      "is my server up",
+      "how do I check if a website is up",
+      "is my website down",
+      "find out if my website is down"
+    ],
+    "answer": "Ask it by its name or address:\n\n```\nping -c 3 example.org                    # three replies: it is up\ncurl -sI https://example.org | head -1   # a website: a line with 200 means that it answers\n```\n\nPut the name of yours in place of `example.org`. A server that does not reply to `ping` is not always down: some are set not to answer it.",
+    "doc_source": "ping(8); curl(1)",
+    "requires": [
+      "ping",
+      "curl"
+    ]
   }
 ]

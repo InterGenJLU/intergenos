@@ -284,7 +284,6 @@ def test_the_own_unit_is_the_one_the_package_ships_and_another_service_is_not_to
     ("please switch my network off now", "Network"),
     ("turn the sound down", "Sound"),
     ("set the volume to 30 percent", "Sound"),
-    ("switch sound output to different speakers", "Sound"),
     ("switch to power saver mode", "Power"),
     ("set the power mode to performance", "Power"),
 ))

@@ -62,6 +62,11 @@ _ROWS = tuple((name, re.compile(rf" {place} "), re.compile(says), known) for nam
      rf"| {_LARGE} (?:folders?|director(?:y|ies)) ",
      f"{_PLACES} {_USING} largest biggest large big huge top most ten find what what's which who why where did gone go went going "
      "something anything folder directory directories so much full almost nearly always getting free used being"),
+    ("which", "(?:disks?|drives?|ssds?)",
+     r" (?:what|which|how many) (?:hard |physical |internal |external )*(?:disks?|drives?|ssds?) (?:do i have|have i got|does this .* have|are (?:there|in|connected|attached|installed|plugged)) "
+     r"| (?:list|show|name)(?: me| us)?(?: all)?(?: of)?(?: my| the)? (?:hard |physical |internal |connected )*(?:disks|drives|ssds) ",
+     "disk drive hard ssd physical internal external connected attached installed plugged in into to on list show name me us all of my the what which "
+     "how many do i have got are there does this computer machine laptop pc system"),
     ("partitions", "partition(?:s|ed|ing)?", "",
      "partition partitioned partitioning disk drive hard ssd nvme on layout table size big large show what what's which how how's have "
      "exist mounted into split"),
@@ -368,7 +373,7 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         named = re.sub(r" \d+(?= )", "", words)
         about = next((name for name, place, says, known in _ROWS
                       if place.search(words) and says.search(named) and asked.asks_only(named, (known,))), None)
-        if about == "partitions":
+        if about in ("which", "partitions"):
             told = asked.ran_nothing(router, "your partitions") or _partitions(router)
         elif about == "takes":
             told = _takes()

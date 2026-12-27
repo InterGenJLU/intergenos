@@ -11746,10 +11746,20 @@ class _TurnNote:
 # provided passage doesn't define what a kernel is."
 _TELLS_OF_THE_PAGE_RE = re.compile(
     r"\b(?:provided|given|supplied|retrieved|verified)\s+(?:[\w-]+\s+){0,2}(?:passage|excerpt)s?\b"
+    r"|\b(?:the|this)\s+(?:context|documentation|information)\s+(?:you(?:['’]ve|\s+have)?\s+(?:provided|gave|given|shared)|provided|given)\b"
+    r"|\b(?:provided|given|supplied)\s+(?:context|documentation)\b"
     r"|\b(?:the|this|that)\s+(?:(?:wiki|documentation)\s+)?(?:passage|excerpt)\s+(?:you\b|do(?:es)?\b|doesn|"
     r"only\b|covers?\b|focus|explains?\b|mentions?\b|describes?\b|discusses?\b|contains?\b|says?\b)",
     re.IGNORECASE)
 _A_PASSAGE_OF_THE_PERSONS_RE = re.compile(r"\b(?:passage|excerpt|paragraph|text)s?\b", re.IGNORECASE)
+# "What is a virtual machine?" asks for a common thing. The wiki tells what this
+# system does with one, and every model gave that for the meaning: "a virtual
+# machine is the fastest way to try InterGenOS".
+_ASKS_FOR_A_COMMON_THING_RE = re.compile(
+    r"\W*(?:(?:so|and|ok(?:ay)?|hey|hi|please)\b[\s,]*)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:(?:tell\s+me|explain(?:\s+to\s+me)?)\s+)?what(?:['’]?s|\s+is|\s+are)\s+(?:exactly\s+)?an?\s+"
+    r"(?!.*\b(?:intergenos|intergen|pkm|forge|chronicle|igos|my|your|our|this|here|way|good|best|simple)\b)"
+    r"(?:[\w-]+\s+){0,2}[\w-]+(?:\s+(?:in|on|under)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}[\w-]+)?\W*", re.IGNORECASE)
 # Of our own system the model knows nothing but its documentation.
 _OUR_OWN_SYSTEM_RE = re.compile(r"\b(?:intergenos|intergen|pkm)\b", re.IGNORECASE)
 
@@ -14896,6 +14906,10 @@ class ConversationRouter(RouterInterface):
         elif turn.decomposition.needs_decomposition and asks_to_update_everything(request.asked or request.text):
             turn.decomposition = dataclasses.replace(turn.decomposition, needs_decomposition=False)
             self._trail_note("decompose", "info", held_whole="the update of every package")
+        # A question of two halves that a text lists as it stands has that text.
+        elif turn.decomposition.needs_decomposition and self._listed_whole(turn.user_input):
+            turn.decomposition = dataclasses.replace(turn.decomposition, needs_decomposition=False)
+            self._trail_note("decompose", "info", held_whole="a question one of the manual's texts lists")
         else:
             from intergen.class_routes import services
             pair = services.list_then_restart(turn.original_input)
@@ -14918,6 +14932,11 @@ class ConversationRouter(RouterInterface):
             if not turn.change_step and not turn.offer_stood and not turn.asked_act:
                 self._read_folder_location(turn)
         return None
+
+    def _listed_whole(self, text: str) -> bool:
+        """Whether one of the manual's texts lists this very question, both halves of it."""
+        listed = getattr(getattr(self, "_howto", None), "own_question", None)
+        return callable(listed) and listed(text) is not None
 
     def _read_folder_location(self, turn: "_LadderTurn") -> None:
         """Only an immediate reply to our own question can complete a removal."""
@@ -14942,9 +14961,15 @@ class ConversationRouter(RouterInterface):
         if not command or classify_command(command) is not SafetyTier.CONFIRM:
             return
         if locked:
+            try:
+                a_file = Path(path).expanduser().is_file()
+            except (OSError, RuntimeError):
+                a_file = False
+            what, command = ("file", command.replace("rm -r --", "rm --", 1)) if a_file else ("folder and its contents", command)
             turn.change_step = ("located", (
-                f"I can't delete {path} from here. Nothing was deleted. "
-                f"To permanently delete that folder and its contents, check the path "
+                f"I can't delete {path} from here. Nothing was deleted. In **Files**, a click on it and the **Delete** key "
+                f"move it to the Trash, where you can get it back. "
+                f"To permanently delete that {what}, check the path "
                 f"and run `{command}` in a terminal."))
         else:
             turn.located_removal = command
@@ -24869,6 +24894,19 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "wiki_lookup", detail={
                 "path": "draft", "admitted": False})
             return None, None, None
+        # "Huh?" asks for the answer before it: looked up by its own words ("tell
+        # me the same thing again, shorter"), it found a page on something else,
+        # and the 2B told the person of that.
+        for asks, path, reason in (
+                (user_input == TELL_IT_AGAIN, "told_again", "the turn asks for the answer before it"),
+                (_ASKS_FOR_A_COMMON_THING_RE.fullmatch(user_input or ""), "common_thing",
+                 "the question asks what a common thing is")):
+            if asks:
+                glass.path_entry("retrieval", store="wiki", query=user_input,
+                                 admitted=False, reason=reason)
+                glass.emit("decision", "wiki_lookup", detail={
+                    "path": path, "admitted": False})
+                return None, None, None
         wr = getattr(self, "_wiki_retrieval", None)
         if wr is None:
             glass.path_entry("retrieval", store="wiki", admitted=False,
