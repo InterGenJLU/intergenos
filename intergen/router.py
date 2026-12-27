@@ -8111,6 +8111,10 @@ _DA_UPTIME_RE = re.compile(
     r"|\bhow\s+long\s+since\s+(?:the\s+last\s+)?(?:boot|reboot)\b"
     r"|\bsince\s+(?:the\s+last\s+)?(?:boot|reboot)\b",
     re.IGNORECASE)
+_DA_BOOT_SINCE_RE = re.compile(
+    r"^(?:when was this computer turned on"
+    r"|when did i (?:start|boot) this computer"
+    r"|since when is it on)\s*[?.!]*$", re.IGNORECASE)
 _DA_HOSTNAME_RE = re.compile(
     r"\b(?:my|the|this)\s+hostname\b|\bhostname\b\s+(?:of\s+this|is)\b"
     r"|\bwhat(?:'?s|\s+is)\s+(?:my|the|this)\b[^?]*\bhostname\b"
@@ -8888,6 +8892,16 @@ def _da_render_uptime(out: str) -> "str | None":
     return f"This system has been {o}." if o.startswith("up") else f"System uptime: {o}."
 
 
+def _da_render_boot_since(out: str) -> "str | None":
+    from datetime import datetime
+    try:
+        started = datetime.strptime(out.strip(), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return (f"This computer was last started on {started:%B} {started.day}, "
+            f"{started.year} at {started:%H:%M} local time.")
+
+
 def _da_render_hostname(out: str) -> "str | None":
     o = out.strip()
     return f"This machine's hostname is {o}." if o else None
@@ -8944,6 +8958,7 @@ def _da_render_memory_free(out: str) -> "str | None":
 # superstring intent is disambiguated first: "uptime" contains "time", so the
 # uptime detector is consulted before the time detector.
 _DA_LOCAL_PROBES = (
+    ("boot_since", _DA_BOOT_SINCE_RE, "uptime -s", _da_render_boot_since),
     ("uptime", _DA_UPTIME_RE, "uptime -p", _da_render_uptime),
     ("time", _DA_TIME_RE, "date '+%-I:%M %p %Z'", _da_render_time),
     ("date", _DA_DATE_RE, "date '+%A, %B %-d, %Y'", _da_render_date),

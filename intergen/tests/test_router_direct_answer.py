@@ -130,6 +130,24 @@ class DirectLocalTests(unittest.TestCase):
             self.assertEqual(res.source, "direct_answer", q)
             self.assertIn(needle, res.text, q)
 
+    def test_a_whole_boot_time_question_reads_the_start_time(self):
+        outputs = {**_PROBE_OUTPUTS, "uptime -s": "2026-12-27 08:04:05"}
+        for question in ("when was this computer turned on?",
+                         "when did I start this computer?",
+                         "when did I boot this computer?",
+                         "since when is it on?"):
+            result = _answer(_da_router(outputs=outputs), question)
+            self.assertIsNotNone(result, question)
+            self.assertEqual(result.source, "direct_answer")
+            self.assertIn("December 27, 2026", result.text)
+            self.assertIn("08:04", result.text)
+        duration = _answer(_da_router(outputs=outputs), "how long has this computer been on?")
+        self.assertIn("up 3 hours, 14 minutes", duration.text)
+        self.assertIsNone(_answer(_da_router(outputs={"uptime -s": "not a date"}),
+                                   "when was this computer turned on?"))
+        self.assertIsNone(_answer(_da_router(outputs=outputs),
+                                   "when was the monitor turned on?"))
+
     def test_probe_unavailable_declines_not_fabricates(self):
         # A box lacking the probe's tool: the class must DECLINE (None), never claim
         # a value it could not read (security-first — no unverified capability claim).
