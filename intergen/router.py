@@ -17542,7 +17542,23 @@ class ConversationRouter(RouterInterface):
             query = _the_query_a_yes_sends(offered) if offered else self._the_claim_told_before()
         else:
             if ref.named:
-                return None
+                # A noun followed by a request for an explanation can refer
+                # to the earlier question. Its full wording must be shown.
+                explanation = _WEB_SEARCH_EXPLANATION_TAIL_RE.search(ref.named)
+                if not explanation:
+                    return None
+                name = ref.named[:explanation.start()]
+                if not re.fullmatch(r"(?:that|this)\s+\w+", name, re.I):
+                    return None
+                topic, _ = self._previous_web_topic()
+                subject = (_the_query_a_yes_sends(offered) if offered
+                           else _search_of_an_earlier_message(topic))
+                words = _content_words(name)
+                if not words or not words < _content_words(subject):
+                    return None
+                if _registry_names_no_such_tool(self._tools, "web_search") or turn_forbids_tools(subject):
+                    return "", ""
+                return explanation.group().strip(), str(subject)
             # A second request with its own subject belongs to the normal
             # clause reader. A second pointer supplies no such subject.
             if ref.omitted and any(

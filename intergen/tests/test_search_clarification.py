@@ -224,3 +224,15 @@ def test_a_named_search_is_not_widened_by_a_shared_word(service, search):
     router._append_history("What's the most current headline on msn.com?", "I don't know.")
     say("search the web for that headline")
     assert received == ["that headline"]
+
+
+@pytest.mark.parametrize("lead", ["", "I have no idea what that is. "])
+def test_an_explanation_beside_a_named_reference_needs_consent(service, search, lead):
+    router, say, received = service
+    router._append_history("What's the most current headline on msn.com?", "I don't know.")
+    text = say(lead + "Can you web search that headline and tell me about it?")
+    assert not received and "and tell me about it" in text
+    shown = clarification(text)
+    assert shown == "most current headline on msn.com"
+    say("yes")
+    assert received == [shown]
