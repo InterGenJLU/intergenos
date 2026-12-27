@@ -38,6 +38,9 @@
 #   --with-openssl=/usr       in-tree core/openssl backs apr_crypto.h;
 #                             also load-bearing for mod_session_crypto
 #
+#   --without-pgsql           no PostgreSQL module: configure would take the
+#                             client library whenever the build root has it
+#
 # Security-only-alignment posture: apr-util is a library only — no
 # daemons, no setuid binaries, no privileged entry points. Privileged
 # surface is determined entirely by the consuming program. The crypto
@@ -54,7 +57,8 @@ configure() {
         --with-apr=/usr                                                    \
         --with-expat=/usr                                                  \
         --with-crypto                                                      \
-        --with-openssl=/usr
+        --with-openssl=/usr                                                \
+        --without-pgsql
 }
 
 build() {
