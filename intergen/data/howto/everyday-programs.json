@@ -123,7 +123,10 @@
       "how do I share a folder with another computer?",
       "make my folder available over the network",
       "let another computer open a folder here",
-      "set up a shared folder on this machine"
+      "set up a shared folder on this machine",
+      "how do I turn on file sharing so my other computer can see this one",
+      "how do I pick which single folder gets shared",
+      "how do I turn on file sharing"
     ],
     "answer": "Another computer can open a folder of yours once you share it with **Samba**, which Windows, Mac and Linux computers all understand. You name the folder in Samba's settings and choose who may open it and with which password. **Files** has no switch for this: it opens folders that others share, but it shares none itself. For a few files, a USB stick is quicker.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
@@ -166,6 +169,19 @@
     ],
     "answer": "Right-click the folder in **Files**, choose **Compress** and pick **Encrypted ZIP**, then set a password. That makes a locked copy beside it: the folder itself stays readable, so open the copy once with the password, and delete the folder only if you no longer want it unlocked. There is no recovery for a forgotten password.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "requires": []
+  },
+  {
+    "id": "everyday-tv-share",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I turn on media sharing so my TV can play files from here",
+      "how do I share files with my TV",
+      "how do I stream videos to my TV",
+      "how do I play a video from this computer on my TV"
+    ],
+    "answer": "A TV can't play files from this computer over the network by itself: that needs a media server, and there is none in this system's package index. Two ways work without one:\n\n- **With an HDMI cable.** Connect the TV and open **Settings → Displays**. **Mirror** shows on the TV what your screen shows, **Join** makes it a second screen.\n- **With a USB stick.** Copy the video to it and plug it into the TV.",
+    "doc_source": "GNOME Settings 49, Displays; the package index",
     "requires": []
   }
 ]

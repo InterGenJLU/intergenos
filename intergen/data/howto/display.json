@@ -35,7 +35,11 @@
     "id": "disp-my-second-monitor-isn-t-detected",
     "domain": "display",
     "triggers": [
-      "my second monitor isn't detected"
+      "my second monitor isn't detected",
+      "my external monitor isn't being detected, what's wrong",
+      "my monitor isn't showing up",
+      "my external monitor is not detected",
+      "there is no signal on my second monitor"
     ],
     "answer": "Check that the monitor is on and set to the input the cable is plugged into, then unplug the cable and plug it in again. The system looks for monitors by itself, and **Settings → Displays** shows each one it finds. Some USB-C ports carry no picture, so try another port and another cable too.\n\nIn a terminal, this shows which ports have a monitor on them:\n\n```\ngrep -H . /sys/class/drm/card*-*/status\n```\n\nOn a laptop with an NVIDIA card, a port on the outside is sometimes wired to that card alone. Such a monitor stays dark until the NVIDIA driver is installed: `sudo pkm install nvidia`.",
     "doc_source": "GNOME Settings 49, Displays; the kernel's /sys/class/drm",

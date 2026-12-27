@@ -34,9 +34,10 @@
     "domain": "media",
     "triggers": [
       "how do I enable dark mode",
-      "how do I turn on dark mode"
+      "how do I turn on dark mode",
+      "how do I turn on dark mode and change the overall theme"
     ],
-    "answer": "InterGenOS already defaults to dark mode. To change it, open GNOME Settings → Appearance and choose Dark, Light, or Default under \"Style\". (This sets `org.gnome.desktop.interface color-scheme`, which apps follow automatically.)",
+    "answer": "InterGenOS already defaults to dark mode. To change it, open GNOME Settings → Appearance and choose Dark, Light, or Default under \"Style\". (This sets `org.gnome.desktop.interface color-scheme`, which apps follow automatically.) The **Accent Color** stands there too. For other icons or another mouse pointer, open **GNOME Tweaks**.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

@@ -75,5 +75,19 @@
     "answer": "Open System Monitor → Processes and sort by Memory, or check the Resources tab for the overall picture. Note that Linux uses free RAM for disk cache on purpose — that memory is reclaimed instantly when apps need it, so \"used\" can look high and still be fine. I can show the real breakdown.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
+  },
+  {
+    "id": "trbl-browser-slow",
+    "domain": "troubleshoot",
+    "triggers": [
+      "my browser is slow",
+      "why is my browser so slow",
+      "firefox is slow, what can I do",
+      "google chrome is slow, why",
+      "web pages load slowly"
+    ],
+    "answer": "Most often it is one page or one add-on.\n\n1. In **Firefox**, type `about:processes` in the address bar. It shows which tab or add-on takes the most, and the cross beside it closes it. In **Chrome**, **Shift+Esc** opens such a list.\n2. Turn your add-ons off, one after the other, and see which one makes the difference.\n3. If other programs are slow too, open **System Monitor** and click **CPU** or **Memory** to see what takes the time. With many tabs open, memory runs out first.\n\nIf pages only take long to appear, it is the connection. Another device on the same Wi-Fi tells you: if it is slow there too, start the router again.",
+    "doc_source": "Firefox about:processes; docs/users/desktop-experience.md",
+    "requires": []
   }
 ]

@@ -50,7 +50,11 @@
       "what should I do first after installing InterGenOS",
       "what should I do after installing InterGenOS",
       "I just installed InterGenOS, what now",
-      "what are the first steps after the installation"
+      "what are the first steps after the installation",
+      "what should I configure before I start using this daily",
+      "what should I do first on a new computer",
+      "what should I set up first",
+      "can you walk me through the initial system setup"
     ],
     "answer": "At first login, open **Welcome** and choose your desktop settings. To bring a new installation up to date, run these commands one at a time. Review each result before going on.\n\n```\nsudo pkm sync            # refresh the signed package index\nsudo pkm upgrade --all   # review and install available updates\nsudo pkm verify --all    # compare installed files with package records\n```\n\nCheck differences and undetermined results before relying on the installation. Inspect the active firewall with `sudo nft list ruleset`. Check that the input chain blocks unsolicited connections. Run `systemctl --failed` to check for failed units.\n\nChoose an external backup drive in **Chronicle** and check `chronicle list user-data` for a recent capture.",
     "doc_source": "wiki start-here/one-page.md; packages/package-manager.md",

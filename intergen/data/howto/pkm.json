@@ -10,7 +10,10 @@
       "what's the command to update the system",
       "how do I keep my system up to date",
       "update all my packages",
-      "how do I install system updates"
+      "how do I install system updates",
+      "show me the update commands",
+      "what are the commands to update this system",
+      "show me the update commands in a code block with a comment on each"
     ],
     "answer": "Update installed packages in two explicit steps:\n\n```\nsudo pkm sync            # refresh the signed package index\nsudo pkm upgrade --all   # install available upgrades for installed packages\n```\n\nSync refreshes metadata; it does not install updates. The upgrade uses the synced index and installs newer package builds. To upgrade only selected packages, name them instead of using `--all`, for example `sudo pkm upgrade firefox`. A bare `pkm upgrade` without names or `--all` is refused.",
     "action": {

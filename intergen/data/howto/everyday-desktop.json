@@ -141,5 +141,35 @@
     "answer": "Open **Settings → Displays** and look at **Resolution** to see the current width and height in pixels. If you have several displays, select the one you want to check first. I haven't read your screen resolution here.",
     "doc_source": "GNOME Settings 49, Displays",
     "requires": []
+  },
+  {
+    "id": "desktop-suspend-delay",
+    "domain": "desktop",
+    "triggers": [
+      "how do I make my laptop go to sleep after 10 minutes",
+      "how do I make it sleep after a while when I'm on battery",
+      "how do I change when my computer goes to sleep",
+      "how do I stop my laptop from going to sleep by itself",
+      "my computer keeps going to sleep",
+      "how do I turn off automatic suspend",
+      "how do I keep my computer awake"
+    ],
+    "answer": "Open **Settings → Power**, choose **Power Saving** and look under **Automatic Suspend**. **On Battery Power** and **Plugged In** each have a switch and a **Delay** of their own: turn one on and choose the time, or turn it off so that the computer never goes to sleep by itself.\n\nTo put it to sleep right now, open the menu at the top right of the screen, click the power button and choose **Suspend**.",
+    "doc_source": "GNOME Settings 49, Power Saving",
+    "requires": []
+  },
+  {
+    "id": "desktop-battery-life",
+    "domain": "desktop",
+    "triggers": [
+      "how do I improve battery life",
+      "how do I make my laptop battery last longer",
+      "my battery drains fast, what can I do",
+      "why does my battery run out so fast",
+      "how do I save battery"
+    ],
+    "answer": "The screen uses the most, so turn its brightness down first, with the slider in the menu at the top right.\n\n- In **Settings → Power**, set **Power Mode** to **Power Saver**. Under **Power Saving**, let the screen go dark and the laptop go to sleep sooner.\n- Turn **Bluetooth** off while you do not use it.\n- Open **System Monitor** and click **CPU**: a program that is busy all the time empties the battery.\n\nA battery that is some years old holds less than it used to. Ask me \"how is my battery?\" to see how much is left of it.",
+    "doc_source": "GNOME Settings 49, Power; System Monitor",
+    "requires": []
   }
 ]

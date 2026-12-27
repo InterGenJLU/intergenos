@@ -216,7 +216,10 @@
       "what makes a password strong",
       "how do I check if my password is strong",
       "what is a good password",
-      "how do I choose a good password"
+      "how do I choose a good password",
+      "how do I make a secure password",
+      "how do I create a strong password",
+      "what makes a good password"
     ],
     "answer": "I can't tell, and please never type a password to me. This computer can judge one: copy this line into a terminal, press Enter, type the password, which stays hidden, and press Enter again:\n\n```\nread -rsp 'Password: ' p; echo; printf '%s\\n' \"$p\" | pwscore; unset p\n```\n\nIt answers with a number up to 100, and over 50 is fairly strong. For a weak password it gives the reason instead, for example that it is based on a dictionary word.\n\nA strong password is long: four words or more that have nothing to do with each other are easy to remember and hard to guess. It has no name or date from your life in it, and you use it nowhere else. `passwd` changes the password of your account.",
     "doc_source": "pwscore(1); passwd(1)",
@@ -248,6 +251,20 @@
     ],
     "answer": "Keep the password prompt unless you need an exception for **one command**. Any process running as your account could then run that command as root without your password. Membership in `wheel` alone does not waive the prompt.\n\nFor example, an administrator can run `sudo visudo -f /etc/sudoers.d/90-uptime` and enter this rule, replacing `alice` with the intended account:\n```\nalice ALL=(root) NOPASSWD: /usr/bin/uptime \"\"\n```\nThe `\"\"` means no arguments are allowed. Save only if the syntax check passes, then check the effective permissions with `sudo -l`. This harmless example needs no special access in ordinary use. Keep any real exception equally narrow, with a fixed path and arguments. Avoid shells, editors and programs the account can change.",
     "doc_source": "sudoers(5), visudo(8), packages/core/sudo/build.sh",
+    "requires": []
+  },
+  {
+    "id": "users-password-manager",
+    "domain": "users",
+    "triggers": [
+      "how do I set up a password manager",
+      "which password manager should I use",
+      "where can I keep my passwords safely",
+      "is there a password manager",
+      "how do I save my passwords"
+    ],
+    "answer": "**Firefox** has one, and it is ready to use. When you sign in to a site it asks whether to save the password, and it fills it in the next time. To see what is saved, open the menu at the top right and choose **Passwords**.\n\nProtect them with a password of their own: in Firefox, open **Settings → Privacy & Security** and turn on **Use a Primary Password**. Without it, anybody who sits at your open computer can read them.\n\nThe passwords of Wi-Fi networks and of your programs are kept for you by the system. The app **Passwords and Keys** shows them. There is no other password manager in this system's package index.",
+    "doc_source": "Firefox, Passwords; Seahorse",
     "requires": []
   }
 ]

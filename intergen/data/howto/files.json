@@ -272,5 +272,19 @@
     "requires": [
       "nautilus"
     ]
+  },
+  {
+    "id": "files-browse",
+    "domain": "files",
+    "triggers": [
+      "how do I open the file manager",
+      "where are my files and how do I browse them",
+      "how do I browse my files",
+      "how do I see my files",
+      "where do I find my downloads"
+    ],
+    "answer": "Open **Files**: press **Super**, the key with the Windows logo on most keyboards, type `files` and press Enter. It opens in your home folder, where **Documents**, **Downloads**, **Music**, **Pictures** and **Videos** are. A double click opens a folder or a file, and the magnifier at the top searches by name.\n\nI can look too: ask me \"where is my file\" with a part of its name.",
+    "doc_source": "docs/users/desktop-experience.md; Files 49",
+    "requires": []
   }
 ]

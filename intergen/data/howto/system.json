@@ -33,7 +33,11 @@
       "how do I recover a deleted file",
       "how do I get back a file I deleted",
       "how do I get back an older version of a document",
-      "how do I restore my pictures from a backup"
+      "how do I restore my pictures from a backup",
+      "how do I get a file back later if I delete it by accident",
+      "I accidentally deleted a photo, can I get it back",
+      "I deleted something by mistake, can I get it back",
+      "can I get a deleted file back"
     ],
     "answer": "A file deleted in the Files app is in the **Trash**: open Trash in Files, select the file and choose \"Restore From Trash\". A file removed with `rm` is not there; like an earlier version of a document, a photo or any other file, it can only come from a backup.\n\nFirst find whether a **user-data** backup from yesterday is available:\n```\nchronicle list user-data\n```\nChoose the version whose time matches what you need, then inspect its saved paths and preview the restore:\n```\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\nReplace `<version>` with the listed version and `<saved-path>` with the exact path shown by `contents`; quote a path containing spaces. A directory selects all saved paths beneath it. Review the preview before running the restore without `--dry-run`; the normal restore asks for confirmation. `--mode beside` restores files next to the originals instead of overwriting them.\n\nNo files have been restored by this explanation. If no suitable version is available, Chronicle cannot recreate yesterday's documents from it.",
     "action": {
@@ -359,5 +363,23 @@
     "answer": "**This erases everything on the stick.** Copy what you want to keep to another place first.\n\n1. Plug the stick in and open the **Disks** app.\n2. Choose the stick at the left. Check its name and its size: a wrong choice erases another disk.\n3. Click its partition under **Volumes**, then the gear below it, and choose **Format Partition…**.\n4. Give it a name, choose **Internal disk for use with Linux systems only (Ext4)** and tick **Password protect volume (LUKS)**.\n5. Click **Next**, type the password twice, click **Next** again, check that it is the stick, and click **Format**.\n\nFrom then on you are asked for the password when you plug the stick in. Without the password nobody can open it, you included, and Windows and macOS can't read it. An external hard drive or an SD card is encrypted the same way.\n\nTo format a stick without a password, choose **For use with all systems and devices (FAT)** in step 4; Windows and macOS read that one too.",
     "doc_source": "GNOME Disks 46, Format Volume",
     "requires": []
+  },
+  {
+    "id": "system-backup-schedule",
+    "domain": "system",
+    "triggers": [
+      "how do I schedule automatic backups",
+      "how do I choose which folders get backed up and how often",
+      "which folders are backed up",
+      "how often are my files backed up",
+      "can I back up my files automatically every day",
+      "how do I back up my computer automatically",
+      "how do I leave a folder out of the backup"
+    ],
+    "answer": "There is nothing to schedule. Once **Chronicle** has a disk to write to, it backs up by itself, every hour while that disk is attached. It takes the whole home folder of everybody on this computer and leaves out only caches and the Trash.\n\nTo leave out something else, add it to `exclude_globs` in the settings file (`sudo nano /etc/chronicle/chronicle.conf`). This leaves out the Videos folders:\n\n```\nexclude_globs = */.cache/*, */.local/share/Trash/*, */.thumbnails/*, */Videos/*\n```\n\nIf you have not chosen a disk yet, attach one and choose it in the **Chronicle** app. `chronicle status` shows when the last backup was made.",
+    "doc_source": "assets/intergenos-backup/man/chronicle.1; chronicle.conf(5); chronicle-userdata.timer",
+    "requires": [
+      "chronicle"
+    ]
   }
 ]

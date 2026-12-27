@@ -95,5 +95,20 @@
     "answer": "Hide anything private. With the text visible, ask me to “take a screenshot and read the text on it” or to describe the screen. In the screenshot dialog, select only the area you want me to see and confirm the capture. A model with vision can read the image. Check important numbers against the original.\n\nFor a picture you keep yourself, press **Print Screen** and select the area. That shortcut alone does not send me the picture. I haven't captured your screen.",
     "doc_source": "GNOME Shell 49 and intergen/tools/take_screenshot.py",
     "requires": []
+  },
+  {
+    "id": "desktop-sound-output",
+    "domain": "desktop",
+    "triggers": [
+      "how do I switch the sound to my headphones",
+      "how do I choose which speakers the sound comes out of",
+      "how do I change the sound output",
+      "the sound comes out of the wrong speakers",
+      "how do I adjust the volume and pick which speakers the sound comes out of",
+      "how do I send the sound to my monitor"
+    ],
+    "answer": "Open the menu at the top right of the screen and click the arrow beside the volume slider. It lists what the sound can come out of: speakers, headphones, a monitor or a Bluetooth device. Choose one, and move the slider for the volume.\n\nThe same choice stands in **Settings → Sound**, under **Output Device**.",
+    "doc_source": "GNOME Shell 49, quick settings; GNOME Settings 49, Sound",
+    "requires": []
   }
 ]
