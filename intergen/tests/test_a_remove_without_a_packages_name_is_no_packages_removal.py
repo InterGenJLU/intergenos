@@ -186,14 +186,13 @@ def test_the_embedding_stage_leaves_it_too(bed, monkeypatch):
     "delete notes.txt from my documents", "remove notes.txt from my documents", "delete notes.txt", "delete song.mp3 from my music",
     "remove IMG_2031.JPG",
 ])
-def test_a_file_named_without_a_word_for_one_has_the_act_card(bed, text):
-    if bed.floor_asked == "native":
-        assert _way(bed, text) == ("llm_tools", [])  # the model with its tools answers there
-        return
+def test_a_file_named_without_a_word_for_one_is_looked_up_like_one_with_it(bed, text):
     long = _told(bed, text.replace("delete ", "delete the file ", 1).replace("remove ", "remove the file ", 1))
     short = _told(bed, text)
-    assert short.source == long.source == "act_card"
-    assert short.text.split("changed.", 1)[1] == long.text.split("changed.", 1)[1]
+    assert short.source == long.source == "direct_answer"
+    # Both say the same of the file, and neither is a package's removal.
+    assert short.text == long.text and "package" not in short.text, short.text
+    assert not bed.router._conv.pending_action_offer
 
 
 def test_what_a_place_of_the_persons_own_holds_has_the_act_card(bed):
