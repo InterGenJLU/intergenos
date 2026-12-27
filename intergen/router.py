@@ -9821,6 +9821,9 @@ def _nearby_purchase_question(text: str) -> str:
                  if _NEARBY_PURCHASE_RE.search(s.strip())), "")
 
 
+_ASK_FOR_A_PLACE_AGAIN = "Which city or place should I use?"
+
+
 def _ask_for_a_place(asked: str) -> str:
     return (f"I haven't looked up “{asked}” because I don't know your location. "
             "Tell me a city or place and I can search the web for it.")
@@ -14125,23 +14128,31 @@ class ConversationRouter(RouterInterface):
         self._stage("pending_ipv6_offer", "matched", since, result)
         return result
 
-    def _search_with_detail(self, typed: str) -> str:
-        """A detail answering the last request can propose a search, never run it."""
+    def _search_with_detail(self, typed: str) -> str | None:
+        """Propose a search, return None to ask for a definite place, or pass."""
         if (not self._conv.history or self._turn_forbids_tools or self._a_yes_is_spoken_for()
                 or self._turn_typed_text != typed):
             return ""
-        last = self._the_talk()[-2:]
-        if (last != self._conv.history[-2:]
+        talk = self._the_talk()
+        # A clarification continues the same question. Never cross a
+        # removed exchange or use the tentative name as a search term.
+        span = 2
+        while len(talk) >= span and talk[1 - span].content == _ASK_FOR_A_PLACE_AGAIN:
+            span += 2
+        last = talk[-span:][:2]
+        if (len(talk) < span or talk[-span:] != self._conv.history[-span:]
                 or [m.role for m in last] != [MessageRole.USER, MessageRole.ASSISTANT]):
             return ""
         from intergen.class_routes import web_offer
         first = last[0].content or ""
-        query = web_offer.device_with_model(first, typed)
+        query = web_offer.device_with_model(first, typed) if span == 2 else ""
         # Only our own request for a place opens this turn. A remark or
         # another question beside the subject must not enter the search.
         if (not query and last[1].content == _ask_for_a_place(first)
                 and not MemoryManager.is_affirmative(typed) and not MemoryManager.is_negative(typed)):
             place = web_offer.place_reply(typed)
+            if place is None:
+                return None
             subject = _distilled_web_query(first).strip().rstrip("?!.")
             if place and _DA_EXTERNAL_SUBJECT_RE.fullmatch(subject):
                 nearby = re.search(r"\b(?:near me|around here)\b", subject, re.I)
@@ -14186,8 +14197,8 @@ class ConversationRouter(RouterInterface):
             turn.original_input, asks_back=self._turn_asks_back)
         if reply is None or reply[0] == "lapsed":
             query = self._search_with_detail(turn.original_input)
-            if query:
-                # The reply is included in the proposed query. Nothing was left out.
+            if query != "":
+                # A tentative place asks again with no query or omission.
                 reply = ("changed", str(self._conv.pending_search_offer or ""), ("", query))
         if reply is None:
             return Claim("pending_search_offer", why=(
@@ -14265,6 +14276,10 @@ class ConversationRouter(RouterInterface):
             "offered_query": offered, "user_msg": user_input, "query": question})
         if question is not None:
             text = self._offer_a_held_search(question, question, omitted=other)
+        elif not other:
+            # Nothing was left out and no question stands: the place given was not definite.
+            self._conv.pending_search_offer = None
+            text = _ASK_FOR_A_PLACE_AGAIN
         else:
             self._conv.pending_search_offer = None
             text = (f'I have not searched the web. Ask the whole question with "{other}" '

@@ -161,14 +161,20 @@ def device_with_model(first: str, reply: str) -> str:
     return query[:part.start()] + match[1] + " " + query[part.start(1):]
 
 
-def place_reply(typed: str) -> str:
-    """A place on its own, with the same names as a complete web question."""
+def place_reply(typed: str) -> str | None:
+    """A name, an empty string for another reply, or None to ask again."""
     name = typed.strip().rstrip(".")
+    tentative = re.match(r"(?:maybe|perhaps|possibly|probably)\b[, ]*", name, re.I)
+    question = name.endswith("?")
+    if tentative:
+        name = name[tentative.end():]
+    if question:
+        name = name.rstrip("?").rstrip()
     if (not re.fullmatch(_PLACE, name) or turn_forbids_tools(typed)
             or re.match(r"(?:yes|no|stop|cancel|thanks?|please|ok(?:ay)?|never|open|run|start|help|forget)\b",
                         name, re.I)):
         return ""
-    return name
+    return None if tentative or question else name
 
 
 def asks_the_web(typed: str) -> bool:

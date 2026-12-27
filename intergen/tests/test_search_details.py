@@ -89,3 +89,17 @@ def test_only_a_place_can_complete_the_request(h, detail):
     h.router.route(detail, decide_only=False)
     assert h.router._conv.pending_search_offer is None
     assert all(name != "web_search" for name, args in h.calls)
+
+
+@pytest.mark.parametrize("detail", ("Maybe Austin.", "Perhaps New York", "Possibly Boston", "Austin?"))
+def test_an_uncertain_place_is_asked_again(h, detail):
+    _conversation(h, "pizza near me")
+    asked = h.router.route(detail, decide_only=False)
+    assert h.router._conv.pending_search_offer is None and not h.calls
+    assert asked.text == "Which city or place should I use?"
+    h._write_back(detail, asked)
+    answer = h.router.route("San Antonio", decide_only=False)
+    assert not h.calls and h.router._conv.pending_search_offer == "pizza near San Antonio"
+    h._write_back("San Antonio", answer)
+    h.router.route("yes", decide_only=False)
+    assert h.calls == [["web_search", {"query": "pizza near San Antonio"}]]
