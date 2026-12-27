@@ -136,7 +136,10 @@ NET_TURNS = [
 
 @pytest.mark.parametrize("floor", list(harness.FLOORS))
 @pytest.mark.parametrize("text", NET_TURNS)
-def test_an_irreversible_act_takes_no_retrieved_page_on_its_route(floors, floor, text):
+def test_an_irreversible_act_takes_no_retrieved_page_on_its_route(floors, floor, text, monkeypatch):
+    if text == "So remove docker":
+        monkeypatch.setitem(harness.PACKAGE_RECORD_ANSWERS, ("installed", "docker"),
+                            {"name": "docker", "version": "1.0", "release": 1, "tier": "extra"})
     row, r = _route(floors, floor, text)
     assert row["query_type"] == "safety", row
     if text == "So remove docker":

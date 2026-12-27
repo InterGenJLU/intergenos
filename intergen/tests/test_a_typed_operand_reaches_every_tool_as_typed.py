@@ -153,6 +153,12 @@ class AWriteReachesTheWriteToolAsTyped(_TypedOperandCase):
 
 
 class APackageReachesThePackageToolAsTyped(_TypedOperandCase):
+    def _router(self, printed=None):
+        instance = super()._router(printed)
+        # Only the original spellings are installed, never their corrections.
+        instance._installed_here = {"memroy", "dont", "whats"}.__contains__
+        return instance
+
     # verb -> the act the package builder reads for it
     VERBS = {"install": "install", "remove": "remove", "uninstall": "remove",
              "upgrade": "update", "update": "update"}
