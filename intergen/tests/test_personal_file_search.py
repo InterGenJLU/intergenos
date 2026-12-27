@@ -252,3 +252,9 @@ def test_a_file_name_cannot_contribute_its_own_content_match(papers):
     assert "Fictional subject.txt" not in _tell("Which files mention fictional subject?")
     path.write_text("An actual fictional subject in the text")
     assert "Fictional subject.txt" in _tell("Which files mention fictional subject?")
+
+
+@pytest.mark.parametrize("text", ("what did I saves today?", "which files changes today?"))
+def test_a_date_alone_does_not_turn_a_fragment_into_a_search(text):
+    reader = _Router()
+    assert _tell(text, reader) is None and not reader.ran

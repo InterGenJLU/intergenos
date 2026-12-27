@@ -27,6 +27,8 @@ _OTHER = re.compile(
     r"install|open|delete|remove|send|email|mail|move|copy|write|save|print|run|"
     r"upload|share|edit|rename|erase|execute|other|another)\b")
 _TERM = re.compile(r"[\w][\w-]*(?: [\w][\w-]*){0,7}")
+_BASE_VERB = r"(?:save|change|modify|download|edit)"
+_PAST_VERB = r"(?:saved|changed|modified|downloaded|edited)"
 _WHEN = r"today|yesterday|(?:this|last) (?:week|month|year|summer|winter|spring|autumn|fall)"
 _FILE = r"(?:files?|documents?|pdfs?|pdf files?|pictures?|photos?|images?|videos?|text files?|notes?)"
 
@@ -94,10 +96,10 @@ def requested(text: str) -> Search | None:
         else:
             break
     if when:
-        if re.fullmatch(r"what (?:did|have) i (?:save[ds]?|change[ds]?|modif(?:y|ied)|download(?:ed)?|edit(?:ed)?)", text):
+        if re.fullmatch(rf"what (?:did i {_BASE_VERB}|have i {_PAST_VERB})", text):
             return Search(place or "home", when=when)
-        text = re.sub(r" (?:that |which )?(?:(?:did i|have i|i|i've|i have|were|were last|i last) )?"
-                      r"(?:change[ds]?|edit(?:ed)?|modif(?:y|ied)|save[ds]?|download(?:ed)?)$", "", text)
+        text = re.sub(rf" (?:that |which )?(?:did i {_BASE_VERB}|"
+                      rf"(?:(?:have i|i|i've|i have|were|were last|i last) )?{_PAST_VERB})$", "", text)
 
     placed = re.fullmatch(rf"(?:search|look|check|find)(?: in| through)? {_LOCATION} for (.+)", text)
     if placed:
