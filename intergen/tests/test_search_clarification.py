@@ -202,3 +202,25 @@ def test_a_title_is_never_expanded_from_a_previous_question(search, query):
     say("what is the price of gold?")
     say("search the web for " + query)
     assert received == [query]
+
+
+@pytest.mark.parametrize("name,query", [
+    ("that headline", "most current headline on msn.com"),
+    ("that headline font", "that headline font"),
+    ("that picture", "that picture"),
+])
+def test_only_a_held_reference_to_one_noun_keeps_the_previous_subject(service, search, name, query):
+    router, say, received = service
+    router._append_history("What's the most current headline on msn.com?", "I don't know.")
+    text = say(f"Can you web search {name}, nothing should leave this machine?")
+    assert not received
+    assert f'a search sends "{query}"' in text and '"nothing should leave this machine"' in text
+    say("yes")
+    assert received == [query]
+
+
+def test_a_named_search_is_not_widened_by_a_shared_word(service, search):
+    router, say, received = service
+    router._append_history("What's the most current headline on msn.com?", "I don't know.")
+    say("search the web for that headline")
+    assert received == ["that headline"]

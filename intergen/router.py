@@ -17698,6 +17698,18 @@ class ConversationRouter(RouterInterface):
                 # message for a name the person supplied on this turn.
                 if _WEB_SEARCH_VERB_RE.match(request) or request.lower().startswith("google "):
                     target = own = _WEB_SEARCH_TAIL_RE.sub("", ref.named).strip()
+                    # A limit in its own clause already holds this lookup.
+                    # Only a single noun pointing into the previous question
+                    # ("that headline") can take its subject on that offer.
+                    name = _without_its_limits(target)
+                    if (name != target and re.fullmatch(r"(?:that|this)\s+\w+", name, re.I)
+                            and _ask_held_by_its_words(user_input)
+                            and clause_residue(user_input, a_search=True) is not None):
+                        topic, _ = self._previous_web_topic()
+                        previous = _search_of_an_earlier_message(topic) if topic else ""
+                        words = _content_words(name)
+                        if words and words < _content_words(previous):
+                            target = previous
             elif _WEB_SEARCH_REFERENCE_RE.fullmatch(request) or _asks_for_what_was_said(normalized):
                 topic, _ = self._previous_web_topic()
                 previous = _search_of_an_earlier_message(topic) if topic else ""
