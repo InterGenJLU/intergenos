@@ -335,3 +335,27 @@ def read_what_form(text: str) -> str:
         if word in _OTHER_FRAMES:
             return ""
     return ""
+
+
+# THE PERSON DID NOT FOLLOW THE ANSWER. The whole turn says so and names nothing else.
+_FOLLOWED = r"(?:get|understand|follow|catch)(?:\s+(?:it|that|this|you|a\s+word|any\s+of\s+(?:it|that|this)))?"
+_IT = r"(?:it|that|this)"
+_IN_WORDS = r"(?:in\s+(?:plain|simple|simpler|easier|normal|other)\s+(?:words|terms|english|language)|in\s+english)"
+_BETTER = rf"(?:differently|another\s+way|(?:more\s+)?(?:simply|simple|simpler|clearly)|better|{_IN_WORDS}|again)"
+_NOT_FOLLOWED_RE = re.compile(
+    r"\W*(?:(?:wait|um+|uh+|hm+|no|oh|but|so|ok|okay|sorry|yeah)\b[\s,.!?]*)*"
+    rf"(?:huh|wha+t?|eh|pardon(?:\s+me)?|come\s+again|say\s+(?:{_IT}\s+)?again|"
+    rf"i\s+(?:still\s+)?(?:do(?:n['’]?t|\s+not)|did(?:n['’]?t|\s+not)|can(?:['’]?t|not))\s+(?:quite\s+|really\s+)?{_FOLLOWED}|"
+    r"you(?:['’]ve|\s+have)?\s+lost\s+me|(?:i['’]?m|i\s+am)\s+(?:lost|confused|not\s+following(?:\s+you)?)|"
+    rf"{_IT}\s+(?:makes\s+no\s+sense|does(?:n['’]?t|\s+not)\s+make\s+(?:any\s+)?sense|went\s+over\s+my\s+head)|"
+    rf"what\s+do\s+you\s+mean(?:\s+by\s+{_IT})?|wdym|{_IN_WORDS}|"
+    rf"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:explain|say|put)\s+{_IT}(?:\s+{_BETTER}){{1,2}})"
+    r"(?:\s+please)?\W*|\W*(?:sorry|excuse\s+me)\s*\?+\W*|\s*\?+\s*", re.IGNORECASE)
+#: What a model is handed for such a turn.
+TELL_IT_AGAIN = ("I didn't understand your last answer. Tell me the same thing again in other words, "
+                 "shorter and simpler, as you would to somebody who is new to it.")
+
+
+def asks_to_be_told_again(text: str) -> bool:
+    """Whether the whole turn says that the answer before it was not understood."""
+    return _NOT_FOLLOWED_RE.fullmatch(" ".join((text or "").split())) is not None

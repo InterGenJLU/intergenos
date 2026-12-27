@@ -83,7 +83,8 @@ from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
 from intergen.named_sources import asks_for_a_source, without_unheld_sources
 from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
-from intergen.request_asked import asks_how_this_machine_went_off, asks_to_look_again
+from intergen.request_asked import (TELL_IT_AGAIN, asks_how_this_machine_went_off, asks_to_be_told_again,
+                                    asks_to_look_again)
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
@@ -14014,6 +14015,12 @@ class ConversationRouter(RouterInterface):
                     turn.dispatch.text = resolved.request
         turn.user_input = strip_command_frame(turn.user_input)
         self._current_query_type = self._classify_query_type(turn.user_input)
+        if talk and turn.at_risk is None and asks_to_be_told_again(turn.original_input):
+            # "Huh?" names nothing, so it got the prompt on who the assistant is, and the
+            # answer before it was taken back ("I'm not a gardening bot"). The model is
+            # handed what the word means.
+            self._current_query_type = "general"
+            self._effective_input = TELL_IT_AGAIN
         self._trail_note("classify", "info", query_type=self._current_query_type)
         # Annotate the active root span (a no-op when tracing is off) with the
         # decision INPUTS the harness asserts against — recorded where each is
@@ -16063,8 +16070,10 @@ class ConversationRouter(RouterInterface):
                 r"packages?\s+(?:is|are|was|were)\s+(?:being\s+)?(?:held|kept)\s+back\b",
                 turn.user_input, re.I):
             carried = False
+        told_again = getattr(self, "_effective_input", None) == TELL_IT_AGAIN
         _explain_skip = (
             "the message carries an earlier subject" if carried
+            else "the answer before it was not understood" if told_again
             else "the request carries a forget" if turn.forget_in_compound
             else "an instructional compound goes to the clause router"
             if compound
@@ -16078,7 +16087,7 @@ class ConversationRouter(RouterInterface):
         text_only = (not turn.decomposition.needs_decomposition and not _explain_skip
                      and (writing_with_context(turn.original_input) or quoted_example(turn.original_input)))
         prior, records, notes, answer = (
-            (False, (), (), None) if (text_only or carried or turn.forget_in_compound
+            (False, (), (), None) if (text_only or carried or told_again or turn.forget_in_compound
                                       or compound or turn.live_beside
                                       or turn.web_clauses or turn.change_step
                                       or assistant_actor)
