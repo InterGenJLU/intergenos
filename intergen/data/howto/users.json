@@ -47,7 +47,7 @@
       "what's the command to change a password",
       "how do I list groups"
     ],
-    "answer": "Everyday account tasks:\n\n```\npasswd                    # change YOUR own password\nsudo passwd <name>        # change another user's (needs sudo)\ngroups                    # the groups you belong to\nid                        # your uid, gid, and groups\nsudo usermod -aG <group> <name>   # add a user to a group\n```\n\nGroup membership changes apply at the user's next login.",
+    "answer": "To change your password, open **Settings → System → Users** and click **Password**.\n\nIn a terminal, the everyday account tasks are:\n\n```\npasswd                    # change YOUR own password\nsudo passwd <name>        # change another user's (needs sudo)\ngroups                    # the groups you belong to\nid                        # your uid, gid, and groups\nsudo usermod -aG <group> <name>   # add a user to a group\n```\n\nGroup membership changes apply at the user's next login.",
     "doc_source": "wiki sysadmin/users-services.md",
     "requires": [
       "passwd"
@@ -69,7 +69,7 @@
     "triggers": [
       "how do I add a new user"
     ],
-    "answer": "Create an account with a home directory and shell, then set its password:\n```\nsudo useradd -m -s /bin/bash <username>\nsudo passwd <username>\n```\nMembership in `wheel` makes this person a full administrator, so leave it out for a child or guest. Only for an administrator, run:\n```\nsudo usermod -aG wheel <username>\n```\nThe new group membership takes effect at the user's next login.",
+    "answer": "Open **Settings → System → Users** and choose **Add User**; it asks for your own password first. Leave **Administrator** off for a child or a guest.\n\nIn a terminal, create an account with a home directory and shell, then set its password:\n```\nsudo useradd -m -s /bin/bash <username>\nsudo passwd <username>\n```\nMembership in `wheel` makes this person a full administrator, so leave it out for a child or guest. Only for an administrator, run:\n```\nsudo usermod -aG wheel <username>\n```\nThe new group membership takes effect at the user's next login.",
     "doc_source": "packages/core/shadow/package.yml; packages/core/sudo/build.sh",
     "requires": []
   },
@@ -89,7 +89,7 @@
     "triggers": [
       "how do I delete a user"
     ],
-    "answer": "```\nsudo userdel <username>            # remove the account, keep their home dir\nsudo userdel -r <username>         # remove the account AND their home dir + mail\n```\nUse `-r` only if you're sure you don't need their files.",
+    "answer": "Open **Settings → System → Users**, choose the person and click **Remove User**.\n\nIn a terminal:\n\n```\nsudo userdel <username>            # remove the account, keep their home dir\nsudo userdel -r <username>         # remove the account AND their home dir + mail\n```\nUse `-r` only if you're sure you don't need their files.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

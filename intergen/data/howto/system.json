@@ -72,7 +72,7 @@
       "what's the command to check storage",
       "how do I see how much space is left"
     ],
-    "answer": "Check disk space with `df`:\n\n```\ndf -h            # free/used space per filesystem, human-readable\ndf -h /          # just the root filesystem\ndu -sh <dir>     # how much a particular folder is using\ndu -sh * | sort -h   # biggest items in the current directory\n```\n\n`df` shows whole filesystems; `du` measures specific paths. For a graphical view, open **Disk Usage Analyzer**.",
+    "answer": "Open **Disk Usage Analyzer**: it shows each disk with its free space, and a click on one shows which folders are the largest.\n\nIn a terminal, check disk space with `df`:\n\n```\ndf -h            # free/used space per filesystem, human-readable\ndf -h /          # just the root filesystem\ndu -sh <dir>     # how much a particular folder is using\ndu -sh * | sort -h   # biggest items in the current directory\n```\n\n`df` shows whole filesystems; `du` measures specific paths. For a graphical view, open **Disk Usage Analyzer**.",
     "doc_source": "docs/getting-started.md",
     "requires": [
       "df"
@@ -93,7 +93,7 @@
       "how do I check RAM usage",
       "what's the command to see free memory"
     ],
-    "answer": "Check memory with `free`:\n\n```\nfree -h          # total / used / free RAM and swap, human-readable\nfree -h -s 2     # refresh every 2 seconds\n```\n\nFor a live, per-process view use `top` (or `htop` where installed) and look at the RES column.",
+    "answer": "Open **System Monitor**: **Resources** shows how much memory is in use, and **Processes** shows which program takes how much.\n\nIn a terminal, check memory with `free`:\n\n```\nfree -h          # total / used / free RAM and swap, human-readable\nfree -h -s 2     # refresh every 2 seconds\n```\n\nFor a live, per-process view use `top` (or `htop` where installed) and look at the RES column.",
     "doc_source": "docs/getting-started.md",
     "requires": [
       "free"
@@ -153,7 +153,7 @@
       "how do I see which programs are running",
       "what's the command to list processes"
     ],
-    "answer": "List running processes with `ps`, or watch them live:\n\n```\nps aux               # every process, with CPU and memory\nps aux | grep <name> # find a specific one\ntop                  # live, sorted by CPU (q to quit)\nhtop                 # friendlier live view, where installed\n```\n\nTo stop one, note its PID and `kill <pid>`.",
+    "answer": "Open **System Monitor**: **Processes** lists every program that runs, with the memory and the CPU it takes.\n\nIn a terminal, list running processes with `ps`, or watch them live:\n\n```\nps aux               # every process, with CPU and memory\nps aux | grep <name> # find a specific one\ntop                  # live, sorted by CPU (q to quit)\nhtop                 # friendlier live view, where installed\n```\n\nTo stop one, note its PID and `kill <pid>`.",
     "doc_source": "docs/getting-started.md",
     "requires": [
       "ps"
@@ -179,7 +179,7 @@
     "triggers": [
       "how do I free up disk space"
     ],
-    "answer": "Three safe reclaim steps on InterGenOS:\n```\nsudo pkm autoremove          # drop orphaned dependency packages\nsudo pkm cache clean         # prune old cached package archives (keeps current)\njournalctl --disk-usage      # see how much the system logs use\nsudo journalctl --vacuum-size=200M   # cap the journal\n```\nThen find big user files with `du -ah ~ | sort -rh | head -20`.",
+    "answer": "Empty the **Trash** in **Files** first and look through your **Downloads** folder. **Disk Usage Analyzer** shows which folders are the largest.\n\nIn a terminal, three safe steps free more:\n```\nsudo pkm autoremove          # drop orphaned dependency packages\nsudo pkm cache clean         # prune old cached package archives (keeps current)\njournalctl --disk-usage      # see how much the system logs use\nsudo journalctl --vacuum-size=200M   # cap the journal\n```\nThen find big user files with `du -ah ~ | sort -rh | head -20`.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },
@@ -226,7 +226,7 @@
     "triggers": [
       "how big is this folder"
     ],
-    "answer": "```\ndu -sh .            # total size of the current folder\ndu -sh <path>       # size of a specific folder\ndu -sh ./*          # size of each item inside it\n```",
+    "answer": "In **Files**, right-click the folder and choose **Properties**: its size stands there.\n\nIn a terminal:\n\n```\ndu -sh .            # total size of the current folder\ndu -sh <path>       # size of a specific folder\ndu -sh ./*          # size of each item inside it\n```",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

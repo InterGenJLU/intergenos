@@ -93,7 +93,7 @@
     "triggers": [
       "why won't my wifi connect"
     ],
-    "answer": "```\nnmcli radio wifi                    # is Wi-Fi enabled? (should say 'enabled')\nnmcli device status                 # is the wifi device 'connected' or 'disconnected'?\nnmcli device wifi list              # does your SSID appear? (weak signal / wrong band?)\nnmcli connection up \"SSID\"          # retry the saved connection\njournalctl -u NetworkManager -b --no-pager | tail -40   # recent NM errors (auth failures show here)\n```\nCommon causes: wrong password (re-run `nmcli device wifi connect ... password ...`), Wi-Fi radio off\n(`nmcli radio wifi on`), or driver/firmware — `linux-firmware` and `wireless-regdb` ship, so most adapters work.",
+    "answer": "The simple things first: in **Settings → Wi-Fi**, see that Wi-Fi is on and Airplane Mode is off. Then choose the network again and type its password with care. If it still refuses, open **Saved Networks**, choose **Forget Network** beside it and connect anew.\n\nIn a terminal you can look closer:\n\n```\nnmcli radio wifi                    # is Wi-Fi enabled? (should say 'enabled')\nnmcli device status                 # is the wifi device 'connected' or 'disconnected'?\nnmcli device wifi list              # does your SSID appear? (weak signal / wrong band?)\nnmcli connection up \"SSID\"          # retry the saved connection\njournalctl -u NetworkManager -b --no-pager | tail -40   # recent NM errors (auth failures show here)\n```\nCommon causes: wrong password (re-run `nmcli device wifi connect ... password ...`), Wi-Fi radio off\n(`nmcli radio wifi on`), or driver/firmware — `linux-firmware` and `wireless-regdb` ship, so most adapters work.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },
@@ -103,7 +103,7 @@
     "triggers": [
       "why is my wifi not working"
     ],
-    "answer": "```\nnmcli device status                 # is a wifi device present and what state is it in?\nnmcli radio wifi on                 # turn the radio on if it's off\nrfkill list                         # is wifi blocked in hardware/software? (util-linux)\nsystemctl status NetworkManager     # is the network service running?\n```\nIf no wifi device appears at all, it's likely a driver/firmware gap — capture `lspci -k | grep -iA3 network`\nand ask InterGen to look at the adapter.",
+    "answer": "The simple things first: in **Settings → Wi-Fi**, see that Wi-Fi is on and Airplane Mode is off. Then see whether another device gets online over the same network: if none does, the trouble is the router's.\n\nIn a terminal you can look closer:\n\n```\nnmcli device status                 # is a wifi device present and what state is it in?\nnmcli radio wifi on                 # turn the radio on if it's off\nrfkill list                         # is wifi blocked in hardware/software? (util-linux)\nsystemctl status NetworkManager     # is the network service running?\n```\nIf no wifi device appears at all, it's likely a driver/firmware gap — capture `lspci -k | grep -iA3 network`\nand ask InterGen to look at the adapter.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },
