@@ -85,12 +85,13 @@ class UnperformedClaims(unittest.TestCase):
                 self.assertEqual(safety.screen_execution_claim(
                     claim, True, executed_outputs=matching,
                     person_turn=request)[0], "clean")
-        for draft in (
-                "I can save it to ~/Documents/note.txt once you approve.",
-                "Here is the draft:\n```text\nI've saved the note to the specified location.\n```"):
-            with self.subTest(draft=draft):
-                self.assertEqual(safety.screen_execution_claim(
-                    draft, False, person_turn=request)[0], "clean")
+        draft = "I can save it to ~/Documents/note.txt once you approve."
+        self.assertEqual(safety.screen_execution_claim(
+            draft, False, person_turn=request)[0], "clean")
+        # A draft block cannot certify the save this turn requested.
+        draft = "Here is the draft:\n```text\nI've saved the note to the specified location.\n```"
+        self.assertEqual(safety.screen_execution_claim(
+            draft, False, person_turn=request)[0], "violation")
 
     def test_a_block_is_the_drafts_voice_only_where_a_text_was_asked_for(self):
         note = "Write a short note and save it to ~/Documents/note.txt"

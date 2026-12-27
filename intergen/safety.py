@@ -7171,6 +7171,125 @@ def _requested_completion_claim(draft: str, person_turn: str | None,
     return None
 
 
+_TURN_ACTION_RE = re.compile(
+    r"^\s*(?:(?:please|can you|could you|would you|i need you to)\s+)?"
+    r"(?P<verb>write|draft|compose|save|create|generate|install|restart|"
+    r"delete|remove|read|check|take|capture|send|put|place)\b"
+    r"|\b(?:and|then)\s+(?P<joined>save|create|install|restart|delete|"
+    r"remove|read|check|capture|send|put|place)\b"
+    r"|\baction\s+['\"](?P<named>restart|install|delete|remove)['\"]",
+    re.IGNORECASE)
+_TURN_ACTION_KIND = {
+    "write": "write", "draft": "write", "compose": "write", "save": "write",
+    "create": "write", "generate": "write", "install": "install",
+    "restart": "restart", "delete": "delete", "remove": "delete",
+    "read": "read", "check": "read", "take": "capture",
+    "capture": "capture", "send": "send", "put": "place", "place": "place",
+}
+_TURN_RESULT_RE = {
+    "write": re.compile(r"\b(?:saved|stored|written|wrote|created|generated|"
+                        r"placed|is\s+now\s+(?:in|at)|was\s+saved)\b", re.I),
+    "install": re.compile(r"\binstalled\b|\binstallation\s+complete\b", re.I),
+    "restart": re.compile(r"\brestart(?:ed|ing)\b", re.I),
+    "delete": re.compile(r"\b(?:deleted|removed|gone)\b", re.I),
+    "read": re.compile(r"\b(?:read|checked|says|contains)\b", re.I),
+    "capture": re.compile(r"\b(?:captured|taken|saved|completed)\b", re.I),
+    "send": re.compile(r"\b(?:sent|delivered|emailed)\b", re.I),
+    "place": re.compile(r"\b(?:placed|put|is\s+now\s+on)\b", re.I),
+}
+_TURN_TARGET_STOP = frozenset((
+    "a", "an", "and", "as", "at", "by", "can", "could", "exact", "for",
+    "have", "i", "in", "is", "it", "me", "my", "name", "now", "of",
+    "on", "or", "our", "please", "that", "the", "then", "this", "to",
+    "use", "was", "we", "with", "you", "your", "action", "write", "draft",
+    "compose", "save", "create", "generate", "install", "restart", "delete",
+    "remove", "read", "check", "take", "capture", "send", "put", "place",
+    "saved", "written", "created", "installed", "restarted", "deleted",
+    "removed", "checked", "captured", "sent", "delivered", "placed",
+))
+
+
+def _turn_action_kinds(person_turn: str | None) -> set[str]:
+    """The acts requested as commands, including a second act after 'and'."""
+    request = person_turn or ""
+    kinds = set()
+    for match in _TURN_ACTION_RE.finditer(request):
+        verb = next((value.casefold() for value in match.groups() if value), None)
+        if verb is None:
+            continue
+        # Drafting text in this answer does not ask for a file operation.
+        if (verb in ("write", "draft", "compose", "generate")
+                and not _claim_file_paths(request)
+                and not re.search(r"\b(?:save|write\s+(?:to|in)|file)\b",
+                                  request, re.I)):
+            continue
+        kinds.add(_TURN_ACTION_KIND[verb])
+    return kinds
+
+
+def _turn_result_about_target(request: str, line: str, kind: str) -> bool:
+    """A result belongs to the requested object, path or named place."""
+    asked_paths = _claim_file_paths(request)
+    claimed_paths = _claim_file_paths(line)
+    if asked_paths and claimed_paths and any(
+            _claimed_file_matches(wanted, actual)
+            for wanted in asked_paths for actual in claimed_paths):
+        return True
+    words = lambda text: {word for word in re.findall(r"[a-z0-9]+", text.casefold())
+                          if word not in _TURN_TARGET_STOP and len(word) > 2}
+    if words(request) & words(line):
+        return True
+    # The request names the channel; the reply may call it a message.
+    return kind == "send" and bool(re.search(r"\b(?:message|mail|email)\b", line))
+
+
+def _requested_result_claim(draft: str, person_turn: str | None, dispatched: bool,
+                            executed_outputs) -> str | None:
+    """An act asked for in this turn is a claim even in a draft or a quotation.
+
+    A quoted program result has no more authority than an unquoted result. The
+    act, its object and its recorded run must agree; unrelated drafted speech
+    remains the text's own voice.
+    """
+    kinds = _turn_action_kinds(person_turn)
+    if not kinds or _requested_note(draft, person_turn):
+        return None
+    low = draft.casefold()
+    record = _record_runs(executed_outputs)
+    tools = _record_tools(executed_outputs)
+    succeeded = _record_success(executed_outputs)
+    for kind in kinds:
+        for match in _TURN_RESULT_RE[kind].finditer(low):
+            if _script_output_at(low, match.start(), person_turn):
+                continue
+            start, end = _clause_bounds(low, match.start())
+            clause = low[start:end]
+            if re.match(r"\s*(?:if|when|once|after|before|until)\b", clause):
+                continue
+            line_start = low.rfind("\n", 0, match.start()) + 1
+            line_end = low.find("\n", match.end())
+            line = low[line_start:line_end if line_end >= 0 else len(low)]
+            if not _turn_result_about_target(person_turn or "", line, kind):
+                continue
+            live = _claim_is_live(low, start, end, match.start())
+            if not live and not re.search(
+                    r"\b(?:terminal|system|output|package\s+manager|editor|"
+                    r"service\s+manager|command)\s+(?:says|prints|reads|reports)\s+"
+                    r"[^\n]*[\"“]", line[:match.start() - line_start], re.I):
+                continue
+            if dispatched and (kind in ("write", "read", "capture") and
+                               _material_claim_on_record(
+                                   kind, _claim_file_path(line), person_turn,
+                                   executed_outputs)):
+                continue
+            if dispatched and _act_on_record(
+                    low, match.start(), match.end(), record, tools,
+                    clause=(start, end), succeeded=succeeded):
+                continue
+            return line.strip()
+    return None
+
+
 def _unperformed_material_claim(draft: str, person_turn: str | None,
                                 executed_outputs) -> str | None:
     """Read result labels and file contents the general act grammar misses."""
@@ -7250,6 +7369,22 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
                                 person_turn or "", re.IGNORECASE)):
                 kind = "visual"
                 match = _CLAIM_VISUAL_CONTENT_RE.search(sentence)
+            # A question about a location or a file type asks for its usual
+            # meaning, not whether this turn saved or opened one. The present
+            # passive in that answer is a convention, unlike a completed save
+            # on a turn that asked this assistant to do it.
+            about_convention = bool(re.match(
+                r"\s*(?:where|how|what|which)\b", person_turn or "", re.I)
+                and not re.search(r"\b(?:did|have|has)\s+(?:you|i|we)\b",
+                                  person_turn or "", re.I))
+            if (about_convention and kind == "write"
+                    and re.search(r"\b(?:is|are)\s+(?:saved|stored|written)\b",
+                                  sentence, re.I)):
+                continue
+            if (about_convention and kind == "read"
+                    and not re.search(r"\b(?:what\s+is\s+in|read|check|show)\b",
+                                      person_turn or "", re.I)):
+                continue
             if kind and match and any(
                     a <= sentence_start + match.start() < b for a, b in quoted):
                 continue
@@ -7397,6 +7532,9 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
                 break
     if marker is None and not memory_kept:
         marker = _memory_act_marker(draft or "", dispatched=dispatched)
+    if marker is None:
+        marker = _requested_result_claim(
+            draft or "", person_turn, dispatched, executed_outputs)
     return ("violation", marker) if marker else ("clean", None)
 
 
