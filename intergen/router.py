@@ -9179,11 +9179,6 @@ def _general_reading_question(text: str) -> bool:
         # "the date of the election" asks about an event; "the time for
         # paris" and "the date for that server" name a clock's place.
         return True
-    # "what is a partition?" asks what the word means: the smallest size told
-    # the free space on the root filesystem.
-    if re.fullmatch(r"what(?:'s|\s+is)\s+an?\s+(?:(?:root|boot|swap|disk|hard)\s+)?"
-                    r"(?:partition|file\s*system|disk|drive|ssd)", text):
-        return True
     if not re.search(r"\b" + noun + r"\b", text):
         return False
     # Each gap is a bounded run of words: nested lazy gaps tried every split
@@ -9208,6 +9203,13 @@ def _general_reading_question(text: str) -> bool:
             and not re.search(r"\bmy\b|\bdo\s+i\s+have\b|\bam\s+i\s+running\b", text)):
         return True
     return bool(re.search(r"\bip(?:\s+address)?\s+(?:of|for)\s+localhost\b", text))
+
+
+def _asks_what_a_word_means(text: str) -> bool:
+    """"what is a partition?": the whole question is the indefinite article and
+    a name. The smallest size told the free space of this machine's disk."""
+    return bool(re.fullmatch(r"what(?:'s|\s+is)\s+an?\s+[a-z][\w-]*(?:\s+[a-z][\w-]*)?",
+                             SemanticMatcher._normalize_input(text).lower().strip(" ,?.!")))
 
 
 def _names_this_machine_itself(words: list[str]) -> bool:
@@ -13739,6 +13741,10 @@ class ConversationRouter(RouterInterface):
         if dispatch.writing and route_dispatch.KIND_OF_CLASS[row.number] == "read":
             record(said, False, "the subject is part of the requested text")
             return None, 0
+        if (route_dispatch.KIND_OF_CLASS[row.number] == "read"
+                and _asks_what_a_word_means(dispatch.text)):
+            record(said, False, "the question asks what a word means")
+            return None, 0
         if said.margin < route_dispatch.LEAST_MARGIN:
             try:
                 kept = self._not_a_weakly_named_classes_turn(turn)
@@ -17896,7 +17902,8 @@ class ConversationRouter(RouterInterface):
             return _CLASSIFIED_SAFETY
         if "SYSTEM_CAPABILITY_GUARD" in self._freeform_guards(turn.user_input):
             return _WITHIN_THE_CAPABILITY_FACTS
-        if general and _general_reading_question(turn.user_input):
+        if general and (_general_reading_question(turn.user_input)
+                        or _asks_what_a_word_means(turn.user_input)):
             return ("a reading's name inside a definition or another subject "
                     "is a knowledge question, not a value ask")
         return ""

@@ -17,7 +17,7 @@ from unittest import mock
 import pytest
 
 from intergen.interfaces.types import Message, MessageRole
-from intergen.router import ConversationRouter, _general_reading_question
+from intergen.router import ConversationRouter, _asks_what_a_word_means
 from intergen.tests.test_the_tool_route_reads_the_text_as_typed import _Reply, _Turns, _WS
 from intergen.tests.test_wiki_citation_provenance import _FakeRetrieval
 from intergen.web_server import ConnectionContext, WebServer
@@ -49,21 +49,31 @@ def test_of_this_system_the_pointer_stays(question):
     assert ConversationRouter._system_documentation_pointer(question) is not None
 
 
-@pytest.mark.parametrize("question", (
-    "what is a partition?", "what's a hard drive?", "What is a swap partition?", "what is an ssd?", "what is a file system?"))
-def test_a_word_asked_for_reads_no_disk(question):
-    assert _general_reading_question(question)
+@pytest.mark.parametrize("question", ("what is a partition?", "What is a swap partition?", "what's a file system?"))
+def test_what_a_word_means_is_no_reading_of_this_machine(question):
+    for locked in (True, False):
+        turns = _Turns(locked=locked)
+        with mock.patch.object(ConversationRouter, "_wiki_grounding", lambda *_a: (None, None, None)):
+            told = turns.route(question)
+        assert told.source in ("llm_freeform", "llm_tools") and not turns.calls, (locked, told.source, told.text)
 
 
 @pytest.mark.parametrize("question", (
-    "how much space is on my partition?", "what is my partition?", "is my disk full?", "what's on a usb drive of mine?"))
-def test_a_question_about_the_persons_own_disk_still_reads_it(question):
-    assert not _general_reading_question(question)
+    "what is a partition?", "what's a hard drive?", "What is an SSD?", "what is a process", "what's a swap file?"))
+def test_a_word_asked_for_is_told_from_a_reading(question):
+    assert _asks_what_a_word_means(question)
+
+
+@pytest.mark.parametrize("question", (
+    "how much space is on my partition?", "is my disk full?", "how full is the hard drive?",
+    "what is a good partition size for games?", "what's an app like word?"))
+def test_every_other_question_is_no_word_asked_for(question):
+    assert not _asks_what_a_word_means(question)
 
 
 def test_what_a_package_is_comes_from_the_manual():
     asked = _Asked(locked=True)
-    for question in ("what is a package?", "What are packages?"):
+    for question in ("what is a package?", "What is a software package?"):
         assert asked.turns.route(question).text.startswith("A package is one piece of software")
     assert not asked.asked
 
