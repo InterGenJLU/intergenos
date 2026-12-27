@@ -24,6 +24,8 @@ configure() {
     # Each delegate is named on or off. configure turns a delegate on when its
     # library is found, so an unnamed one would follow the build root's contents.
     # On: the libraries declared in package.yml. Off: every other delegate.
+    # The last line answers the search for a Ghostscript program with none,
+    # so the result is the same whether or not the build root has one.
     ./configure --prefix=/usr          \
                 --sysconfdir=/etc      \
                 --enable-hdri          \
@@ -65,7 +67,8 @@ configure() {
                 --without-uhdr         \
                 --without-wmf          \
                 --without-zip          \
-                --without-zstd
+                --without-zstd         \
+                ac_cv_path_PSDelegate=
 }
 
 build() {
