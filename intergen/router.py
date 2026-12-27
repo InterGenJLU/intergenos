@@ -22506,15 +22506,18 @@ class ConversationRouter(RouterInterface):
         if asked_after and _asks_how(asked_after):
             normalized = asked_after
         prior = bool(_asks_how(normalized))
-        if _general_reading_question(normalized):
+        # A field requested for a report is a general question, but a
+        # verified reference answer can give it without reading the machine.
+        from intergen.howto import named_outright
+        named = named_outright(normalized)
+        if _general_reading_question(normalized) and not named.startswith("reference-"):
             return prior, (), (), None
         # WHAT THE TURN NAMES OUTRIGHT, the assistant itself or the whole
         # computer asked to restart or to turn off, has its one text, said as a
         # request as well: nothing here carries either out, "restart" is a word
         # of the service requests the keyword stage takes, and with tools the
         # model called the command itself.
-        from intergen.howto import named_outright
-        if named_outright(normalized):
+        if named:
             entry, score = self._howto.retrieve(normalized)
             if entry is not None:
                 return prior, (("path_entry", ("retrieval",), tuple(

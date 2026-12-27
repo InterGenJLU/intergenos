@@ -136,3 +136,16 @@ def test_the_private_signing_key_is_not_a_client_key(router, question):
     result = router.route(question)
     assert "hardware token" in result.text and "/etc/pkm/trusted.gpg" not in result.text
     assert not result.tool_calls and not router._conv.pending_search_offer
+
+
+@pytest.mark.parametrize("question", [
+    "Which OS version field goes in a bug report?",
+    "Which OS version field should I include in a crash report?",
+    "According to the manual, which OS version field goes in a bug report?",
+])
+def test_report_field_in_a_document_is_not_a_live_reading(router, question):
+    router.reset_conversation_state()
+    answer = router.route(question)
+    assert answer.source == "explain" and not answer.tool_calls
+    assert "PRETTY_NAME" in answer.text
+    assert "troubleshooting/methodology.html" in answer.text
