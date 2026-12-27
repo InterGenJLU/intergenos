@@ -169,6 +169,39 @@ def _headphones(rows: list[dict]) -> str:
             "not read here: Settings, Sound shows the output in use.")
 
 
+_AUDIO = r"(?:mic(?:rophone)?|speaker|audio|sound|volume|(?:audio )?(?:input|output))"
+_LEVEL = re.compile(
+    rf"(?:is (?:the |my |our )?{_AUDIO} (?:on|off|muted|unmuted|turned (?:on|off))"
+    r"|are (?:the |my |our )?speakers (?:on|off|muted|unmuted)"
+    r"|(?:what(?:'s| is)|show(?: me)?|check) (?:the |my |our )?"
+    r"(?:(?:mic(?:rophone)?|speaker|input|output|sound|audio) )?volume(?: level| set to)?"
+    r"|how loud is (?:my|this|the) (?:laptop|computer|pc|sound|audio))")
+_DEVICE = re.compile(
+    r"(?:(?:which|what) (?:speakers?|microphone|mic|(?:audio )?(?:input|output)(?: device)?) "
+    r"(?:am i using|are we using|is selected|is active|is in use)"
+    r"|what(?:'s| is) (?:my|the) (?:default )?(?:audio |sound )?(?:input|output)(?: device)?"
+    r"|do (?:i|we) have (?:any )?speakers)")
+
+
+def sound_settings(text: str) -> str | None:
+    """A detected card cannot identify the desktop session's selected device or level."""
+    words = re.sub(r" (?:right now|now|currently|at the moment)$", "", asked.in_short(text))
+    level = _LEVEL.fullmatch(words)
+    if not level and not _DEVICE.fullmatch(words):
+        return None
+    mic = re.search(r"\b(?:mic(?:rophone)?|input)\b", words)
+    side = "Input" if mic else "Output"
+    where = ("I can't read your desktop's sound settings from here. "
+             f"Open Settings → Sound and check {side} Device.")
+    if level:
+        target = "@DEFAULT_AUDIO_SOURCE@" if mic else "@DEFAULT_AUDIO_SINK@"
+        return (f"{where} For the current level, run `wpctl get-volume {target}` in a desktop terminal. "
+                "1.00 means 100%. The [MUTED] label means the sound is off even if the level is above zero.")
+    section = "Sources" if mic else "Sinks"
+    return (f"{where} In a desktop terminal, `wpctl status` marks the default device "
+            f"with a star under {section}.")
+
+
 def _listing(kind: str, one: str, more: str):  # noqa: ANN202
     def said(rows: list[dict]) -> str:
         names = _names(rows, kind)
