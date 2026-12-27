@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""One writing request can specify both the text and its destination."""
+from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+import pytest
+
+from intergen.interfaces.types import MessageRole
+from intergen.router import _named_draft_save
+from intergen.tests.whole_exchange_on_this_machine import (
+    router_without_a_model, the_model_drafts, this_machine)
+
+
+REQUESTS = [
+    ("write a grocery list with milk, eggs and bread and save it on my desktop",
+     "write a grocery list with milk, eggs and bread", "Desktop/draft.txt", "Milk\nEggs\nBread"),
+    ("make a to-do list for moving house and save it in my documents",
+     "make a to-do list for moving house", "Documents/draft.txt", "Book movers.\nPack boxes."),
+    ("create a file on my desktop called ideas.txt with three business ideas",
+     "write three business ideas", "Desktop/ideas.txt", "1. Bakery\n2. Bookshop\n3. Florist"),
+    ("write down these three things on my desktop: call mom, buy milk, pay rent",
+     "write down these three things: call mom, buy milk, pay rent", "Desktop/draft.txt",
+     "Call mom\nBuy milk\nPay rent"),
+    ("make me a shopping list: eggs, bread, coffee. put it on the desktop",
+     "make me a shopping list: eggs, bread, coffee", "Desktop/draft.txt", "Eggs\nBread\nCoffee"),
+    ("save a file with the word hello in it to my documents",
+     "write only the word hello", "Documents/draft.txt", "hello"),
+    ("write a cover letter for a cashier job and put it in my Documents folder",
+     "write a cover letter for a cashier job", "Documents/draft.txt",
+     "Dear Hiring Manager,\nI would like to apply for the cashier position."),
+]
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("request_text, writing, relative, draft", REQUESTS)
+def test_only_the_writing_goes_to_the_model(locked, request_text, writing, relative, draft,
+                                            monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / relative
+    path.parent.mkdir()
+    router = router_without_a_model(locked=locked)
+    the_model_drafts(router, draft, locked=locked)
+    with this_machine(router, route=True), mock.patch.object(
+            router._llm, "chat", wraps=router._llm.chat) as chat, mock.patch.object(
+            router._tools, "execute") as execute:
+        answer = router.route(request_text)
+        execute.assert_not_called()
+    assert chat.called, (answer.source, answer.text)
+    for call in chat.call_args_list:
+        messages = call.args[0]
+        assert [m.content for m in messages if m.role == MessageRole.USER][-1].casefold() == writing
+    assert draft in answer.text and str(path) in answer.text
+    offer = router._conv.pending_action_offer
+    assert offer[1] == "write_file" and offer[3]["content"] == draft
+    assert offer[3]["path"] == str(path)
+    assert not path.exists()
+
+
+@pytest.fixture
+def private_home():
+    with TemporaryDirectory() as home:
+        yield Path(home)
+
+
+@pytest.mark.parametrize("locked, verdict", list(product([True, False], ["deny", "allow_once"])))
+def test_only_a_reviewed_file_receives_the_finished_text(locked, verdict, private_home, monkeypatch):
+    from intergen.tests import tool_process_fixture as fixture
+    from intergen.tests.test_a_write_inside_the_persons_home_runs_as_the_person import (
+        _Cell, _no_model_and_no_root)
+
+    tmp_path = private_home
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fixture.write_fake_credentials(tmp_path)
+    for variable in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    question, _, relative, draft = REQUESTS[2]
+    path = tmp_path / relative
+    path.parent.mkdir()
+    router = router_without_a_model(locked=locked)
+    the_model_drafts(router, draft, locked=locked)
+    cards = []
+
+    def review(call, decision):
+        cards.append((call.name, dict(call.arguments)))
+        return verdict
+
+    with this_machine(router, route=True):
+        answer = router.route(question, review_callback=review)
+        assert draft in answer.text and not path.exists() and not cards
+        router._append_history(question, answer.text)
+        cell = _Cell()
+        with fixture.install_lives_in(tmp_path), fixture.unit_search_path_is(tmp_path / "units"), \
+                _no_model_and_no_root(router._tools, cell):
+            result = router.route("yes", review_callback=review)
+        assert not cell.root and not cell.refused_starts
+        assert cards == [("write_file", dict(path=str(path), content=draft, create_only=True))]
+        if verdict == "deny":
+            assert not path.exists()
+        else:
+            assert path.exists(), result.text
+            assert path.read_bytes() == draft.encode()
+
+
+def test_a_new_file_with_a_body_cannot_replace_an_existing_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    question, _, relative, draft = REQUESTS[2]
+    path = tmp_path / relative
+    path.parent.mkdir()
+    path.write_text("original")
+    router = router_without_a_model(locked=False)
+    the_model_drafts(router, draft, locked=False)
+    with this_machine(router, route=True):
+        result = router.route(question)
+    assert "already exists" in result.text
+    assert not router._conv.pending_action_offer and path.read_text() == "original"
+
+
+def test_the_destination_belongs_to_the_writing(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for lead, text, link, action, tail in product(
+            ("Write", "Please draft", "Make", "Can you compose"),
+            ("a poem about spring", "a packing list for Rome", "a letter to Sam"),
+            (" and ", ", then ", ". ", "; please "),
+            ("save it", "put it", "store it"),
+            ("on my Desktop", "in my Documents folder", "into Downloads")):
+        ask = f"{lead} {text}"
+        ending = f"{link}{action} {tail}"
+        pair = _named_draft_save(ask + ending)
+        assert pair and pair[0] == ask, ask + ending
+        assert not _named_draft_save(ask + " and check my disk space" + ending)
+        assert not _named_draft_save(ask + ending + " and open the browser")
+        assert not _named_draft_save(ask + link + "do not " + action + " " + tail)
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("tail", [
+    "save it as Ferry.txt on my Desktop", "put it in my Desktop folder as Ferry.txt",
+    "save it to my Desktop as Ferry.txt",
+])
+def test_a_folder_and_a_filename_both_belong_to_the_offer(locked, tail, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    router = router_without_a_model(locked=locked)
+    body = "The ferry sails at dawn."
+    the_model_drafts(router, body, locked=locked)
+    writing = "Write a short announcement"
+    with this_machine(router, route=True), mock.patch.object(
+            router._llm, "chat", wraps=router._llm.chat) as chat:
+        answer = router.route(writing + " and " + tail)
+    assert chat.called and not answer.tool_calls
+    assert [m.content for m in chat.call_args.args[0] if m.role == MessageRole.USER][-1] == writing
+    offer = router._conv.pending_action_offer
+    assert offer and offer[3] == dict(path=str(tmp_path / "Desktop/Ferry.txt"), content=body)

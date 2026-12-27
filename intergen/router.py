@@ -3295,7 +3295,7 @@ _DRAFT_JOIN = re.compile(
 _DRAFT_DESTINATION = re.compile(
     r"(?P<item>it|them|this|that|these|those|"
     r"(?:the|this|that|these|those)\s+[\w-]+(?:\s+[\w-]+)*?)\s+"
-    r"(?:to|as|in|into|at|under)\s+(?:(?:the|a|my)\s+)?"
+    r"(?P<where>to|as|in|into|at|under|on|onto|inside)\s+(?:(?:the|a|my)\s+)?"
     r"(?:file\s+(?:called|named)\s+)?(?P<target>[^\n]+)", re.IGNORECASE)
 
 
@@ -3366,20 +3366,95 @@ class _DraftFile:
     item: str
     path: str
     negative: bool
+    in_folder: bool = False
+    create: bool = False
+    filename: str | None = None
+
+
+def _writing_in_a_folder(question: str) -> _DraftFile | None:
+    """Separate a local destination from the requested contents of a file."""
+    if not _USER_FOLDER_TAIL_RE.search(question):
+        return None
+    text = re.sub(r"^(?:please,?\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?",
+                  "", question.strip(), flags=re.I)
+    # "Write down these things on my desktop: ..." keeps the list and
+    # the introduction together. A place in the list itself is content.
+    lead, colon, body = text.partition(":")
+    if colon and body.strip() and re.match(r"write\s+down\s+", lead, re.I):
+        place = _USER_FOLDER_TAIL_RE.search(lead)
+        if not place or lead[place.end():].strip():
+            return None
+        writing = lead[:place.start()].rstrip() + colon + body
+        if not saves_its_own_writing(writing + " and save it"):
+            return None
+        return _DraftFile(writing, "it", place.group(), False, in_folder=True)
+
+    file = re.fullmatch(r"(?:create|make|write|save)\s+(?:me\s+)?a\s+(?:text\s+)?file\s+(.+)",
+                        text.rstrip(".!?"), re.I)
+    if not file:
+        return None
+    rest = file[1]
+    # The name and place can stand on either side of one another. The
+    # content follows 'with', optionally followed by the destination.
+    name = place = None
+    while rest:
+        location = _USER_FOLDER_TAIL_RE.match(rest)
+        label = _FILE_NAME_RE.match(rest)
+        if location and not place:
+            place = location.group()
+            rest = rest[location.end():].strip()
+        elif label and not name:
+            name = label[1] or label[2]
+            rest = rest[label.end():].strip()
+        else:
+            break
+    contents = re.fullmatch(r"with\s+(.+)", rest, re.I)
+    if not contents:
+        return None
+    body = contents[1]
+    tail = _USER_FOLDER_TAIL_RE.search(body)
+    if tail:
+        if place or tail.end() != len(body):
+            return None
+        place = tail.group()
+        body = body[:tail.start()].strip()
+    if not place or not body or _NAMES_A_SECRET_RE.search(body):
+        return None
+    word = re.fullmatch(r"the word\s+([\w-]+)(?:\s+in it)?", body, re.I)
+    writing = "write only the word " + word[1] if word else "write " + body
+    if not saves_its_own_writing(writing + " and save it"):
+        return None
+    return _DraftFile(writing, "it", place, False, in_folder=True, create=True,
+                      filename=name)
 
 
 def _draft_file_parts(question: str) -> _DraftFile | None:
     """Read the last file action and its join before asking about the writing."""
     actions = list(_DRAFT_ACTION.finditer(question))
     if not actions:
-        return None
+        return _writing_in_a_folder(question)
     action = actions[-1]
     join = _DRAFT_JOIN.search(question, 0, action.start())
     match = _DRAFT_DESTINATION.fullmatch(question, action.end())
-    if not join or not match:
+    if not join:
+        return _writing_in_a_folder(question)
+    if not match:
         return None
     writing = question[:join.start()].rstrip()
     if not saves_its_own_writing(writing + " and save it"):
+        return None
+    folder = question[match.end("item"):].strip().rstrip(".!?")
+    # Either "as memo.txt on my desktop" or "on my desktop as memo.txt".
+    # A path with its own directory still goes through the path reader.
+    filename = None
+    labelled = re.fullmatch(r"(?:as ([\w.-]+\.\w+) (.+)|(.+) as ([\w.-]+\.\w+))",
+                            folder, re.I)
+    if labelled:
+        filename, folder = labelled[1] or labelled[4], labelled[2] or labelled[3]
+    if _USER_FOLDER_TAIL_RE.fullmatch(folder):
+        return _DraftFile(writing, match["item"], folder, bool(join["negative"]),
+                          in_folder=True, filename=filename)
+    if match["where"].lower() in ("on", "onto", "inside"):
         return None
     raw = match["target"].strip()
     name = _unquoted(raw) or raw.rstrip(".!?")
@@ -22421,7 +22496,15 @@ class ConversationRouter(RouterInterface):
             return None
         if self._conv.pending_action_offer is not None:
             return None  # an offer is already armed this turn — do not double-stage
-        if named:
+        parts = _draft_file_parts(typed) if named else None
+        if parts and parts.in_folder:
+            parent, default = _dir_parent_from_tail(parts.path, os.path.expanduser("~"))
+            name = parts.filename or _default_saved_name(parts.writing.lower(), generated_text)
+            path = os.path.join(parent, name)
+            spec = _draft_offer(path, generated_text, None if parts.filename else default)
+            if parts.create and not spec.get("refusal"):
+                spec = _create_offer_or_refusal(path, None, False, spec["args"]["content"])
+        elif named:
             path = os.path.normpath(os.path.expanduser(named[1]))
             if os.path.isdir(path):
                 return "That is a directory. Which file should I save the draft to?"
