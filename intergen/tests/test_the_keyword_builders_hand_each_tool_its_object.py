@@ -132,6 +132,7 @@ ROWS = (
      "~/enum376-list.txt"),
     ("write_file", "write the following to ~/enum376-list.txt: milk and eggs",
      "path", "~/enum376-list.txt"),
+    ("write_file", "write to ~/list.txt with the text:\nmilk\neggs", "path", "~/list.txt"),
     ("manage_packages", "pkm search gimp", "query", "gimp"),
     ("manage_packages", "package info htop", "package", "htop"),
     ("manage_packages", "search for the package inkscape", "query", "inkscape"),

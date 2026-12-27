@@ -18,6 +18,9 @@ from intergen.tools.write_file import WriteFileTool
     'write hello to "~/notes/a\nb.txt"',
     "please write hello to ~/a\tb", "create ~/a\nb with hello",
     "write hello to ~/a\x07b", "write hello to ~/a\u2028b",
+    "add milk to ~/li\rst.txt", "write to ~/a.txt\n~/.bashrc with the text hello",
+    "save hello to ~/a\nb.txt", "write hello to ~/a.txt\n/etc/passwd",
+    "add milk to ~/a\rb", "write hello to ~/a.txt\r\n~/other",
 ])
 def test_refuse_the_whole_request(machine, text):
     machine._fresh("")
@@ -51,3 +54,28 @@ def test_explicit_multiline_content_still_has_its_whole_target(machine):
     machine._fresh("")
     machine.router.route("write the following to ~/a:\nhello\nworld")
     assert machine.calls == [["write_file", {"path": "~/a", "content": "hello\nworld"}]]
+
+
+@pytest.mark.parametrize("request_text,path,content,options", [
+    ("Save this to ~/Documents/notes.txt:\nBuy milk\nCall Bob", "~/Documents/notes.txt", "Buy milk\nCall Bob", {}),
+    ("save this to ~/notes.txt\nBuy milk\nCall Bob", "~/notes.txt", "Buy milk\nCall Bob", {}),
+    ("Put this in ~/list.txt:\n- eggs\n- bread", "~/list.txt", "- eggs\n- bread", {}),
+    ("Add these to ~/list.txt:\nmilk\nbutter", "~/list.txt", "milk\nbutter", {"append": True}),
+    ("write to ~/a.txt with the text:\nDear Ann,\nsee you soon", "~/a.txt", "Dear Ann,\nsee you soon", {}),
+    ("create a file ~/poem.txt with this:\nRoses\nViolets", "~/poem.txt", "Roses\nViolets", {"create_only": True}),
+    ("save this to ~/notes.txt:\nLine one\nThanks!", "~/notes.txt", "Line one\nThanks!", {}),
+    ("save this to ~/notes.txt:\nFirst\n~/list.txt", "~/notes.txt", "First\n~/list.txt", {}),
+    ("save this to ~/memo.txt:\r\nOne\r\nTwo", "~/memo.txt", "One\r\nTwo", {}),
+])
+def test_body_on_the_following_lines(machine, request_text, path, content, options):
+    machine._fresh("")
+    reply = machine.router.route(request_text, decide_only=True)
+    assert reply.source == "keyword" and not machine.model_calls["n"]
+    assert [(c.name, c.arguments) for c in reply.tool_calls] == [
+        ("write_file", {"path": path, "content": content, **options})]
+
+
+@pytest.mark.parametrize("tail", ["and then show it to me", "Thanks!", "Also check the time.", "Buy milk", "- eggs"])
+def test_a_sentence_or_list_does_not_extend_the_name(tail):
+    from intergen.router import _unshowable_write_target
+    assert _unshowable_write_target("write hello to ~/a.txt\n" + tail) is None

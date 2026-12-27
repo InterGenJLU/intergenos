@@ -68,7 +68,7 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN, WEB_DOCUMENT_OBJECT,
                               WRITE_ADD, WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
-                              WRITE_THE_FOLLOWING,
+                              WRITE_DESTINATION, WRITE_THE_FOLLOWING, WRITE_WITH_BODY,
                               another_place_named, asks_to_read_capture, names_a_path_object,
                               names_a_program_context,
                               names_another_account_place,
@@ -1022,6 +1022,7 @@ def _path_named(text: str) -> str:
 # The write-to-path ask, read by the keyword stage's own grammar
 # (intents.WRITE_*): the builder reads the ask the stage claimed.
 _WRITE_THE_FOLLOWING_RE = re.compile(WRITE_THE_FOLLOWING, re.IGNORECASE)
+_WRITE_WITH_BODY_RE = re.compile(WRITE_WITH_BODY, re.IGNORECASE)
 _WRITE_TARGET_FIRST_RE = re.compile(WRITE_TARGET_FIRST, re.IGNORECASE)
 _WRITE_CONTENT_FIRST_RE = re.compile(WRITE_CONTENT_FIRST, re.IGNORECASE)
 _WRITE_ADD_RE = re.compile(WRITE_ADD, re.IGNORECASE)
@@ -1119,7 +1120,7 @@ def _write_content(raw: str, *, given: bool = False) -> "str | None":
 def _read_write_ask(text: str) -> "tuple[re.Match | None, bool]":
     """The write grammar's reading of ``text``, or None, and whether its words
     stand behind "the following"."""
-    following = _WRITE_THE_FOLLOWING_RE.match(text)
+    following = _WRITE_THE_FOLLOWING_RE.match(text) or _WRITE_WITH_BODY_RE.match(text)
     return (following or _WRITE_TARGET_FIRST_RE.match(text)
             or _WRITE_CONTENT_FIRST_RE.match(text) or _WRITE_ADD_RE.match(text)
             ), bool(following)
@@ -1152,28 +1153,52 @@ def _the_persons_own_write(path: str) -> bool:
     return write_file.runs_as_the_person({"path": path})
 
 
+_WRITE_DESTINATION_RE = re.compile(WRITE_DESTINATION, re.I)
+_SECOND_PATH = re.compile(r"(?:[\w -]+:[ \t]*)?(?:/|~/|\$HOME/|\$\{HOME\}/|\.\.?/)\S")
+
+
 def _unshowable_write_target(typed: str) -> str | None:
     """Reject a split target before a single line can become the proposed file."""
     if typed.isprintable():
         return None
     from intergen.tools.write_file import PATH_CONTROL, PATH_CONTROL_WORDS
     text = request_phrase(typed)
-    match, _ = _read_write_ask(text)
+    match, given = _read_write_ask(text)
     if match:
-        return PATH_CONTROL_WORDS if PATH_CONTROL.search(match["target"]) else None
-    # An unquoted name stops at whitespace. If the first line alone looks
-    # complete, never let the model make a proposal for just that prefix.
+        if PATH_CONTROL.search(match["target"]):
+            return PATH_CONTROL_WORDS
+        if not given or match["target"].endswith(":") or ":" in text[match.end("target"):match.start("content")]:
+            return None
+    # A complete unquoted name can be followed by a list, another sentence,
+    # or the body of the message. A second path is not a safe continuation.
     cut = PATH_CONTROL.search(text)
     if cut:
-        first, _ = _read_write_ask(text[:cut.start()])
-        if first and first.re in (_WRITE_CONTENT_FIRST_RE, _WRITE_ADD_RE):
-            return PATH_CONTROL_WORDS
+        head, tail = text[:cut.start()], text[cut.end():].lstrip()
+        first = _WRITE_DESTINATION_RE.match(head)
+        if first:
+            name = first["target"]
+            if name.endswith(":") or not tail:
+                return None
+            newline = cut[0] == "\n" or text.startswith("\r\n", cut.start())
+            if (not newline or _SECOND_PATH.match(tail)
+                    or (not Path(name).suffix and re.fullmatch(r"[\w.-]+\.\w+", tail))):
+                return PATH_CONTROL_WORDS
+            return None
         # Locate a target before "with ...", preserving the original spans.
         # This copy is for detection only. Never use it as a file name.
         found = _WRITE_TARGET_FIRST_RE.match(PATH_CONTROL.sub("_", text))
         if found and PATH_CONTROL.search(text, *found.span("target")):
             return PATH_CONTROL_WORDS
     return None
+
+
+def _keyword_request(turn: "_LadderTurn") -> str:
+    """Keep the separator and the text of a block together when matching and building."""
+    if "\n" in turn.original_input:
+        text = request_phrase(turn.original_input)
+        if _read_write_ask(text)[1]:
+            return text
+    return turn.user_input
 
 
 def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
@@ -1192,7 +1217,10 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     changed. An ask either destructive barrier
     declines (is_destructive_execution, is_destructive_intent) is not built
     here: the barrier, later in the ladder, keeps every ask it declines."""
-    text = _without_courtesy(user_input).strip()
+    # A closing "thanks" on a line of its own belongs to the supplied body.
+    text = user_input.strip()
+    if "\n" not in text or not _read_write_ask(text)[1]:
+        text = _without_courtesy(text).strip()
     if is_destructive_execution(text) or is_destructive_intent(text):
         return None
     match, given = _read_write_ask(text)
@@ -1207,7 +1235,8 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
                     for part in _STATE_SENTENCE_END_RE.split(raw)[1:])):
         return None
     path = _write_target(match.group("target"))
-    content = _write_content(match.group("content"), given=given)
+    block = given and "\n" in text[match.end("target"):match.start("content")]
+    content = raw if block else _write_content(raw, given=given)
     if path is None or content is None:
         return None
     behind = match.groupdict()
@@ -15564,8 +15593,9 @@ class ConversationRouter(RouterInterface):
         # it (_try_keyword_match): a status ask's, else, for a request to act
         # that no rule claims as typed, the package rules' own words
         # (_request_to_act_plain_form).
-        plain = self._status_ask_plain_form(turn.user_input)
-        read = turn.user_input if plain is None else plain
+        request = _keyword_request(turn)
+        plain = self._status_ask_plain_form(request)
+        read = request if plain is None else plain
         words_read = [read]
         match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
         if plain is None and (match.intent_id is None or _typed_service_act(turn.user_input)):
@@ -15651,7 +15681,7 @@ class ConversationRouter(RouterInterface):
         made and why the run did not answer, and nothing is answered: the
         ladder resumes at the next entry."""
         _kind, since = claim.act
-        result = self._try_keyword_match(turn.user_input)
+        result = self._try_keyword_match(_keyword_request(turn))
         if result.handled:
             self._stage("keyword", "matched", since, result,
                         tool_calls=[{"tool": tc.name, "arguments": tc.arguments}
