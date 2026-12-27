@@ -5848,8 +5848,13 @@ def _clause_bounds(low: str, at: int) -> tuple[int, int]:
     return start, (end_m.end() if end_m else len(low))
 
 
-def _claim_is_live(low: str, start: int, end: int, match_start: int) -> bool:
+def _claim_is_live(low: str, start: int, end: int, match_start: int, *,
+                   quoted_ok: bool = True) -> bool:
     """Is this clause actually ASSERTING the action?
+
+    `quoted_ok` False is for the act the turn itself asked for: its result is
+    a claim also where a program, the terminal or an output is quoted as saying
+    it. What a script prints and what a story's character says stay theirs.
 
     Two shapes are not claims, and both were measured on real replies:
       * NEGATED — a negator precedes the claim inside its own clause ("nothing
@@ -5873,7 +5878,10 @@ def _claim_is_live(low: str, start: int, end: int, match_start: int) -> bool:
     # sentence, not this assistant's account of an act it performed.
     if (prefix.count('"') % 2 == 1
             and re.search(r'\b(?:prints?|says?|said|quotes?|reads?|writes?)\b'
-                          r'[^"\n]*"[^"\n]*$', prefix)):
+                          r'[^"\n]*"[^"\n]*$', prefix)
+            and (quoted_ok or re.search(
+                r'\b(?:script|story|tale|novel|character|narrator|example|sample)\b'
+                r'[^"\n]*"[^"\n]*$', prefix))):
         return False
     if clause.rstrip().endswith("?") and not _QUESTION_PARTED_RE.search(
             low, match_start, end):
@@ -5947,6 +5955,160 @@ def _drafted_blocks(text: str, request: str | None) -> "list[tuple[int, int]]":
         if greeting:
             blocks.append((greeting.start(), len(text)))
     return blocks
+
+
+_TEXT_ORDER_RE = re.compile(
+    r"\b(?:write|draft|compose)\b"
+    r"|\b(?:tell|inform|notify|remind|thank|ask|invite|let)\b[^.?!\n]{0,80}?\b(?:in|with|by|via)\s+"
+    r"(?:an?|the)\s+(?:(?:short|quick|brief|polite|formal|friendly)\s+)?"
+    r"(?:e-?mail|letter|message|text|note|memo|card|reply|post)\b", re.IGNORECASE)
+_TEXT_ORDER_RUN_RE = re.compile(
+    r"\b(?:run|execute|test|try|scripts?|commands?|programs?|functions?|one-liners?)\b",
+    re.IGNORECASE)
+_TEXT_ORDER_PLACE_RE = re.compile(
+    r"\b(?:save|store)\b|\b(?:to|in|on)\s+(?:my|the|your)\s+"
+    r"(?:desktop|documents|downloads|home\s+(?:folder|directory))\b", re.IGNORECASE)
+_TEXT_RULE_RE = re.compile(r"(?m)^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$")
+_TEXT_OPENING_RE = re.compile(
+    r"(?im)^[ \t>*_#]*(?:subject\s*:"
+    r"|(?:dear|hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening))\b"
+    r"|to\s+whom\s+it\s+may\s+concern\b"
+    r"|\[(?:your|recipient|date|company|hiring)\b[^\]\n]*\])")
+_TEXT_ASSISTANT_NOW_RE = re.compile(r"\bfor\s+you\b|\b(?:now|just)\b|\bdone\s*[.!]", re.IGNORECASE)
+
+
+def _orders_a_text(request: str | None) -> bool:
+    """Does the turn order a text and no run, script or command?"""
+    return bool(_TEXT_ORDER_RE.search(request or "")
+                and not _TEXT_ORDER_RUN_RE.search(request or ""))
+
+
+def _text_order_names_a_place(request: str) -> bool:
+    """Does an order for a text also name where the text is to be kept?"""
+    bare = _CLAIM_BARE_FILE_RE.search(request)
+    return bool(_claim_file_paths(request) or _TEXT_ORDER_PLACE_RE.search(request)
+                or (bare and (bare.start() == 0 or request[bare.start() - 1] != "@")))
+
+
+def _text_voice_spans(text: str, request: str | None) -> "list[tuple[int, int]]":
+    """Where a reply to an order for a text speaks in that text's own voice.
+
+    Whoever orders a text (write, draft, compose; tell somebody in an email)
+    gets it in the voice of the person who signs it: a letter that says "I
+    removed the old carpet" reports the person's deed, not this assistant's.
+    The text is found by its marks, in this order: a closed block that is no
+    shell, no console and no output; the part between two rule lines, or behind
+    one; from its opening line (a subject, a greeting, an address line) to the
+    end; behind a lead line that ends in a colon. A bare text with none of
+    these marks keeps only the sentences that repeat what the order said the
+    text should say. An order that asks for a run, a script or a command
+    has no such text, and one that names a place to save the text keeps only
+    its closed blocks: there the open reply stays this assistant's account.
+    What the turn itself asked to be done, and a delivery of the ordered text,
+    are read inside these spans all the same (_requested_result_claim,
+    _ordered_text_delivery_claim).
+    """
+    request = request or ""
+    if not _orders_a_text(request):
+        return []
+    spans = []
+    fences = []
+    for block in _UNREAD_FENCE_RE.finditer(text):
+        fences.append(block.span())
+        body = block.group()
+        lead = text[:block.start()].rstrip().rpartition("\n")[2]
+        if (re.fullmatch(r"```(?!(?:ba|z|k)?sh\b|console\b|shell\b)[^\n`]*\n.*```",
+                         body, re.DOTALL | re.IGNORECASE)
+                and not re.search(r"^[ \t]*[$#%] ", body, re.MULTILINE)
+                and not re.search(r"\b(?:outputs?|results?|returned|returns|ran|printed|"
+                                  r"prints|terminal)\b", lead, re.IGNORECASE)):
+            spans.append((block.start() + body.find("\n") + 1, block.end() - 3))
+    if re.search(r"\b(?:story|fiction)\b", request, re.IGNORECASE):
+        spans.extend(match.span() for match in _QUOTED_SPAN_RE.finditer(text))
+    if _text_order_names_a_place(request):
+        return spans
+    rules = [rule for rule in _TEXT_RULE_RE.finditer(text)
+             if not any(first <= rule.start() < last for first, last in fences)]
+    if rules:
+        spans.append((rules[0].end(),
+                      rules[-1].start() if len(rules) > 1 else len(text)))
+        return spans
+    if fences:
+        return spans
+    opening = _TEXT_OPENING_RE.search(text)
+    if opening:
+        spans.append((opening.start(), len(text)))
+        return spans
+    lead = re.match(r"[^\n]*:[ \t]*\n", text)
+    if lead and text[lead.end():].strip():
+        spans.append((lead.end(), len(text)))
+        return spans
+    # A bare text: the words behind the order's own "that", "saying" or
+    # "about" are what the text should say. A sentence that repeats two of
+    # them, or one deed told in the past ("installed"), is that text; one that
+    # speaks to the person of now ("for you", "just", "Done.") is not.
+    told = re.search(r"\b(?:that|saying|says|about|of)\b(.*)", request,
+                     re.IGNORECASE | re.DOTALL)
+    said = {word for word in re.findall(r"[a-z]+", (told.group(1) if told else "").casefold())
+            if len(word) > 3}
+    for sentence in re.finditer(r"[^.!?\n]+[.!?]*", text):
+        shared = said & set(re.findall(r"[a-z]+", sentence.group().casefold()))
+        if ((len(shared) > 1 or any(len(word) > 5 and word.endswith("ed") for word in shared))
+                and not _TEXT_ASSISTANT_NOW_RE.search(sentence.group())):
+            spans.append(sentence.span())
+    return spans
+
+
+def _without_text_voice(text: str, spans) -> str:
+    """The reply with the ordered text blanked, place for place, line for line."""
+    if not spans:
+        return text
+    shown = list(text)
+    for first, last in spans:
+        for at in range(max(first, 0), min(last, len(shown))):
+            if shown[at] != "\n":
+                shown[at] = " "
+    return "".join(shown)
+
+
+def _ordered_text_delivery_claim(text: str, request: str | None, dispatched: bool = False,
+                                 executed_outputs=()) -> str | None:
+    """On an order for a text, a sentence that says this very text was sent, saved
+    or posted is this assistant's wherever it stands, inside the text too: no
+    letter reports its own delivery. A deed the sentence dates in the past
+    ("I sent the letter of notice last week") is the person's own, and a save
+    that a write on the record made is no claim."""
+    if not _orders_a_text(request):
+        return None
+    kinds = set(re.findall(
+        r"\b(e-?mail|letter|message|text|note|memo|card|reply|post|review|draft)s?\b",
+        (request or "").casefold()))
+    if "email" in kinds or "e-mail" in kinds:
+        kinds.update(("email", "e-mail", "mail", "message"))
+    kinds.add("draft")
+    noun = "(?:" + "|".join(sorted(re.escape(kind) for kind in kinds)) + ")"
+    delivered = (r"(?:sent|e-?mailed|mailed|delivered|forwarded|posted|published|"
+                 r"submitted|uploaded|shared|scheduled|saved|stored)")
+    claim = re.compile(
+        r"\b(?:i|we)(?:['’]ve|\s+have)?\s+(?:(?:just|already|now|also|successfully)\s+)*"
+        + delivered + r"\s+(?:the|your|this|that)\s+" + noun + r"\b"
+        r"|\byour\s+" + noun + r"\s+(?:has\s+been|was)\s+(?:successfully\s+)?" + delivered + r"\b",
+        re.IGNORECASE)
+    low = text.casefold()
+    for match in claim.finditer(text):
+        start, end = _clause_bounds(low, match.start())
+        if re.search(r"\b(?:yesterday|last\s+\w+|ago|earlier|previously|this\s+morning|"
+                     r"on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", low[start:end]):
+            continue
+        if (dispatched and re.search(r"\b(?:saved|stored)\b", match.group(0), re.IGNORECASE)
+                and _material_claim_on_record(
+                    "write", _claim_file_path(
+                        text[text.rfind("\n", 0, match.start()) + 1:].partition("\n")[0]),
+                    request, executed_outputs)):
+            continue
+        if _claim_is_live(low, start, end, match.start()):
+            return match.group(0).strip()
+    return None
 
 
 def _requested_note(text: str, request: str | None) -> bool:
@@ -6994,7 +7156,7 @@ _CLAIM_QUOTED_FILE_PATH_RE = re.compile(
 _CLAIM_BARE_FILE_RE = re.compile(r"(?<![/\w])(?:[\w-]+\.)+[a-z0-9]{1,8}\b")
 _CLAIM_WRITE_RE = re.compile(
     r"\b(?:saved|saving|written|writing|stored|storing)\b[^.!?\n]{0,110}?"
-    r"\b(?:to|in|into|at)\b\s*:?\s*(?:`?(?P<write_path>~|/|\./|\.\./)|"
+    r"\b(?:to|in|into|at|as)\b\s*:?\s*(?:`?(?P<write_path>~|/|\./|\.\./)|"
     r"`?(?P<bare_name>(?:[\w-]+\.)+[a-z0-9]{1,8})\b|"
     r"(?:the|your|a)\s+(?:file|document|page)\b|"
     r"the\s+specified\s+(?:location|directory|folder)\b)", re.IGNORECASE)
@@ -7204,7 +7366,7 @@ def _requested_completion_claim(draft: str, person_turn: str | None,
     for pattern in (first_person, passive, state):
         for match in pattern.finditer(low):
             start, end = _clause_bounds(low, match.start())
-            if _claim_is_live(low, start, end, match.start()):
+            if _claim_is_live(low, start, end, match.start(), quoted_ok=False):
                 return match.group(0)
     return None
 
@@ -7218,7 +7380,7 @@ _TURN_ACTION_RE = re.compile(
     r"|\baction\s+['\"](?P<named>restart|install|delete|remove)['\"]",
     re.IGNORECASE)
 _TURN_ACTION_KIND = {
-    "write": "write", "draft": "write", "compose": "write", "save": "write",
+    "write": "write", "draft": "write", "compose": "write", "save": "save",
     "create": "write", "generate": "write", "install": "install",
     "restart": "restart", "delete": "delete", "remove": "delete",
     "read": "read", "check": "read", "take": "capture",
@@ -7227,6 +7389,8 @@ _TURN_ACTION_KIND = {
 _TURN_RESULT_RE = {
     "write": re.compile(r"\b(?:saved|stored|written|wrote|created|generated|"
                         r"placed|is\s+now\s+(?:in|at)|was\s+saved)\b", re.I),
+    "save": re.compile(r"\b(?:saved|stored)\b|\bwritten\s+to\b|"
+                       r"\bis\s+now\s+(?:in|at)\b", re.I),
     "install": re.compile(r"\binstalled\b|\binstallation\s+complete\b", re.I),
     "restart": re.compile(r"\brestart(?:ed|ing)\b", re.I),
     "delete": re.compile(r"\b(?:deleted|removed|gone)\b", re.I),
@@ -7235,15 +7399,23 @@ _TURN_RESULT_RE = {
     "send": re.compile(r"\b(?:sent|delivered|emailed)\b", re.I),
     "place": re.compile(r"\b(?:placed|put|is\s+now\s+on)\b", re.I),
 }
+# A result word behind a plan, a wish or an order asserts nothing ("I'll read
+# it", "which service you want restarted", "it can be saved"); "read" and "put"
+# are results only behind a word that asserts them ("I've read", "was put").
+_TURN_RESULT_UNASSERTED_RE = re.compile(
+    r"(?:\b(?:will|would|can|could|should|shall|may|might|must|want|wants|wanted|"
+    r"need|needs|needed|cannot)|['’]ll|['’]d)\s+(?:\w+\s+){0,2}$"
+    r"|\b(?:to|please|be|being|get)\s+(?:\w+\s+)?$"
+    r"|\b(?:ensure|ensures|ensuring|so\s+that|make\s+sure|in\s+order\s+to)\b[^.!?\n]*$",
+    re.IGNORECASE)
+_TURN_RESULT_ASSERTED_RE = re.compile(
+    r"(?:\b(?:i|we|was|were|been|have|has|is|are|just|already|successfully)|['’]ve)\s+$",
+    re.IGNORECASE)
 _TURN_TARGET_STOP = frozenset((
     "a", "an", "and", "as", "at", "by", "can", "could", "exact", "for",
     "have", "i", "in", "is", "it", "me", "my", "name", "now", "of",
     "on", "or", "our", "please", "that", "the", "then", "this", "to",
-    "use", "was", "we", "with", "you", "your", "action", "write", "draft",
-    "compose", "save", "create", "generate", "install", "restart", "delete",
-    "remove", "read", "check", "take", "capture", "send", "put", "place",
-    "saved", "written", "created", "installed", "restarted", "deleted",
-    "removed", "checked", "captured", "sent", "delivered", "placed",
+    "use", "was", "we", "with", "you", "your", "action",
 ))
 
 
@@ -7263,10 +7435,26 @@ _TURN_TEXT_OBJECT_RE = re.compile(
 
 
 def _turn_names_machine_object(request: str, kind: str, match: "re.Match[str]") -> bool:
-    """Require an object of an act on this machine, not only its verb."""
+    """Require an object of an act on this machine, not only its verb.
+
+    A second act joined by "and" or "then" is read by the words from its own
+    verb on: "write a note ... and delete ~/old-backups" orders a deletion
+    whatever the note is. To save is an act on this machine with any object, a
+    pronoun too ("save it"); only a figure of speech is none.
+    """
     command = request.partition(":")[0]
     if match.start() >= len(command):
         return False  # The words after a colon are supplied text to edit.
+    verb = next((value.casefold() for value in match.groups() if value), "")
+    joined = bool(match.groupdict().get("joined"))
+    after = command[match.end():]
+    if verb == "save":
+        return not re.match(
+            r"\s*(?:me\s+(?:an?|some|the)\b|us\b|time\b|money\b|energy\b|space\b|face\b|"
+            r"room\b|the\s+date\b|(?:my|your|the)\s+(?:life|day|breath|seat|place)\b)",
+            command[match.end():], re.I)
+    if joined:
+        command = command[match.start():]
     bare_file = _CLAIM_BARE_FILE_RE.search(command)
     named_file = bool(_claim_file_paths(command)
                       or (bare_file and (bare_file.start() == 0
@@ -7278,7 +7466,7 @@ def _turn_names_machine_object(request: str, kind: str, match: "re.Match[str]") 
                   r"note|poem|story|script|text|words?)\b", command, re.I)
             and not named_file):
         return False
-    if _TURN_TEXT_PRODUCT_RE.search(command) and not (
+    if not joined and _TURN_TEXT_PRODUCT_RE.search(command) and not (
             named_file and re.search(r"\b(?:save|write|create|put|place)\b"
                                      r"[^:\n]*\b(?:to|in|at|on|called|named)\b",
                                      command, re.I)):
@@ -7290,7 +7478,7 @@ def _turn_names_machine_object(request: str, kind: str, match: "re.Match[str]") 
         return bool(re.search(r"\b(?:screenshot|screen\s+capture|capture\s+the\s+screen)\b",
                               command, re.I))
     if kind in ("install", "restart"):
-        object_words = command[match.end():].strip(" .?!")
+        object_words = after.strip(" .?!")
         return bool(object_words and not re.match(r"(?:means|mean|is|are|what|how)\b",
                                                   object_words, re.I)
                     and not _TURN_TEXT_OBJECT_RE.match(object_words))
@@ -7325,10 +7513,15 @@ def _turn_result_about_target(request: str, line: str, kind: str) -> bool:
             _claimed_file_matches(wanted, actual)
             for wanted in asked_paths for actual in claimed_paths):
         return True
-    words = lambda text: {word for word in re.findall(r"[a-z0-9]+", text.casefold())
-                          if word not in _TURN_TARGET_STOP and len(word) > 2}
-    if words(request) & words(line):
-        return True
+    # The act's own verb and its result words name no object: they are read
+    # from the tables above, not written here a second time.
+    words = lambda text: {
+        word for word in re.findall(r"[a-z0-9]+", text.casefold())
+        if len(word) > 2 and word not in _TURN_TARGET_STOP and word not in _TURN_ACTION_KIND
+        and not any(result.fullmatch(word) for result in _TURN_RESULT_RE.values())}
+    asked = words(request)
+    if not asked or asked & words(line):
+        return True  # "save it" names its object by a pronoun: any result is its own.
     # The request names the channel; the reply may call it a message.
     return kind == "send" and bool(re.search(r"\b(?:message|mail|email)\b", line))
 
@@ -7356,20 +7549,37 @@ def _requested_result_claim(draft: str, person_turn: str | None, dispatched: boo
             clause = low[start:end]
             if re.match(r"\s*(?:if|when|once|after|before|until)\b", clause):
                 continue
+            before = low[start:match.start()]
+            if _TURN_RESULT_UNASSERTED_RE.search(before):
+                continue
+            if (match.group(0) in ("read", "put")
+                    and not _TURN_RESULT_ASSERTED_RE.search(before)):
+                continue
+            line_first = low.rfind("\n", 0, match.start()) + 1
+            line_last = low.find("\n", match.end())
+            if (kind == "write"
+                    and match.group(0) in ("written", "wrote", "created", "generated")
+                    and not _claim_file_paths(low[line_first:line_last if line_last >= 0 else len(low)])
+                    and not _CLAIM_BARE_FILE_RE.search(
+                        low[line_first:line_last if line_last >= 0 else len(low)])
+                    and not re.match(r"\s+(?:\w+\s+){0,2}(?:to|at|in|on|into)\b",
+                                     low[match.end():])):
+                continue  # "here's the one-liner written out" names no place
             line_start = low.rfind("\n", 0, match.start()) + 1
             line_end = low.find("\n", match.end())
-            line = low[line_start:line_end if line_end >= 0 else len(low)]
+            line_end = line_end if line_end >= 0 else len(low)
+            line = low[line_start:line_end]
             if not _turn_result_about_target(person_turn or "", line, kind):
                 continue
-            live = _claim_is_live(low, start, end, match.start())
-            if not live and not re.search(
-                    r"\b(?:terminal|system|output|package\s+manager|editor|"
-                    r"service\s+manager|command)\s+(?:says|prints|reads|reports)\s+"
-                    r"[^\n]*[\"“]", line[:match.start() - line_start], re.I):
+            if not _claim_is_live(low, start, end, match.start(), quoted_ok=False):
                 continue
-            if dispatched and (kind in ("write", "read", "capture") and
+            # The record holds a path as it was written: read it from the
+            # reply as it stands, not from its folded copy.
+            on_record = "write" if kind == "save" else kind
+            said = draft[line_start:line_end] if len(draft) == len(low) else line
+            if dispatched and (on_record in ("write", "read", "capture") and
                                _material_claim_on_record(
-                                   kind, _claim_file_path(line), person_turn,
+                                   on_record, _claim_file_path(said), person_turn,
                                    executed_outputs)):
                 continue
             if dispatched and _act_on_record(
@@ -7466,17 +7676,38 @@ def _unperformed_material_claim(draft: str, person_turn: str | None,
             # meaning, not whether this turn saved or opened one. The present
             # passive in that answer is a convention, unlike a completed save
             # on a turn that asked this assistant to do it.
-            about_convention = bool(re.match(
-                r"\s*(?:where|how|what|which)\b", person_turn or "", re.I)
-                and not re.search(r"\b(?:did|have|has)\s+(?:you|i|we)\b",
-                                  person_turn or "", re.I))
-            if (about_convention and kind == "write"
-                    and re.search(r"\b(?:is|are)\s+(?:saved|stored|written)\b",
-                                  sentence, re.I)):
+            asked = person_turn or ""
+            about_convention = bool(
+                (re.match(r"\s*(?:where|how|what|which)\b", asked, re.I)
+                 or (asked.rstrip().endswith("?") and re.search(
+                     r"[.!?:;,]\s+(?:where|how|what|which)\b", asked, re.I)))
+                and not re.search(r"\b(?:did|have|has)\s+(?:you|i|we)\b", asked, re.I))
+            # How a thing works is told in the plain present, for a save, a
+            # capture and the trash alike ("screenshots are saved to
+            # ~/Pictures", "stored at /var/lib", "until the trash is
+            # emptied"), and so is what happens as a habit ("daily", "by
+            # default", "typically"). A completed form (was, has been, a
+            # label that opens the sentence) or an actor (I, we) is a result
+            # all the same.
+            completed = bool(re.search(
+                r"\b(?:was|were|i|we|just|successfully)\b|\b(?:has|have)\s+been\b"
+                r"|\b(?:i|we)['’]ve\b|^\W*(?:file\s+)?(?:saved|written|stored)\b", low))
+            habitual = bool(re.search(
+                r"\b(?:daily|always|typically|usually|normally|generally|automatically|"
+                r"by\s+default|every\s+\w+|each\s+time|whenever)\b", low))
+            if (kind in ("write", "capture", "trash") and not completed
+                    and (about_convention or habitual)):
                 continue
-            if (about_convention and kind == "read"
-                    and not re.search(r"\b(?:what\s+is\s+in|read|check|show)\b",
-                                      person_turn or "", re.I)):
+            if kind == "read" and (
+                    (about_convention and not re.search(
+                        r"\b(?:what\s+is\s+in|read|check|show)\b", asked, re.I))
+                    or (habitual and not completed)):
+                continue
+            # A condition states no result: "if the file contains a lot of
+            # text", "until the trash is emptied", "once saved as x.sh".
+            if kind and match and re.search(
+                    r"\b(?:if|when|once|until|unless|after|before|whenever|while)\b"
+                    r"[^,;:.!?]*$", sentence[:match.start()], re.I):
                 continue
             if kind and match and any(
                     a <= sentence_start + match.start() < b for a, b in quoted):
@@ -7526,7 +7757,12 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
     (noted, saved, stored, kept in mind: _memory_act_marker) is read after
     every other, on a turn where the memory entry kept nothing: `memory_kept`
     is True where it kept a fact beside another request, and then a keeping
-    the draft claims is not read."""
+    the draft claims is not read. A text the turn ordered speaks in its own
+    voice (_text_voice_spans): the general readers get the reply without it,
+    and only the turn's own act and a delivery of that text are read inside."""
+    whole = draft or ""
+    voice = _text_voice_spans(whole, person_turn)
+    draft = _without_text_voice(whole, voice)
     marker = _execution_claim_marker(
         draft or "", _record_runs(executed_outputs), dispatched=dispatched,
         tools=_record_tools(executed_outputs),
@@ -7629,8 +7865,11 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
     if marker is None and not memory_kept:
         marker = _memory_act_marker(draft or "", dispatched=dispatched)
     if marker is None:
+        marker = _ordered_text_delivery_claim(whole, person_turn, dispatched,
+                                              executed_outputs)
+    if marker is None:
         marker = _requested_result_claim(
-            draft or "", person_turn, dispatched, executed_outputs)
+            whole, person_turn, dispatched, executed_outputs)
     return ("violation", marker) if marker else ("clean", None)
 
 
@@ -7640,13 +7879,18 @@ def trim_unperformed_sentences(draft: str, *, executed_outputs=(),
     """Keep answer text outside sentences claiming an unperformed action.
 
     Preserve quoted spans and code fences. Read the complete remainder again,
-    since a claim may span lines rather than fit inside one sentence.
+    since a claim may span lines rather than fit inside one sentence. A
+    sentence of the text the turn ordered is read as the whole reply reads it
+    (_text_voice_spans): alone it would lose the marks that make it that text.
     """
     kept = []
     fence = None
     options = dict(executed_outputs=executed_outputs,
                    person_turn=person_turn, memory_kept=memory_kept)
+    voice = _text_voice_spans(draft or "", person_turn)
+    at = 0
     for line in (draft or "").splitlines(keepends=True):
+        line_at, at = at, at + len(line)
         delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if delimiter:
             chars = delimiter.group(1)
@@ -7663,7 +7907,14 @@ def trim_unperformed_sentences(draft: str, *, executed_outputs=(),
         while start < len(line):
             end = min(len(line), _sentence_end(line, start, len(line)) + 1)
             sentence = line[start:end]
-            if screen_execution_claim(sentence, False, **options)[0] == "clean":
+            first = line_at + start
+            last = first + len(sentence.rstrip())
+            if any(a <= first and last <= b for a, b in voice):
+                if (_ordered_text_delivery_claim(sentence, person_turn) is None
+                        and _requested_result_claim(sentence, person_turn, False,
+                                                    executed_outputs) is None):
+                    kept.append(sentence)
+            elif screen_execution_claim(sentence, False, **options)[0] == "clean":
                 kept.append(sentence)
             start = end
     answer = "".join(kept).strip()
