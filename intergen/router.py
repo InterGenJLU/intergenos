@@ -13800,6 +13800,10 @@ class ConversationRouter(RouterInterface):
                 turn.live_beside = self._a_live_part_beside_another(turn.decomposition.sub_queries)
         if not turn.decomposition.needs_decomposition:
             turn.change_step = act_card.change_step(turn.original_input)
+            if not turn.change_step and (lead := _EXPLAIN_PRIOR_RE.match(turn.original_input)):
+                instructions = act_card.account_instructions(turn.original_input[lead.end():])
+                if instructions:
+                    turn.change_step = ("account_help", instructions)
             if not turn.change_step and not turn.offer_stood and not turn.asked_act:
                 self._read_folder_location(turn)
         return None
@@ -15506,7 +15510,7 @@ class ConversationRouter(RouterInterface):
         if asks_to_end_what_it_describes(turn.user_input):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the resource describes the program to stop"),)))
-        if turn.change_step and turn.change_step[0] in ("remove_user", "trash", "temporary"):
+        if turn.change_step and turn.change_step[0] in ("remove_user", "account_help", "trash", "temporary"):
             return Claim("keyword", why=("skipped", _s, (
                 ("reason", "the removal names something other than a package"),)))
         if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
