@@ -90,6 +90,11 @@ class TheCreateOffer(unittest.TestCase):
                 r._stage_single_offer()
                 with self.subTest(cls=name):
                     self.assertNotIn(ch, result.text)
+                    if name in ("C0 control", "C1 control"):
+                        self.assertIsNone(staged)
+                        self.assertIn("nothing ran", result.text)
+                        self.assertIn("Nothing was staged", result.text)
+                        continue
                     self.assertIn(f"pth{badge(ch)}PTH.txt", result.text)
                     self.assertEqual(staged[3]["path"], os.path.join(home, f"pth{ch}PTH.txt"))
 
