@@ -174,6 +174,12 @@ class StartupJournal(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.read(self.absent, self.indexed, self.warning, self.ready)
 
+    def test_a_model_gone_after_a_complete_start_is_not_excused(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.indexed, self.loaded, self.ready,
+                      *(("b", "5", text) for text in (
+                          self.absent, self.indexed, self.warning, self.ready)))
+
     def test_a_missing_model_excuses_its_own_start_alone(self):
         with self.assertRaises(AssertionError):
             self.read(self.absent, self.indexed, self.warning, self.ready,

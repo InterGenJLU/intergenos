@@ -148,8 +148,9 @@ def test_the_documentation_index_is_populated_after_every_start(startups):
             continue
         # A fresh install starts the assistant before its models are there, and
         # the daemon says so. That start has nothing to embed with; the first
-        # one after the set-up is judged.
-        if start["before_setup"]:
+        # one after the set-up is judged. Once a start was complete, the models
+        # were there, and a later start without them is a fault.
+        if start["before_setup"] and not complete:
             continue
         reason = start["fallback"] or "no matching completion recorded"
         incomplete.append(
