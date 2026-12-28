@@ -423,6 +423,42 @@ def test_the_printed_install_finishes_a_stopped_replacement(tmp_path, source):
         db.close()
 
 
+def _saved_install(recovery):
+    from pkm.database import PackageDB
+    db = PackageDB(recovery.root / 'var/lib/igos/pkm.db',
+                   root=str(recovery.root), read_only=True)
+    try:
+        files = {p.name: (p.stat().st_ino, p.read_bytes())
+                 for p in (recovery.root / 'usr/share/app').iterdir()}
+        return db.get_installed('app'), db.get_files('app'), files
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize('answer', [b'n\n', b'\n', b'\x04'])
+def test_no_to_a_retry_keeps_the_partial_install(tmp_path, answer):
+    recovery = ReaderRecovery(tmp_path)
+    local = recovery.root / 'usr/share/app/f6'
+    local.parent.mkdir(parents=True)
+    local.write_bytes(b'local file')
+    command = ['--root', '/work/root', 'install', 'app']
+    first = recovery.run(command, stop_package='app', stop_operation='install')
+    assert first.returncode in (-signal.SIGKILL, 128 + signal.SIGKILL), first
+    record = tmp_path / harness.RECORD
+    saved = record.read_bytes()
+    before = _saved_install(recovery)
+    assert set(before[2]) == {'f0', 'f1', 'f6'}
+    done = recovery.run(command, answers=answer)
+    assert done.returncode == 1, done
+    assert '1 of the files app installs' in done.stdout
+    assert 'Nothing was changed' in ' '.join(done.stderr.split())
+    assert record.read_bytes() == saved
+    assert _saved_install(recovery) == before
+    done = recovery.run(command, answers=b'y\nn\n')
+    assert done.returncode == 0, done
+    recovery.installed(['app'])
+
+
 def test_bad_download_keeps_a_partial_installs_files_and_record(stopped):
     record = stopped.work / harness.RECORD
     saved = record.read_bytes()

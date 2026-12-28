@@ -2794,21 +2794,6 @@ class PackageInstaller:
             if not ok:
                 return False, err
 
-            # Only a verified, readable archive can resume the transaction.
-            # Keep the record until journal.begin replaces it atomically.
-            if stopped is not None:
-                try:
-                    taken, _ = take_out_stopped_install(self.db, self.root, stopped)
-                except rootpaths.LeavesTheRoot as refused:
-                    return False, str(refused)
-                if reporter:
-                    placed = (f"had placed {taken:,} files; they are taken out "
-                              f"and" if taken else "had placed nothing;")
-                    reporter.phase(
-                        "Repair",
-                        f"the stopped install of {journal.subject(stopped)} "
-                        f"{placed} {name} is being installed afresh")
-
             # Read staged manifest (if present): SUPERSEDES + file list + hashes.
             supersedes_decl, manifest_files, manifest_hashes = self._read_staged_manifest(staging, name)
 
@@ -2912,6 +2897,72 @@ class PackageInstaller:
                 staging, file_list, self.root, self.db,
             )
 
+            # FILES NO RECORD OWNS, said before the first of them is
+            # replaced. An install laid its files over whatever stood at
+            # their paths without a word: what a stopped install had left,
+            # or a file a person had put there. They are counted here, in
+            # one line that every caller prints, and where a person is at
+            # the command line the count and the place stand above a
+            # question, so that a no is possible.
+            # The old row still owns the files removal kept, including
+            # generated files. A stopped new install's list, by contrast,
+            # names files it may never have placed.
+            old_row = is_replacement_mark((existing or {}).get("degraded"))
+            # A retry will take out the interrupted attempt's files. Only
+            # those absent before that attempt are its own. Ask about the
+            # others while the partial payload and its row are still intact.
+            retry_files = set()
+            if stopped is not None:
+                retry_files = set(journal.file_entries(stopped))
+                retry_files.difference_update(stopped.get("pre_existing", ()))
+            unowned = files_no_record_owns(
+                self.db, self.root, file_list,
+                not_placed=(_ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
+                            | set(config_plan["protect"]) | retry_files),
+                besides=None if old_row else name)
+            if replacing and old_row:
+                # Never ask after removal. A prior yes covers only the paths
+                # shown for this archive, not a new arrival during unpack.
+                allowed = self._approved_replacement.pop((name, archive_path), ())
+                for path in unowned:
+                    if path not in allowed:
+                        return False, (
+                            f"Cannot install {name}: /{path} was not among "
+                            f"the files approved for replacement.")
+            elif unowned:
+                # One physical line, never wrapped: a build's or an
+                # installer's log is counted by it.
+                print(unowned_files_line(name, unowned),
+                      file=(reporter.err_stream if reporter else sys.stderr),
+                      flush=True)
+                if (_UNOWNED_FILES_QUESTION is not None
+                        and not _UNOWNED_FILES_QUESTION(name, unowned)):
+                    return False, (
+                        f"{name} was not installed: its files would replace "
+                        f"{len(unowned):,} already on the disk that no "
+                        f"package's record owns, and the answer was no. "
+                        f"Nothing was changed.")
+
+            # No cleanup until the archive is verified and accepted.
+            # Keep the record until journal.begin replaces it atomically.
+            if stopped is not None:
+                try:
+                    taken, _ = take_out_stopped_install(self.db, self.root, stopped)
+                except rootpaths.LeavesTheRoot as refused:
+                    return False, str(refused)
+                # Classify configuration against what will actually remain
+                # on disk after removing the partial files.
+                if any(path.startswith("etc/") for path in retry_files):
+                    config_plan = prepare_config_protection(
+                        staging, file_list, self.root, self.db)
+                if reporter:
+                    placed = (f"had placed {taken:,} files; they are taken out "
+                              f"and" if taken else "had placed nothing;")
+                    reporter.phase(
+                        "Repair",
+                        f"the stopped install of {journal.subject(stopped)} "
+                        f"{placed} {name} is being installed afresh")
+
             _deploy_remaps = _usrmerge_remaps(self.root)
             _pre_existing_dirs = set()
             recorded_dirs = {}
@@ -2958,45 +3009,6 @@ class PackageInstaller:
             version = self._version_from_archive(name, archive_path.name)
             if pkginfo.get("version"):
                 version = str(pkginfo["version"])
-
-            # FILES NO RECORD OWNS, said before the first of them is
-            # replaced. An install laid its files over whatever stood at
-            # their paths without a word: what a stopped install had left,
-            # or a file a person had put there. They are counted here, in
-            # one line that every caller prints, and where a person is at
-            # the command line the count and the place stand above a
-            # question, so that a no is possible.
-            # The old row still owns the files removal kept, including
-            # generated files. A stopped new install's list, by contrast,
-            # names files it may never have placed.
-            old_row = is_replacement_mark((existing or {}).get("degraded"))
-            unowned = files_no_record_owns(
-                self.db, self.root, file_list,
-                not_placed=(_ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
-                            | set(config_plan["protect"])),
-                besides=None if old_row else name)
-            if replacing and old_row:
-                # Never ask after removal. A prior yes covers only the paths
-                # shown for this archive, not a new arrival during unpack.
-                allowed = self._approved_replacement.pop((name, archive_path), ())
-                for path in unowned:
-                    if path not in allowed:
-                        return False, (
-                            f"Cannot install {name}: /{path} was not among "
-                            f"the files approved for replacement.")
-            elif unowned:
-                # One physical line, never wrapped: a build's or an
-                # installer's log is counted by it.
-                print(unowned_files_line(name, unowned),
-                      file=(reporter.err_stream if reporter else sys.stderr),
-                      flush=True)
-                if (_UNOWNED_FILES_QUESTION is not None
-                        and not _UNOWNED_FILES_QUESTION(name, unowned)):
-                    return False, (
-                        f"{name} was not installed: its files would replace "
-                        f"{len(unowned):,} already on the disk that no "
-                        f"package's record owns, and the answer was no. "
-                        f"Nothing was changed.")
 
             # THE RECORD of this transaction, written and on the disk before
             # the row's commit below, and so before the first file is placed
