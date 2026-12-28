@@ -258,6 +258,15 @@ def sync_filesystem(fd):
         raise OSError(code, os.strerror(code))
 
 
+def sync_store(root):
+    """sync_filesystem for the store at `root`."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        sync_filesystem(fd)
+    finally:
+        os.close(fd)
+
+
 def target_store_root(volume_mountpoint, directory_class=False):
     """Resolve the store root on a target volume.
 

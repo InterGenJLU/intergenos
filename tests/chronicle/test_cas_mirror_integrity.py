@@ -37,6 +37,12 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
+    def _target_reads_back_other_bytes(self):
+        """A backup disk that does not give back what was written to it."""
+        real = _cas.sha256_file
+        return mock.patch.object(_cas, "sha256_file", side_effect=lambda path: (
+            "0" * 64 if "/proc/self/fd/" in str(path) else real(path)))
+
     def _capture(self):
         return self.engine.capture(
             _paths.LAYER_CONFIG_STATE,
@@ -44,11 +50,25 @@ class CasMirrorIntegrityTest(unittest.TestCase):
             reason="mirror integrity",
         )["version_id"]
 
-    def test_corrupt_existing_target_blob_blocks_manifest_commit(self):
+    def test_corrupt_existing_target_blob_is_written_again(self):
         self._preseed_target(b"corrupt")
 
-        with self.assertRaises(_cas.CorruptBlob):
-            self._capture()
+        version = self._capture()
+
+        mirrored = _manifest.find_version(
+            self.target_root, _paths.LAYER_CONFIG_STATE, version
+        )
+        self.assertEqual(
+            _manifest.verify_version(
+                self.target_root, mirrored, self.target_store),
+            (True, []),
+        )
+        self.assertEqual(self.target_store.read_bytes(self.sha), b"mirrored bytes")
+
+    def test_a_target_that_gives_back_other_bytes_gets_no_version(self):
+        with self._target_reads_back_other_bytes():
+            with self.assertRaisesRegex(_cas.CorruptBlob, "read-back"):
+                self._capture()
 
         self.assertEqual(
             _manifest.list_versions(
@@ -57,7 +77,7 @@ class CasMirrorIntegrityTest(unittest.TestCase):
             [],
             "a target manifest must not reference the rejected blob",
         )
-        self.assertEqual(self.target_store.blob_path(self.sha).read_bytes(), b"corrupt")
+        self.assertFalse(self.target_store.exists(self.sha))
 
     def test_healthy_existing_target_blob_can_be_mirrored(self):
         self._preseed_target(b"mirrored bytes")
@@ -74,11 +94,10 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         self.assertTrue(ok, problems)
 
     def test_persistent_mirror_failure_does_not_accumulate_local_versions(self):
-        self._preseed_target(b"corrupt")
-
         for _attempt in range(3):
-            with self.assertRaises(_cas.CorruptBlob):
-                self._capture()
+            with self._target_reads_back_other_bytes():
+                with self.assertRaises(_cas.CorruptBlob):
+                    self._capture()
 
         local_versions = _manifest.list_versions(
             self.local, _paths.LAYER_CONFIG_STATE
@@ -89,11 +108,8 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         self.assertEqual(local_versions, [])
         self.assertEqual(target_versions, [])
         self.assertEqual(list(self.engine.local_store.iter_blobs()), [])
-        self.assertEqual(
-            self.target_store.blob_path(self.sha).read_bytes(), b"corrupt"
-        )
+        self.assertFalse(self.target_store.exists(self.sha))
 
-        self.target_store.blob_path(self.sha).unlink()
         recovered = self._capture()
         local_versions = _manifest.list_versions(
             self.local, _paths.LAYER_CONFIG_STATE
@@ -120,12 +136,10 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         changed = b"changed mirrored bytes"
         self.document.write_bytes(changed)
         changed_sha = _cas.sha256_bytes(changed)
-        corrupt = self.target_store.blob_path(changed_sha)
-        corrupt.parent.mkdir(parents=True, exist_ok=True)
-        corrupt.write_bytes(b"corrupt")
 
-        with self.assertRaises(_cas.CorruptBlob):
-            self._capture()
+        with self._target_reads_back_other_bytes():
+            with self.assertRaises(_cas.CorruptBlob):
+                self._capture()
 
         local_versions = _manifest.list_versions(
             self.local, _paths.LAYER_CONFIG_STATE
@@ -141,9 +155,9 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         )
         self.assertTrue(self.engine.local_store.exists(first_sha))
         self.assertFalse(self.engine.local_store.exists(changed_sha))
-        self.assertEqual(corrupt.read_bytes(), b"corrupt")
+        self.assertFalse(self.target_store.exists(changed_sha))
 
-    def test_partial_target_copy_is_removed_when_a_later_blob_is_corrupt(self):
+    def test_partial_target_copy_is_removed_when_a_later_source_is_corrupt(self):
         extra = self.source / "second"
         extra.write_bytes(b"second mirrored value")
         self.engine.state["target"] = None
@@ -161,9 +175,7 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         copied_sha = files[0]["sha256"]
         corrupt_sha = files[1]["sha256"]
         unrelated_sha = self.target_store.put_bytes(b"unrelated target evidence")
-        corrupt = self.target_store.blob_path(corrupt_sha)
-        corrupt.parent.mkdir(parents=True, exist_ok=True)
-        corrupt.write_bytes(b"corrupt")
+        self.engine.local_store.blob_path(corrupt_sha).write_bytes(b"corrupt")
 
         with self.assertRaises(_cas.CorruptBlob):
             self.engine._mirror_to_target(
@@ -171,7 +183,7 @@ class CasMirrorIntegrityTest(unittest.TestCase):
             )
 
         self.assertFalse(self.target_store.exists(copied_sha))
-        self.assertEqual(corrupt.read_bytes(), b"corrupt")
+        self.assertFalse(self.target_store.exists(corrupt_sha))
         self.assertTrue(self.target_store.exists(unrelated_sha))
         self.assertEqual(
             _manifest.list_versions(
@@ -206,7 +218,6 @@ class CasMirrorIntegrityTest(unittest.TestCase):
         )
 
     def test_local_rollback_cleanup_failure_is_reported(self):
-        self._preseed_target(b"corrupt")
         local_blob = self.engine.local_store.blob_path(self.sha)
         real_unlink = Path.unlink
 
@@ -215,7 +226,8 @@ class CasMirrorIntegrityTest(unittest.TestCase):
                 raise PermissionError("injected local blob refusal")
             return real_unlink(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "unlink", new=refuse_local_blob):
+        with self._target_reads_back_other_bytes(), mock.patch.object(
+                Path, "unlink", new=refuse_local_blob):
             with self.assertRaisesRegex(
                 _engine.EngineError, "local capture rollback failed"
             ):

@@ -47,7 +47,7 @@ DEFAULT_EXCLUDES = (
 
 
 def capture(config_paths, store_root, store, sequence, wall_clock, reason,
-            excludes=DEFAULT_EXCLUDES, store_roots=()):
+            excludes=DEFAULT_EXCLUDES, store_roots=(), confirm=None):
     """Capture a config-state version into the CAS at store_root.
 
     Args:
@@ -58,6 +58,8 @@ def capture(config_paths, store_root, store, sequence, wall_clock, reason,
         sequence, wall_clock, reason: version identity.
         excludes: absolute path prefixes to skip.
         store_roots: additional stores to exclude by held directory identity.
+        confirm: stands right before the version gets its name
+            (manifest.commit_manifest).
 
     Returns:
         the committed version_id.
@@ -87,7 +89,7 @@ def capture(config_paths, store_root, store, sequence, wall_clock, reason,
         _paths.LAYER_CONFIG_STATE, sequence, wall_clock, reason, entries,
         unreadable
     )
-    _manifest.commit_manifest(store_root, m)
+    _manifest.commit_manifest(store_root, m, confirm)
     return m["version_id"]
 
 

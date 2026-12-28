@@ -10,9 +10,14 @@ everything between versions, so sha-keyed dedup is far tighter than hardlink
 trees — and identical bytes are stored exactly once.
 
 Guarantees:
-  * Atomic writes — a blob is written to a temp file in the same shard
-    directory, fsynced, and renamed into place, so a crash never leaves a
-    partially-written blob at its final name.
+  * One sync for a version, not one for each blob — a blob is written to a temp
+    file in the same shard directory and renamed into place. The disk is made
+    to hold all of them at once, right before the version that brought them
+    gets its name (manifest.commit_manifest), so no version ever names a blob
+    the disk does not hold.
+  * A cut in the middle heals — a power cut before that sync can leave a blob
+    under its right name with missing or wrong bytes. No version names it, and
+    whoever stores the same bytes next finds it out and writes it again.
   * Read-back verification at write — immediately after storing, the blob is
     re-read and re-hashed (spec §3.1: catches a target that is already
     failing). A mismatch removes the bad blob and raises.
@@ -22,6 +27,7 @@ Guarantees:
     references (spec §7: a blob is deleted only when unreferenced).
 """
 
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -55,17 +61,21 @@ class ContentStore:
     def __init__(self, store_root):
         self.root = Path(store_root)
         self.cas = _paths.cas_dir(self.root)
+        self.begin()
 
     # -- write ----------------------------------------------------------
 
+    def begin(self):
+        """A version begins: from here on `brought` lists the blobs it alone
+        brought, and `renewed` those it found damaged and wrote again."""
+        self.brought = []
+        self.renewed = []
+
     def _finalize(self, tmp_path, sha):
         dest = _paths.blob_path(self.root, sha)
-        if dest.exists():
-            # Dedup is valid only when the named object still has the bytes
-            # its content address promises.
-            self.require_valid(sha)
-            os.unlink(tmp_path)
-            return sha
+        # Whoever stores bytes asks holds() first, so a blob that stands here
+        # already is a damaged one, and the right bytes go in its place.
+        damaged = dest.exists()
         dest.parent.mkdir(mode=_paths.STORE_DIR_MODE, parents=True,
                           exist_ok=True)
         os.replace(tmp_path, dest)
@@ -78,11 +88,14 @@ class ContentStore:
                 f"target returned {actual} (the destination volume may be "
                 f"failing)"
             )
+        (self.renewed if damaged else self.brought).append(sha)
         return sha
 
     def put_bytes(self, data):
         """Store bytes; return the sha256. Idempotent (dedup)."""
         sha = sha256_bytes(data)
+        if self.holds(sha):
+            return sha
         self.cas.mkdir(mode=_paths.STORE_DIR_MODE, parents=True, exist_ok=True)
         shard = _paths.blob_path(self.root, sha).parent
         shard.mkdir(mode=_paths.STORE_DIR_MODE, parents=True, exist_ok=True)
@@ -90,8 +103,6 @@ class ContentStore:
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
             return self._finalize(tmp, sha)
         except BaseException:
             _silent_unlink(tmp)
@@ -115,8 +126,8 @@ class ContentStore:
         a source that changes between the reads stores nothing. Streamed, so
         arbitrarily large files never load whole into memory."""
         sha = _sha256_fd(src_fd)
-        if self.exists(sha):
-            return self.require_valid(sha)
+        if self.holds(sha):
+            return sha
         shard = _paths.blob_path(self.root, sha).parent
         shard.mkdir(mode=_paths.STORE_DIR_MODE, parents=True, exist_ok=True)
         fd, tmp = _mkstemp_in(shard)
@@ -127,8 +138,6 @@ class ContentStore:
                 for chunk in iter(lambda: os.read(src_fd, _CHUNK), b""):
                     copied.update(chunk)
                     out.write(chunk)
-                out.flush()
-                os.fsync(out.fileno())
             if copied.hexdigest() != sha:
                 raise CorruptBlob(
                     f"the source changed while it was stored: it hashed to "
@@ -162,18 +171,16 @@ class ContentStore:
             return False
         return sha256_file(p) == sha.lower()
 
-    def require_valid(self, sha):
-        """Return sha only when its existing object matches the address."""
-        p = _paths.blob_path(self.root, sha)
-        if not p.exists():
-            raise FileNotFoundError(f"blob {sha} not in store {self.root}")
-        actual = sha256_file(p)
-        if actual != sha.lower():
-            raise CorruptBlob(
-                f"existing blob failed verification in {self.root}: "
-                f"expected {sha.lower()}, found {actual}"
-            )
-        return sha
+    def holds(self, sha):
+        """Whether the store holds the bytes this name promises. Dedup is valid
+        only then: a blob whose bytes are others, or that the disk cannot read
+        any more, is as good as missing to a caller that has the bytes."""
+        try:
+            return self.verify(sha)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            return False
 
     def iter_blobs(self):
         """Yield the sha256 of every stored blob (derived from its path)."""

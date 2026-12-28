@@ -54,7 +54,8 @@ def on_demand_footprint(paths, reason, db_path=None):
     }
 
 
-def capture_from_footprint(footprint, store_root, store, sequence, wall_clock):
+def capture_from_footprint(footprint, store_root, store, sequence, wall_clock,
+                           confirm=None):
     """Capture a restore point from a pkm pre-transaction footprint.
 
     Args:
@@ -63,6 +64,8 @@ def capture_from_footprint(footprint, store_root, store, sequence, wall_clock):
         store_root: the store root to commit under (local-first, spec §10).
         store: a ContentStore at store_root.
         sequence, wall_clock: version identity.
+        confirm: stands right before the version gets its name
+            (manifest.commit_manifest).
 
     Returns:
         the committed version_id.
@@ -103,5 +106,5 @@ def capture_from_footprint(footprint, store_root, store, sequence, wall_clock):
         "db_path": db_path,
         "absent_paths": absent,
     }
-    _manifest.commit_manifest(store_root, m)
+    _manifest.commit_manifest(store_root, m, confirm)
     return m["version_id"]

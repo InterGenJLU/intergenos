@@ -249,8 +249,16 @@ def version_id(manifest):
     return manifest["version_id"]
 
 
-def commit_manifest(store_root, manifest):
-    """Write a manifest commit-last (temp → fsync → no-clobber link).
+def commit_manifest(store_root, manifest, confirm=None):
+    """Write a manifest commit-last (temp → fsync → confirm → no-clobber link).
+
+    The files of a version are written without a sync of their own. `confirm`
+    stands right before the version gets its name: it has the disk hold every
+    one of them, and raises when the disk does not, or when nobody waits for
+    the version any more. A caller that holds the store hands its own; without
+    one the store's filesystem is synced here, so no version can be named
+    ahead of its bytes. That goes for a version that brought no new file, too:
+    those it shares may be from one that was cut off before its sync.
 
     Returns the version_id. After this returns the version is durable and
     visible to list_versions; before it, nothing is.
@@ -267,6 +275,10 @@ def commit_manifest(store_root, manifest):
             json.dump(manifest, f, sort_keys=True, ensure_ascii=True)
             f.flush()
             os.fsync(f.fileno())
+        if confirm is None:
+            _paths.sync_store(store_root)
+        else:
+            confirm()
         try:
             # link() is the no-replace commit point: unlike replace(), it
             # atomically refuses an existing version instead of overwriting it.

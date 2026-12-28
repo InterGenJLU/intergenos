@@ -44,6 +44,7 @@ from . import userdata as _userdata
 # whose journal carries the process's stderr — where an unconfigured logger's
 # warnings go — so the journal is the durable copy of the bounded state record.
 _LOG = logging.getLogger("chronicle.retention")
+_CAPTURE_LOG = logging.getLogger("chronicle.capture")
 
 
 class _StoreTransactionLock:
@@ -390,6 +391,48 @@ class Engine:
                 f"or its connection."))
         return None
 
+    @contextlib.contextmanager
+    def _one_local_version(self):
+        """The writing of one version into the machine's own store. Yields
+        confirm, which stands right before the version gets its name: the disk
+        has taken every file.
+
+        The store is held from before the first write, because a write that
+        fails is told to a descriptor that was open by then. Whatever ends the
+        version takes back the files it alone brought, so that a full disk is
+        not left fuller."""
+        store = self.local_store
+        store.begin()
+        fd = os.open(self.local_root,
+                     os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+
+        def confirm():
+            _paths.sync_filesystem(fd)
+
+        try:
+            yield confirm
+        except BaseException:
+            try:
+                self._discard_unreferenced_blobs(self.local_root, store.brought)
+            except Exception as left:
+                _CAPTURE_LOG.warning(
+                    "The files of a version that was not finished could not "
+                    "all be removed: %s", left)
+            raise
+        finally:
+            os.close(fd)
+        self._say_renewed(store, "the machine's own backup store")
+
+    @staticmethod
+    def _say_renewed(store, where):
+        """A damaged file is mended where its bytes are at hand, never without
+        a word: a power cut leaves some, and so does a disk that is failing."""
+        if store.renewed:
+            _CAPTURE_LOG.warning(
+                "%d file(s) in %s were damaged, as a power cut or a failing "
+                "disk leaves them, and were written again.",
+                len(store.renewed), where)
+
     def _record_failure(self, layer, error):
         """Keep why the newest backup of a layer failed until one succeeds, so
         that status and the window say it: nobody watches a scheduled run. The
@@ -403,7 +446,7 @@ class Engine:
         try:
             self._save_state()
         except OSError as unsaved:
-            logging.getLogger("chronicle.capture").warning(
+            _CAPTURE_LOG.warning(
                 "The failed %s backup could not be noted: %s", layer, unsaved)
 
     def _forget_failure(self, layer):
@@ -589,10 +632,12 @@ class Engine:
         mirror_refused = None
         if layer == _paths.LAYER_CONFIG_STATE:
             paths_set = scope or _configstate.DEFAULT_CONFIG_PATHS
-            vid = _configstate.capture(
-                paths_set, self.local_root, self.local_store, seq, wall, reason,
-                store_roots=self._capture_store_roots(),
-            )
+            with self._one_local_version() as confirm:
+                vid = _configstate.capture(
+                    paths_set, self.local_root, self.local_store, seq, wall,
+                    reason, store_roots=self._capture_store_roots(),
+                    confirm=confirm,
+                )
         elif layer == _paths.LAYER_RESTORE_POINT:
             # pkm's pre-transaction handler hands a footprint dict over; an
             # on-demand capture (no scope, or the CLI's PATH list) gets the
@@ -603,9 +648,11 @@ class Engine:
                     footprint = _restorepoint.on_demand_footprint(scope, reason)
                 except ValueError as error:
                     raise EngineError(str(error)) from error
-            vid = _restorepoint.capture_from_footprint(
-                footprint, self.local_root, self.local_store, seq, wall
-            )
+            with self._one_local_version() as confirm:
+                vid = _restorepoint.capture_from_footprint(
+                    footprint, self.local_root, self.local_store, seq, wall,
+                    confirm=confirm,
+                )
         elif layer == _paths.LAYER_USER_DATA:
             target_root = self.target_root()
             if not target_root:
@@ -644,7 +691,7 @@ class Engine:
                     ) from mirror_error
                 raise
             if mirror_refused:
-                logging.getLogger("chronicle.capture").warning(
+                _CAPTURE_LOG.warning(
                     "Local %s version %s kept, not mirrored: %s",
                     layer, vid, mirror_refused)
         self.state.setdefault("last_capture", {})[layer] = wall
@@ -761,14 +808,12 @@ class Engine:
     def _copy_to_target(self, m, target_root, confirm):
         """Write one local version to the backup disk; returns the blobs made."""
         tstore = _cas.ContentStore(target_root)
-        created = []
+        created = tstore.brought
         try:
             for e in m.get("entries", []):
                 if e.get("type") == _manifest.T_FILE and e.get("sha256"):
                     expected = e["sha256"]
-                    if tstore.exists(expected):
-                        tstore.require_valid(expected)
-                    else:
+                    if not tstore.holds(expected):
                         data = self.local_store.read_bytes(expected)
                         actual = _cas.sha256_bytes(data)
                         if actual != expected:
@@ -777,14 +822,12 @@ class Engine:
                                 f"{expected}, found {actual}"
                             )
                         stored = tstore.put_bytes(data)
-                        created.append(stored)
                         if stored != expected:
                             raise _cas.CorruptBlob(
                                 f"target stored source blob as {stored}: expected "
                                 f"{expected}"
                             )
-            confirm()
-            _manifest.commit_manifest(target_root, m)
+            _manifest.commit_manifest(target_root, m, confirm)
         except Exception as mirror_error:
             try:
                 self._discard_unreferenced_blobs(target_root, created)
@@ -795,6 +838,8 @@ class Engine:
                     f"({type(cleanup_error).__name__}: {cleanup_error})"
                 ) from mirror_error
             raise
+        self._say_renewed(
+            tstore, f"the backup disk at {self.state['target']['mountpoint']}")
         return created
 
     def _absent_words(self):

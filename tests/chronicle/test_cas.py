@@ -55,24 +55,26 @@ class CasTest(unittest.TestCase):
         sha = self.store.put_file(p)
         self.assertEqual(self.store.read_bytes(sha), b"filedata")
 
-    def test_put_bytes_rejects_a_corrupt_existing_blob(self):
+    def test_put_bytes_writes_a_corrupt_existing_blob_again(self):
         payload = b"deduplicated bytes"
         sha = self.store.put_bytes(payload)
+        self.store.begin()
         self.store.blob_path(sha).write_bytes(b"corrupt")
 
-        with self.assertRaises(_cas.CorruptBlob):
-            self.store.put_bytes(payload)
-        self.assertEqual(self.store.blob_path(sha).read_bytes(), b"corrupt")
+        self.assertEqual(self.store.put_bytes(payload), sha)
+        self.assertEqual(self.store.read_bytes(sha), payload)
+        self.assertEqual((self.store.brought, self.store.renewed), ([], [sha]))
 
-    def test_put_file_rejects_a_corrupt_existing_blob(self):
+    def test_put_file_writes_a_corrupt_existing_blob_again(self):
         source = Path(self.tmp) / "source"
         source.write_bytes(b"file payload")
         sha = self.store.put_file(source)
+        self.store.begin()
         self.store.blob_path(sha).write_bytes(b"corrupt")
 
-        with self.assertRaises(_cas.CorruptBlob):
-            self.store.put_file(source)
-        self.assertEqual(self.store.blob_path(sha).read_bytes(), b"corrupt")
+        self.assertEqual(self.store.put_file(source), sha)
+        self.assertEqual(self.store.read_bytes(sha), b"file payload")
+        self.assertEqual((self.store.brought, self.store.renewed), ([], [sha]))
 
     def test_healthy_existing_blobs_remain_unchanged_during_dedup(self):
         payload = b"healthy deduplication"
