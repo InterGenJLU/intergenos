@@ -213,7 +213,10 @@ class Engine:
         p = _paths.state_path(self.local_root)
         default = {"sequence": 0, "pins": [], "target": None,
                    "last_capture": {}, "clock_last_wall": 0,
-                   "clock_skew_events": [], "retention_events": []}
+                   "clock_skew_events": [], "retention_events": [],
+                   # A state that does not say is from an engine that kept no
+                   # note of it, so what it may have left is looked for once.
+                   "unfinished": True}
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -392,15 +395,15 @@ class Engine:
         return None
 
     @contextlib.contextmanager
-    def _one_local_version(self):
+    def _one_local_version(self, waiting=None):
         """The writing of one version into the machine's own store. Yields
         confirm, which stands right before the version gets its name: the disk
-        has taken every file.
+        has taken every file, and whoever waits for the version still does.
 
         The store is held from before the first write, because a write that
         fails is told to a descriptor that was open by then. Whatever ends the
-        version takes back the files it alone brought, so that a full disk is
-        not left fuller."""
+        version takes back the files it alone brought, so that neither a
+        caller that left nor a full disk leaves the system disk fuller."""
         store = self.local_store
         store.begin()
         fd = os.open(self.local_root,
@@ -408,12 +411,16 @@ class Engine:
 
         def confirm():
             _paths.sync_filesystem(fd)
+            if waiting is not None:
+                waiting.still_there()
 
         try:
             yield confirm
         except BaseException:
             try:
                 self._discard_unreferenced_blobs(self.local_root, store.brought)
+                self.state["unfinished"] = False
+                self._save_state()
             except Exception as left:
                 _CAPTURE_LOG.warning(
                     "The files of a version that was not finished could not "
@@ -421,6 +428,7 @@ class Engine:
             raise
         finally:
             os.close(fd)
+        self.state["unfinished"] = False  # saved with the version's time
         self._say_renewed(store, "the machine's own backup store")
 
     @staticmethod
@@ -432,6 +440,37 @@ class Engine:
                 "%d file(s) in %s were damaged, as a power cut or a failing "
                 "disk leaves them, and were written again.",
                 len(store.renewed), where)
+
+    @_state_locked
+    def remove_unfinished(self):
+        """Take away what a version that never got its name left in the
+        machine's own store: its engine was restarted, was killed or lost its
+        power in the middle. No version names those files, and nothing else
+        would ever remove them.
+
+        Every version is written under the lock this holds, so what is found
+        here has no writer. What cannot be removed takes room and nothing
+        else: it is told, and the work goes on."""
+        if not self.state["unfinished"]:
+            return
+        try:
+            for layer in _paths.LOCAL_LAYERS:
+                for left in _paths.versions_dir(self.local_root, layer).glob(
+                        ".tmp-*"):
+                    left.unlink()
+            removed = self._gc(self.local_root)
+        except (EngineError, OSError) as error:
+            _CAPTURE_LOG.warning(
+                "What an unfinished version left in the machine's own backup "
+                "store could not be removed: %s", error)
+            return
+        if removed:
+            _CAPTURE_LOG.warning(
+                "A version was cut off before it was finished. The %d file(s) "
+                "it left in the machine's own backup store are removed.",
+                len(removed))
+        self.state["unfinished"] = False
+        self._save_state()
 
     def _record_failure(self, layer, error):
         """Keep why the newest backup of a layer failed until one succeeds, so
@@ -582,10 +621,12 @@ class Engine:
     # -- capture --------------------------------------------------------
 
     @_state_locked
-    def capture(self, layer, scope=None, reason="", sync=True, estimate=None):
+    def capture(self, layer, scope=None, reason="", sync=True, estimate=None,
+                waiting=None):
         """Take a version of a layer. sync=True blocks and returns the
         version-id; sync=False writes a durable queue intent for off-peak drain
-        and returns the intent id (spec §5)."""
+        and returns the intent id (spec §5). `waiting` (restorepoint.Waiting)
+        is whoever waits for the restore point of a pending transaction."""
         if layer not in _paths.LAYERS:
             raise EngineError(f"unknown layer: {layer}")
         if not sync:
@@ -600,9 +641,13 @@ class Engine:
             result["queue_summary"] = self.queue_status()["summary"]
             return result
         try:
-            vid, refused = self._capture_now(layer, scope, reason)
+            vid, refused = self._capture_now(layer, scope, reason, waiting)
         except TargetAbsent:
             raise  # status says so by itself, for as long as it is so
+        except _restorepoint.CallerGone as gone:
+            # Nobody is left to be told, so the journal is.
+            _CAPTURE_LOG.warning("%s", gone)
+            raise
         except Exception as error:
             if layer in _paths.TARGET_ONLY_LAYERS:
                 self._record_failure(layer, error)
@@ -626,7 +671,10 @@ class Engine:
         m = _manifest.find_version(root, layer, version_id) if root else None
         return list((m or {}).get("unreadable", []))
 
-    def _capture_now(self, layer, scope, reason):
+    def _capture_now(self, layer, scope, reason, waiting=None):
+        if layer in _paths.LOCAL_LAYERS:
+            self.remove_unfinished()
+            self.state["unfinished"] = True  # saved with the number
         seq = self._next_sequence()
         wall = self._wall_clock()
         mirror_refused = None
@@ -644,14 +692,15 @@ class Engine:
             # footprint of no pending transaction: those paths and pkm.db.
             footprint = scope
             if not isinstance(footprint, dict):
+                waiting = None  # no transaction goes on without it
                 try:
                     footprint = _restorepoint.on_demand_footprint(scope, reason)
                 except ValueError as error:
                     raise EngineError(str(error)) from error
-            with self._one_local_version() as confirm:
+            with self._one_local_version(waiting) as confirm:
                 vid = _restorepoint.capture_from_footprint(
                     footprint, self.local_root, self.local_store, seq, wall,
-                    confirm=confirm,
+                    confirm=confirm, waiting=waiting,
                 )
         elif layer == _paths.LAYER_USER_DATA:
             target_root = self.target_root()

@@ -23,6 +23,7 @@ unit-testable without a real socket; serve() is the thin socket loop.
 import grp
 import json
 import os
+import select
 import socket
 import stat
 import struct
@@ -32,6 +33,7 @@ from pathlib import Path
 
 from . import engine as _engine
 from . import paths as _paths
+from . import restorepoint as _restorepoint
 
 # TWO polkit actions, because "may I see whether my backups are healthy" and
 # "may I restore over the filesystem" are not the same question. The recipe
@@ -256,9 +258,11 @@ _VERBS = {
 }
 
 
-def dispatch(engine, request):
+def dispatch(engine, request, waiting=None):
     """Route one request dict to the engine; return a response dict. Never
-    raises — an engine error becomes {"ok": false, "error": ...}."""
+    raises — an engine error becomes {"ok": false, "error": ...}. `waiting`
+    (restorepoint.Waiting) is the caller at the other end; no request can
+    carry one."""
     verb = request.get("verb")
     # isinstance first: _VERBS.get() raises TypeError on an unhashable verb
     # (a JSON object or array), and the in-process CLI path reaches dispatch()
@@ -269,6 +273,8 @@ def dispatch(engine, request):
     method_name, arg_names = spec
     args = request.get("args") or {}
     kwargs = {k: args[k] for k in arg_names if k in args}
+    if waiting is not None and verb == "capture":
+        kwargs["waiting"] = waiting
     try:
         if "paths" in arg_names:
             _engine.Engine._check_restore_paths(kwargs.get("paths"))
@@ -467,6 +473,15 @@ def _send(conn, payload):
         pass
 
 
+def _listens(conn):
+    """A question to ask again and again: is the program at the other end of
+    `conn` still there? One that was ended, or that gave up and closed it, is
+    not. One that only said it will send no more still waits for its answer."""
+    poller = select.poll()
+    poller.register(conn, 0)  # a hang-up is told without being asked for
+    return lambda: not poller.poll(0)
+
+
 def _handle_conn(engine, conn):
     """Serve one request. Authorization happens AFTER the request is read,
     because which authorization is required depends on the verb — a status read
@@ -511,7 +526,7 @@ def _handle_conn(engine, conn):
         _send(conn, {"ok": False, "error": reason})
         return
 
-    response = dispatch(engine, request)
+    response = dispatch(engine, request, _restorepoint.Waiting(_listens(conn)))
     if tier == "read" and response.get("ok"):
         response = dict(response)
         response["result"] = _redact_for_read(verb, response.get("result"))

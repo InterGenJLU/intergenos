@@ -49,6 +49,13 @@ def _sd_notify(state):
 def _config_watch_loop(engine, interval=30):
     """Poll the config set's fingerprint; capture config-state on a change.
     Poll-based (no stdlib inotify); honest 'filesystem watch' per spec §6."""
+    try:
+        # The engine before this one may have been stopped in the middle of a
+        # version: by its own update, or by a power cut.
+        engine.remove_unfinished()
+    except Exception as exc:
+        print(f"what an unfinished version left was not removed: "
+              f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
     paths_set = _configstate.DEFAULT_CONFIG_PATHS
     last_fp = _sentinel.config_set_fingerprint(paths_set)
     while True:

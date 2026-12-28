@@ -25,6 +25,37 @@ from . import paths as _paths
 PKM_DB_PATH = "/var/lib/igos/pkm.db"
 
 
+class CallerGone(Exception):
+    """Whoever asked for a restore point does not wait for it any more."""
+
+
+class Waiting:
+    """Whoever waits for the restore point of a pending transaction.
+
+    The package manager that stopped waiting goes on and replaces the files,
+    and a version finished then would be named "before" while it holds what
+    came after. So `listening()` is asked between files, once more behind the
+    last one, and again right before the version gets its name: every file of
+    a named version was read while the package manager still waited.
+    """
+
+    def __init__(self, listening):
+        self._listening = listening
+        self._done = self._total = 0
+
+    def at(self, done, total):
+        """`done` of `total` files are saved. Raises CallerGone."""
+        self._done, self._total = done, total
+        self.still_there()
+
+    def still_there(self):
+        if not self._listening():
+            raise CallerGone(
+                f"No restore point was saved: the program that asked for it "
+                f"stopped waiting after {self._done:,} of {self._total:,} "
+                f"files. Nothing was recorded.")
+
+
 def on_demand_footprint(paths, reason, db_path=None):
     """The footprint of a restore point taken with no transaction pending.
 
@@ -55,7 +86,7 @@ def on_demand_footprint(paths, reason, db_path=None):
 
 
 def capture_from_footprint(footprint, store_root, store, sequence, wall_clock,
-                           confirm=None):
+                           confirm=None, waiting=None):
     """Capture a restore point from a pkm pre-transaction footprint.
 
     Args:
@@ -66,6 +97,8 @@ def capture_from_footprint(footprint, store_root, store, sequence, wall_clock,
         sequence, wall_clock: version identity.
         confirm: stands right before the version gets its name
             (manifest.commit_manifest).
+        waiting: a Waiting, asked between files, or None for a restore point
+            no transaction waits for.
 
     Returns:
         the committed version_id.
@@ -78,7 +111,9 @@ def capture_from_footprint(footprint, store_root, store, sequence, wall_clock,
     entries = []
     absent = []
     unreadable = []
-    for p in paths:
+    for done, p in enumerate(paths):
+        if waiting is not None:
+            waiting.at(done, len(paths))
         # A path reached through a link, or a FIFO or a device, is recorded as
         # not captured; nothing opens it (capture_entry holds it first).
         try:
@@ -90,6 +125,8 @@ def capture_from_footprint(footprint, store_root, store, sequence, wall_clock,
             absent.append(p)
         else:
             entries.append(e)
+    if waiting is not None:
+        waiting.at(len(paths), len(paths))
 
     reason = footprint.get("reason") or "pre-transaction restore point"
     m = _manifest.build_manifest(
