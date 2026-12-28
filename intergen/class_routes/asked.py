@@ -66,6 +66,30 @@ def frames(thing: str, *questions: str) -> re.Pattern:
     return re.compile("(?:" + "|".join(patterns) + r")(?: please)?")
 
 
+
+def local_route(typed: str) -> str | None:
+    """Which reader answers this entire question if the kind classifier abstained.
+
+    Keep the same frames here and in the routes. A broad subject match could
+    mistake an instruction, another machine or another program for a local fact.
+    """
+    from intergen.class_routes import account, attached_devices, machine_state, packages, this_system
+
+    words = in_short(typed)
+    for route, forms in (
+        ("this_system", (this_system._BACKUP, this_system._RESTORE, this_system._LANGUAGE)),
+        ("account", (account._USERS, account._GUEST, account._GROUPS)),
+        ("attached_devices", (attached_devices._MIC,)),
+        ("machine_state", (machine_state._RESTART,)),
+        ("packages", (packages._PRESENT,)),
+    ):
+        if any(form.fullmatch(words) for form in forms):
+            return route
+    if packages.dated_package(words):
+        return "packages"
+    return None
+
+
 def said(typed: str) -> str:
     """The words of a request in lower case, a space at each side."""
     text = typed.lower().replace("’", "'")

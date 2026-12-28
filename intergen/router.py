@@ -19681,6 +19681,12 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, state, "security_posture", "local", t0,
                     AnswerLinkage(kind="code", renderer="security_posture"))
+        if turn is not None and turn.at_risk is None and not turn.change_step:
+            route = asked.local_route(query)
+            if route:
+                reading = self._class_route(route, turn, query)
+                if reading is not None:
+                    return reading
         return self._try_direct_external(user_input, original_input, t0, turn)
 
     def _personal_schedule(self, text: str, t0: float) -> RouteResult:
