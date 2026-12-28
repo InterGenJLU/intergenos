@@ -14,10 +14,12 @@ for an engine that is stopped in the middle: the next one clears up behind it.
 import errno
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -264,7 +266,9 @@ class Program:
     """The shipped engine as a process of its own, over a scratch store."""
 
     def __init__(self, tmp_path):
-        self.root, self.socket = tmp_path / "local", tmp_path / "run" / "engine.sock"
+        # A socket's name holds 107 bytes, and tmp_path alone can be longer.
+        self.short = Path(tempfile.mkdtemp())
+        self.root, self.socket = tmp_path / "local", self.short / "run" / "engine.sock"
         (tmp_path / "settings").mkdir()
         self.start_line = [
             sys.executable, "-c",
@@ -313,6 +317,7 @@ def program(tmp_path):
     yield made
     if made.process.poll() is None:
         made.stop(signal.SIGKILL)
+    shutil.rmtree(made.short)
 
 
 @pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])

@@ -11,9 +11,11 @@ so the package manager and the engine can be of different releases.
 import contextlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -84,9 +86,11 @@ def lines_for(eng, **request):
 
 
 @pytest.fixture
-def at_socket(tmp_path):
+def at_socket():
     """serve(answer): an engine that answers the next request by `answer(conn)`."""
-    where = str(tmp_path / "engine.sock")
+    # A socket's name holds 107 bytes, and tmp_path alone can be longer.
+    short = tempfile.mkdtemp()
+    where = os.path.join(short, "engine.sock")
     listening = socket.socket(socket.AF_UNIX)
     listening.bind(where)
     listening.listen(1)
@@ -109,6 +113,7 @@ def at_socket(tmp_path):
     for thread in threads:
         thread.join(60)
     listening.close()
+    shutil.rmtree(short)
 
 
 # -- the line, for those who ask --------------------------------------------
