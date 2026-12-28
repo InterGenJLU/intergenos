@@ -14,8 +14,8 @@
       "how do I connect to the internet",
       "how do I get online"
     ],
-    "answer": "Open the menu at the top right of the screen, click the arrow beside **Wi-Fi**, choose your network and type its password. From then on the computer joins it by itself.\n\nIn a terminal, InterGenOS uses **NetworkManager**, so the CLI is `nmcli` (or the menu UI `nmtui`):\n\n```\nnmcli device wifi list                          # scan for networks\nnmcli device wifi connect '<SSID>' password '<password>'\n```\n\nFor an interactive menu instead, just run `nmtui` and pick \"Activate a connection\". On the desktop, use the network icon in the top-right. Saved networks reconnect automatically.",
-    "doc_source": "wiki sysadmin/networking.md",
+    "answer": "Open the menu at the top right of the screen, click the arrow beside **Wi-Fi**, choose your network and type its password. From then on the computer joins it by itself.\n\nIn a terminal, InterGenOS uses **NetworkManager**, so the CLI is `nmcli` (or the menu UI `nmtui`):\n\n```\nnmcli device wifi list                          # scan for networks\nnmcli --ask device wifi connect \"NAME\"\n```\n\nFor an interactive menu instead, just run `nmtui` and pick \"Activate a connection\". On the desktop, use the network icon in the top-right. Saved networks reconnect automatically.\n\nReplace `NAME` with your network name. Enter the password only when prompted.",
+    "doc_source": "wiki sysadmin/networking.md, nmcli(1) options and device wifi connect",
     "requires": [
       "nmcli"
     ]
@@ -88,8 +88,8 @@
       "how do I connect to wifi with nmcli",
       "how do I get on wifi from a terminal"
     ],
-    "answer": "```\nnmcli radio wifi on                             # ensure the radio is on\nnmcli device wifi list                          # list nearby networks\nnmcli device wifi connect \"SSID\" password \"yourpassword\"\nnmcli connection show                           # confirm the connection is active\n```",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "```\nnmcli radio wifi on                             # ensure the radio is on\nnmcli device wifi list                          # list nearby networks\nnmcli --ask device wifi connect \"NAME\"\nnmcli connection show                           # confirm the connection is active\n```\n\nReplace `NAME` with your network name. Enter the password only when prompted.",
+    "doc_source": "tools/intergen-coverage/drafts, nmcli(1) options and device wifi connect",
     "requires": []
   },
   {
@@ -104,8 +104,8 @@
       "my laptop won't connect to the wifi",
       "why does my wifi refuse to connect"
     ],
-    "answer": "The simple things first: in **Settings → Wi-Fi**, see that Wi-Fi is on and Airplane Mode is off. Then choose the network again and type its password with care. If it still refuses, open **Saved Networks**, choose **Forget Network** beside it and connect anew.\n\nIn a terminal you can look closer:\n\n```\nnmcli radio wifi                    # is Wi-Fi enabled? (should say 'enabled')\nnmcli device status                 # is the wifi device 'connected' or 'disconnected'?\nnmcli device wifi list              # does your SSID appear? (weak signal / wrong band?)\nnmcli connection up \"SSID\"          # retry the saved connection\njournalctl -u NetworkManager -b --no-pager | tail -40   # recent NM errors (auth failures show here)\n```\nCommon causes: wrong password (re-run `nmcli device wifi connect ... password ...`), Wi-Fi radio off\n(`nmcli radio wifi on`), or driver/firmware — `linux-firmware` and `wireless-regdb` ship, so most adapters work.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "The simple things first: in **Settings → Wi-Fi**, see that Wi-Fi is on and Airplane Mode is off. Then choose the network again and type its password with care. If it still refuses, open **Saved Networks**, choose **Forget Network** beside it and connect anew.\n\nIn a terminal you can look closer:\n\n```\nnmcli radio wifi                    # is Wi-Fi enabled? (should say 'enabled')\nnmcli device status                 # is the wifi device 'connected' or 'disconnected'?\nnmcli device wifi list              # does your SSID appear? (weak signal / wrong band?)\nnmcli connection up \"SSID\"          # retry the saved connection\njournalctl -u NetworkManager -b --no-pager | tail -40   # recent NM errors (auth failures show here)\n```\nCommon causes: wrong password (re-run `nmcli --ask device wifi connect \"NAME\"`), Wi-Fi radio off\n(`nmcli radio wifi on`), or driver/firmware — `linux-firmware` and `wireless-regdb` ship, so most adapters work.\n\nReplace `NAME` with your network name. Enter the password only when prompted.",
+    "doc_source": "tools/intergen-coverage/drafts, nmcli(1) options and device wifi connect",
     "requires": []
   },
   {
