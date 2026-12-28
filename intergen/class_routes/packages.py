@@ -558,8 +558,54 @@ def of_it(router, turn, tell, called: str):  # noqa: ANN001, ANN201
     return told and asked.answered(router, turn, told, "packages", ("package", name))
 
 
+# A version question about the mail program supplied with the desktop asks
+# about Thunderbird, not a package called "mail" or the webmail in a browser.
+_MAIL = r"(?:the |my )?(?:e-?mail|mail) (?:program|app|client)"
+_MAIL_VERSION = re.compile(
+    rf"(?:(?:what(?:'s| is)? |which )?(?:the )?version of {_MAIL}{_HERE}"
+    rf"|(?:what(?:'s| is)? |which )?{_MAIL} version{_HERE})" + _CLOSES)
+_EDITION = re.compile(
+    rf"(?:which {_THE}(?P<program>firefox|thunderbird) (?:do i have|is installed|am i using)"
+    rf"|(?:what|which) version of {_THE}(?P<version>firefox|thunderbird) is on "
+    r"(?:this|my|the) (?:computer|machine|system|laptop|pc|box))" + _CLOSES)
+_BOX = re.compile(
+    rf"(?P<before>is |(?:if |whether )?|do i (?:already )?have ){_THE}{_NAME}"
+    r"(?P<after> (?:is )?(?:already )?installed)? on (?:this|my|the) box")
+
+
+def _installed_here(text: str) -> str | None:
+    if _MAIL_VERSION.fullmatch(text):
+        return "thunderbird"
+    edition = _EDITION.fullmatch(text)
+    if edition:
+        return edition["program"] or edition["version"]
+    box = _BOX.fullmatch(text)
+    if box and (box["after"] or box["before"].startswith("do i ")):
+        return box["name"]
+    return None
+
+
+def _local_release(record, name: str) -> str | None:  # noqa: ANN001
+    """Report the installed build only, without consulting a repository."""
+    try:
+        row = record.installed(name)
+    except package_questions.RecordUnreadable:
+        return f"I couldn't read the installed version of {name}, so check `pkm info {name}` in a terminal."
+    if row is None:
+        if name not in ("firefox", "thunderbird", "vlc"):
+            return None
+        return f"pkm has no installed package named {name} on record."
+    release = row.get("payload_version") or _release(row)
+    return f"{name} {asked.plain(str(release))} is installed on this machine."
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     record, told, names = router._pkm_record, asked.ran_nothing(router, "this machine's packages"), []
+    name = _installed_here(asked.in_short(typed))
+    if name:
+        said = told or _local_release(record, name)
+        if said:
+            return asked.answered(router, turn, said, "packages", ("package", name))
     own = package_questions.asked(typed)
     if own is not None and (own[0] != "availability_if_known"
                             or package_questions.availability_answer(own[1], record, said_absent=False) is not None):
