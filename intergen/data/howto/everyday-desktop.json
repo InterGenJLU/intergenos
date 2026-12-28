@@ -263,7 +263,7 @@
       "how do I get a taskbar",
       "how do I add an app to my favorites"
     ],
-    "answer": "Press Super+A to see all your programs, right-click the one you want and choose Pin to Dock. In the dock, right-click and choose Unpin to remove it. Super is the key with the Windows logo on most keyboards.\n\nTo hide, move or shrink the dock, open **Extensions** from your apps and then the settings of **Dash to Dock**: **Intelligent autohide** hides the dock while a window is in its place.\n\nFor no dock at all, or for a taskbar with a start menu, open **InterGenOS Welcomer** and choose another arrangement on its **Layout** page.",
+    "answer": "Press **Super+A** to see all your programs, right-click the one you want and choose Pin to Dock. In the dock, right-click and choose Unpin to remove it. Super is the key with the Windows logo on most keyboards.\n\nTo hide, move or shrink the dock, open **Extensions** from your apps and then the settings of **Dash to Dock**: **Intelligent autohide** hides the dock while a window is in its place.\n\nFor no dock at all, or for a taskbar with a start menu, open **InterGenOS Welcomer** and choose another arrangement on its **Layout** page.",
     "doc_source": "GNOME Shell 49; dash-to-dock settings; assets/intergen-welcome/intergen-welcome.py; Dash to Dock, docking.js",
     "requires": []
   },
