@@ -1479,8 +1479,14 @@ _OTHER_SOURCE = re.compile(
     r"\b(?:remote|other|another machine|elsewhere|server|vm|virtual machine|disk|phone|camera|webcam)\b", re.I)
 
 
+# "Can you snap a window to the left" places a window, it takes no picture of one.
+_PLACES_A_WINDOW = re.compile(
+    r"\bsnap\w*\b[^.?!]*\bwindows?\b[^.?!]*\b(?:left|right|top|bottom|sides?|edges?|corners?|half|halves|next to|apart|together)\b"
+    r"|\bsnap\w*\s+(?:(?:my|the|a|two|both|all)\s+)?windows\b", re.I)
+
+
 def _local_surface(clause: str) -> bool:
-    return not _OTHER_SOURCE.search(clause) and not another_place_named(clause)
+    return not _OTHER_SOURCE.search(clause) and not _PLACES_A_WINDOW.search(clause) and not another_place_named(clause)
 
 
 def wants_one_capture(text: str) -> bool:
@@ -1492,8 +1498,9 @@ def wants_one_capture(text: str) -> bool:
 
 def asks_to_read_capture(text: str) -> bool:
     """A request for a new local picture plus a question about its contents."""
-    if not re.search(r"\b(?:screen(?:shot|grab|capture)?|snapshot|desktop|display|monitor|window|app|application)\b",
-                     text, re.I):
+    if (_PLACES_A_WINDOW.search(text)
+            or not re.search(r"\b(?:screen(?:shot|grab|capture)?|snapshot|desktop|display|monitor|window|app|application)\b",
+                             text, re.I)):
         return False
     from intergen.decomposer import _SENTENCE_END
     from intergen.request_asked import asks_for_an_act

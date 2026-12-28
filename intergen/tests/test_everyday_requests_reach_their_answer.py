@@ -556,6 +556,15 @@ def test_a_folders_name_of_several_words_is_read_whole(monkeypatch, tmp_path, sa
     assert (offer and offer["display"]) == (made and made.format(home=tmp_path)), offer
 
 
+@pytest.mark.parametrize("said, a_picture", [
+    ("can you snap a window to the left", False), ("snap this window to the right", False), ("snap two windows side by side", False),
+    ("snap a picture of the window", True), ("take a screenshot of the window", True), ("snap a screenshot", True)])
+def test_a_window_put_to_one_side_is_no_picture(machine, said, a_picture):  # noqa: F811
+    machine._fresh("")
+    machine.router.route(said)
+    assert any(call == "take_screenshot" or "take_screenshot" in str(call) for call in _calls(machine)) == a_picture, said
+
+
 def test_the_camera_is_named_as_it_is_used():
     """A picture from the camera is one of the assistant's tools, behind a yes."""
     from types import SimpleNamespace
