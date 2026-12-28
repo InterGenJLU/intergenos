@@ -1137,8 +1137,13 @@ def describe_call(tool_call: "ToolCall",
         argv = (resolved or program, *words[1:])
         from intergen.safety import what_a_command_sends
         sends = what_a_command_sends(command)
+        replacement = ""
+        if (words[:-2] in (["mv", "-T", "--update=all", "--"],
+                           ["cp", "-T", "-P", "--remove-destination", "--"])
+                and all(os.path.isabs(path) for path in words[-2:])):
+            replacement = f" This will replace {words[-1]!r} if it exists."
         return ActDescription(
-            f"Run {shlex.join(argv)} as its own short-lived process."
+            f"Run {shlex.join(argv)} as its own short-lived process.{replacement}"
             + (f" {sends}" if sends else ""),
             (argv,), root)
     if name == "write_file":
