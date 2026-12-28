@@ -10,7 +10,7 @@ FACTS = (
      "based on Debian, Ubuntu, Fedora or Arch.",
      "README.md, intergen/data/howto/intergenos.json"),
     ("InterGenOS is a curated rolling distribution. Updates arrive in tested batches with no fixed "
-     "schedule. Only the latest release gets support.",
+     "schedule. Only the latest release gets support, and there is no long-term support (LTS) release.",
      "docs/release-policy.md"),
     ("The package manager is pkm. It checks the signature on the package index and matches "
      "downloaded archives against SHA-256 checksums in that index.",
@@ -18,10 +18,10 @@ FACTS = (
     ("InterGenOS uses its own repository. It does not ship Flatpak or Snap or install packages from "
      "the Arch User Repository (AUR).",
      "docs/users/desktop-experience.md, intergen/data/howto/pkm.json"),
-    ("The standard desktop is GNOME on Wayland. The init system and service manager is systemd.",
+    ("The standard desktop is GNOME on Wayland, not on X11. The init system and service manager is systemd.",
      "installer/data/install-schema.yaml, packages/core/systemd/package.yml"),
     ("The installation image needs an x86-64-v2 or newer x86-64 processor and UEFI. It cannot boot "
-     "on ARM devices such as a Raspberry Pi.",
+     "on a 32-bit PC or on ARM devices such as a Raspberry Pi.",
      "docs/getting-started.md, scripts/chroot-enter.sh"),
     ("Forge erases the selected disk and formats the root filesystem as ext4. It cannot install "
      "alongside Windows on that disk.",

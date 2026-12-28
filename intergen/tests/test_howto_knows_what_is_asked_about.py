@@ -273,6 +273,12 @@ def both_floors():
     ("how do I set up a vpn", "net-vpn", "A VPN sends this computer's traffic through another network"),
     ("how do I encrypt a usb stick", "disk-encrypt-a-usb-stick", "**This erases everything on the stick.**"),
     ("how do I turn the volume down", "desktop-volume", "Use the volume keys on the keyboard"),
+    # Three real models said "Yes, the OS uses X11 by default", "compatible with a 32-bit PC" and "Disk encryption is standard".
+    ("is this OS using X11 by default", "igos-desktop-session", "InterGenOS uses **GNOME 49** with **Wayland** by default."),
+    ("is InterGenOS compatible with a 32 bit PC", "igos-processors", "This release is for PCs with an **x86-64-v2** or newer"),
+    ("is disk encryption standard on this distro", "igos-fde-luks", "Full-disk encryption uses **LUKS**. It is your choice and not the default"),
+    ("is there long term support for this distro", "igos-release-support", "InterGenOS supports only the latest release."),
+    ("is the code of InterGenOS proprietary", "igos-open-source", "InterGenOS is open source"),
     ("can this computer hear me", "desktop-is-anything-listening", "Nothing that comes with InterGenOS waits for your voice"),
     ("is something using my mic", "desktop-is-anything-listening", "Nothing that comes with InterGenOS waits for your voice"),
     ("how do I turn off my microphone", "desktop-mute-microphone", "Open **Settings → Sound**. Under **Input**"),

@@ -17,7 +17,7 @@ def manual():
     ("what desktop does this distribution ship with", "Wayland"),
     ("is a firewall enabled out of the box on InterGenOS", "nftables"),
     ("what firewall is included with this operating system", "nftables"),
-    ("is disk encryption standard on this distro", "LUKS"),
+    ("which file system does this distro install on", "ext4"),
 ])
 def test_the_model_receives_defaults_instead_of_live_values(machine, monkeypatch, manual, question, fact):
     machine._fresh("")

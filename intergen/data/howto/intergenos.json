@@ -74,9 +74,15 @@
       "how to turn on LUKS encryption",
       "is my disk encrypted",
       "how do I enable disk encryption",
-      "how do I set up TPM auto-unlock for my encrypted disk"
+      "how do I set up TPM auto-unlock for my encrypted disk",
+      "is the disk encrypted by default",
+      "is disk encryption standard on this distro",
+      "is drive encryption optional on this distro",
+      "does this OS use LUKS for disk encryption",
+      "what does InterGenOS encrypt during installation",
+      "does intergenos support full disk encryption"
     ],
-    "answer": "Full-disk encryption uses **LUKS** and is set up **during the Forge install** — tick the encryption option and choose a passphrase. Once installed, the disk is unlocked by that passphrase at boot, before the system starts. **TPM2 auto-unlock is not offered in this release:** there is no TPM-based automatic unlocking of the disk, and none by a FIDO2 token; the passphrase is the only way.\n\nIt has to be chosen at install time because it encrypts the whole root filesystem; you can't retro-fit it onto an unencrypted install without reinstalling. To check whether a disk is encrypted, `lsblk` shows a `crypt` layer over the partition. Manage the LUKS volume (e.g. add a recovery key) with `cryptsetup`.",
+    "answer": "Full-disk encryption uses **LUKS**. It is your choice and not the default: it is set up **during the Forge install**, where you tick the encryption option and choose a passphrase. The root filesystem is encrypted, the small boot partition stays readable. Once installed, the disk is unlocked by that passphrase at boot, before the system starts. **TPM2 auto-unlock is not offered in this release:** there is no TPM-based automatic unlocking of the disk, and none by a FIDO2 token; the passphrase is the only way.\n\nIt has to be chosen at install time because it encrypts the whole root filesystem; you can't retro-fit it onto an unencrypted install without reinstalling. To check whether a disk is encrypted, `lsblk` shows a `crypt` layer over the partition. Manage the LUKS volume (e.g. add a recovery key) with `cryptsetup`.",
     "doc_source": "wiki install/disk-encryption.md",
     "requires": []
   },
@@ -221,7 +227,9 @@
       "can I see your source code",
       "is this free software",
       "what license is it under",
-      "what licence covers this distro"
+      "what licence covers this distro",
+      "what licence does this system use",
+      "is the code of InterGenOS proprietary"
     ],
     "answer": "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code, change it and redistribute it under **GPL-3.0-or-later**. The [project source](https://github.com/InterGenJLU/intergenos) includes InterGen, **pkm**, the **Forge** installer and the build system.\n\nOther components have their own licenses. The local models in InterGen’s manifest use Apache-2.0. Some device firmware is proprietary. A download helper such as **steam** fetches a separate program only after you accept the vendor’s terms.",
     "doc_source": "README.md, Legal, docs/governance/license-policy.md, intergen/data/models-manifest.json and packages/extra/steam/package.yml",
@@ -351,7 +359,9 @@
     "triggers": [
       "how long is this release supported",
       "when does support for this version end",
-      "does InterGenOS have LTS releases"
+      "does InterGenOS have LTS releases",
+      "is there long term support for this distro",
+      "is this an LTS release"
     ],
     "answer": "InterGenOS supports only the latest release. There is no fixed end-of-life date. When a new release comes out, support moves to it. The project does not backport fixes to older releases or offer a separate long-term support line.\n\nSee **Release Notes → How updates reach you** in the manual. To check which release was installed, look at `PRETTY_NAME` in `/etc/os-release` and compare it with the latest release announcement. That label alone does not show whether all updates are installed.",
     "doc_source": "wiki release-notes/README.md; docs/release-policy.md",
@@ -665,7 +675,9 @@
       "is the default desktop gnome or kde",
       "does this distro use wayland",
       "is the desktop running x11 or wayland",
-      "which desktop environment comes with intergenos"
+      "which desktop environment comes with intergenos",
+      "is this OS using X11 by default",
+      "does this system use X11 or Wayland"
     ],
     "answer": "InterGenOS uses **GNOME 49** with **Wayland** by default. To check the session you’re using, open **Terminal** on the desktop and run `echo \"$XDG_SESSION_TYPE\"`. Look for `wayland` or `x11`. A blank result doesn’t identify the session.",
     "doc_source": "docs/users/desktop-experience.md, The Wayland Posture and systemd pam_systemd(8)",
@@ -715,7 +727,9 @@
       "can i install this on an arm laptop",
       "which processors are supported",
       "is there a raspberry pi version",
-      "will it run on a 32 bit computer"
+      "will it run on a 32 bit computer",
+      "is InterGenOS compatible with a 32 bit PC",
+      "is there a 32 bit version"
     ],
     "answer": "This release is for PCs with an **x86-64-v2** or newer x86-64 processor and UEFI firmware with Secure Boot support. The image won’t boot on a 32-bit PC or an ARM device such as a Raspberry Pi.",
     "doc_source": "README.md, x86_64 UEFI live ISO and docs/getting-started.md, Hardware Requirements",
