@@ -75,3 +75,14 @@ def test_the_assistants_own_turn_keeps_priority(router, monkeypatch):
     monkeypatch.setattr(router, "_turn_is_of_the_assistant", True)
     monkeypatch.setattr(the_assistant, "told_to_the_model", lambda r, q: "Assistant facts")
     assert router._grounding_of("Who makes it?") == ("Assistant facts", "the_assistant", None, None)
+
+
+def test_a_tentative_assistant_label_does_not_hide_the_named_os(router, monkeypatch):
+    from intergen.class_routes import the_assistant
+
+    question = "Who is responsible for developing this OS?"
+    monkeypatch.setattr(router, "_turn_is_of_the_assistant", True)
+    assert the_assistant.told_to_the_model(router, question) is None
+    block, kind, citation, passage = router._grounding_of(question, page=PAGE)
+    assert "InterGenJLU leads" in block and block.endswith(PAGE[0])
+    assert (kind, citation, passage) == ("wiki", *PAGE[1:])

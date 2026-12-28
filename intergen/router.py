@@ -17149,7 +17149,7 @@ class ConversationRouter(RouterInterface):
     def _distribution_facts(self, question: str) -> str | None:
         """Only an unambiguous question about the release can displace a reading."""
         from intergen.class_routes import the_distribution
-        if _asks_how(question) or getattr(self, "_turn_is_of_the_assistant", False):
+        if _asks_how(question):
             return None
         earlier = getattr(self, "_turn_previous_ask", "") or getattr(self, "_compound_earlier_parts", ())
         return the_distribution.told_to_the_model(question, behind_talk=bool(earlier))
