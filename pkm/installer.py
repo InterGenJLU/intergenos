@@ -738,7 +738,8 @@ def set_unowned_files_question(question, *, assume_yes=False):
     _REPLACEMENT_ASSUME_YES = assume_yes
 
 
-def files_no_record_owns(db, root, file_list, not_placed=(), besides=None):
+def files_no_record_owns(db, root, file_list, not_placed=(), besides=None,
+                         *, link_targets=None, replacing=None):
     """The files of ``file_list`` that are on the disk already and that no
     installed package's record owns: what this install would lay its own
     files over without anybody having been told.
@@ -747,10 +748,13 @@ def files_no_record_owns(db, root, file_list, not_placed=(), besides=None):
     replaced), nor are the paths this install does not place (``not_placed``:
     a protected configuration file stays as the person left it), nor the
     compiled caches under __pycache__, which pkm clears before every deploy
-    and the interpreter rewrites.
+    and the interpreter rewrites. A symbolic link already carrying the
+    incoming target is unchanged. During replacement the outgoing text
+    manifest can also establish ownership of a link.
     """
     root = Path(root)
     skip = {str(entry).strip("/") for entry in not_placed}
+    manifest_paths = None
     found = []
     for entry in file_list:
         rel = entry.strip("/")
@@ -761,7 +765,21 @@ def files_no_record_owns(db, root, file_list, not_placed=(), besides=None):
         target = root / rel
         if not os.path.lexists(target):
             continue
-        if os.path.isdir(target) and not os.path.islink(target):
+        if os.path.islink(target):
+            # Compare link text, never the object a chain of links reaches.
+            if link_targets is not None and link_targets.get(rel) == os.readlink(target):
+                continue
+            if replacing:
+                # Removal also honors the outgoing text manifest, including
+                # links to directories absent from the database file rows.
+                if manifest_paths is None:
+                    from .remover import PackageRemover
+                    row = db.get_installed(replacing) or {}
+                    manifest_paths = PackageRemover(db, root)._manifest_recorded_paths(
+                        replacing, row.get("version"))
+                if rel in manifest_paths:
+                    continue
+        elif os.path.isdir(target):
             continue
         if _a_package_owns(db, rel, besides=besides):
             continue
@@ -976,7 +994,16 @@ def _beneath_a_shipped_link(landings):
     )
 
 
-def _archive_kinds(archive_path, root, name):
+def _symlink_target(rel, link, root_level, remaps):
+    """Apply the deployment rewrites before tarfile filters a symbolic link."""
+    if link.startswith("/"):
+        return os.path.relpath(link.lstrip("/") or ".", os.path.dirname(rel) or ".")
+    if root_level and link:
+        return _member_target_path(link, remaps) or link
+    return link
+
+
+def _archive_kinds(archive_path, root, name, *, link_targets=None):
     """An archive's non-directory entries as they will land on ``root``, read
     from its headers without extracting or writing anything, and the
     predecessors its staged manifest declares it supersedes.
@@ -1005,10 +1032,18 @@ def _archive_kinds(archive_path, root, name):
                    or _beneath_a_shipped_link(landings))
         if refused:
             raise _ArchiveRefused(refused)
-        for member, rel, kind, _ in landings:
+        for member, rel, kind, link in landings:
             if rel is None or kind == "dir" or _is_archive_metadata(rel):
                 continue
             kinds[rel] = "link" if kind == "link" else "file"
+            if link_targets is not None:
+                if kind == "link":
+                    root_level = "/" not in _member_target_path(member.name, {})
+                    # tarfile.data_filter normalizes the rewritten target.
+                    link_targets[rel] = os.path.normpath(
+                        _symlink_target(rel, link, root_level, remaps))
+                else:
+                    link_targets.pop(rel, None)
             leaf = rel[len(manifest_dir):]
             if (member.isfile() and rel.startswith(manifest_dir)
                     and "/" not in leaf and leaf.startswith(f"{name}-")):
@@ -1210,27 +1245,6 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         # repeated line could say nothing more about one very large entry.
         return meter
 
-    def _strip_dot_slash(name):
-        """Strip leading './' from tar member names so prefix logic is uniform."""
-        return name[2:] if name.startswith("./") else name
-
-    def _abs_symlink_to_relative(member_name, link_target):
-        """Convert an absolute symlink target to a relative target that
-        resolves to the same SYSTEM-rooted path when the target is booted.
-
-        Example: member at './var/lib/dbus/machine-id' with target
-        '/etc/machine-id' becomes '../../../etc/machine-id', which resolves
-        to '<dest>/etc/machine-id' at extraction time AND resolves to
-        '/etc/machine-id' once the target is booted as root.
-        """
-        member_stripped = _strip_dot_slash(member_name)
-        member_dir = os.path.dirname(member_stripped)
-        # link_target is absolute like '/etc/machine-id'; strip leading /
-        target_stripped = link_target.lstrip("/")
-        # Compute relative path from member's directory to the target.
-        # os.path.relpath handles the ../ chain correctly.
-        return os.path.relpath(target_stripped, member_dir or ".")
-
     def counted_members(members):
         # Count headers, not calls to the filter. tarfile can filter a
         # directory again when restoring its attributes after extraction.
@@ -1320,8 +1334,7 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
                 member.linkname = ""
 
         # Hardlinks + same-tree relative symlinks: remap linkname too.
-        # Absolute-target symlinks are handled separately below
-        # (Relaxation #1).
+        # Absolute symlink targets become relative to the deployed parent.
         #
         # The two kinds do NOT get the same treatment, because their
         # linknames are not the same kind of path.
@@ -1345,24 +1358,13 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         # it. The depth is read from the member's path BEFORE the remap (the
         # same function with no remaps, above the rename) — remapping turns a
         # one-segment name into two.
-        if (
-            member.linkname
-            and not member.linkname.startswith("/")
-            and (not member.issym() or _is_root_level)
-        ):
+        if member.issym():
+            member.linkname = _symlink_target(
+                member.name, member.linkname, _is_root_level, usrmerge_remaps)
+        elif member.linkname and not member.linkname.startswith("/"):
             remapped_link = _member_target_path(member.linkname, usrmerge_remaps)
             if remapped_link is not None:
                 member.linkname = remapped_link
-
-        # Relaxation #1: absolute-symlink rewrite. data_filter rejects
-        # absolute linkname targets because at extraction time they
-        # would resolve OUTSIDE dest. We rewrite to relative form that
-        # resolves WITHIN dest while preserving runtime semantics (same
-        # resolved path once the target is booted as root).
-        if member.issym() and member.linkname.startswith("/"):
-            member.linkname = _abs_symlink_to_relative(
-                member.name, member.linkname,
-            )
 
         result = tarfile.data_filter(member, path)
         # Unlink-before-write. data_filter has now confirmed this member
@@ -2844,8 +2846,9 @@ class PackageInstaller:
             # same kind at a shared path is co-ownership as designed (the
             # second-pass and bootstrap twins ship their package's paths), and
             # each co-owner is named with its count below, never silently.
+            staged_kinds = _staged_kinds(staging)
             kind_changes, co_owned = self._paths_other_packages_own(
-                name, _staged_kinds(staging),
+                name, staged_kinds,
                 exempt={p["name"] for p in predecessors_to_supersede},
             )
             if kind_changes:
@@ -2915,8 +2918,12 @@ class PackageInstaller:
             if stopped is not None:
                 retry_files = set(journal.file_entries(stopped))
                 retry_files.difference_update(stopped.get("pre_existing", ()))
+            # The staged kind map includes links to directories, even when
+            # the file list used for registration has no row for them.
             unowned = files_no_record_owns(
-                self.db, self.root, file_list,
+                self.db, self.root, sorted(staged_kinds),
+                link_targets={path: os.readlink(staging / path)
+                              for path, kind in staged_kinds.items() if kind == "link"},
                 not_placed=(_ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
                             | set(config_plan["protect"]) | retry_files),
                 besides=None if old_row else name)
@@ -4147,8 +4154,10 @@ class PackageInstaller:
         _, refusal = archive_preflight(replacing, archive_path, root=self.root)
         if refusal:
             return refusal
+        link_targets = {}
         try:
-            kinds, supersedes = _archive_kinds(archive_path, self.root, name)
+            kinds, supersedes = _archive_kinds(
+                archive_path, self.root, name, link_targets=link_targets)
         except _ArchiveRefused as refused:
             return f"Refusing to install {name}: {refused}. Nothing was changed."
         exempt = {replacing}
@@ -4171,7 +4180,8 @@ class PackageInstaller:
         # lookup per file. Other packages' claims still count as usual.
         known = {f["path"].strip("/") for f in owned}
         unowned = files_no_record_owns(
-            self.db, self.root, (path for path in kinds if path not in known))
+            self.db, self.root, (path for path in kinds if path not in known),
+            link_targets=link_targets, replacing=replacing)
         if any(path.startswith("etc/") for path in unowned):
             # Only a collision under /etc needs the incoming bytes to
             # distinguish a replacement from a protected configuration.

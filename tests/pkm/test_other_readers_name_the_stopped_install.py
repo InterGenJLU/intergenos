@@ -99,7 +99,8 @@ class ReaderRecovery(harness.Recovery):
         with patch.object(harness.subprocess, 'run', private_mounts):
             return self.run(args, **kwargs)
 
-    def add_archive(self, name, version='1.0', depends=(), hook=False, extra_files=None):
+    def add_archive(self, name, version='1.0', depends=(), hook=False, extra_files=None,
+                    links=None):
         archive = self.work / f'{name}-{version}-1.igos.tar.gz'
         with tarfile.open(archive, 'w:gz') as stream:
             members = {'.PKGINFO': (
@@ -116,6 +117,11 @@ class ReaderRecovery(harness.Recovery):
                 entry.mode = 0o755 if path.startswith('.scripts/') else 0o644
                 entry.size = len(data)
                 stream.addfile(entry, io.BytesIO(data))
+            for path, target in (links or {}).items():
+                entry = tarfile.TarInfo(path)
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = target
+                stream.addfile(entry)
         data = archive.read_bytes()
         self.spec['archives'][name] = [
             '/work/' + archive.name, hashlib.sha256(data).hexdigest(), len(data)]
@@ -353,6 +359,67 @@ def test_the_replacement_question_precedes_removal(tmp_path, command, answer):
         assert db.get_files('app') == files
     finally:
         db.close()
+
+
+@pytest.mark.parametrize('command', ['upgrade', 'reinstall'])
+@pytest.mark.parametrize('case', ['same', 'absolute', 'changed', 'dropped', 'foreign'])
+def test_directory_links_are_checked_before_removal(tmp_path, command, case):
+    from pkm.database import PackageDB
+
+    recovery = ReaderRecovery(tmp_path)
+    path = 'usr/share/shortcut'
+    link = recovery.root / path
+    recovery.add_archive('app', links={path: 'app'} if case != 'foreign' else {})
+    first = recovery.run(['--root', '/work/root', 'install', 'app'])
+    assert first.returncode == 0, first
+    if case == 'foreign':
+        link.symlink_to('app')
+    assert link.is_dir() and link.readlink() == Path('app')
+    if case in ('changed', 'dropped'):
+        # Older builds list the directory link in the text manifest only.
+        manifest = recovery.root / 'var/lib/igos/packages/app-1.0'
+        with manifest.open('a') as f:
+            f.write(path + '/\n')
+        db = PackageDB(recovery.root / 'var/lib/igos/pkm.db', root=str(recovery.root))
+        try:
+            db.set_manifest_sha256('app', hashlib.sha256(manifest.read_bytes()).hexdigest())
+            assert path not in {f['path'].rstrip('/') for f in db.get_files('app')}
+        finally:
+            db.close()
+
+    version = '2.0' if command == 'upgrade' else '1.0'
+    target = 'app' if case in ('same', 'absolute') else 'other'
+    incoming = '/usr/share/app' if case == 'absolute' else target
+    recovery.add_archive('app', version, extra_files={'usr/share/other/x': b'x'},
+                         links={} if case == 'dropped' else {path: incoming})
+    answers = b'y\nn\n' if command == 'upgrade' else b'n\n'
+    done = recovery.root_command([command, 'app'], answers=answers)
+    said = done.stdout + done.stderr
+    if case == 'foreign':
+        assert done.returncode != 0 and 'Replace them with' in said, said
+        assert 'BEGIN remove' not in said
+        assert link.readlink() == Path('app')
+    else:
+        assert done.returncode == 0 and 'Replace them with' not in said, said
+        if case == 'dropped':
+            assert not link.is_symlink()
+        else:
+            assert link.is_dir() and link.readlink() == Path(target)
+    recovery.installed(['app'])
+
+
+@pytest.mark.parametrize('target', ['app', 'private'])
+def test_install_asks_only_for_a_different_directory_link(tmp_path, target):
+    recovery = ReaderRecovery(tmp_path)
+    path = 'usr/share/shortcut'
+    link = recovery.root / path
+    (link.parent / target).mkdir(parents=True)
+    link.symlink_to(target)
+    recovery.add_archive('app', links={path: 'app'})
+    done = recovery.run(['--root', '/work/root', 'install', 'app'], answers=b'n\n')
+    assert ('Replace them with' in done.stdout) == (target != 'app'), done
+    assert (done.returncode == 0) == (target == 'app'), done
+    assert link.readlink() == Path(target)
 
 
 def test_an_explicit_yes_allows_a_noninteractive_upgrade(tmp_path):
