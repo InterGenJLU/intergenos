@@ -44,12 +44,17 @@ def published_recipes(root=ROOT):
 def gaps(changelog, advisories, recipes):
     """What the newest changelog section names and the advisory file does not list, one sentence each."""
     newest = re.split(r"^## ", changelog, flags=re.M)[1]
-    security = "".join(s for s in re.split(r"^### ", newest, flags=re.M) if s.startswith("Security"))
+    parts = re.split(r"^### ", newest, flags=re.M)
+    security = "".join(s for s in parts if s.startswith("Security"))
+    still_open = set(NUMBER.findall("".join(s for s in parts if s.startswith("Known limits"))))
+    repaired = set(NUMBER.findall("".join(s for s in parts if not s.startswith("Known limits"))))
     lists = {key: set((entry or {}).get("cves") or []) for key, entry in advisories.items()}
     key = {name: f"{name}-{r.version}" for name, r in recipes.items()}
     listed = {name for name in recipes if lists.get(key[name])}
     out = []
-    named = set(NUMBER.findall(newest))
+    named = repaired
+    for number in sorted(still_open & (repaired | {n for name in listed for n in lists[key[name]]})):
+        out.append(f"{number} is named as still open, and as repaired too")
     for number in sorted(named - {n for name in listed for n in lists[key[name]]}):
         out.append(f"{number} is in the changelog, and no package at the version built here lists it")
     for name, recipe in recipes.items():
@@ -105,6 +110,14 @@ SHELF = {
 def test_the_comparison_sees_each_kind_of_gap(line, entries, said):
     found = gaps(LOG.format(line), {key: {"cves": cves} for key, cves in entries.items()}, SHELF)
     assert any(said in sentence for sentence in found), found
+
+
+@pytest.mark.parametrize("entries, said", [
+    ({}, []), ({"alpha-1.2": ["CVE-2026-7777"], "lib32-alpha-1.2": ["CVE-2026-7777"]}, ["CVE-2026-7777 is named as still open, and as repaired too"])])
+def test_a_hole_that_is_still_open_is_no_repair(entries, said):
+    log = LOG.format("- Update Beta-Tool for CVE-2026-1111.").replace("### Fixed", "### Known limits\n\n- CVE-2026-7777 has no repair yet.\n\n### Fixed")
+    listed = {"beta-tool-7.1-36": {"cves": ["CVE-2026-1111"]}, **{key: {"cves": cves} for key, cves in entries.items()}}
+    assert gaps(log, listed, SHELF) == said
 
 
 def test_the_comparison_is_content_with_a_whole_list():
