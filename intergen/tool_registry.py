@@ -2880,6 +2880,13 @@ class ToolRegistry:
             # computed refuses too (fail closed).
             try:
                 act = _already_here(call) or describe_call(call, tool)
+                # A page can request review before calling execute. Keep
+                # that first reading when the same call arrives again.
+                if (not act.refusal and tool_name == "write_file"
+                        and not arguments.get("create_only") and not arguments.get("append")
+                        and not getattr(call, "file_review", ())):
+                    from intergen.file_review import write_review
+                    call.file_review = write_review(arguments["path"])
             except Exception as exc:  # noqa: BLE001 — fail closed
                 act = ActDescription(
                     "", (), False,
@@ -3385,7 +3392,7 @@ class ToolRegistry:
             return stopped
         if file_review:
             from intergen.file_review import changed_file
-            reason = changed_file(file_review)
+            reason = changed_file(file_review, write_path=arguments["path"] if tool_name == "write_file" else None)
             if reason:
                 self._audit_log_decision(
                     call, decision, ingress_tracker, user_outcome=user_outcome,

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from intergen.interfaces.types import Message
+from intergen.file_review import FileReview
 
 __all__ = ["ConversationState", "ExecutedOutput", "command_line",
            "new_conversation_state"]
@@ -317,6 +318,7 @@ class ConversationState:
     trust_state: Any = None
     ingress_tracker: Any = None
     pending_action_offer: tuple[str, str, str] | None = None
+    pending_write_review: FileReview = field(default=(), repr=False)
     pending_ipv6_offer: str | None = None
     pending_memory_offer: tuple[str, str, str, str] | None = None
     # The question a standing web-search offer would answer. Held because the
@@ -523,6 +525,7 @@ class ConversationState:
         # a "yes" in a fresh conversation must never bind to an action or ipv6
         # offer staged in a discarded one (the stale-bind-across-reset hole).
         self.pending_action_offer = None
+        self.pending_write_review = ()
         self.pending_ipv6_offer = None
         self.pending_memory_offer = None
         self.pending_search_offer = None

@@ -12561,6 +12561,7 @@ class ConversationRouter(RouterInterface):
     @_pending_action_offer.setter
     def _pending_action_offer(self, value) -> None:
         self._conv.pending_action_offer = value
+        self._conv.pending_write_review = ()
 
     @property
     def _pending_ipv6_offer(self):
@@ -22094,10 +22095,13 @@ class ConversationRouter(RouterInterface):
         the create and save sites the person named record their own. With
         no registry nothing could run the offer: it is told as an accepted
         offer with no registry is (_run_staged_action)."""
+        call, _ = self._staged_offer_call(command, tool, args)
+        return self._refusal_for_offer(call, record_provenance)
+
+    def _refusal_for_offer(self, call: ToolCall, record_provenance: "Provenance | None") -> "str | None":
         tools = getattr(self, "_tools", None)
         if tools is None:
             return "Sorry — I can't do that right now."
-        call, _ = self._staged_offer_call(command, tool, args)
         refused = tools.refusal_before_review(
             call, ingress_tracker=self._conv.ingress_tracker, count_call=False,
             record_provenance=record_provenance)
@@ -22112,6 +22116,7 @@ class ConversationRouter(RouterInterface):
         stale co-live offer from an earlier turn. Staging any offer clears the other
         two; calling with no arguments clears all three (no live offer)."""
         self._conv.pending_action_offer = action
+        self._conv.pending_write_review = ()
         self._conv.pending_ipv6_offer = ipv6
         self._conv.pending_memory_offer = memory
         if action:
@@ -22745,11 +22750,16 @@ class ConversationRouter(RouterInterface):
         verbatim (NOT re-routed through the matcher/model). A run_command offer
         keeps the established _run_staged_command seam; an offer staged with
         structured arguments dispatches them through _run_staged_action."""
+        review = self._conv.pending_write_review
+        self._conv.pending_write_review = ()
         self._conv.pending_action_offer = None
         glass.emit("decision", "offer_consume", detail=_as_written(record))
         # This turn's clear yes, for THE DISPATCH GATE.
         self._turn_accepted = ("action", command)
-        result = self._run_staged_offer(command, tool, _as_written(arguments))
+        if review and tool == "write_file":
+            result = self._run_staged_action(command, tool, _as_written(arguments), file_review=review)
+        else:
+            result = self._run_staged_offer(command, tool, _as_written(arguments))
         self._record(result, t0, "explain_offer_run")
         return result
 
@@ -23100,6 +23110,17 @@ class ConversationRouter(RouterInterface):
             return self._another_place_read(user_input, "write_file", "file_lifecycle")
         return self._offer_the_file_act(spec, user_input, t0)
 
+    def _stage_file_offer(self, spec: dict, user_input: str) -> "str | None":
+        """A save can be offered before its review card. Keep that first reading."""
+        call, _ = self._staged_offer_call(spec["display"], spec["tool"], spec["args"])
+        refused = self._refusal_for_offer(call, None)
+        if refused is None:
+            self._stage_single_offer(action=(
+                spec["display"], spec["tool"], user_input, spec["args"]))
+            if call.name == "write_file":
+                self._conv.pending_write_review = call.file_review
+        return refused
+
     def _offer_the_file_act(self, spec: dict, user_input: str, t0: float
                             ) -> "RouteResult":
         """The offer of the create or save ``spec`` holds, staged for a yes, or
@@ -23125,8 +23146,7 @@ class ConversationRouter(RouterInterface):
             self._append_history(user_input, line)
             self._record(result, t0, "file_lifecycle_refusal")
             return result
-        refused = self._staged_offer_refused(spec["display"], spec["tool"],
-                                             spec["args"])
+        refused = self._stage_file_offer(spec, user_input)
         if refused is not None:
             # A create the registry refuses before any card is told in its
             # words and nothing is staged, so no yes is asked for a call the
@@ -23143,8 +23163,6 @@ class ConversationRouter(RouterInterface):
             self._append_history(user_input, line)
             self._record(result, t0, "file_lifecycle_refusal")
             return result
-        self._stage_single_offer(action=(
-            spec["display"], spec["tool"], user_input, spec["args"]))
         line = self._file_offer_line(spec["label"])
         if spec["tool"] == "write_file":
             line = f"{_a_secret_in_a_text_file(user_input)} {line}".lstrip()
@@ -23227,8 +23245,7 @@ class ConversationRouter(RouterInterface):
             return sanitize_for_display(spec["refusal"])
         if spec is None or spec.get("tool") != "write_file":
             return None
-        refused = self._staged_offer_refused(spec["display"], spec["tool"],
-                                             spec["args"])
+        refused = self._stage_file_offer(spec, user_input)
         if refused is not None:
             # A save the registry refuses before any card is told in its
             # words in place of the offer, and nothing is staged.
@@ -23237,8 +23254,6 @@ class ConversationRouter(RouterInterface):
                 "display": spec["display"], "reason": "refused_before_review",
                 "post_generation": True})
             return sanitize_for_display(f"{refused} Nothing was staged.")
-        self._stage_single_offer(action=(
-            spec["display"], spec["tool"], user_input, spec["args"]))
         glass.emit("decision", "file_lifecycle_offer", detail={
             "tool": spec["tool"], "label": spec["label"], "display": spec["display"],
             "post_generation": True, "default_applied": spec.get("default_applied")})
@@ -23399,7 +23414,7 @@ class ConversationRouter(RouterInterface):
 
     def _run_staged_action(self, command: str, tool: str = "run_command",
                            args: dict | None = None, *,
-                           explicit_search: bool = False) -> RouteResult:
+                           explicit_search: bool = False, file_review: tuple = ()) -> RouteResult:
         """Execute a STAGED action — code-owned — through the safety-gated path.
 
         ``explicit_search`` is True only for the explicit lookup
@@ -23454,6 +23469,8 @@ class ConversationRouter(RouterInterface):
         # acceptance still meets the floor: carry only the clauses accepting
         # the staged query itself, so added words cannot be silently dropped.
         call, display = self._staged_offer_call(command, tool, args)
+        if file_review:
+            call.file_review = file_review
         accepted_search = self._turn_accepted == ("search",)
         if (explicit_search or accepted_search) and call_leaves_the_machine(
                 declared_tool(self._tools, call.name), call.arguments):
