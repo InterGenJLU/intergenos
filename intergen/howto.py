@@ -984,6 +984,7 @@ class HowtoCorpus:
         *,
         data_dir: "str | os.PathLike[str] | None" = None,
         reference: "ReferenceIndex | None" = None,
+        entries: tuple[HowtoEntry, ...] | None = None,
     ) -> None:
         self._embedder = embedder
         self._reference = reference
@@ -999,7 +1000,10 @@ class HowtoCorpus:
         self._vocabulary: set[str] = set()
         self._embeddings: "np.ndarray | None" = None
 
-        self._load(Path(data_dir) if data_dir is not None else _default_data_dir())
+        if entries is None:
+            self._load(Path(data_dir) if data_dir is not None else _default_data_dir())
+        else:
+            self._entries.extend(entries)
         self._build_index()
 
     # ── loading ──────────────────────────────────────────────────────────────
@@ -1168,6 +1172,7 @@ class HowtoCorpus:
 
     def retrieve(self, query: str, *, threshold: float | None = None,
                  strong: bool = False,
+                 vector: list[float] | None = None,
                  accept: "Callable[[HowtoEntry], bool] | None" = None
                  ) -> "tuple[HowtoEntry | None, float]":
         """Return the best-matching curated entry + its score, or ``(None, 0.0)``.
@@ -1197,9 +1202,13 @@ class HowtoCorpus:
         the caller's retrieval entry (glass.path_note), keyed by the query. It is
         read from the same pass that decides the entry and decides nothing.
         """
+        # A caller comparing two indexes supplies one vector for both. Do
+        # not compare a cosine against a keyword or literal match score.
+        if vector is not None and self._embeddings is None:
+            return None, 0.0
         explain: "dict | None" = {} if glass.path_active() else None
-        entry, score = self._retrieve(query, threshold, strong, explain, accept=accept)
-        if entry is None and (listed := self.own_question(query)) is not None:
+        entry, score = self._retrieve(query, threshold, strong, explain, accept=accept, vector=vector)
+        if entry is None and vector is None and (listed := self.own_question(query)) is not None:
             entry, score = listed, 1.0
             if explain is not None:
                 explain.update(backend="listed", threshold=1.0, best_score=1.0,
@@ -1218,6 +1227,7 @@ class HowtoCorpus:
 
     def _retrieve(self, query: str, threshold: float | None, strong: bool,
                   explain: "dict | None", *,
+                  vector: list[float] | None = None,
                   accept: "Callable[[HowtoEntry], bool] | None" = None
                   ) -> "tuple[HowtoEntry | None, float]":
         query = (query or "").strip()
@@ -1237,7 +1247,10 @@ class HowtoCorpus:
             return named, 1.0
         if self._embeddings is not None:
             entry, score, keyword_path = self._retrieve_embedding(
-                query, explain, **({"accept": accept} if accept is not None else {}))
+                query, explain, **({"accept": accept} if accept is not None else {}),
+                **({"vector": vector} if vector is not None else {}))
+            if vector is not None and keyword_path:
+                return None, 0.0
         else:
             entry, score = self._retrieve_keyword(
                 query, explain, **({"accept": accept} if accept is not None else {}))
@@ -1306,12 +1319,13 @@ class HowtoCorpus:
                 if entry.id in HAS_TO_NAME and not HAS_TO_NAME[entry.id].search(query)}
 
     def _retrieve_embedding(self, query: str, explain: "dict | None" = None, *,
+                            vector: list[float] | None = None,
                             accept: "Callable[[HowtoEntry], bool] | None" = None
                             ) -> "tuple[HowtoEntry | None, float, bool]":
         """The embedding match, plus whether the score actually came from the
         KEYWORD fallback — the caller needs that to pick a floor on the right
         scale when the embedding server goes away mid-session."""
-        vectors = self._embedder([query]) if self._embedder else None
+        vectors = [vector] if vector is not None else self._embedder([query]) if self._embedder else None
         if not vectors:
             # Embedding server went away after index build — fall back this turn.
             if explain is not None:

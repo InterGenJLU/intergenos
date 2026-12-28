@@ -1,0 +1,312 @@
+{
+  "exclude": "how to|how do|how can|how should|how would|how could|can i get|what is a|what is an|teach|guide|instructions|explain|why|should|will|would i|command|commands|fix|repair|open|create|set up|delete|forget|remove|install|add|enable|disable|change|switch|turn on|turn off|encrypt|decrypt|run now|right away|another|other machine|other computer|other pc|other laptop|second|different|remote|server|phone|tablet|work computer|yesterday or|and|or|then|also|instead|without|not|never|don't|their|her|his|your|someone|friend|password|script|example|permission|problem|troubleshoot|stopped|broken|wrong|missing|failed|failure|failures|safe|secure|privacy|online|internet|web|browser|application|mail|external drive|network|always|automatically",
+  "common": "is are was were has have had do does did can would will could there here i me we my our this the a an any some all who what what's whats which whose when where how hows ago last latest most recent recently lately now today yesterday tonight night time date day long many much more than one only old newest since previous earlier new still ever yet currently current first another show list tell give display check see find know if whether please on in into of for with to from at by as and got get computer system pc desktop laptop machine notebook box right just already actually really also installed running run available present detected work worked successful succeed use using again set up held made taken created night's configured anyone membership machine's pc's computer's runs menu's",
+  "readings": [
+    {
+      "id": "home-backup",
+      "must": [
+        "backup|backups|back up|backed up|chronicle"
+      ],
+      "exclude": "restore|point|drive|disk|folder location|schedule|scheduled|restore point|complete|verified|corrupt|cloud|password|where|why|next|error|errors|failed|system backup|backup settings|working",
+      "triggers": [
+        "when did my backup last run",
+        "when was the most recent backup of my files",
+        "how long since i backed up",
+        "did chronicle back up my files today",
+        "what date was my last backup",
+        "is there a backup of my data",
+        "did a backup run last night",
+        "how recent is the last backup",
+        "show the last time my files were backed up",
+        "has my stuff been backed up lately"
+      ]
+    },
+    {
+      "id": "restore-point",
+      "must": [
+        "restore point|restore points"
+      ],
+      "exclude": "backup|files|disk|where|why|settings|work|next|schedule",
+      "triggers": [
+        "when was the latest restore point",
+        "do i have any restore points",
+        "what date is the last restore point from",
+        "how long ago was my last restore point",
+        "did chronicle make a restore point",
+        "show me the last restore point date",
+        "is there a restore point from today",
+        "when did the last restore point get made"
+      ]
+    },
+    {
+      "id": "microphone",
+      "must": [
+        "microphone|microphones|mic|mics"
+      ],
+      "exclude": "internal|built in|external|connected|plugged|attached|usb|headset|bluetooth|on or off|muted|selected|use|using|default|volume|test|recording|working|access|permission|which|why|built into|integrated|inbuilt",
+      "triggers": [
+        "does this computer have a microphone",
+        "is there a microphone here",
+        "is a mic available on this laptop",
+        "can my pc detect a microphone",
+        "does this system include a mic",
+        "have i got a microphone",
+        "is a mic present",
+        "does this machine see any microphones"
+      ]
+    },
+    {
+      "id": "internal-microphone",
+      "must": [
+        "built in|internal|integrated|inbuilt|built into",
+        "mic|microphone"
+      ],
+      "exclude": "external|plugged|usb|headset|bluetooth|muted|selected|using|volume|working|access|default|why",
+      "triggers": [
+        "does this laptop have an internal microphone",
+        "is there a built in mic",
+        "has my computer got an integrated microphone",
+        "is a microphone built into this computer",
+        "does this machine come with a built in mic",
+        "does my desktop have an internal mic",
+        "can the system detect the built in microphone",
+        "is there an inbuilt microphone here"
+      ]
+    },
+    {
+      "id": "external-microphone",
+      "must": [
+        "plugged|external|usb|connected|attached",
+        "mic|microphone"
+      ],
+      "exclude": "internal|built in|headset|bluetooth|muted|selected|using|volume|working|access|default|why",
+      "triggers": [
+        "is my microphone plugged in",
+        "is there an external microphone",
+        "is a mic attached to the laptop",
+        "can the computer see my usb mic",
+        "do i have a microphone connected",
+        "does this pc detect an external mic",
+        "is there a mic connected right now",
+        "is a usb microphone plugged into this computer"
+      ]
+    },
+    {
+      "id": "local-users",
+      "must": [
+        "users|logins|user accounts|accounts|account|login|uses"
+      ],
+      "exclude": "guest|groups|group|root|admin|administrator|many|more than|count|how many|logged|signed|last|tried|most|recent|active|online|right now|permissions|rights|access|else|only|other users|logged in|sign in|log in",
+      "triggers": [
+        "who are the users on this computer",
+        "list the user accounts here",
+        "show all local users",
+        "what accounts are on this laptop",
+        "who uses this machine",
+        "which users have logins here",
+        "what are the local account names",
+        "list all users on this pc",
+        "show me the accounts on this system"
+      ]
+    },
+    {
+      "id": "other-users",
+      "must": [
+        "else|other users|other accounts",
+        "user|users|account|accounts|login|logins|uses"
+      ],
+      "exclude": "guest|groups|admin|administrator|many|active|logged|signed|last|recent|permissions",
+      "triggers": [
+        "who else has an account on this machine",
+        "which other users are there here",
+        "who else has a login",
+        "what other accounts are on this pc",
+        "list the other users on this computer",
+        "who else uses the laptop",
+        "who else has a local user account",
+        "show me the other accounts on here"
+      ]
+    },
+    {
+      "id": "user-count",
+      "must": [
+        "how many|count|number of|more than|only|just one|several|multiple",
+        "user|users|account|accounts|people|logins"
+      ],
+      "exclude": "guest|group|groups|admin|administrator|root|logged|signed|connected|online|active|recent|last|tried|permissions|rights",
+      "triggers": [
+        "how many users are there",
+        "is there more than one local user",
+        "how many people have accounts here",
+        "do i have multiple user accounts",
+        "is there only one account on this pc",
+        "what is the number of users here",
+        "count the accounts on this system",
+        "are there several users on this laptop"
+      ]
+    },
+    {
+      "id": "guest-account",
+      "must": [
+        "guest|guests",
+        "user|users|account|accounts|login|logins"
+      ],
+      "exclude": "login as|log in|sign in|allowed|enabled|disabled|active|password|logged|signed|privileges|permissions|access|can i|can guests|can a guest",
+      "triggers": [
+        "is there a guest user here",
+        "is there an account called guest",
+        "does this computer have a guest login",
+        "is a guest account present",
+        "do we have any guest accounts",
+        "is guest listed as a user",
+        "does the laptop have a guest account",
+        "is there a local user named guest"
+      ]
+    },
+    {
+      "id": "my-groups",
+      "must": [
+        "groups|group memberships",
+        "my|me|i|this login|this account"
+      ],
+      "exclude": "wheel|admin|administrator|guest|root|sudo|permission|permissions|all users|other|another|members of|which users|workgroup",
+      "triggers": [
+        "what groups am i a member of",
+        "which groups does my login belong to",
+        "what groups include my account",
+        "show my group memberships",
+        "list my local groups",
+        "which groups have my user in them",
+        "what are the groups for my account",
+        "tell me which groups i belong to"
+      ]
+    },
+    {
+      "id": "administrator",
+      "must": [
+        "admin|administrator|administrative|sudo",
+        "my|i|this login|this account|this an admin account|this an administrator account"
+      ],
+      "exclude": "password|passwordless|command|commands|group|groups|allowed to install|install|without|why|need|enable|other|guest|who",
+      "triggers": [
+        "do i have administrator rights",
+        "is this an admin account",
+        "does my account have admin privileges",
+        "am i an administrator on here",
+        "is my login an administrator",
+        "can my user use sudo",
+        "does this login have administrative permissions",
+        "am i allowed to use sudo"
+      ]
+    },
+    {
+      "id": "system-language",
+      "must": [
+        "language|locale|english|german|spanish|french",
+        "this|my|the system|computer|machine|laptop|pc|default|system|computer's|machine's|laptop's"
+      ],
+      "exclude": "keyboard|input|layout|code|programming|spoken|menus|menu|session|current|in use|am i using|my locale|my language",
+      "triggers": [
+        "what language does this machine use",
+        "which language is the system set to",
+        "is this computer set to english",
+        "what is the default system locale",
+        "which language is this laptop in",
+        "is my system language german",
+        "what language is configured for this pc",
+        "what is the computer's language setting"
+      ]
+    },
+    {
+      "id": "session-locale",
+      "must": [
+        "locale|language|lang",
+        "my|i|session|current|active|in use"
+      ],
+      "exclude": "system|default|keyboard|layout|programming|menus|menu|display|computer|pc|laptop|machine|desktop",
+      "triggers": [
+        "what is my locale",
+        "show me the current locale",
+        "what locale am i using",
+        "which locale is in use",
+        "what is the language of my session",
+        "what is my lang setting",
+        "what locale is active",
+        "which language am i using right now"
+      ]
+    },
+    {
+      "id": "menu-language",
+      "must": [
+        "menu|menus|display language|desktop display",
+        "language|languages"
+      ],
+      "exclude": "keyboard|layout|programming|application|program|app|code|settings menu",
+      "triggers": [
+        "what language do my menus use",
+        "what language are the menus set to",
+        "show my display language",
+        "which language are the menus in",
+        "what's my menu language",
+        "which language does my desktop display",
+        "what is the display language on this machine",
+        "what language is selected for menus"
+      ]
+    },
+    {
+      "id": "last-boot",
+      "must": [
+        "boot|booted|start|started|restart|restarted|reboot|rebooted|power on|powered on",
+        "did|was|when|since|last|latest|recent|what time|what date|how long|at what"
+      ],
+      "exclude": "shutdown|shut down|off|why|problem|wrong|error|slow|how often|many|long does|next|service|need|crash",
+      "triggers": [
+        "what time did the computer start",
+        "how long since my last reboot",
+        "when did i last restart the pc",
+        "when was this machine last started",
+        "was this computer restarted last night",
+        "when did this laptop power on",
+        "what date was my last restart",
+        "when did this computer last boot up"
+      ]
+    },
+    {
+      "id": "last-shutdown",
+      "must": [
+        "shutdown|shut down|power off|powered off|turned off|went off",
+        "did|was|when|since|last|latest|recent|what time|what date|how long|at what"
+      ],
+      "exclude": "why|error|errors|slow|next|how often|many|service|boot|reboot|restart|last night or today",
+      "triggers": [
+        "when was this computer last shut down",
+        "what time was the last shutdown",
+        "when did my laptop power off",
+        "when did this system last go through a shutdown",
+        "when did i last shut down my computer",
+        "when was this machine turned off",
+        "what was the most recent shutdown time",
+        "when did my pc last shut down"
+      ]
+    },
+    {
+      "id": "root-encryption",
+      "must": [
+        "encrypted|encryption|luks",
+        "disk|drive|partition|laptop|computer|machine|root|system|pc|storage|ssd"
+      ],
+      "exclude": "usb|external|backup|partition table|files|file|home|folder|other|second|data|all|how strong|which|boot|password|key|algorithm|type",
+      "triggers": [
+        "is my drive encrypted",
+        "does my laptop use disk encryption",
+        "is this machine encrypted",
+        "am i using luks for the root filesystem",
+        "is there encryption on my system disk",
+        "is this computer's storage encrypted",
+        "is my root partition encrypted",
+        "is disk encryption enabled on here",
+        "is this drive encrypted"
+      ]
+    }
+  ]
+}

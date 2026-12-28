@@ -19687,6 +19687,11 @@ class ConversationRouter(RouterInterface):
                 reading = self._class_route(route, turn, query)
                 if reading is not None:
                     return reading
+            elif not self._turn_forbids_tools:
+                from intergen import reading_questions
+                reading = reading_questions.answer(self, turn, turn.original_input or query)
+                if reading is not None:
+                    return reading
         return self._try_direct_external(user_input, original_input, t0, turn)
 
     def _personal_schedule(self, text: str, t0: float) -> RouteResult:
