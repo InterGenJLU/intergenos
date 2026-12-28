@@ -369,6 +369,87 @@ class TheStartupIndexIsMeasuredAtTheEmbedder(unittest.TestCase):
             shape.embedding_request_sizes(type("module", (), {"WikiRetrieval": Repeated}))
 
 
+class StartupJournal(unittest.TestCase):
+    """Run both installed checks with isolated journal and install-date inputs."""
+
+    indexed = "wiki-retrieval: indexed 200 passage(s) from 200 verified page(s)"
+    ready = "Web server listening on http://localhost:9000"
+    written = "wiki-retrieval: index cache written under /cache (200 passages, key abc…)"
+    loaded = ("wiki-retrieval: index loaded from the on-disk cache "
+              "(200 passages, key abc…); no embedding request made")
+    pending = "wiki-retrieval: index progress written under /cache: 32 of 200 passage(s) embedded"
+    resumed = "Wiki index finished embedding between turns — wiki answers are grounded again"
+    warning = ("wiki-retrieval: embedding request for passages 0-31 returned nothing usable; "
+               "0 of 200 embedded so far, keyword fallback serves until the rest are embedded")
+
+    def read(self, *events):
+        import json
+        import subprocess
+        from unittest.mock import patch
+
+        path = _tree_root() / "tests/installed/test_gate_startup_embedding_load.py"
+        spec = importlib.util.spec_from_file_location("_startup_gate", path)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+
+        def journal(command, **kwargs):
+            self.assertEqual(command[0], "journalctl")
+            lines = []
+            for event in events:
+                start, pid, text = event if isinstance(event, tuple) else ("a", "4", event)
+                # Journal order is significant even within a single second.
+                if "json" in command:
+                    lines.append(json.dumps({"_SYSTEMD_INVOCATION_ID": start, "_PID": pid,
+                                             "__REALTIME_TIMESTAMP": "1000000", "MESSAGE": text}))
+                else:
+                    lines.append(f"2026-12-28T12:00:01-0600 host intergen[{pid}]: {text}")
+            return subprocess.CompletedProcess(command, 0, "\n".join(lines), "")
+
+        with patch.object(gate, "installed_release_install_date", return_value=0), \
+                patch.object(gate.subprocess, "run", journal):
+            records = gate.startups.__wrapped__()
+        gate.test_the_documentation_index_is_populated_after_every_start(records)
+        gate.test_the_interface_does_not_accept_turns_while_an_embedding_backlog_drains(records)
+
+    def test_a_full_load_write_or_completed_resume_counts(self):
+        self.read(self.indexed, self.loaded, self.ready)
+        self.read(self.indexed, self.written, self.ready)
+        self.read(self.indexed, self.pending, self.ready, self.resumed)
+
+    def test_an_indexed_count_does_not_prove_complete_vectors(self):
+        for event in (self.warning, self.pending, self.loaded.replace("200", "199"),
+                      self.written.replace("200", "201"), ""):
+            with self.subTest(event=event), self.assertRaises(AssertionError):
+                self.read(self.indexed, event, self.ready)
+
+    def test_the_thread_start_is_not_a_listener(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.indexed, self.loaded, "Web server thread started; it binds http://localhost")
+
+    def test_a_timeout_after_listening_fails_even_in_the_same_second(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.indexed, self.written, self.ready, "embed() request failed: timeout")
+
+    def test_a_listener_without_an_index_is_not_hidden_by_an_earlier_good_start(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.indexed, self.loaded, self.ready, ("b", "4", self.ready))
+
+    def test_the_current_warning_invalidates_a_report_of_success(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.indexed, self.written, self.warning, self.ready)
+
+    def test_another_start_cannot_supply_the_missing_evidence(self):
+        for start, pid in (("b", "4"), ("a", "5")):
+            with self.subTest(start=start, pid=pid), self.assertRaises(AssertionError):
+                self.read(self.indexed, self.ready, (start, pid, self.loaded))
+            with self.subTest(start=start, pid=pid), self.assertRaises(AssertionError):
+                self.read(self.indexed, self.loaded, (start, pid, self.ready))
+
+    def test_the_first_start_cannot_complete_the_second_one(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.indexed, self.loaded, self.ready, self.indexed, self.ready)
+
+
 if __name__ == "__main__":
     unittest.main()
 
