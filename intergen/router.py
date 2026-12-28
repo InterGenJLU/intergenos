@@ -6855,6 +6855,16 @@ _TOOL_CAP_Q_SPECS = [
 ]
 
 
+_VERBS_OF_A_QUESTION = frozenset(
+    "have use need support send phone keep make work build check clean store cost run show tell know get take require want let handle manage care read "
+    "write do come go stay look ask warn notify protect respect conflict compare count download offer provide include ship contain trust".split())
+_ASKS_NO_READING_RE = re.compile(
+    r"do i have (?:to|any new e-?mails?)\b|what (?:should|can|could|kinds?|sorts?)\b|which model am i\b"
+    r"|how much .*\b(?:can\b.*\b(?:take|hold|handle|support)|(?:programs|apps|packages|software)\b.*\btaking)\b"
+    r"|.*\b(?:vram|(?:gpu|video|graphics)(?:\s+card)?(?:'s)?\s+(?:memory|ram|load|usage))\b", re.IGNORECASE)
+_WHAT_PKM_DOES_RE = re.compile(
+    r"\b(?:does|do|did|can|could|will|would|has|is)\s+pkm\s+(?:(?:also|still|ever|really|actually|even)\s+)?[a-z]+\b(?!\s+(?:exist|command|subcommand)\b)",
+    re.IGNORECASE)
 # M8 wave 4 — a how-to / capability QUESTION about a pkm COMMAND ("how do I use pkm
 # add", "what does pkm audit do", "can pkm remove a package"). Two-part, high-
 # precision: a question/how-to FRAME must be present AND the sentence must name
@@ -20822,6 +20832,9 @@ class ConversationRouter(RouterInterface):
         token = m.group(1).lower()
         if token in _CMD_Q_STOPWORDS:
             return None
+        # "Does pkm have a window" asks what it does: the word behind its name is the verb of the question, no command.
+        if token in _VERBS_OF_A_QUESTION and _WHAT_PKM_DOES_RE.search(text):
+            return None
         from intergen.howto import asks_package_sources
         if asks_package_sources(text):
             return None
@@ -24217,7 +24230,18 @@ class ConversationRouter(RouterInterface):
         # a pkm-list EXPLAIN instead of the real listing (M7 derivation, 2026-07-08).
         # Only a query WITHOUT a how-to prior is diverted: a genuine how-to ("how do
         # I list packages") carries a prior and still teaches (wave-6 leg-1 boundary).
+        # A question that one of our texts lists word for word is that text's: "what should I set up on my first day"
+        # only looks like a request, and "do I have to refresh the list first" asks for no reading.
         if not prior and self._looks_like_state_question(user_input.lower()):
+            entry, score = self._howto.retrieve(normalized)
+            if (entry is not None and lists_the_question(entry, normalized)
+                    and _ASKS_NO_READING_RE.match(normalized)):
+                return prior, (("path_entry", ("retrieval",), tuple(
+                    (name, _held(value)) for name, value in {
+                        **(glass.path_take_note("retrieval", store="howto", query=normalized) or {}),
+                        "store": "howto", "query": normalized, "admitted": True,
+                        "entry": entry.id, "score": score, "prior": prior}.items())),), (), (
+                    "entry", entry, score, None)
             return False, (), (), None
         # A DIRECT REQUEST IS CARRIED OUT, NOT TAUGHT. "take a screenshot" has no
         # how-to prior, but its words are the whole of a curated trigger ("how do

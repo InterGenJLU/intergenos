@@ -525,6 +525,23 @@ def test_whether_an_answer_needs_the_internet_is_told_and_nothing_is_looked_up(m
     assert result.text.startswith("I work without the internet") and not _calls(machine), (said, result.source, result.text[:200])
 
 
+@pytest.mark.parametrize("said, a_command", [
+    ("does pkm have a gui", False), ("does pkm keep old versions", False), ("does pkm support rollback", False), ("does pkm phone home", False),
+    ("does pkm use signatures", False), ("how do I use pkm add", True), ("what does pkm audit do", True), ("can pkm downgrade a package", True)])
+def test_the_verb_of_a_question_about_pkm_is_no_command(machine, said, a_command):  # noqa: F811
+    machine._fresh("")
+    result = machine.router.route(said)
+    assert ("there's no `pkm " in result.text) == a_command, (said, result.source, result.text[:200])
+
+
+@pytest.mark.parametrize("said", ["do I have to restart after an update", "do I have any new emails", "how much ram can my computer take"])
+def test_a_listed_question_that_only_looks_like_a_reading_gets_its_text(machine, monkeypatch, said):  # noqa: F811
+    monkeypatch.setattr(machine.router, "_howto", CORPUS)
+    machine._fresh("")
+    result = machine.router.route(said)
+    assert result.source == "explain" and not _calls(machine), (said, result.source, result.text[:200])
+
+
 def test_the_camera_is_named_as_it_is_used():
     """A picture from the camera is one of the assistant's tools, behind a yes."""
     from types import SimpleNamespace
