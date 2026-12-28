@@ -531,5 +531,28 @@ class TestSummaryAccountDbRefusal(unittest.TestCase):
         self.assertNotIn("mv <path>.pkmnew <path>", s)
 
 
+class ThePlanSaysWhereTheListStands(unittest.TestCase):
+    """The plan of an upgrade promised a report per package at install time;
+    an upgrade prints the one list above at its end, and nothing before."""
+
+    def test_the_plan_names_the_end_of_the_upgrade(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        from pkm import cli
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            cli._print_upgrade_plan_summary(
+                [({"name": "app", "version": "1", "release": 1},
+                  {"name": "app", "version": "2", "release": 1})],
+                [], SimpleNamespace(get_files=lambda name: []))
+        said = " ".join(shown.getvalue().split())
+        self.assertIn(
+            "Configuration files you changed are kept. Where the upgrade "
+            "brings a new version, it is put beside yours and named at the "
+            "end.", said)
+        self.assertNotIn("per-package", said)
+
+
 if __name__ == "__main__":
     unittest.main()

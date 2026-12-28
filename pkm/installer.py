@@ -796,6 +796,15 @@ def unowned_files_line(name, paths):
             f"package's record owns (the first: /{paths[0]}).")
 
 
+def kept_files_answer(name, paths, undone):
+    """What a no to the question says, the same for an install, a reinstall,
+    an upgrade and a second try: what stays, and the way on."""
+    files = "file" if len(paths) == 1 else "files"
+    return (f"You kept your {files}, so {name} was not {undone}. Nothing was "
+            f"changed. To go on, move the {files} away and run the same "
+            f"command again.")
+
+
 def _a_package_owns(db, rel, besides=None):
     """True when an installed package's record names this root-relative
     path, as a file or as a directory. The row of ``besides`` does not
@@ -2903,10 +2912,10 @@ class PackageInstaller:
             # FILES NO RECORD OWNS, said before the first of them is
             # replaced. An install laid its files over whatever stood at
             # their paths without a word: what a stopped install had left,
-            # or a file a person had put there. They are counted here, in
-            # one line that every caller prints, and where a person is at
-            # the command line the count and the place stand above a
-            # question, so that a no is possible.
+            # or a file a person had put there. Where a person is at the
+            # command line the question names them first, so that a no is
+            # possible; the one line that every caller prints counts them
+            # behind the yes, and where nobody is asked.
             # The old row still owns the files removal kept, including
             # generated files. A stopped new install's list, by contrast,
             # names files it may never have placed.
@@ -2937,18 +2946,14 @@ class PackageInstaller:
                             f"Cannot install {name}: /{path} was not among "
                             f"the files approved for replacement.")
             elif unowned:
+                if (_UNOWNED_FILES_QUESTION is not None
+                        and not _UNOWNED_FILES_QUESTION(name, unowned)):
+                    return False, kept_files_answer(name, unowned, "installed")
                 # One physical line, never wrapped: a build's or an
                 # installer's log is counted by it.
                 print(unowned_files_line(name, unowned),
                       file=(reporter.err_stream if reporter else sys.stderr),
                       flush=True)
-                if (_UNOWNED_FILES_QUESTION is not None
-                        and not _UNOWNED_FILES_QUESTION(name, unowned)):
-                    return False, (
-                        f"{name} was not installed: its files would replace "
-                        f"{len(unowned):,} already on the disk that no "
-                        f"package's record owns, and the answer was no. "
-                        f"Nothing was changed.")
 
             # No cleanup until the archive is verified and accepted.
             # Keep the record until journal.begin replaces it atomically.
@@ -4212,7 +4217,7 @@ class PackageInstaller:
                 return (f"Confirm at a terminal before replacing files no "
                         f"package owns (first: /{unowned[0]}).")
             if not _UNOWNED_FILES_QUESTION(name, unowned):
-                return f"The replacement of {name} was not confirmed."
+                return kept_files_answer(name, unowned, "replaced")
         print(unowned_files_line(name, unowned), file=sys.stderr, flush=True)
         self._approved_replacement[name, Path(archive_path)] = frozenset(unowned)
         return None

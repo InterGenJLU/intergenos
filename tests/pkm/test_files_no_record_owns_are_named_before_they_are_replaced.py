@@ -187,7 +187,10 @@ class APersonCanSayNo(_Case):
         self.assertFalse(ok)
         self.assertEqual(asked, [(NAME, [f"usr/share/{NAME}/a"])])
         self.assertIn(f"{NAME} was not installed", msg)
-        self.assertIn("the answer was no. Nothing was changed.", msg)
+        self.assertEqual(
+            msg, f"You kept your file, so {NAME} was not installed. Nothing "
+                 f"was changed. To go on, move the file away and run the same "
+                 f"command again.")
         self.assertEqual((self.root / f"usr/share/{NAME}/a").read_text(),
                          "the machine's own\n")
         self.assertFalse((self.root / f"usr/share/{NAME}/b").exists())
@@ -210,7 +213,8 @@ class APersonCanSayNo(_Case):
         self.assertTrue(ok, msg)
         self.assertEqual(asked, [])
 
-    def test_the_count_and_the_place_stand_above_the_question(self):
+    def _asked(self, paths):
+        """What stands above the question, and the question."""
         from pkm import cli
         out = io.StringIO()
         prompts = []
@@ -219,18 +223,59 @@ class APersonCanSayNo(_Case):
             prompts.append((out.getvalue(), prompt))
             return "n"
 
-        paths = [f"usr/share/{NAME}/a", f"usr/share/{NAME}/b",
-                 f"usr/lib/{NAME}/mod.py"]
         with contextlib.redirect_stdout(out), patch("builtins.input", answer):
             self.assertFalse(
                 cli._ask_before_replacing_unowned_files(NAME, paths))
-        above, prompt = prompts[0]
-        self.assertIn(f"3 of the files {NAME} installs are on the disk "
-                      f"already, and no package's record owns them:", above)
-        self.assertIn(f"      /usr/share/{NAME}/  2", above)
-        self.assertIn(f"      /usr/lib/{NAME}/  1", above)
+        self.assertEqual(len(prompts), 1)
+        return prompts[0]
+
+    def test_one_file_is_named_above_the_question(self):
+        above, prompt = self._asked([f"usr/share/{NAME}/a"])
         self.assertEqual(
-            prompt, f"  Replace them with {NAME}'s own and install it? [y/N] ")
+            above, f"  {NAME} brings a file that is on the disk already and "
+                   f"belongs to no package:\n      /usr/share/{NAME}/a\n")
+        self.assertEqual(
+            prompt, f"  Replace it with {NAME}'s own? pkm keeps no copy of "
+                    f"yours. [y/N] ")
+
+    def test_up_to_eight_files_are_named_above_the_question(self):
+        paths = [f"usr/share/{NAME}/{n}" for n in "abcdefgh"]
+        above, prompt = self._asked(paths)
+        self.assertEqual(
+            above, f"  {NAME} brings 8 files that are on the disk already and "
+                   f"belong to no package:\n"
+                   + "".join(f"      /{path}\n" for path in paths))
+        self.assertEqual(
+            prompt, f"  Replace them with {NAME}'s own? pkm keeps no copy of "
+                    f"yours. [y/N] ")
+
+    def test_more_files_are_counted_by_their_folders(self):
+        for beside, count in ((8, "9"), (1200, "1,201")):
+            with self.subTest(files=count):
+                paths = [f"usr/share/{NAME}/{n}" for n in range(beside)] + [
+                    f"usr/lib/{NAME}/mod.py"]
+                above, prompt = self._asked(paths)
+                self.assertEqual(
+                    above, f"  {NAME} brings {count} files that are on the "
+                           f"disk already and belong to no package:\n"
+                           f"      /usr/share/{NAME}/  {beside:,}\n"
+                           f"      /usr/lib/{NAME}/  1\n")
+                self.assertIn("pkm keeps no copy of yours", prompt)
+
+    def test_an_install_names_a_file_once_before_the_answer(self):
+        """The line for a log follows the yes; above the question it would
+        say the same file a second time."""
+        self._put(f"usr/share/{NAME}/a")
+        err = io.StringIO()
+        shown = []
+        installer_module.set_unowned_files_question(
+            lambda name, paths: shown.append(err.getvalue()) or True)
+        ok, msg = self.installer.install(
+            NAME, archive_path=str(self.archive), reporter=Reporter(
+                level=NORMAL, stream=io.StringIO(), err_stream=err))
+        self.assertTrue(ok, msg)
+        self.assertEqual([PHRASE in before for before in shown], [False])
+        self.assertEqual(err.getvalue().count(PHRASE), 1)
 
     def test_only_a_yes_is_a_yes(self):
         from pkm import cli

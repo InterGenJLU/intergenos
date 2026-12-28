@@ -340,10 +340,12 @@ def test_the_replacement_question_precedes_removal(tmp_path, command, answer):
         recovery.installed(['app'])
         if answer == 'own':
             assert "no package's record owns" not in said
+            assert 'belongs to no package' not in said
         else:
-            assert said.count('Replace them with') == 1
-            assert "1 of the files app installs" in said
-            assert done.stdout.index('Replace them with') < done.stdout.index('BEGIN remove app')
+            assert said.count("Replace it with app's own?") == 1
+            # The person reads which file it is before the answer, not after.
+            assert (done.stdout.index(f'      /{foreign}') < done.stdout.index('Replace it with')
+                    < done.stdout.index('BEGIN remove app'))
             assert (recovery.root / foreign).read_bytes() == b'stock'
         return
     assert done.returncode != 0, said
@@ -352,7 +354,10 @@ def test_the_replacement_question_precedes_removal(tmp_path, command, answer):
     assert (recovery.root / generated).read_bytes() == b'hook output'
     assert (recovery.root / foreign).read_bytes() == b'local'
     assert (recovery.root / 'usr/share/app/f0').read_bytes() == b'app 0\n'
-    assert ('Replace them with' in said) == (answers is not None)
+    assert ('Replace it with' in said) == (answers is not None)
+    assert ('You kept your file, so app was not replaced. Nothing was changed. To go on, '
+            'move the file away and run the same command again.' in said) == (
+                answers is not None), said
     db = PackageDB(recovery.root / 'var/lib/igos/pkm.db', root=str(recovery.root), read_only=True)
     try:
         assert db.get_installed('app') == before
@@ -396,11 +401,11 @@ def test_directory_links_are_checked_before_removal(tmp_path, command, case):
     done = recovery.root_command([command, 'app'], answers=answers)
     said = done.stdout + done.stderr
     if case == 'foreign':
-        assert done.returncode != 0 and 'Replace them with' in said, said
+        assert done.returncode != 0 and 'Replace it with' in said, said
         assert 'BEGIN remove' not in said
         assert link.readlink() == Path('app')
     else:
-        assert done.returncode == 0 and 'Replace them with' not in said, said
+        assert done.returncode == 0 and 'Replace it with' not in said, said
         if case == 'dropped':
             assert not link.is_symlink()
         else:
@@ -417,7 +422,7 @@ def test_install_asks_only_for_a_different_directory_link(tmp_path, target):
     link.symlink_to(target)
     recovery.add_archive('app', links={path: 'app'})
     done = recovery.run(['--root', '/work/root', 'install', 'app'], answers=b'n\n')
-    assert ('Replace them with' in done.stdout) == (target != 'app'), done
+    assert ('Replace it with' in done.stdout) == (target != 'app'), done
     assert (done.returncode == 0) == (target == 'app'), done
     assert link.readlink() == Path(target)
 
@@ -517,8 +522,9 @@ def test_no_to_a_retry_keeps_the_partial_install(tmp_path, answer):
     assert set(before[2]) == {'f0', 'f1', 'f6'}
     done = recovery.run(command, answers=answer)
     assert done.returncode == 1, done
-    assert '1 of the files app installs' in done.stdout
-    assert 'Nothing was changed' in ' '.join(done.stderr.split())
+    assert '      /usr/share/app/f6\n  Replace it with' in done.stdout
+    assert ('You kept your file, so app was not installed. Nothing was changed.'
+            in ' '.join(done.stderr.split()))
     assert record.read_bytes() == saved
     assert _saved_install(recovery) == before
     done = recovery.run(command, answers=b'y\nn\n')
@@ -660,7 +666,7 @@ if spec['older']:
     assert said.count('Continuing the upgrade') == len(tools) + int(older), said
     asks = answer in ('decline', 'accept')
     assert said.count('Proceed with upgrade?') == int(asks), said
-    assert said.count('Replace them with') == int(asks), said
+    assert said.count('Replace it with') == int(asks), said
     if answer == 'decline':
         assert done.returncode == 1, said
         assert 'BEGIN remove app' not in said and 'BEGIN install app' not in said
@@ -668,6 +674,6 @@ if spec['older']:
     else:
         assert done.returncode == 0, said
         if answer == 'accept':
-            assert said.index('Replace them with') < said.index('BEGIN remove app')
+            assert said.index(f'/{foreign} Replace it with') < said.index('BEGIN remove app')
         assert (recovery.root / foreign).read_bytes() == b'stock'
         assert _saved_install(recovery)[0]['version'] == '2.0'

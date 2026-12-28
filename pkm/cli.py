@@ -1069,7 +1069,8 @@ def build_parser():
     p_install.add_argument(
         "--yes", "-y", action="store_true", dest="assume_yes",
         help="Accept the resolved transaction without the confirmation "
-             "pause. The summary still prints.",
+             "pause, and replace files that no package owns without asking. "
+             "The summary still prints.",
     )
 
     # -- install-helper (hidden back-compat alias; pkm 2b unified this into
@@ -1150,7 +1151,8 @@ def build_parser():
     p_upgrade.add_argument(
         "--yes", "-y", action="store_true", dest="upgrade_yes",
         help="Skip the [y/N] confirmation prompt after the plan summary "
-             "prints. Non-tty stdin + no --yes = hard error.",
+             "prints, and replace files that no package owns without asking. "
+             "Non-tty stdin + no --yes = hard error.",
     )
     p_upgrade.add_argument(
         "--dry-run", action="store_true", dest="upgrade_dry_run",
@@ -1620,21 +1622,35 @@ def parse_command_line(parser, argv=None):
 @progress.package_question()
 def _ask_before_replacing_unowned_files(name, paths):
     """At the command line, with a person at it: the files that no package's
-    record owns, by directory, above the question whether to replace them."""
-    by_directory = {}
-    for rel in paths:
-        where = "/" + os.path.dirname(rel)
-        by_directory[where] = by_directory.get(where, 0) + 1
-    print(f"  {len(paths):,} of the files {name} installs are on the disk "
-          f"already, and no package's record owns them:")
-    shown = sorted(by_directory.items(), key=lambda item: (-item[1], item[0]))
-    for where, count in shown[:8]:
-        print(f"      {where.rstrip('/')}/  {count:,}")
-    if len(shown) > 8:
-        print(f"      and {len(shown) - 8:,} more directories")
+    record owns, above the question whether to replace them.
+
+    Up to eight are named, because the answer decides about files of the
+    person's own; more are counted by directory. A restore point holds the
+    files of installed packages only, so none of these is in one, and the
+    question says that no copy is kept."""
+    one = len(paths) == 1
+    print(f"  {name} brings "
+          + ("a file that is on the disk already and belongs to no package:"
+             if one else
+             f"{len(paths):,} files that are on the disk already and belong "
+             f"to no package:"))
+    if len(paths) <= 8:
+        for rel in paths:
+            print(f"      /{rel}")
+    else:
+        by_directory = {}
+        for rel in paths:
+            where = "/" + os.path.dirname(rel)
+            by_directory[where] = by_directory.get(where, 0) + 1
+        shown = sorted(by_directory.items(),
+                       key=lambda item: (-item[1], item[0]))
+        for where, count in shown[:8]:
+            print(f"      {where.rstrip('/')}/  {count:,}")
+        if len(shown) > 8:
+            print(f"      and {len(shown) - 8:,} more directories")
     try:
-        answer = input(f"  Replace them with {name}'s own and install it? "
-                       f"[y/N] ")
+        answer = input(f"  Replace {'it' if one else 'them'} with {name}'s "
+                       f"own? pkm keeps no copy of yours. [y/N] ")
     except EOFError:
         answer = ""
     return answer.strip().lower() in ("y", "yes")
@@ -7222,12 +7238,11 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_package
     if estimate_block:
         print(estimate_block)
 
-    # Q4 sidecar reminder — exact count requires staging-extraction which
-    # happens inside installer.install; surfaced per-package in the install
-    # output. Plan summary lets the user know to watch for sidecars.
+    # Q4 sidecar reminder — which files it will be is known only once each
+    # package is unpacked; the list stands at the end of the upgrade.
     emit_info(
-        "Configuration-file changes (.pkmnew sidecars) are reported "
-        "per-package at install time; review them at end of upgrade."
+        "Configuration files you changed are kept. Where the upgrade brings "
+        "a new version, it is put beside yours and named at the end."
     )
     # Last, so that it stands right above the question.
     if sys.stdin.isatty() and any(

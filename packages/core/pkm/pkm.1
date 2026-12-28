@@ -110,7 +110,11 @@ being replaced, and the restore point before them is made by the new backup
 tool. Exactly the rest that was confirmed goes on; if it is no longer the
 same, because the index was refreshed in between, pkm says what changed and
 stops. A yes to the list is not a yes to replacing a file that no package
-owns: at a terminal, pkm asks about such a file by itself.
+owns: at a terminal, pkm names such a file, asks about it by itself, and keeps
+no copy of it. With
+.B \-\-yes
+on the command line pkm does not ask: it says how many such files there are,
+names the first, and replaces them.
 .TP
 .BR restart\-services " [\fB\-\-list\fR | \fB\-\-all\fR | \fIUNIT...\fR]"
 Restart services that are still running old code after an upgrade. With
