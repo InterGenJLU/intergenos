@@ -185,7 +185,10 @@
       "how do I find out what's filling up my drive",
       "how do I find out what's taking up my space",
       "how do I see what's using my disk space",
-      "how do I find what's eating my disk"
+      "how do I find what's eating my disk",
+      "how do I see what is taking up the most space",
+      "how do I find out what fills my disk",
+      "how do I see what takes up the most room"
     ],
     "answer": "Find the largest files and directories under your home:\n```\ndu -ah ~ | sort -rh | head -20\n```\nFor one filesystem, `sudo du -ahx / | sort -rh | head -20` stays on that filesystem. The desktop also includes **Disk Usage Analyzer** for a graphical view. Check package names with `pkm search <term>` before trying to install an additional tool.",
     "doc_source": "docs/users/desktop-experience.md; docs/users/package-management.md",
