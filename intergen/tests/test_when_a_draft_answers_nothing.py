@@ -124,6 +124,8 @@ def test_a_wholly_lost_instruction_gets_the_same_manual_answer(router):
     answer = router._howto.own_question(QUESTION).answer
     text = router._screen_fallback("capability_screen", _turn(user=QUESTION), "pkm invented")
     assert text.startswith(answer)
+    assert "I left out the answer I wrote" in text
+    assert "is not a command pkm accepts" in text
     assert router._conv.pending_action_offer is None
 
 

@@ -27842,8 +27842,11 @@ class ConversationRouter(RouterInterface):
         "instruction_echo_screen",
         "claim_screen", "state_claim_screen", "model_offer_screen",
         "capability_screen", "capability_denial_screen", "sudo_absence_screen",
-        "refusal_screen", "request_fit", "howto_corpus", "manual_pointer",
-        "answer_next_step"})
+        "refusal_screen", "request_fit"})
+
+    # These identify the writer of a replacement, not a delivery screen
+    # that the panel can ask to handle a rejected draft.
+    _LOCAL_ANSWER_NAMES = frozenset({"howto_corpus", "manual_pointer", "answer_next_step"})
 
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
@@ -27945,12 +27948,17 @@ class ConversationRouter(RouterInterface):
                 if (kind == "a" and not dispatched and not _EXPLAIN_PRIOR_RE.search(asked)
                         and stopped_subjects(asked, "")[2]):
                     return self._stopped_reply(messages, None, "")
-                if not dispatched and not tool_results and not refusal and _asks_how(asked):
-                    answer = self._unanswered_question(asked, lost=True)
-                    if answer:
-                        return answer[0]
                 nearest, page = self._nearest_true_thing(marker, asked, messages)
-                return honest_capability_fallback(marker, asked, nearest=nearest, page=page)
+                explanation = honest_capability_fallback(
+                    marker, asked, nearest=nearest, page=page)
+                # A replacement for a discarded procedure cannot stand in
+                # for the reason it was discarded. Keep the screen's warning
+                # and any existing offer with its original consent wording.
+                if not dispatched and not tool_results and not refusal and _asks_how(asked):
+                    answer = self._unanswered_question(asked, lost=True, page=page)
+                    if answer:
+                        return answer[0] + "\n\n" + explanation
+                return explanation
             return honest_capability_fallback(marker, asked)
         if screen == "refusal_screen":
             return honest_scope_steer()
@@ -28415,7 +28423,8 @@ class ConversationRouter(RouterInterface):
         """Whether the text the screens hold now is the model client's own: the
         last name the turn recorded is one the client gave a reply. Nothing
         changes the text after that name is recorded, so no screen reads it."""
-        return bool(fallbacks) and fallbacks[-1] not in cls._SCREEN_FALLBACK_NAMES
+        return (bool(fallbacks) and fallbacks[-1] not in cls._SCREEN_FALLBACK_NAMES
+                and fallbacks[-1] not in cls._LOCAL_ANSWER_NAMES)
 
     @classmethod
     def _accepted_regeneration(cls, regen, fallbacks: "list[str] | None") -> str:
@@ -28446,7 +28455,8 @@ class ConversationRouter(RouterInterface):
                     or is_only_a_courtesy(text) and _request_fit_parts(question))
 
     def _unanswered_question(self, question: str, draft: str = "", *,
-                             lost: bool = False, flagged: bool = False
+                             lost: bool = False, flagged: bool = False,
+                             page: str | None = None
                              ) -> "tuple[str, str] | None":
         """Use a curated answer, a verified pointer or a next step, without
         staging an action. A missing draft is distinct from a refusal."""
@@ -28492,6 +28502,9 @@ class ConversationRouter(RouterInterface):
             return ("I couldn't put the draft together, so try describing just the "
                     "first part you want me to write.", "answer_next_step")
         if how or appearance or option:
+            if page:
+                # The caller already includes the verified citation.
+                return "I couldn't verify the steps in the manual.", "manual_pointer"
             _, citation, _ = self._wiki_grounding(q)
             if citation:
                 return ("I couldn't verify the answer, but this is the closest page "
