@@ -47,3 +47,54 @@ def read(root: str | Path = "/") -> dict:
             errors.append({"path": location, "error": str(error)})
     status = "unavailable" if errors else "ok" if readings else "not present"
     return {"status": status, "readings": readings, "errors": errors}
+
+
+def _lines(root: Path, name: str) -> list[str]:
+    path = (root / "etc" / name).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ValueError("path is outside the supplied root")
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def local_users(root: Path, *, excluding: int | None) -> list[str]:
+    """Use the local range for ordinary accounts instead of guessing a cutoff."""
+    limits = {}
+    for line in _lines(root, "login.defs"):
+        parts = line.partition("#")[0].split()
+        if parts and parts[0] in ("UID_MIN", "UID_MAX"):
+            key, value = parts
+            if not value.isdecimal() or key in limits:
+                raise ValueError("invalid account range")
+            limits[key] = int(value)
+    low, high = limits.get("UID_MIN"), limits.get("UID_MAX")
+    if low is None or high is None or not 0 < low <= high:
+        raise ValueError("missing account range")
+    result = read(root)
+    if result["status"] != "ok":
+        raise ValueError("unreadable accounts")
+    return [row["name"] for row in result["readings"]
+            if low <= row["uid"] <= high and row["uid"] != excluding]
+
+
+def local_groups(root: Path, uid: int) -> list[str]:
+    """Read the primary group from passwd and additional memberships from group."""
+    result = read(root)
+    if result["status"] != "ok":
+        raise ValueError("unreadable accounts")
+    user, = (row for row in result["readings"] if row["uid"] == uid)
+    primary, others, seen = [], [], set()
+    for line in _lines(root, "group"):
+        if not line or line.startswith("#"):
+            continue
+        name, _, gid, members = line.split(":")
+        if (not name or name.startswith(("+", "-")) or name in seen
+                or not re.fullmatch(r"[0-9]+", gid)):
+            raise ValueError("invalid group record")
+        seen.add(name)
+        if int(gid) == user["gid"]:
+            primary.append(name)
+        elif user["name"] in members.split(","):
+            others.append(name)
+    if len(primary) != 1:
+        raise ValueError("ambiguous primary group")
+    return primary + others

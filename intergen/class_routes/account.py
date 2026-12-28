@@ -8,10 +8,59 @@ is told as not read.
 
 from __future__ import annotations
 
+from os import getuid
+from pathlib import Path
+import re
+
 from intergen import router as walk
+from intergen.readings import accounts
 from intergen.class_routes import asked
 from intergen.intents import own_account_arm
 from intergen.request_asked import asks_after_the_own_sudo
+
+_ROOT = Path("/")
+_HERE = r"(?: here| on (?:this|my|the) (?:computer|machine|laptop|pc|system|box))?"
+_USERS = re.compile(
+    r"(?:who(?P<other> else)? has (?:an |a local )?account"
+    r"|(?:which|what) (?:local )?users have accounts"
+    r"|(?:list|show|which|what) (?:the |all )?(?:local )?(?:user )?accounts(?: are)?)" + _HERE)
+_LOGIN = r"(?:this|my) (?:login|account)"
+_ADMIN = re.compile(
+    rf"(?:does {_LOGIN} have admin(?:istrator)? (?:rights|privileges|access|permissions)"
+    rf"|is {_LOGIN} an admin(?:istrator)?|is this an admin(?:istrator)? account)" + _HERE)
+_GROUPS = re.compile(
+    rf"(?:(?:which|what) groups (?:is {_LOGIN} in|does {_LOGIN} belong to)"
+    rf"|list (?:the )?groups for {_LOGIN})" + _HERE)
+
+
+def _local_accounts(router, words: str) -> str | None:  # noqa: ANN001
+    users = _USERS.fullmatch(words)
+    admin = _ADMIN.fullmatch(words)
+    if not users and not admin and not _GROUPS.fullmatch(words):
+        return None
+    stopped = asked.ran_nothing(router, "the local account records")
+    if stopped:
+        return stopped
+    try:
+        if users:
+            other = users["other"]
+            names = accounts.local_users(_ROOT, excluding=getuid() if other else None)
+            if not names:
+                return f"I found no {'other ' if other else ''}regular local user accounts."
+            people = asked.listed([asked.quoted(name) for name in names])
+            has = "has a regular local account" if len(names) == 1 else "have regular local accounts"
+            return f"{people} {has} here{' besides yours' if other else ''}."
+        groups = accounts.local_groups(_ROOT, getuid())
+    except (OSError, ValueError, RuntimeError):
+        if users:
+            return "I couldn't read the local account list, so check Settings → System → Users."
+        return "I couldn't read your local group memberships, so run `id` in a terminal to check them."
+    if admin:
+        membership = "is in" if "wheel" in groups else "is not in"
+        return f"Your account {membership} wheel, the local administrators’ group on InterGenOS."
+    listing = asked.listed([asked.quoted(name) for name in groups])
+    return f"Your local group is {listing}." if len(groups) == 1 else f"Your local groups are {listing}."
+
 
 _WITH_A_WORD = ("password", "passwordless", "typing", "nopasswd")
 # Before "group" these name none: they judge one that the person has in mind.
@@ -34,6 +83,10 @@ def _of_the_account(router, question: str) -> str | None:  # noqa: ANN001
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     arm, group = own_account_arm(typed) or (None, None)
+    if arm is None:
+        local = _local_accounts(router, asked.in_short(typed))
+        if local:
+            return asked.answered(router, turn, local, "account")
     unnamed = arm == "named_group" and group.lower() in _NAMES_NO_GROUP
     if not unnamed and not (arm is None and asks_after_the_own_sudo(typed)):
         return None
