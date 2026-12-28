@@ -24,7 +24,7 @@ landed is in the repository README, not here.
 
 - **Three commands, in this order.** `sudo pkm sync` fetches the list of packages. `sudo pkm upgrade pkm intergenos-backup` brings the package manager and the backup tool. `sudo pkm upgrade --all --allow-kernel-replace` brings everything else, and then you restart. The second command is worth the extra step: before an upgrade, pkm saves a restore point of the files it is about to change, some 224,000 for this one, the kernel included. On our test machine R001.4's backup tool worked on that for more than ten minutes and showed nothing, and after ten minutes the upgrade went on without a restore point. The new one took two minutes there, and the screen counts the files.
 - **The kernel.** Without `--allow-kernel-replace`, pkm leaves the kernel as it is and says so. This kernel closes a hole that another machine can use over the network, so take it as well. Near the end pkm asks once for the passphrase of your signing key, the one you set at install, and waits 15 minutes for it. The restart then starts the new kernel. If you miss the question, pkm names the command that finishes the job.
-- **Security fixes alone, the first time.** On R001.4 the command is `sudo pkm upgrade --all --security-only`: its package manager still asks for `--all`. From R001.5 on, `sudo pkm upgrade --security-only` is enough.
+- **Security fixes alone.** Run the first two commands above, then `sudo pkm upgrade --security-only --allow-kernel-replace`. Without `--allow-kernel-replace` the kernel's fix stays out.
 
 ### Security
 
