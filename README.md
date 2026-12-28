@@ -177,7 +177,8 @@ flowchart TD
     AI --> BL["&nbsp;bootloader<br/>(stage signed shim and build GRUB)&nbsp;"]
     BL --> IM["&nbsp;image → manifest<br/>(signed archive manifest)&nbsp;"]
     IM --> SQ["&nbsp;squashfs&nbsp;"] --> UV["&nbsp;ukis-verity<br/>(dm-verity roothash → signed UKI)&nbsp;"]
-    UV --> ISO["&nbsp;ISO and signed checksum file&nbsp;"]
+    UV --> ISO["&nbsp;Assemble ISO&nbsp;"]
+    ISO -.-> VERIFY["At publication<br/>sign the checksum file"]
 ```
 
 Resume from any phase with `--start-at`, stop with `--stop-after`. With `--checkpoint`, a restore tarball is saved after the toolchain, core, and desktop phases.
