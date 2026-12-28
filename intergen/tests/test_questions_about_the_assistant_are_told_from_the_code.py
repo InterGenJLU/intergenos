@@ -43,6 +43,8 @@ KEPT = "I keep a record of our conversations on this machine, and I send it nowh
 SCREEN = ("I can take a screenshot and look at it for you. Ask me for one, or press the camera button in my "
           "panel. Your desktop opens its own screenshot window, and nothing is taken until you press the button"
           " in it. I look at the picture here, on this machine, and I never watch your screen on my own.")
+SYSTEM = ("InterGenOS collects no telemetry, no usage statistics and no crash reports. Without your asking, it uses the network only to join it, "
+          "to set the clock (the NTP Pool's public time servers) and to look up names.")
 WORDINGS = {
     KEPT: (
         "do you record what I say", "Do you record what I say?", "are you recording me", "are you recording",
@@ -87,6 +89,18 @@ WORDINGS = {
     "I work best with system administration tasks.": (
         "what can't you do", "what are your limits", "is there anything you can't do", "what can you not do",
         "what cant you do", "do you have any limits", "what is something you can't do", "tell me what you can't do"),
+    # A model said "Yes, I have a voice", another "Yes, I am designed to understand your voice commands".
+    "You talk to me by typing, and I answer in writing. I don't use the microphone": (
+        "do you have a voice", "do you understand speech", "do you record my voice", "do you take voice commands",
+        "do you understand spoken words", "can you hear me", "are you always listening?"),
+    # Of the system, PRIVACY.md 5.6 and 5.7: the clock and the names are asked for in the background.
+    SYSTEM: (
+        "is my computer spying on me", "does this OS spy on me?", "is my laptop tracking me", "is this computer secretly watching me",
+        "does InterGenOS have telemetry", "does intergenos have any telemetry?", "does this system phone home", "does this distro collect my data",
+        "does intergenos send my data anywhere", "does my computer send my data to microsoft", "is my computer sending anything in the background",
+        "what data leaves my computer", "what leaves this machine", "does any of my data leave this computer", "what gets sent from this computer",
+        "what does this computer send over the internet", "what does InterGenOS collect about me", "is this os private", "how private is intergenos",
+        "does InterGenOS respect my privacy", "hey, is my computer spying on me?"),
     SCREEN: (
         "can you see my screen", "are you watching my screen", "can you see what I'm doing",
         "do you record my screen", "can you look at my screen?", "do you monitor my screen", "is my screen visible to you",
@@ -121,7 +135,12 @@ def test_the_question_is_answered(text, typed):
     "do you have internet access", "are you connected to the internet", "how do I record what I say", "how do I save everything I type",
     "can you delete everything", "can you read my messages", "can other users see my files", "tell me what services run on this machine",
     "can anyone else log in on this computer", "and what do people keep in them?", "what do most people save",
-    "what does a museum keep", "what do doctors record"))
+    "what does a museum keep", "what do doctors record",
+    # Another thing asked of the computer, and another program's or person's doing.
+    "does this computer share the internet", "is my laptop sharing its screen", "does this computer have a tpm", "what does this computer do",
+    "does this system send faxes", "is my phone spying on me", "is my neighbour spying on me", "how do I send data to another computer",
+    "does my computer report errors", "is my computer safe", "what does this system need", "is my computer watching a folder",
+    "how do I record my voice", "can I use my voice to unlock the screen", "what is a voice call"))
 def test_another_question_or_a_deed_is_left_to_the_ladder(typed):
     assert told(typed) is None
 

@@ -36,6 +36,34 @@ _SPELLINGS = (
     (re.compile(r" (does|is|will|can) (?:inter ?gen ?os|(?:this|the) (?:system|computer|machine|laptop|pc|os|distro|distribution|operating system))"
                 r" (?=(?:\w+ly )?(?:spy|spying|track|tracking|collect|collecting|send|sending|share|sharing|sell|selling|report|phone|phoning)\b)"), r" \1 intergen "),
 )
+# What the system does by itself is asked of the system, not of the assistant: "is my computer spying on me",
+# "what data leaves this computer", "is this OS private". The list of it is PRIVACY.md, 5.6 and 5.7.
+_SYSTEM = r"(?:inter ?gen ?os|(?:this|the|my) (?:computer|machine|laptop|pc|os|distro|distribution|operating system|system))"
+_OF_THE_SYSTEM = re.compile(
+    rf"(?:(?:is|does|will|can|could) {_SYSTEM} (?:\w+ly |always |ever )?(?:"
+    r"(?:spy|spying|snoop|snooping)(?: on (?:me|us|people|its users|users))?"
+    r"|(?:track|tracking|watch|watching|monitor|monitoring) (?:me|us|users|its users|what i do|everything i do)"
+    r"|(?:phone|phoning|call|calling|report|reporting) (?:home|back)"
+    r"|(?:have|use|contain|include|come with)(?: any)? (?:telemetry|analytics|tracking|spyware)"
+    r"|(?:collect|collecting|send|sending|share|sharing|sell|selling|upload|uploading|report|reporting|leak|leaking)"
+    r"(?=.* (?:data|information|info|anything|everything|telemetry|statistics|reports?)\b)"
+    r"(?: (?:my|any|our|personal|private|usage|crash|out|data|information|info|statistics|reports?|anything|everything|telemetry|about|on|me|us"
+    r"|to|anyone|anybody|someone|somebody|anywhere|somewhere|else|third|part(?:y|ies)|companies|others|the|internet|web|home|its|makers?|developers?|and"
+    r"|google|microsoft|apple|mozilla))*)"
+    rf"|(?:is|how private is) {_SYSTEM}(?: really| actually)? (?:private|safe for my privacy|respecting my privacy)|how private is {_SYSTEM}"
+    rf"|does {_SYSTEM} respect (?:my )?privacy"
+    rf"|(?:what|which|does any|is any)(?: of my| kind of| personal| private)?(?: data| information| info)?"
+    rf" (?:leaves?|leaving|goes out (?:of|from)|(?:is |gets )?sent (?:out )?(?:from|by)) {_SYSTEM}"
+    rf"|what does {_SYSTEM} (?:send|share|upload|transmit)(?: out| home| anywhere)?"
+    rf"|what (?:data |information )?does {_SYSTEM} (?:collect|send|share|sell|upload|report)(?: about me| on me| home)?"
+    r")(?: (?:to|over|on|onto) the (?:internet|web|cloud))?"
+    r"(?: (?:in the background|by itself|on its own|secretly|without (?:asking|telling) me|without my (?:permission|consent)|here"
+    r"|on (?:this|my) (?:computer|machine|laptop|pc|system)))?")
+_SYSTEM_SENDS = (
+    "InterGenOS collects no telemetry, no usage statistics and no crash reports. Without your asking, it uses the network only to join it, to "
+    "set the clock (the NTP Pool's public time servers) and to look up names. Firefox and Thunderbird ask a few of Mozilla's servers when you "
+    "start them, and a program you add yourself may send what it likes. What I do for you leaves this machine only where you ask for it or say "
+    "yes to it: a web search, a download, a Phone-A-Friend question.")
 # A question, and one that speaks of the assistant or of what was said to it.
 # "Save what you said" and "can you record my screen" ask for a deed, "how do I
 # record what I say" how to do one.
@@ -100,9 +128,10 @@ _SUBJECTS = (
                 "aren't you able to do", "limit", "limitation"), _BESIDE + "thing something anything"),
     # "Do you listen to me all the time" was met with "I'm here for you, what's on your mind?" on every size.
     ("hears", ("listen", "listening", "hear", "hearing", "microphone", "mic", "my camera", "my webcam", "the camera", "the webcam", "see me", "watch me", "watching me",
-               "talk to you", "talk with you", "speak to you", "speak with you", "you talk", "you speak", "my voice", "by voice", "eavesdrop", "eavesdropping"),
+               "talk to you", "talk with you", "speak to you", "speak with you", "you talk", "you speak", "my voice", "by voice", "eavesdrop", "eavesdropping",
+               "a voice", "speech", "voice command", "spoken word"),
      _BESIDE + "me us my i the all time always still now right say saying speak talk everything anything in this room house through use using with to on"
-               " have has access is it out loud aloud just only type typing or"),
+               " have has access is it out loud aloud just only type typing or a voice speech command understand recognize recognise record recording take"),
     ("screen", ("my screen", "the screen", "my desktop", "my display", "what i'm doing", "what i do", "what i am doing",
                 "what i'm looking at", "what i am looking at"),
      _BESIDE + "see seeing look looking watch watching view viewing read reading record recording monitor monitoring visible on"
@@ -272,8 +301,16 @@ def _words(typed: str) -> str:
     return words
 
 
+def of_the_system(typed: str) -> str | None:
+    """What the system sends by itself, for a whole question that asks it of the system."""
+    return _SYSTEM_SENDS if _OF_THE_SYSTEM.fullmatch(asked.in_short(typed)) else None
+
+
 def told(router, typed: str) -> str | None:  # noqa: ANN001
     """What a person is told, or None where no text here answers the request."""
+    system = of_the_system(typed)
+    if system:
+        return system
     words = _words(typed)
     if not _ASKS.search(words) or _A_DEED.search(words) or not asked.holds(words, _OF_IT):
         return None

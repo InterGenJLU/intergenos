@@ -386,8 +386,8 @@ def test_a_question_whether_a_thing_works_is_not_taught_as_its_fault(said, taugh
 
 
 @pytest.mark.parametrize("said, text", [
-    ("what happens to my data", "PRIVACY"), ("what do you do with my data?", "PRIVACY"), ("does InterGenOS collect data about me?", "PRIVACY"),
-    ("does this computer spy on me", "PRIVACY"), ("what data does intergenos collect", "PRIVACY"), ("is anything sent to the cloud", "PRIVACY"),
+    ("what happens to my data", "PRIVACY"), ("what do you do with my data?", "PRIVACY"), ("does InterGenOS collect data about me?", "to set the clock"),
+    ("does this computer spy on me", "to set the clock"), ("what data does intergenos collect", "to set the clock"), ("is anything sent to the cloud", "PRIVACY"),
     ("do you listen to me all the time", "microphone"), ("are you always listening?", "microphone"), ("can you hear me", "microphone"),
     ("do you use my microphone", "microphone"), ("can I talk to you", "microphone"), ("are you watching me", "microphone"),
     ("can you hear the difference between these two songs", None), ("is my microphone on", None), ("does google listen to me", None),
@@ -501,7 +501,7 @@ def test_a_question_about_another_program_is_not_one_about_the_assistant(said, a
 def test_another_programs_telemetry_is_not_answered_with_this_ones(machine, said, ours):  # noqa: F811
     machine._fresh("")
     result = machine.router.route(said)
-    assert result.text.startswith("Nothing is sent in the background") == ours, (said, result.source, result.text[:200])
+    assert result.text.startswith(("Nothing is sent in the background", "InterGenOS collects no telemetry")) == ours, (said, result.source, result.text[:200])
 
 
 @pytest.mark.parametrize("said, more", [

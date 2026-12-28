@@ -20125,8 +20125,9 @@ class ConversationRouter(RouterInterface):
             return None
         if (_DA_PRIVACY_RE.search(_state_question(text, _DA_PRIVACY_RE))
                 and not asks_of_another(text) and not _DA_ANOTHERS_TELEMETRY_RE.search(text)):
+            from intergen.class_routes import the_assistant
             return self._direct_answer_result(
-                text, self._privacy_answer(), "privacy", "local", t0,
+                text, the_assistant.of_the_system(text) or self._privacy_answer(), "privacy", "local", t0,
                 # Composed in code from the live registry, the served model's
                 # name, the configured providers and the dispatch mode.
                 linkage=AnswerLinkage(kind="code", renderer="privacy_facts"),
