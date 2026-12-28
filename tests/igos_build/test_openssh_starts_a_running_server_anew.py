@@ -18,7 +18,7 @@ RECIPE = ROOT / "packages/core/openssh/build.sh"
 
 
 def _finish(tmp_path: Path, state: str, settings_are_good: bool = True, restart: int = 0,
-            root: "str | None" = None):
+            root: "str | None" = None, answers: bool = True, stays: bool = True):
     """Run the package's own last step with stand-ins for every program it
     calls, and return its result with the calls it made, in their order."""
     log = tmp_path / "calls"
@@ -27,9 +27,14 @@ def _finish(tmp_path: Path, state: str, settings_are_good: bool = True, restart:
         install() {{ echo "install $*" >> "{log}"; }}
         systemctl() {{
             echo "systemctl $*" >> "{log}"
-            case "$1" in show) printf '%s' "{state}";; *) return {restart};; esac
+            case "$1" in
+            show) printf '%s' "{state}"; return {0 if answers else 1};;
+            is-active) return {0 if stays else 3};;
+            *) return {restart};;
+            esac
         }}
-        /usr/sbin/sshd() {{ echo "sshd $*" >> "{log}"; return {0 if settings_are_good else 1}; }}
+        sleep() {{ :; }}
+        /usr/sbin/sshd() {{ echo "sshd $*" >> "{log}"; {"" if settings_are_good else 'echo "line 7: Bad configuration option"; return 1;'} }}
         post_install
     """
     done = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True,
@@ -43,7 +48,8 @@ def test_a_running_server_is_checked_and_then_started_anew(tmp_path, root):
     done, calls = _finish(tmp_path, "active\n", root=root)
     assert done.returncode == 0, done.stderr
     assert calls[0].endswith(" /var/lib/sshd")
-    assert calls[2:] == ["sshd -t", "systemctl try-restart sshd.service"]
+    assert calls[2:] == ["sshd -t", "systemctl try-restart sshd.service",
+                         "systemctl is-active --quiet sshd.service"]
 
 
 @pytest.mark.parametrize("root", ["/mnt/target", "/mnt/target/"])
@@ -68,13 +74,31 @@ def test_settings_the_new_release_does_not_take_leave_the_old_server_running(tmp
     done, calls = _finish(tmp_path, "active\n", settings_are_good=False)
     assert done.returncode != 0
     assert not any("restart" in call for call in calls)
-    assert "refuses new SSH logins" in done.stderr
-    assert "sudo systemctl restart sshd" in done.stderr
+    # pkm shows the first 200 characters: the command has to be among them.
+    assert "sudo systemctl restart sshd" in done.stderr[:200]
+    assert "refuses new SSH logins" in done.stderr[:200]
+    assert "line 7: Bad configuration option" in done.stderr
 
 
-def test_a_restart_that_fails_is_not_hidden(tmp_path):
-    done, _calls = _finish(tmp_path, "active\n", restart=1)
-    assert done.returncode != 0
+@pytest.mark.parametrize("restart", [1, 2])
+def test_a_restart_that_fails_is_a_failure(tmp_path, restart):
+    """2 is pkm's word for "warn and go on"; systemctl means something else."""
+    done, _calls = _finish(tmp_path, "active\n", restart=restart)
+    assert done.returncode == 1
+    assert "systemctl status sshd" in done.stderr[:200]
+
+
+def test_a_server_that_ends_right_after_its_start_is_a_failure(tmp_path):
+    done, _calls = _finish(tmp_path, "active\n", stays=False)
+    assert done.returncode == 1
+    assert "systemctl status sshd" in done.stderr[:200]
+
+
+def test_a_service_manager_that_does_not_answer_is_said_and_stops_nothing(tmp_path):
+    done, calls = _finish(tmp_path, "", answers=False)
+    assert done.returncode == 2
+    assert "sudo systemctl restart sshd" in done.stderr[:200]
+    assert not any("restart" in call for call in calls)
 
 
 def test_open_sessions_survive_the_restart():

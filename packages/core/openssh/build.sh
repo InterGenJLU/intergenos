@@ -287,14 +287,30 @@ post_install() {
     #
     # The settings are checked first. sshd.service checks them too, but only
     # once the old server is gone, and then no server would be left at all.
-    # In a chroot systemctl answers nothing, so nothing is restarted there; and
-    # when another system is installed, this machine's server is not touched.
-    if [ -z "$root" ] &&
-       [ "$(systemctl show --property=ActiveState --value sshd.service 2>/dev/null)" = active ]; then
-        if ! /usr/sbin/sshd -t; then
-            echo "openssh: the running SSH server was NOT restarted: the new release does not take its settings, and the lines above say which. Until that is put right, this machine refuses new SSH logins; the open ones stay. Correct the settings, then run: sudo systemctl restart sshd" >&2
-            return 1
+    # In a chroot systemctl answers nothing and calls it a success, so nothing
+    # is restarted there; and when another system is installed, this machine's
+    # server is not touched. The command to type stands first in each message:
+    # pkm shows the beginning of what this step says.
+    if [ -z "$root" ]; then
+        local state bad
+        if ! state="$(systemctl show --property=ActiveState --value sshd.service 2>/dev/null)"; then
+            echo "openssh: if an SSH server runs here, run: sudo systemctl restart sshd. The service manager did not answer, so this step could not." >&2
+            return 2
         fi
-        systemctl try-restart sshd.service
+        case "$state" in
+        active | reloading)
+            if ! bad="$(/usr/sbin/sshd -t 2>&1)"; then
+                echo "openssh: correct the SSH settings, then run: sudo systemctl restart sshd. Until then this machine refuses new SSH logins. The new release says: $bad" >&2
+                return 1
+            fi
+            # try-restart says that the program was started, not that it
+            # stayed: one that ends at once is found a moment later.
+            if ! systemctl try-restart sshd.service || ! sleep 2 ||
+               ! systemctl is-active --quiet sshd.service; then
+                echo "openssh: the SSH server did not come up again. Keep an open session open and run: systemctl status sshd" >&2
+                return 1
+            fi
+            ;;
+        esac
     fi
 }
