@@ -148,9 +148,13 @@ def test_as_the_tables_stand_four_kinds_are_switched_on_and_the_namer_is_set(
 
 
 def test_every_file_of_the_routes_is_named_and_loaded():
+    from intergen.class_routes import the_distribution
+
     folder = Path(class_routes.__file__).parent
     assert {file.stem for file in folder.glob("*.py")} == {
-        "__init__", "asked", *class_routes.ROUTES}  # asked: what the routes share
+        "__init__", "asked", "the_distribution", *class_routes.ROUTES}
+    assert callable(the_distribution.asks_of_the_distribution)
+    assert callable(the_distribution.told_to_the_model)
     assert router.LADDER_ROUTES == class_routes.ROUTES
     assert class_routes.faults() == () and class_routes.namer_fault(rd.NAMER) is None
     with pytest.raises(LookupError, match="'elsewhere' is no route"):
