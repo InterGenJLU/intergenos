@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import pkm.services as services_mod
 from pkm.services import (
@@ -247,6 +248,23 @@ class FormatNextStepsTests(unittest.TestCase):
             "",
         )
 
+    def test_reboot_waits_for_an_unfinished_package(self):
+        out = format_next_steps([("nvidia", _cls("reboot"))],
+                                after_unfinished=True)
+        self.assertIn("After that, run: sudo reboot", out)
+        self.assertNotIn("  Run: sudo reboot", out)
+
+    def test_unknown_user_manager_is_one_actionable_sentence(self):
+        unknown = [f"unit{i}.service" for i in range(50)]
+        cls = {**_cls("none"), "unit_definitions": [("user", u) for u in unknown]}
+        with patch.object(services_mod, "reload_owed",
+                          side_effect=lambda units, scope: ([], unknown) if scope == "user" else ([], [])):
+            out = format_next_steps([("pkg", cls)])
+        self.assertIn("Your user manager could not be checked", out)
+        self.assertIn("systemctl --user daemon-reload", out)
+        self.assertNotIn("unit0.service", out)
+        self.assertEqual(out.count("Your user manager could not be checked"), 1)
+
 
 class _FakeDB:
     """Minimal db exposing the two accessors _print_transaction_next_steps
@@ -293,6 +311,19 @@ class PrintTransactionNextStepsTests(unittest.TestCase):
         with redirect_stdout(buf):
             _print_transaction_next_steps(db, ["arc"])
         self.assertIn("LOG OUT AND BACK IN", buf.getvalue())
+
+    def test_service_started_during_upgrade_is_not_restart_advice(self):
+        db = _FakeDB({"chronicled": ["usr/lib/systemd/system/chronicled.service"]})
+        with patch.object(services_mod, "query_active_services",
+                          return_value=["chronicled.service"]), \
+             patch.object(services_mod, "reload_owed", return_value=([], [])), \
+             patch.object(services_mod, "boot_time_epoch", return_value=0), \
+             patch.object(services_mod, "unit_active_since_epoch", return_value=150):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                _print_transaction_next_steps(db, ["chronicled"],
+                                              transaction_start_epoch=100)
+        self.assertNotIn("RESTART SERVICES", buf.getvalue())
 
 
 class EstimateModeTests(unittest.TestCase):
