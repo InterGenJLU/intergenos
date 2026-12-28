@@ -5004,8 +5004,8 @@ def _print_uncomparable(names):
 
 
 def _missing_package_list(remaining=None):
-    message = ("pkm has no list of available packages, so it cannot check "
-               "for updates. Run 'sudo pkm sync' to download the list and try again.")
+    message = ("pkm has no list of available packages, so it cannot tell. "
+               "Run 'sudo pkm sync' to download the list, then try again.")
     if remaining is not None:
         noun = "package is" if remaining == 1 else "packages are"
         message += f" {remaining} {noun} still waiting for the upgrade."
