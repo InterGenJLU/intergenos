@@ -244,8 +244,13 @@ EOF
 # Post-install: runs on the live system AFTER deploy
 post_install() {
     set -e
+    # pkm runs this step on the machine it runs on and names the system it
+    # installs into: the installer's target, or this machine itself.
+    local root="${PKM_PACKAGE_ROOT:-/}"
+    root="${root%/}"
+
     # Create privilege separation directory
-    install -v -g sys -m700 -d /var/lib/sshd
+    install -v -g sys -m700 -d "$root/var/lib/sshd"
 
     # sshd user/group is declared by /usr/lib/sysusers.d/openssh.conf
     # and created by the pkm canonical sysusers hook before this
@@ -282,8 +287,10 @@ post_install() {
     #
     # The settings are checked first. sshd.service checks them too, but only
     # once the old server is gone, and then no server would be left at all.
-    # In a chroot systemctl answers nothing, so nothing is restarted there.
-    if [ "$(systemctl show --property=ActiveState --value sshd.service 2>/dev/null)" = active ]; then
+    # In a chroot systemctl answers nothing, so nothing is restarted there; and
+    # when another system is installed, this machine's server is not touched.
+    if [ -z "$root" ] &&
+       [ "$(systemctl show --property=ActiveState --value sshd.service 2>/dev/null)" = active ]; then
         if ! /usr/sbin/sshd -t; then
             echo "openssh: the running SSH server was NOT restarted: the new release does not take its settings, and the lines above say which. Until that is put right, this machine refuses new SSH logins; the open ones stay. Correct the settings, then run: sudo systemctl restart sshd" >&2
             return 1
