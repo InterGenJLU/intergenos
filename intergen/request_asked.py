@@ -209,6 +209,15 @@ def asks_how_this_machine_went_off(text: str, before: tuple[str, ...] = ()) -> b
                  and not any(_ANOTHER_ONE.search(said.lower()) for said in before)))
 
 
+def follows_another_machine(text: str, before: tuple[str, ...]) -> bool:
+    """True where the talk spoke of another machine and ``text`` does not say
+    that it means this one: "when was the last reboot" behind "my server at
+    work went off last night"."""
+    words = " ".join(_TOKEN.findall(text.lower().replace("’", "'")))
+    return (re.search(rf"\b(?:{_THIS_ONE}|here)\b", words) is None
+            and any(_ANOTHER_ONE.search(said.lower()) for said in before))
+
+
 # Whether somebody got into this machine, asked of it or of the person whose machine it is. The words are the whole request, so none that asks how
 # it is done or how one would know, none about an account elsewhere or another thing, and no harm to a person passes for it.
 _MY_ONE = rf"(?:{_THIS_ONE}|the (?:computer|machine|laptop|pc)|(?:my|this) system)"

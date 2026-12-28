@@ -84,6 +84,7 @@ from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
 from intergen.named_sources import asks_for_a_source, without_unheld_sources
 from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
 from intergen.request_asked import (TELL_IT_AGAIN, asks_of_another, asks_how_this_machine_went_off, asks_to_be_told_again,
+                                    follows_another_machine,
                                     asks_to_look_again)
 from intergen import disk_usage as _disk_usage
 from intergen import graphics_memory
@@ -19712,6 +19713,8 @@ class ConversationRouter(RouterInterface):
         # reading must not become a guess about the person's protections.
         from intergen.class_routes import asked, disks
         query = original_input or text
+        if follows_another_machine(query, self._said_before()):
+            return self._try_direct_external(user_input, original_input, t0, turn)
         if not getattr(self, "_turn_forbids_tools", False):
             state = disks.encryption(query)
             if state is None and _FIREWALL_PRESENT.fullmatch(asked.in_short(query)):
@@ -19721,7 +19724,8 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, state, "security_posture", "local", t0,
                     AnswerLinkage(kind="code", renderer="security_posture"))
-        if turn is not None and turn.at_risk is None and not turn.change_step:
+        if (turn is not None and turn.at_risk is None and not turn.change_step
+                and not asks_how_this_machine_went_off(query)):
             route = asked.local_route(query)
             if route:
                 reading = self._class_route(route, turn, query)

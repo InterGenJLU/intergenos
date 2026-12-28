@@ -150,6 +150,16 @@ def test_behind_a_talk_about_another_machine_it_is_the_talks(walked, monkeypatch
             assert _behind(walked.router, before, text).source == without.source != "direct_answer"
 
 
+@pytest.mark.parametrize("text, other", [
+    ("who are the users", True), ("is the disk encrypted", True), ("when did it last restart", True),
+    ("who are the users here", False), ("is my laptop encrypted", False), ("when did this machine last start", False)])
+def test_the_first_readings_leave_another_machine_to_the_talk(text, other):
+    for talk, _answer in OF_ANOTHER:
+        assert request_asked.follows_another_machine(text, (talk,)) is other
+    assert not request_asked.follows_another_machine(text, ("is my computer ok",))
+    assert not request_asked.follows_another_machine(text, ())
+
+
 def test_a_talk_that_the_models_buffer_alone_holds_is_one_too(walked, monkeypatch):
     _kinds(monkeypatch, "read", **ON)
     _namer(monkeypatch, SURE)

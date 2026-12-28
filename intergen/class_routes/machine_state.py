@@ -18,6 +18,7 @@ import re
 from intergen import router as walk
 from intergen.class_routes import asked, disks, services
 from intergen.readings import memory
+from intergen.request_asked import asks_how_this_machine_went_off
 
 _ROOT = Path("/")
 _RESTART = asked.frames(
@@ -196,7 +197,8 @@ def errors_of(router, of_the_day: str, since: str) -> str | None:  # noqa: ANN00
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
-    if _RESTART.fullmatch(asked.in_short(typed)):
+    # "When was the last reboot" is told whole by earlier_run: how it went off, and when it was started again.
+    if _RESTART.fullmatch(asked.in_short(typed)) and not asks_how_this_machine_went_off(typed):
         told = asked.ran_nothing(router, "the boot time") or _started()
         return asked.answered(router, turn, told, "machine_state")
     about = asked.subject(typed, _SUBJECTS)
