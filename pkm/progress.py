@@ -36,6 +36,8 @@ per-command invention, and so a test can ask which parts a command claims
 to have.
 """
 
+import contextlib
+import contextvars
 import threading
 import time
 
@@ -575,3 +577,107 @@ class RestoreProgress(CountProgress):
                 self.reporter.done(f"  {outcome} ({elapsed:.0f} s).")
             except Exception:
                 pass
+
+
+# A question may come from deep inside the installer. Keep its terminal
+# ownership local to this call, including when an install runs outside pkm.
+_package = contextvars.ContextVar("package_progress", default=None)
+
+
+class PackageProgress(CountProgress):
+    """Name a package once, then show elapsed time until its step ends."""
+
+    def __init__(self, name, label):
+        super().__init__(label)
+        self.name = name
+        self._paused = False
+
+    def start(self):
+        try:
+            from .output import emit_info
+            emit_info(self.label)
+            self._resolve_stream().flush()
+            if self._resolve_level() <= 0:
+                return
+            self._thread = threading.Thread(target=self._pulse, daemon=True)
+            self._thread.start()
+        except Exception:
+            pass
+
+    def _pulse(self):
+        if self._stop.wait(HEARTBEAT_AFTER):
+            return
+        while not self._stop.is_set():
+            with self._lock:
+                if not self._paused and not self._stop.is_set():
+                    try:
+                        stream = self._resolve_stream()
+                        elapsed = time.monotonic() - self._started
+                        line = f"  still working — {elapsed:.0f} s on {self.name}"
+                        if self._is_tty(stream):
+                            width = max(0, self._width())
+                            print("\r" + line[:width].ljust(width), end="",
+                                  file=stream, flush=True)
+                            self._wrote_tty_line = True
+                        else:
+                            print(line, file=stream, flush=True)
+                    except Exception:
+                        return
+            self._stop.wait(HEARTBEAT_EVERY)
+
+    def _end_line(self):
+        if self._wrote_tty_line:
+            self._wrote_tty_line = False
+            try:
+                print(file=self._resolve_stream(), flush=True)
+            except Exception:
+                pass
+
+    def close(self):
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join()
+        self._end_line()
+
+
+@contextlib.contextmanager
+def package_work():
+    """Always retire the last heartbeat, even on a refusal or an interrupt."""
+    token = _package.set(None)
+    try:
+        yield
+    finally:
+        end_package()
+        _package.reset(token)
+
+
+def begin_package(name, label):
+    end_package()
+    current = PackageProgress(name, label)
+    _package.set(current)
+    current.start()
+
+
+def end_package():
+    current = _package.get()
+    if current is not None:
+        current.close()
+        _package.set(None)
+
+
+@contextlib.contextmanager
+def package_question():
+    """Drain any pending write before giving the terminal to the package."""
+    current = _package.get()
+    if current is None:
+        yield
+        return
+    with current._lock:
+        was_paused = current._paused
+        current._paused = True
+        current._end_line()
+    try:
+        yield
+    finally:
+        with current._lock:
+            current._paused = was_paused

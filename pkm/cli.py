@@ -1617,6 +1617,7 @@ def parse_command_line(parser, argv=None):
     parser.error("unrecognized arguments: " + " ".join(extra))
 
 
+@progress.package_question()
 def _ask_before_replacing_unowned_files(name, paths):
     """At the command line, with a person at it: the files that no package's
     record owns, by directory, above the question whether to replace them."""
@@ -4077,6 +4078,7 @@ def _upgrade_named_helper_payloads(db, args, installer, repo, names):
 
 
 @_releases_held_archives
+@progress.package_work()
 def cmd_upgrade(db, args):
     stopped = _stopped_install_record(db)
     if stopped:
@@ -4361,6 +4363,17 @@ def cmd_upgrade(db, args):
     # the end. Per-package reporting during a 44-package upgrade scrolls away
     # before the run is over.
     sidecars_this_txn = []
+    positions = {}
+    for _, candidate in batch:
+        for item in (*needed[candidate["name"]], candidate):
+            positions.setdefault(item["name"], len(positions) + 1)
+
+    def announce(action, package):
+        name = package["name"]
+        progress.begin_package(
+            name, f"{action} {name} to {txn.format_vr(package)} "
+            f"({positions[name]} of {len(positions)})")
+
     for installed_pkg, remote_pkg in stop.packages(
             batch, verb="upgraded", name=lambda pair: pair[0]["name"]):
         # O-005: install what the plan says this upgrade brings in, BEFORE
@@ -4373,8 +4386,10 @@ def cmd_upgrade(db, args):
             # An upgrade before this one brought it, unless its install stopped.
             if db.get_installed(new_dep) and not _stopped_install_record(db, new_dep):
                 continue
+            announce("Installing", planned)
             dl_ok, dl_result = repo.download_package(new_dep)
             if not dl_ok:
+                progress.end_package()
                 emit_error(f"downloading new dep {new_dep}: {dl_result}")
                 dep_install_failed = True
                 break
@@ -4386,6 +4401,7 @@ def cmd_upgrade(db, args):
                 )
                 if dep_ok:
                     stop.done(new_dep, verb="installed")
+            progress.end_package()
             if not dep_ok:
                 emit_error(f"installing new dep {new_dep}: {dep_msg}")
                 next_step = _failed_install_next_step(
@@ -4407,6 +4423,7 @@ def cmd_upgrade(db, args):
                 "a dependency its new release introduces could not be installed"))
             continue
 
+        announce("Upgrading", remote_pkg)
         rollback_saved = rollback_copies[installed_pkg["name"]]
         if remote_pkg.get("local_archive"):
             # The file was checked (identity, trust, direction, dependencies)
@@ -4649,6 +4666,7 @@ def cmd_upgrade(db, args):
             # authority for what is now installed, with the index entry as the
             # fallback when the row cannot be read.
             _installed_row = db.get_installed(remote_pkg["name"]) or remote_pkg
+            progress.end_package()
             emit_info(f"Upgraded {remote_pkg['name']} to "
                       f"{txn.format_vr(_installed_row)}")
             upgraded_this_txn.append(remote_pkg["name"])
@@ -4687,6 +4705,7 @@ def cmd_upgrade(db, args):
             elif not rb_ok:
                 absent_this_txn.append(installed_pkg)
 
+    progress.end_package()
     if first:
         # Success replaced this process. A failed first step must not
         # fall through into work that has no restore point of its own.

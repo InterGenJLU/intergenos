@@ -58,7 +58,7 @@ from .database import (
     is_unfinished_install,
     is_replacement_mark,
 )
-from . import journal
+from . import journal, progress
 from . import rootpaths
 from .preflight import SAFETY_MARGIN_MULTIPLIER
 from .repo import _read_package_meta, ArchiveReadError
@@ -3508,7 +3508,8 @@ class PackageInstaller:
             # Its status is kept: a hook that refused to sign, or that left the
             # boot path stale, leaves this install not finished
             # (SIGNING_REFUSED_EXIT and BOOT_PATH_STALE_EXIT, reported below).
-            post_install_rc = self._run_post_install_hook(name, version)
+            with progress.package_question():
+                post_install_rc = self._run_post_install_hook(name, version)
 
             # Q2 hook framework (approved 2026-05-19) +
             # canonical pre/post split (2026-05-27 sysusers migration).
@@ -3570,9 +3571,10 @@ class PackageInstaller:
             own_before = (
                 self._own_payload_states(name) if hook_present else None
             )
-            archive_hook_result = run_archive_lifecycle_hook(
-                staging, "post_install", name, version, self.root,
-            )
+            with progress.package_question():
+                archive_hook_result = run_archive_lifecycle_hook(
+                    staging, "post_install", name, version, self.root,
+                )
             record_messages = []
             generated_paths = []
             own_modified = []

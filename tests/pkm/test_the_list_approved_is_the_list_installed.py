@@ -416,3 +416,72 @@ def test_a_repeated_backup_offer_after_its_own_restart_cannot_loop(machine):
             "upgrade": {"app": "2.0-1"}, "new": {}, "refused": {}})})
     assert code == 1 and "refusing to loop" in said
     assert machine.now() == {_BACKUP: "1.0", "app": "1.0"}
+
+
+def test_each_upgrade_and_dependency_reports_work_but_never_over_a_question(machine):
+    import time
+    from pkm import progress
+    machine.offer("editor", "libextra")
+    machine.offer("libextra", installed=False)
+    machine.offer("viewer", "libextra")
+    machine.patch.setattr(progress, "HEARTBEAT_AFTER", .03)
+    machine.patch.setattr(progress, "HEARTBEAT_EVERY", .03)
+    download = machine.repo.download_package
+
+    def slow_download(name, **kwargs):
+        print(f"start-download-{name}")
+        time.sleep(.14)
+        print(f"end-download-{name}")
+        return download(name, **kwargs)
+
+    def ask(self, name, version):
+        print(f"question-{name}")
+        time.sleep(.14)
+        print(f"answer-{name}")
+        return 0
+
+    machine.patch.setattr(machine.repo, "download_package", slow_download)
+    machine.patch.setattr(cli.PackageInstaller, "_run_post_install_hook", ask)
+    code, _, text = machine.upgrade("upgrade", "--all")
+    assert code == 0, text
+    for index, name in enumerate(("libextra", "editor", "viewer"), 1):
+        action = "Installing" if index == 1 else "Upgrading"
+        title = f"{action} {name} to 2.0-1 ({index} of 3)"
+        assert text.index(title) < text.index(f"start-download-{name}")
+        assert "still working" in text.split(f"start-download-{name}")[1].split(
+            f"end-download-{name}")[0]
+        assert f"question-{name} answer-{name}" in text
+    assert text.count("Installing libextra to") == 1
+    assert text.count("Upgraded editor to 2.0-1") == 1
+
+
+def test_package_activity_stops_on_exception_and_at_a_nested_question(monkeypatch):
+    import io
+    import time
+    from pkm import progress
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    screen = Terminal()
+    monkeypatch.setattr(progress, "HEARTBEAT_AFTER", .03)
+    monkeypatch.setattr(progress, "HEARTBEAT_EVERY", .03)
+    monkeypatch.setattr(sys, "stdout", screen)
+    with pytest.raises(KeyboardInterrupt), progress.package_work():
+        progress.begin_package("editor", "Upgrading editor to 2.0-1 (1 of 1)")
+        time.sleep(.14)
+        with progress.package_question():
+            print("input", end="")
+            with progress.package_question():
+                time.sleep(.1)
+            time.sleep(.1)
+            print("end")
+        time.sleep(.14)
+        raise KeyboardInterrupt
+    closed = screen.getvalue()
+    time.sleep(.12)
+    assert screen.getvalue() == closed
+    before, after = closed.split("inputend")
+    assert "still working" in before and "still working" in after
+    assert "\r" in before and "\r" in after
