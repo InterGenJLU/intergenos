@@ -324,6 +324,39 @@ class ThisTreeTests(unittest.TestCase):
                         "record, so gates 6 and 7 rest on a false premise")
 
 
+class TheStartupIndexIsMeasuredAtTheEmbedder(unittest.TestCase):
+    """The start-up embedding gate's reader, proved both ways."""
+
+    def test_the_current_tree_sends_its_passages_in_bounded_requests(self):
+        from intergen import wiki_retrieval
+        sizes = _detectors().embedding_request_sizes(wiki_retrieval)
+        self.assertEqual(sum(sizes), 200)
+        self.assertGreater(len(sizes), 1)
+        self.assertLessEqual(max(sizes), wiki_retrieval._EMBED_BATCH)
+
+    def test_one_request_for_the_whole_corpus_is_reported_however_it_is_written(self):
+        from intergen import wiki_retrieval
+
+        class Whole(wiki_retrieval.WikiRetrieval):
+            def _embed_pass(self, budget_s, *, at_startup):
+                everything = [c.text for c in self._chunks]
+                self._embedder(everything)
+
+        stand_in = type("module", (), {"WikiRetrieval": Whole})
+        self.assertEqual(_detectors().embedding_request_sizes(stand_in), [200])
+
+    def test_an_index_that_asks_for_nothing_is_not_called_healthy(self):
+        from intergen import wiki_retrieval
+
+        class Silent(wiki_retrieval.WikiRetrieval):
+            def _embed_pass(self, budget_s, *, at_startup):
+                return
+
+        shape = _detectors()
+        with self.assertRaises(shape.ShapeNotRecognised):
+            shape.embedding_request_sizes(type("module", (), {"WikiRetrieval": Silent}))
+
+
 if __name__ == "__main__":
     unittest.main()
 

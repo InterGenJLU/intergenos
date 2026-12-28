@@ -401,6 +401,43 @@ def acknowledgement_before_routing(module_source: str) -> list[str]:
                    if not any(m in t.lower() for m in _ERROR_MARKERS)})
 
 
+def embedding_request_sizes(wiki_retrieval, passages: int = 200) -> "list[int]":
+    """How many passages each request to the embedding server carries while the
+    shipped documentation index is built over *passages* passages.
+
+    Counted at the embedder, the one place every request passes, so a call that
+    only reads the passages on this machine (the page list, the word index) is
+    not taken for a request, and a request is found however it is written.
+    *wiki_retrieval* is the module to measure. Nothing is read from the installed
+    documentation, nothing is written, and no server is asked.
+    """
+    class _Pages:
+        available = True
+        text = {f"measure/page-{i:04d}.html": (
+            f"<html><body><main><h1>Page {i}</h1><p>passage {i} of the measure"
+            "</p></main></body></html>") for i in range(passages)}
+
+        def page_hashes(self):
+            return dict.fromkeys(self.text, "")
+
+        def read_verified_page(self, rel_html):
+            return self.text[rel_html]
+
+    sizes: list[int] = []
+
+    def embedder(texts):
+        texts = list(texts)
+        sizes.append(len(texts))
+        return [[1.0, 0.0] for _ in texts]
+
+    wiki_retrieval.WikiRetrieval(_Pages(), embedder=embedder)
+    if sum(sizes) != passages:
+        raise ShapeNotRecognised(
+            f"the index was built over {passages} passages and {sum(sizes)} "
+            f"reached the embedder, in {len(sizes)} request(s)")
+    return sizes
+
+
 def client_dispatches(app_js: str, frame_type: str) -> bool:
     """True when the shipped browser has a dispatch arm for *frame_type*.
 
