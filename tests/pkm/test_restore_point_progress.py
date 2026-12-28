@@ -107,3 +107,35 @@ say({SAVED!r})
     assert trace["subprocess_end"]["stdout"] == "private diagnostic\n"
     assert SAVED in trace["subprocess_end"]["stderr"]
     assert trace["subprocess_start"]["stdin_bytes"] > 65536
+
+
+def test_a_working_helper_can_outlast_the_silence_limit(monkeypatch, tmp_path):
+    monkeypatch.setattr(pretxn, "PRETXN_TIMEOUT", .4)
+    result = _capture(tmp_path, f"""
+json.load(sys.stdin)
+for n in range(5):
+    say(f'chronicle: progress {{n}} 5')
+    time.sleep(.13)
+say({SAVED!r})
+""")
+    assert result.restore_points == (POINT,)
+
+
+def test_timeout_ends_the_group_and_only_real_progress_counts(monkeypatch, tmp_path):
+    import time
+    monkeypatch.setattr(pretxn, "PRETXN_TIMEOUT", .35)
+    late = tmp_path / "still-running"
+    result = _capture(tmp_path, f"""
+json.load(sys.stdin)
+if not os.fork():
+    time.sleep(.6)
+    open({str(late)!r}, 'w').close()
+    os._exit(0)
+say({SAVED!r})
+for n in range(9):
+    say('chronicle: progress 9 1')
+    time.sleep(.1)
+""")
+    time.sleep(.45)
+    assert result.failures and not result.restore_points
+    assert not late.exists()

@@ -52,9 +52,10 @@ import os
 import re
 import select
 import selectors
-import time
+import signal
 import subprocess
 import sys
+import time
 from collections import namedtuple
 from pathlib import Path
 
@@ -80,9 +81,8 @@ PRETXN_HANDLER_DIR = Path("/usr/lib/pkm/pre-transaction.d")
 # install and anchors the transaction's before-state).
 PKM_DB_RELPATH = "var/lib/igos/pkm.db"
 
-# A pre-transaction restore point of a bounded footprint should complete in
-# seconds; this generous ceiling bounds the worst case so a wedged handler
-# cannot block a package transaction indefinitely.
+# Only a valid progress record from the helper renews this silence limit.
+# Earlier helpers send no such records and retain their original deadline.
 PRETXN_TIMEOUT = 600
 
 
@@ -232,6 +232,7 @@ def _exchange(process, payload, display):
                         if match:
                             done, total = map(int, match.groups())
                             if 0 <= done <= total and total:
+                                deadline = time.monotonic() + PRETXN_TIMEOUT
                                 display.reset(done, total)
     return subprocess.CompletedProcess(process.args, process.wait(), bytes(out), bytes(err))
 
@@ -254,12 +255,17 @@ def _traced_capture(handler, payload, env, display):
     try:
         with subprocess.Popen(  # trace-coverage: allow — this wrapper traces the live exchange
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=env,
+            env=env, start_new_session=True,
         ) as process:
             try:
                 result = _exchange(process, payload, display)
             except BaseException:
-                process.kill()
+                # Descendants can still be copying or holding a pipe open,
+                # even after the leader exits. Never signal pkm's own group.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 raise
     except BaseException as exc:
         if tracing:
