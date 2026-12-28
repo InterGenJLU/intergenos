@@ -3838,7 +3838,10 @@ _SELF_UPGRADE_CONTINUATION_ENV = "PKM_CONTINUED_AFTER_SELF_UPGRADE"
 _APPROVED_REST_ENV = "PKM_APPROVED_REST"
 
 
-def _upgrade_all_reexec_argv(args, python=None):
+_BACKUP_PACKAGE = "intergenos-backup"
+
+
+def _upgrade_all_reexec_argv(args, python=None, *, completed="pkm"):
     """The argument vector that continues a `pkm upgrade --all` under the
     NEW package manager: the interpreter with -P (the current directory is
     never on the module path — the launcher class of R001.3 row 30), the
@@ -3860,7 +3863,7 @@ def _upgrade_all_reexec_argv(args, python=None):
         argv.append("-v")
     if getattr(args, "quiet", False):
         argv.append("-q")
-    argv += ["upgrade", *(n for n in getattr(args, "packages", None) or [] if n != "pkm"),
+    argv += ["upgrade", *(n for n in getattr(args, "packages", None) or [] if n != completed),
              "--all", "--yes"]
     if getattr(args, "upgrade_allow_kernel_replace", False):
         argv.append("--allow-kernel-replace")
@@ -3937,8 +3940,8 @@ def _approved_rest():
     except (ValueError, KeyError, TypeError) as e:
         emit_error(
             f"the list you approved cannot be read after the restart "
-            f"({type(e).__name__}: {e}). pkm itself is upgraded; nothing else "
-            f"was changed. Run the upgrade again to see its list.")
+            f"({type(e).__name__}: {e}). The remaining packages were "
+            f"left alone. Run the upgrade again to see its list.")
         sys.exit(1)
 
 
@@ -3950,37 +3953,28 @@ def _still_as_approved(approved, now):
     if moved:
         emit_error(
             f"the rest of this upgrade is no longer what you approved "
-            f"({'; '.join(moved)}). pkm itself is upgraded; nothing else was "
-            f"changed. Run the upgrade again to see the new list.")
+            f"({'; '.join(moved)}). The remaining packages were "
+            f"left alone. Run the upgrade again to see the new list.")
         sys.exit(1)
 
 
 def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
                                       remaining, approved=None):
-    """pkm has just replaced itself inside a `pkm upgrade --all`; hand the
-    rest of the queue to the NEW release by replacing this process.
+    """Continue with the approved remainder after replacing an upgrade tool.
 
-    Everything this process still owed for pkm is done before the exec: the
-    history row was written by the installer, the database is committed
-    (the connection is closed here so the new process opens it clean), and
-    the person is told what happens next. What the new process does: it
-    works the queue out again from the signed index, goes on with exactly
-    APPROVED, which it is handed, and stops before its first write where the
-    two differ; it takes its own restore point for the remaining packages,
-    and prints one consolidated next-steps block for them. What is NOT
-    carried: pkm's own next-steps classification (pkm ships no service
-    unit, so there is nothing to restart) and the advisory refresh, which
-    the new process performs at its end. An exec that fails is a loud
-    error, not a silent continuation on the old code.
+    A new process picks up the installed implementation, opens the database
+    afresh and verifies the approved list before taking the next restore
+    point. Older versions pass a bare version change for pkm.
     """
+    name = installed_pkg["name"]
     move = f"{txn.format_vr(installed_pkg)} -> {txn.format_vr(remote_pkg)}"
-    argv = _upgrade_all_reexec_argv(args)
+    argv = _upgrade_all_reexec_argv(args, completed=name)
     emit_info(
-        f"pkm {move} is installed. Re-executing `{' '.join(argv[1:])}` "
+        f"{name} {move} is installed. Re-executing `{' '.join(argv[1:])}` "
         f"under the new release for the remaining {remaining} package(s)."
     )
     env = dict(os.environ)
-    env[_SELF_UPGRADE_CONTINUATION_ENV] = move
+    env[_SELF_UPGRADE_CONTINUATION_ENV] = move if name == "pkm" else f"{name} {move}"
     if approved is not None:
         env[_APPROVED_REST_ENV] = json.dumps(approved)
     # A TERM held during pkm's own upgrade is carried into the new pkm, which
@@ -3998,9 +3992,9 @@ def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
     try:
         os.execve(argv[0], argv, env)
     except OSError as e:
+        subject = "pkm itself" if name == "pkm" else name
         emit_error(
-            f"could not re-execute the package manager under its new "
-            f"release ({e}). pkm itself IS upgraded; the remaining "
+            f"could not restart the upgrade ({e}). {subject} IS upgraded; the remaining "
             f"{remaining} package(s) were NOT touched. Run "
             f"`pkm upgrade --all` again to upgrade them under the new release."
         )
@@ -4091,19 +4085,17 @@ def cmd_upgrade(db, args):
         )
         sys.exit(1)
 
-    # A queue that contained pkm itself was split: pkm upgraded first in the
-    # previous process, which then re-executed this command under the new
-    # release for the rest (R001.3 walk row S1-5). Say so once; the queue
-    # below is worked out again from the signed index, and only what was
-    # approved goes on.
+    # The earlier package manager sends only its version change. A backup
+    # update is the last possible split, including after that older handoff.
     _continued = os.environ.get(_SELF_UPGRADE_CONTINUATION_ENV)
     approved = _approved_rest() if _continued else None
+    backup_done = bool(_continued and _continued.startswith(_BACKUP_PACKAGE + " "))
     if _continued:
-        emit_info(
-            f"Continuing the upgrade under the new package manager "
-            f"({_continued}): pkm replaced itself first; the remaining "
-            f"packages are upgraded by the new release."
-        )
+        if backup_done:
+            emit_info("Continuing the upgrade with the updated backup tool.")
+        else:
+            emit_info(f"Continuing the upgrade under the new package manager "
+                      f"({_continued}).")
         # With no terminal, the replaced release can only have gone on by a
         # --yes that was typed.
         if approved is None and getattr(args, "upgrade_yes", False) and sys.stdin.isatty():
@@ -4144,9 +4136,11 @@ def cmd_upgrade(db, args):
         upgradable, held_excluded_names = _repository_upgrade_candidates(
             db, repo, args, remaining=(
                 len(approved["upgrade"]) if approved is not None else None))
+    if _continued:
+        for package, _ in upgradable:
+            if package["name"] == "pkm" or (backup_done and package["name"] == _BACKUP_PACKAGE):
+                _refuse_to_loop(_continued, package["name"])
     if approved is not None:
-        if any(p["name"] == "pkm" for p, _ in upgradable):
-            _refuse_to_loop(_continued)
         upgradable = [(p, r) for p, r in upgradable if p["name"] in approved["upgrade"]]
         _still_as_approved(approved["upgrade"], _builds(r for _, r in upgradable))
     if not upgradable:
@@ -4238,29 +4232,19 @@ def cmd_upgrade(db, args):
     if not upgradable:
         return _did_not_upgrade(refused, asked)
 
-    # S1-5 (R001.3 walk): when `--all` carries pkm AND other packages, pkm
-    # goes FIRST and, once it has landed, this process re-executes `pkm
-    # upgrade --all` under the NEW release for the rest. Before this, the
-    # queue's alphabetical tiebreak put cuda-toolkit ahead of pkm on
-    # 2026-09-03 and the OLD code ran the download helper's destructive
-    # step. The topological order is respected for everything else: pkm
-    # declares no in-queue runtime dependency it could jump.
-    self_first = bool(
-        upgrade_all and not local_archive and len(upgradable) > 1
-        and any(p["name"] == "pkm" for p, _ in upgradable)
-    )
-    if self_first:
-        if _continued:
-            _refuse_to_loop(_continued)
-        upgradable = (
-            [pr for pr in upgradable if pr[0]["name"] == "pkm"]
-            + [pr for pr in upgradable if pr[0]["name"] != "pkm"]
-        )
+    # Ask once about the complete plan. Give each tool the rest of this
+    # upgrade relies on its own small transaction, pkm before the backup
+    # engine. Do not let an old capture engine see the large footprint.
+    first = None
+    if upgrade_all and not local_archive and len(upgradable) > 1:
+        names = {p["name"] for p, _ in upgradable}
+        first = next((n for n in ("pkm", _BACKUP_PACKAGE) if n in names), None)
+    if first:
+        upgradable.sort(key=lambda pair: pair[0]["name"] != first)
         emit_info(
-            f"pkm is in this queue: it upgrades FIRST, then this command "
-            f"re-runs itself under the new release for the remaining "
-            f"{len(upgradable) - 1} package(s) (a second restore point is "
-            f"taken for them; the confirmation you give now covers both)."
+            f"{first} is in this queue: it upgrades FIRST, then this command "
+            f"re-runs itself for the remaining {len(upgradable) - 1} package(s). "
+            "Your confirmation covers the whole list."
         )
 
     # Q6 (O-025): free-disk preflight. Sum repo-declared compressed
@@ -4302,7 +4286,8 @@ def cmd_upgrade(db, args):
     # pkm.db. No-op without a registered handler; a handler failure is loud but
     # never blocks the upgrade.
     from . import pretxn
-    _upgrade_names = [p["name"] for p, _ in upgradable]
+    batch = upgradable[:1] if first else upgradable
+    _upgrade_names = [p["name"] for p, _ in batch]
     _pretxn_result = pretxn.run_pre_transaction_hook(
         db, "upgrade", _upgrade_names,
         reason=f"pre-transaction upgrade: {', '.join(_upgrade_names)}",
@@ -4314,13 +4299,13 @@ def cmd_upgrade(db, args):
     rollback_copies = {
         p["name"]: _save_rollback_archive(
             p["name"], p["version"], p.get("release", 1))
-        for p, _ in upgradable
+        for p, _ in batch
     }
     if not getattr(_pretxn_result, "restore_points", ()):
         missing = [name for name, copy in rollback_copies.items() if not copy]
         if missing:
             emit_done(
-                f"{len(missing)} of {len(upgradable)} packages have neither "
+                f"{len(missing)} of {len(batch)} packages have neither "
                 "a confirmed restore point nor a rollback copy.")
             if getattr(args, "verbose", False):
                 emit_info("  Without a copy: " + ", ".join(missing))
@@ -4361,7 +4346,7 @@ def cmd_upgrade(db, args):
     # before the run is over.
     sidecars_this_txn = []
     for installed_pkg, remote_pkg in stop.packages(
-            upgradable, verb="upgraded", name=lambda pair: pair[0]["name"]):
+            batch, verb="upgraded", name=lambda pair: pair[0]["name"]):
         # O-005: install what the plan says this upgrade brings in, BEFORE
         # touching the upgrade target, at the build that was planned. A
         # failure to download or install one skips this upgrade (treated as
@@ -4652,7 +4637,7 @@ def cmd_upgrade(db, args):
                       f"{txn.format_vr(_installed_row)}")
             upgraded_this_txn.append(remote_pkg["name"])
             stop.done(remote_pkg["name"])
-            if self_first and remote_pkg["name"] == "pkm":
+            if first:
                 _reexec_upgrade_all_under_new_pkm(
                     args, installed_pkg, remote_pkg, db,
                     remaining=len(upgradable) - 1,
@@ -4685,6 +4670,12 @@ def cmd_upgrade(db, args):
                     f"{_unfinished_advice(installed_pkg['name'], rb_unfinished)}")
             elif not rb_ok:
                 absent_this_txn.append(installed_pkg)
+
+    if first:
+        # Success replaced this process. A failed first step must not
+        # fall through into work that has no restore point of its own.
+        emit_error(f"{first} did not finish. The remaining {len(upgradable) - 1} "
+                   "package(s) are still waiting.")
 
     # Q5/Q3: ONE consolidated end-of-transaction "Next steps" block across every
     # package actually upgraded — reboot / restart-services / log-out, strongest
@@ -6544,10 +6535,10 @@ def _each_once(needed):
     return list({d["name"]: d for chain in needed.values() for d in chain}.values())
 
 
-def _refuse_to_loop(move):
+def _refuse_to_loop(move, name="pkm"):
     emit_error(
-        "pkm is still upgradable after replacing itself "
-        f"({move}); refusing to loop. Run `pkm upgrade pkm` "
+        f"{name} is still upgradable after its update "
+        f"({move}); refusing to loop. Run `pkm upgrade {name}` "
         "alone and read its output."
     )
     sys.exit(1)

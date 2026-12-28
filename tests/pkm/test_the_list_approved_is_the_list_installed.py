@@ -341,3 +341,78 @@ def test_a_person_at_a_terminal_hands_no_list_over(game):
 def test_the_list_does_not_reach_what_pkm_starts(game):
     game.install("game", SHOWN)
     assert "PKM_APPROVED_INSTALL" not in os.environ
+
+
+_BACKUP = "intergenos-backup"
+
+
+@pytest.mark.parametrize("front,continued,groups", [
+    (["pkm", _BACKUP], False, [["pkm"], [_BACKUP], ["app", "zip"]]),
+    (["pkm"], False, [["pkm"], ["app", "zip"]]),
+    ([_BACKUP], False, [[_BACKUP], ["app", "zip"]]),
+    ([], False, [["app", "zip"]]),
+    ([_BACKUP], True, [[_BACKUP], ["app", "zip"]]),
+])
+def test_the_tools_go_first_with_a_small_restore_point_each(
+        machine, front, continued, groups):
+    from pkm import pretxn
+    seen, answered, handed = [], [], []
+    for name in [*front, "app", "zip"]:
+        machine.offer(name)
+    machine.at_the_question = lambda: answered.append(True)
+
+    def capture(db, verb, names, **kwargs):
+        seen.append(list(names))
+
+    def again(path, argv, env):
+        handed.append((argv[argv.index("pkm") + 1:],
+                       {k: v for k, v in env.items() if k.startswith("PKM_")}))
+        raise SystemExit(0)
+
+    machine.patch.setattr(pretxn, "run_pre_transaction_hook", capture)
+    machine.patch.setattr(os, "execve", again)
+    words, env = ["upgrade", "--all"], {}
+    if continued:
+        words.append("--yes")
+        env = {cli._SELF_UPGRADE_CONTINUATION_ENV: "1-1 -> 1-2",
+               cli._APPROVED_REST_ENV: json.dumps({
+                   "upgrade": cli._builds(machine.offered.values()),
+                   "new": {}, "refused": {}})}
+    for turn in range(3):
+        code, shown, after = machine.upgrade(*words, env=env)
+        assert code == 0, shown + after
+        if not handed:
+            break
+        words, env = handed.pop()
+        machine.open()
+        assert "--yes" in words
+        assert set(json.loads(env[cli._APPROVED_REST_ENV])["upgrade"]) == {
+            n for n, v in machine.now().items() if v == "1.0"}
+    else:
+        pytest.fail("the queue did not finish")
+    assert seen == groups
+    assert len(answered) == (0 if continued else 1)
+    assert set(machine.now().values()) == {"2.0"}
+
+
+def test_a_tool_that_did_not_upgrade_stops_the_remaining_writes(machine):
+    machine.offer(_BACKUP)
+    machine.offer("app")
+    machine.patch.setattr(machine.repo, "download_package",
+                          lambda name: (False, "offline") if name == _BACKUP
+                          else (True, str(machine.archive(name))))
+    code, _, said = machine.upgrade("upgrade", "--all")
+    assert code == 1
+    assert machine.now() == {_BACKUP: "1.0", "app": "1.0"}
+    assert "waiting" in said
+
+
+def test_a_repeated_backup_offer_after_its_own_restart_cannot_loop(machine):
+    machine.offer(_BACKUP)
+    machine.offer("app")
+    code, said, _ = machine.upgrade("upgrade", "--all", "--yes", env={
+        cli._SELF_UPGRADE_CONTINUATION_ENV: f"{_BACKUP} 1-1 -> 2-1",
+        cli._APPROVED_REST_ENV: json.dumps({
+            "upgrade": {"app": "2.0-1"}, "new": {}, "refused": {}})})
+    assert code == 1 and "refusing to loop" in said
+    assert machine.now() == {_BACKUP: "1.0", "app": "1.0"}
