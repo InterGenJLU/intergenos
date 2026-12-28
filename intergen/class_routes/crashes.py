@@ -10,7 +10,10 @@ from signal import Signals
 
 from intergen.class_routes import asked
 
-_COMMAND = "coredumpctl list --json=short --no-pager"
+# The journal holds what coredumpctl lists, and it is read without a question to the person: the newest
+# sixty entries of the core dump service, by the identifier of its messages.
+_COMMAND = ("journalctl -o json -r -n 60 --no-pager --output-fields=COREDUMP_EXE,COREDUMP_COMM,COREDUMP_SIGNAL,COREDUMP_TIMESTAMP "
+            "MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1")
 _MORE = "To see the full record, run `coredumpctl list` in a terminal."
 _PROGRAMS = r"(?:apps?|applications?|programs?|process(?:es)?|executables?)"
 _ANY = rf"(?:anything|something|any(?: of (?:my|the))? {_PROGRAMS}|an? {_PROGRAMS})"
@@ -54,30 +57,24 @@ def question(words: str) -> tuple[str, str] | None:
 
 
 def _read(router):  # noqa: ANN001, ANN202
-    failures = []
-    raw = router._run_fixed_command(_COMMAND, failures=failures)
+    """The recorded crashes, newest first: [] where the record holds none, None where it was not read."""
+    raw = router._run_fixed_command(_COMMAND)
     if raw is None:
-        # With no matching entries coredumpctl exits 1. A failed or blocked
-        # read without this exact diagnostic tells us nothing about crashes.
-        if len(failures) == 1 and failures[0].split() == "[stderr] No coredumps found. [exit code: 1]".split():
-            return []
         return None
+    records = []
     try:
-        rows = json.loads(raw)
-        if not isinstance(rows, list):
-            return None
-        records = []
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("exe"), str):
-                return None
-            name = row["exe"].rsplit("/", 1)[-1]
-            stamp, sig = row["time"], row["sig"]
-            if not name or type(stamp) is not int or type(sig) is not int:
-                return None
-            records.append((datetime.fromtimestamp(stamp / 1_000_000), name, sig))
-        return sorted(records, key=lambda record: record[0], reverse=True)
-    except (KeyError, TypeError, ValueError, OSError, OverflowError):
+        for line in raw.splitlines():
+            if line.strip() in ("", "(no output)", "-- No entries --"):
+                continue
+            row = json.loads(line)
+            path = row.get("COREDUMP_EXE") or row.get("COREDUMP_COMM")
+            if not isinstance(path, str):
+                continue  # a crash whose program the record does not name
+            records.append((datetime.fromtimestamp(int(row["COREDUMP_TIMESTAMP"]) / 1_000_000),
+                            path.rsplit("/", 1)[-1], int(row.get("COREDUMP_SIGNAL") or 0)))
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, OverflowError):
         return None
+    return sorted(records, key=lambda record: record[0], reverse=True)
 
 
 def _window(period: str, now: datetime):

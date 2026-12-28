@@ -11,7 +11,8 @@ from intergen import request_asked, route_dispatch
 from intergen.class_routes import asked
 from intergen.tests.routing_suite import harness
 
-COMMAND = "coredumpctl list --json=short --no-pager"
+COMMAND = ("journalctl -o json -r -n 60 --no-pager --output-fields=COREDUMP_EXE,COREDUMP_COMM,COREDUMP_SIGNAL,COREDUMP_TIMESTAMP "
+           "MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1")
 QUESTIONS = (
     "Did anything crash today?", "Has anything crashed recently?", "What crashed?",
     "Which programs crashed today?", "What apps have crashed this week?",
@@ -31,8 +32,13 @@ NEIGHBOURS = (
 )
 
 
-def crash(name, at, sig=11):
-    return {"time": int(at.timestamp() * 1_000_000), "exe": "/usr/bin/" + name, "sig": sig}
+def crash(name, when):
+    return {"COREDUMP_EXE": f"/usr/bin/{name}", "COREDUMP_COMM": name[:15], "COREDUMP_SIGNAL": "11",
+            "COREDUMP_TIMESTAMP": str(int(when.timestamp() * 1_000_000)), "__SEQNUM": "1"}
+
+
+def journal(rows):
+    return "\n".join(json.dumps(row) for row in rows) + "\n"
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +62,7 @@ def test_crash_reading_behind_an_answer_and_alone(walker, monkeypatch, text):
             return now
 
     monkeypatch.setattr(crashes, "datetime", Clock)
-    data = json.dumps([crash("firefox", now - timedelta(days=1)), crash("firefox", now)])
+    data = journal([crash("firefox", now), crash("firefox", now - timedelta(days=1))])
     calls = []
 
     def read(command, **kwargs):
@@ -93,7 +99,7 @@ def test_a_program_counts_once_and_only_five_are_shown():
     now = datetime(2026, 1, 7, 9, 30)
     rows = [crash(name, now - timedelta(minutes=i))
             for i, name in enumerate(("a", "b", "a", "c", "d", "e", "f"))]
-    router = SimpleNamespace(_run_fixed_command=lambda *a, **k: json.dumps(rows[::-1]))
+    router = SimpleNamespace(_run_fixed_command=lambda *a, **k: journal(rows[::-1]))
     text = crashes._tell(crashes._read(router), "", "today", now)
     assert "6 programs" in text and text.count("\n- ") == 5
     assert text.count("`a`") == 1 and "`f`" not in text
@@ -130,20 +136,35 @@ def test_the_named_program_gets_its_own_latest_signal():
     assert "no crash for `editor` on record" in crashes._tell(rows, "editor", "", now)
 
 
-@pytest.mark.parametrize("raw", [None, "", "truncated", "{}", "[{}]", '[{"time": 1, "exe": null, "sig": 11}]'])
+def test_the_reading_asks_the_person_nothing():
+    """On an installed system coredumpctl raised a permission window for this question."""
+    from intergen import safety
+
+    assert safety.classify_command(COMMAND) is safety.SafetyTier.AUTO
+
+
+@pytest.mark.parametrize("raw", [None, "truncated", "[1]", "{}", '{"COREDUMP_EXE": "/usr/bin/a", "COREDUMP_TIMESTAMP": "soon"}',
+                                 '{"COREDUMP_EXE": "/usr/bin/a", "COREDUMP_TIME\n... (truncated at 65536 bytes)'])
 def test_unreadable_is_not_an_empty_list(raw):
     from intergen.class_routes import crashes
 
-    assert crashes._read(SimpleNamespace(_run_fixed_command=lambda *a, **k: raw)) is None
+    if raw == "{}":
+        assert crashes._read(SimpleNamespace(_run_fixed_command=lambda *a, **k: raw)) == []
+    else:
+        assert crashes._read(SimpleNamespace(_run_fixed_command=lambda *a, **k: raw)) is None
 
 
-def test_an_empty_record_is_distinct_from_a_refusal():
+@pytest.mark.parametrize("raw", ["", "(no output)", "-- No entries --\n"])
+def test_an_empty_record_is_distinct_from_a_refusal(raw):
     from intergen.class_routes import crashes
 
-    def read(command, *, failures):
-        assert command == COMMAND
-        failures.append("[stderr]\nNo coredumps found.\n\n[exit code: 1]")
-        return None
+    assert crashes._read(SimpleNamespace(_run_fixed_command=lambda *a, **k: raw)) == []
 
-    assert crashes._read(SimpleNamespace(_run_fixed_command=read)) == []
-    assert crashes._read(SimpleNamespace(_run_fixed_command=lambda *a, **k: "[]")) == []
+
+def test_a_crash_without_a_path_goes_by_its_short_name_or_is_left_out():
+    from intergen.class_routes import crashes
+
+    now = datetime(2026, 1, 7, 12)
+    rows = [crash("a", now), {**crash("evolution-alarm", now), "COREDUMP_EXE": None}, {**crash("b", now), "COREDUMP_EXE": [1, 2], "COREDUMP_COMM": None}]
+    read = crashes._read(SimpleNamespace(_run_fixed_command=lambda *a, **k: journal(rows)))
+    assert [name for _when, name, _sig in read] == ["a", "evolution-alarm"]
