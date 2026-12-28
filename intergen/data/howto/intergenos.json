@@ -589,7 +589,7 @@
       "is the firewall on by default",
       "does intergenos include a firewall"
     ],
-    "answer": "InterGenOS turns the **nftables** firewall on by default. It blocks unsolicited incoming connections but lets replies to your own connections through. To check this computer now, open Terminal and run `systemctl is-active nftables.service`.",
+    "answer": "A firewall decides which network connections may reach this computer. InterGenOS turns the **nftables** firewall on by default. It blocks unsolicited incoming connections but lets replies to your own connections through. To check this computer now, open Terminal and run `systemctl is-active nftables.service`.",
     "doc_source": "packages/core/nftables/90-nftables.preset and packages/core/intergenos-firewall-defaults/nftables.conf",
     "requires": []
   },

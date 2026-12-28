@@ -85,7 +85,7 @@
       "how do I search for an app if I only know what it does",
       "how do I search for a PDF editor I could install"
     ],
-    "answer": "Open **Terminal** and run `pkm search pdf` to look for a PDF editor. If the package list is missing, run `sudo pkm sync` and search again. Read the descriptions and use `pkm info <name>`, replacing `<name>` with the package name you found. If you already have **LibreOffice Draw**, you can try opening the PDF there.",
+    "answer": "Open **Terminal** and run `pkm search <word>` with a word for what you want, for example `pkm search pdf` for a PDF editor. If the package list is missing, run `sudo pkm sync` and search again. Read the descriptions and use `pkm info <name>`, replacing `<name>` with the package name you found.",
     "doc_source": "pkm/cli.py and docs/users/package-management.md, installer/backend/packages.py and libreoffice-draw.desktop",
     "requires": [
       "pkm"

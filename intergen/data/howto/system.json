@@ -443,7 +443,6 @@
     "domain": "system",
     "triggers": [
       "where on the external drive are my Chronicle backups",
-      "what is Chronicle for",
       "how do I see what files are in my backup",
       "where does Chronicle store backups",
       "how do I check when Chronicle last backed up",
