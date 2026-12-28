@@ -289,3 +289,224 @@ def test_a_damaged_file_that_can_not_be_renewed_stays_a_refusal(tmp_path):
         machine.engine._mirror_to_target(machine.layer, version)
     assert machine.versions() == [] and list(machine.store.iter_blobs()) == []
     assert not machine.engine.verify(machine.layer, version)["ok"]
+
+
+# -- a stored file that may be whole is not lost -----------------------------
+#
+# A disk that cannot read a file says so with an error, and the error can pass:
+# the file may be whole, and older versions rest on it. It stays where it is
+# until its bytes stand beside it, on the disk and read back from there.
+
+WAYS = ["bytes", "a file", "a descriptor"]
+
+
+def failing(code=errno.EIO):
+    return OSError(code, os.strerror(code))
+
+
+def same(one, other, stat=os.stat):
+    """A backup disk is reached by more than one path."""
+    return os.path.exists(one) and os.path.samestat(stat(one), stat(other))
+
+
+def fail_on(patch, lost, wrong=False, by_name=False):
+    """The stored file `lost` cannot be read, by_name not even be looked up.
+    With `wrong`, what is written in its folder reads back as other bytes."""
+    number, real, stat = os.stat(lost).st_ino, cas.sha256_file, os.stat
+
+    def read(path, *tick):
+        beside = same(os.path.dirname(path), lost.parent)
+        if beside and stat(path).st_ino == number:
+            raise failing()
+        return "0" * 64 if beside and wrong else real(path, *tick)
+
+    patch.setattr(cas, "sha256_file", read)
+    for name in ("stat", "lstat") if by_name else ():
+        def look(path, *args, _real=getattr(os, name), **kw):
+            if os.path.basename(str(path)) == lost.name and same(os.path.dirname(path), lost.parent):
+                raise failing()
+            return _real(path, *args, **kw)
+
+        patch.setattr(os, name, look)
+
+
+def store_again(store, way, tmp_path):
+    if way == "bytes":
+        return store.put_bytes(b"whole")
+    source = tmp_path / "source"
+    source.write_bytes(b"whole")
+    if way == "a file":
+        return store.put_file(source)
+    with open(source, "rb") as f:
+        return store.put_fd(f.fileno())
+
+
+def refused(machine, words):
+    """No version for this reason. A machine whose backup disk is full keeps
+    its own copy and says why."""
+    if machine.road == "the copy to a backup disk" and words == "No space left":
+        machine.take()
+        assert machine.engine.status()["backup_failures"]
+    else:
+        with pytest.raises((OSError, cas.CorruptBlob), match=words):
+            machine.take()
+
+
+def left_over(store):
+    return [p.name for p in store.cas.rglob(".tmp-*")]
+
+
+@pytest.mark.parametrize("by_name", [False, True], ids=["unreadable", "not even looked up"])
+@pytest.mark.parametrize("way", WAYS)
+def test_a_file_the_disk_can_not_read_outlives_new_bytes_that_come_back_wrong(
+        tmp_path, monkeypatch, way, by_name):
+    store = cas.ContentStore(tmp_path / "store")
+    lost = store.blob_path(store.put_bytes(b"whole"))
+    before = lost.stat().st_ino
+    again = cas.ContentStore(tmp_path / "store")
+    with monkeypatch.context() as patch:
+        fail_on(patch, lost, wrong=True, by_name=by_name)
+        with pytest.raises(cas.CorruptBlob, match="read-back"):
+            store_again(again, way, tmp_path)
+    assert lost.exists() and lost.stat().st_ino == before and lost.read_bytes() == b"whole"
+    assert again.brought == [] and again.renewed == [] and left_over(store) == []
+
+
+@pytest.mark.parametrize("by_name", [False, True], ids=["unreadable", "not even looked up"])
+def test_an_older_version_keeps_its_file_when_the_disk_fails_twice(machine, monkeypatch, by_name):
+    machine.write(4)
+    old = machine.take()
+    with monkeypatch.context() as patch:
+        fail_on(patch, machine.stored("002"), wrong=True, by_name=by_name)
+        refused(machine, "read-back")
+    assert machine.intact(old) == (True, []) and machine.versions() == [old]
+    assert left_over(machine.store) == []
+
+
+@pytest.mark.parametrize("step", ["fsync", "replace"])
+def test_a_disk_that_does_not_take_the_new_bytes_leaves_the_old_file(machine, monkeypatch, step):
+    machine.write(4)
+    old = machine.take()
+    lost, real = machine.stored("001"), getattr(os, step)
+    before, asked = lost.stat().st_ino, []
+
+    def refuse(first, *rest, **kw):
+        path = str(rest[0]) if rest else os.readlink(f"/proc/self/fd/{first}")
+        if same(os.path.dirname(path), lost.parent):
+            asked.append(path)
+            raise failing(errno.ENOSPC)
+        return real(first, *rest, **kw)
+
+    with monkeypatch.context() as patch:
+        fail_on(patch, lost)
+        patch.setattr(os, step, refuse)
+        refused(machine, "No space left")
+    assert len(asked) == 1 and lost.stat().st_ino == before
+    assert machine.intact(old) == (True, []) and machine.versions() == [old]
+    assert left_over(machine.store) == []
+
+
+def test_whoever_leaves_during_the_read_back_leaves_the_old_file(tmp_path):
+    store = cas.ContentStore(tmp_path)
+    lost = store.blob_path(store.put_bytes(b"whole"))
+    lost.write_bytes(b"other")
+    before, pieces = lost.stat().st_ino, []
+
+    def gone():
+        pieces.append(1)
+        if len(pieces) == 2:        # the damaged file, then the new one beside it
+            raise InterruptedError("the caller left")
+
+    with pytest.raises(InterruptedError):
+        cas.ContentStore(tmp_path, gone).put_bytes(b"whole")
+    assert lost.stat().st_ino == before and lost.read_bytes() == b"other"
+    assert left_over(store) == []
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_the_new_bytes_are_on_the_disk_and_read_back_before_they_take_the_place(
+        tmp_path, monkeypatch, way):
+    store = cas.ContentStore(tmp_path / "store")
+    sha = store.put_bytes(b"whole")
+    lost = store.blob_path(sha)
+    lost.write_bytes(b"other")
+    steps, real = [], {name: getattr(os, name) for name in ("fsync", "posix_fadvise", "replace")}
+    read = cas.sha256_file
+
+    def step(name, path):
+        steps.append((name, os.path.basename(path)))
+        assert lost.read_bytes() == b"other"
+
+    def fsync(fd):
+        step("on the disk", os.readlink(f"/proc/self/fd/{fd}"))
+        return real["fsync"](fd)
+
+    def forget(fd, *what):
+        assert what == (0, 0, os.POSIX_FADV_DONTNEED)
+        step("out of the memory", os.readlink(f"/proc/self/fd/{fd}"))
+        return real["posix_fadvise"](fd, *what)
+
+    def read_back(path, *tick):
+        if os.fspath(path) != str(lost):
+            step("read back", path)
+        return read(path, *tick)
+
+    def replace(src, dst):
+        step("in its place", src)
+        return real["replace"](src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "posix_fadvise", forget)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(cas, "sha256_file", read_back)
+    again = cas.ContentStore(tmp_path / "store")
+    assert store_again(again, way, tmp_path) == sha
+    assert [name for name, _ in steps] == ["on the disk", "out of the memory", "read back", "in its place"]
+    assert len({path for _, path in steps}) == 1 and steps[0][1].startswith(".tmp-")
+    assert lost.read_bytes() == b"whole" and again.renewed == [sha] and again.brought == []
+
+
+def test_only_a_file_that_is_replaced_costs_a_sync_of_its_own(machine, monkeypatch):
+    machine.write(12)
+    machine.take()
+    machine.write(24)
+    machine.stored("003").write_bytes(b"")
+    synced, real = [], os.fsync
+
+    def fsync(fd):
+        path = os.readlink(f"/proc/self/fd/{fd}")
+        if "/cas/" in path:
+            synced.append(path)
+        return real(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    assert machine.intact(machine.take()) == (True, []) and len(synced) == 1
+
+
+def test_a_version_that_fails_later_leaves_the_file_it_renewed(machine, monkeypatch):
+    machine.write(4)
+    old = machine.take()
+    machine.stored("001").write_bytes(b"")
+    (machine.tree / "004").write_text("one more\n")
+    real = manifest.commit_manifest
+
+    def no_name(root, *args, **kw):
+        if same(root, machine.root):
+            raise failing(errno.ENOSPC)
+        return real(root, *args, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manifest, "commit_manifest", no_name)
+        refused(machine, "No space left")
+    assert machine.intact(old) == (True, []) and machine.versions() == [old]
+    assert len(list(machine.store.iter_blobs())) == 4
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_new_file_that_comes_back_wrong_does_not_stay(tmp_path, monkeypatch, way):
+    store = cas.ContentStore(tmp_path / "store")
+    with monkeypatch.context() as patch:
+        patch.setattr(cas, "sha256_file", lambda *_: "0" * 64)
+        with pytest.raises(cas.CorruptBlob, match="read-back"):
+            store_again(store, way, tmp_path)
+    assert list(store.iter_blobs()) == [] and left_over(store) == []

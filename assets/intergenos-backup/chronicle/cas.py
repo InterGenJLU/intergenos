@@ -18,6 +18,10 @@ Guarantees:
   * A cut in the middle heals — a power cut before that sync can leave a blob
     under its right name with missing or wrong bytes. No version names it, and
     whoever stores the same bytes next finds it out and writes it again.
+  * A blob that stands is never lost to a new one — one that is damaged, or
+    that the disk cannot read, may be all an older version has. The right bytes
+    are written beside it, are on the disk and are read back from there before
+    they take its place in one step; a failure on the way leaves it as it was.
   * Read-back verification at write — immediately after storing, the blob is
     re-read and re-hashed (spec §3.1: catches a target that is already
     failing). A mismatch removes the bad blob and raises.
@@ -83,25 +87,48 @@ class ContentStore:
 
     def _finalize(self, tmp_path, sha):
         dest = _paths.blob_path(self.root, sha)
-        # Whoever stores bytes asks holds() first, so a blob that stands here
-        # already is a damaged one, and the right bytes go in its place.
-        damaged = dest.exists()
         dest.parent.mkdir(mode=_paths.STORE_DIR_MODE, parents=True,
                           exist_ok=True)
+        # Whoever stores bytes asks holds() first, so a blob that stands here
+        # already is damaged or cannot be read.
+        if _stands(dest):
+            self._renew(tmp_path, dest, sha)
+            return sha
         # Noted before it stands there: whoever takes a version back finds it
         # here, even when the work ends in the middle of the read-back.
-        (self.renewed if damaged else self.brought).append(sha)
+        self.brought.append(sha)
         os.replace(tmp_path, dest)
-        # Read-back verification (spec §3.1): re-hash what actually landed.
-        actual = sha256_file(dest, self._tick)
-        if actual != sha:
+        try:
+            self._read_back(dest, sha)
+        except CorruptBlob:
             os.unlink(dest)
+            raise
+        return sha
+
+    def _renew(self, tmp_path, dest, sha):
+        """Put the right bytes in the place of a blob that is damaged or
+        cannot be read. It may be whole all the same, and older versions rest
+        on it, so it stays until the new bytes are proven beside it: on the
+        disk, and read back from there and not from the memory."""
+        fd = os.open(tmp_path, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+        self._read_back(tmp_path, sha)
+        os.replace(tmp_path, dest)
+        self.renewed.append(sha)
+
+    def _read_back(self, path, sha):
+        """Read-back verification (spec §3.1): re-hash what actually landed."""
+        actual = sha256_file(path, self._tick)
+        if actual != sha:
             raise CorruptBlob(
                 f"blob failed read-back verification: expected {sha}, "
                 f"target returned {actual} (the destination volume may be "
                 f"failing)"
             )
-        return sha
 
     def put_bytes(self, data):
         """Store bytes; return the sha256. Idempotent (dedup)."""
@@ -247,6 +274,18 @@ def _sha256_fd(fd, tick=None):
     for chunk in _chunks(lambda: os.read(fd, _CHUNK), tick):
         h.update(chunk)
     return h.hexdigest()
+
+
+def _stands(path):
+    """Whether something stands at `path`. Only "no such file" is a no: a name
+    that the disk cannot look up may be that of a whole file."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
 
 
 def _mkstemp_in(directory):
