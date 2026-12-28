@@ -2678,27 +2678,11 @@ class PackageInstaller:
         # over by the removal of the build this install replaces (an upgrade,
         # a reinstall). It stays as it is until this install writes its own.
         stopped = journal.standing(self.db, self.root)
-        replaced_build = None
-        if (journal.is_own(stopped) and stopped.get("package") == name
-                and stopped.get("replacing") and not stopped.get("files")):
-            replaced_build = stopped.get("replacing")
-        elif stopped is not None:
-            if stopped.get("package") != name:
-                return False, "\n".join(journal.statement(stopped, self.root))
-            replaced_build = stopped.get("replacing")
-            try:
-                taken, kept = take_out_stopped_install(
-                    self.db, self.root, stopped)
-            except rootpaths.LeavesTheRoot as refused:
-                return False, str(refused)
-            journal.clear(self.root)
-            if reporter:
-                placed = (f"had placed {taken:,} files; they are taken out "
-                          f"and" if taken else "had placed nothing;")
-                reporter.phase(
-                    "Repair",
-                    f"the stopped install of {journal.subject(stopped)} "
-                    f"{placed} {name} is being installed afresh")
+        if stopped is not None and stopped.get("package") != name:
+            return False, "\n".join(journal.statement(stopped, self.root))
+        replaced_build = (stopped or {}).get("replacing")
+        if journal.is_own(stopped) and replaced_build and not stopped.get("files"):
+            stopped = None
 
         resolved_locally = False
         if not archive_path:
@@ -2741,6 +2725,8 @@ class PackageInstaller:
             name_header_mismatch=name_header_mismatch,
             named_on_command_line=named_on_command_line, root=self.root)
         if refusal:
+            if stopped is not None:
+                return False, f"{refusal} Nothing was changed. The install is still stopped."
             return False, refusal
         # The room, before a license is asked for or anything is unpacked;
         # not again where the caller measured it while the build this install
@@ -2807,6 +2793,21 @@ class PackageInstaller:
             )
             if not ok:
                 return False, err
+
+            # Only a verified, readable archive can resume the transaction.
+            # Keep the record until journal.begin replaces it atomically.
+            if stopped is not None:
+                try:
+                    taken, _ = take_out_stopped_install(self.db, self.root, stopped)
+                except rootpaths.LeavesTheRoot as refused:
+                    return False, str(refused)
+                if reporter:
+                    placed = (f"had placed {taken:,} files; they are taken out "
+                              f"and" if taken else "had placed nothing;")
+                    reporter.phase(
+                        "Repair",
+                        f"the stopped install of {journal.subject(stopped)} "
+                        f"{placed} {name} is being installed afresh")
 
             # Read staged manifest (if present): SUPERSEDES + file list + hashes.
             supersedes_decl, manifest_files, manifest_hashes = self._read_staged_manifest(staging, name)

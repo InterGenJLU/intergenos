@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import tarfile
@@ -364,6 +365,76 @@ def test_an_explicit_yes_allows_a_noninteractive_upgrade(tmp_path):
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stderr.count('replaces 1 file already on the disk') == 1
     assert (recovery.root / foreign).read_bytes() == b'stock'
+
+
+@pytest.mark.parametrize('source', [
+    'repository', 'cache', 'stale-cache', 'offline', 'unreachable', 'wrong-digest',
+    'missing-digest'])
+def test_the_printed_install_finishes_a_stopped_replacement(tmp_path, source):
+    from pkm.database import PackageDB, is_replacement_mark
+
+    recovery = ReaderRecovery(tmp_path)
+    recovery.spec['resolve_with_index'] = True
+    assert recovery.run(['--root', '/work/root', 'install', 'app']).returncode == 0
+    interrupted = recovery.root_command(
+        ['reinstall', 'app'], stop_package='app', stop_operation='handoff')
+    assert interrupted.returncode in (-signal.SIGINT, 128 + signal.SIGINT)
+    assert 'STOP after removal' in interrupted.stdout
+    command = recovery.printed(interrupted.stderr, 'Finish the install with:')
+    assert shlex.split(command) == ['sudo', 'pkm', 'install', 'app']
+    record = tmp_path / harness.RECORD
+    saved = record.read_bytes()
+    assert json.loads(saved)['replacing'] and not json.loads(saved)['files']
+    payload = recovery.root / 'usr/share/app/f0'
+    assert not payload.exists()
+    if source in ('cache', 'stale-cache'):
+        cache = recovery.root / 'var/lib/igos/archives'
+        cache.mkdir(exist_ok=True, parents=True)
+        archive = tmp_path / 'app-1.0-1.igos.tar.gz'
+        extra = b'stale' if source == 'stale-cache' else b''
+        (cache / archive.name).write_bytes(archive.read_bytes() + extra)
+    if source in ('offline', 'unreachable'):
+        recovery.spec[source] = True
+    if source in ('wrong-digest', 'missing-digest'):
+        recovery.spec['archives']['app'][1] = '0' * 64 if source == 'wrong-digest' else None
+
+    # The private namespace already runs as root. Use the exact arguments
+    # printed after sudo pkm, in a fresh process with the same mounts.
+    done = recovery.root_command(shlex.split(command)[2:])
+    said = ' '.join((done.stdout + done.stderr).split())
+    assert 'app is installed' not in said, said
+    if source in ('repository', 'cache', 'stale-cache'):
+        assert done.returncode == 0, said
+        assert said.count('FETCH app') == (0 if source == 'cache' else 1)
+        recovery.installed(['app'])
+        return
+    assert done.returncode == 1, said
+    assert {'offline': "package 'app' not found", 'unreachable': 'repository unreachable',
+            'wrong-digest': 'Archive integrity check FAILED',
+            'missing-digest': 'No signed index checksum'}[source] in said
+    assert 'Nothing was changed' in said
+    assert 'BEGIN install' not in said
+    assert record.read_bytes() == saved and not payload.exists()
+    assert 'Finish the install with:' in recovery.statement()
+    db = PackageDB(recovery.root / 'var/lib/igos/pkm.db', root=str(recovery.root), read_only=True)
+    try:
+        assert is_replacement_mark(db.get_installed('app')['degraded'])
+    finally:
+        db.close()
+
+
+def test_bad_download_keeps_a_partial_installs_files_and_record(stopped):
+    record = stopped.work / harness.RECORD
+    saved = record.read_bytes()
+    files = stopped.root / 'usr/share/app'
+    before = {p.name: p.read_bytes() for p in files.iterdir()}
+    assert len(before) == 2
+    stopped.spec['archives']['app'][1] = '0' * 64
+    command = stopped.printed(stopped.statement(), 'Finish the install with:')
+    done = stopped.run_printed(command)
+    assert done.returncode == 1 and 'Archive integrity check FAILED' in done.stderr
+    assert record.read_bytes() == saved
+    assert {p.name: p.read_bytes() for p in files.iterdir()} == before
 
 
 def test_a_reinstall_failure_uses_the_record_created_in_its_own_run(tmp_path):

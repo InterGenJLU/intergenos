@@ -2896,15 +2896,15 @@ def cmd_install(db, args):
         # refusal offers the loose-trust command only to a person who named
         # the archive here with --archive, never for a cached archive.
         stopped = journal.standing(db, install_root())
-        resume_dependency = (
+        resolve_stopped = (
             not args.archive and stopped is not None
             and stopped.get("operation") == journal.INSTALL
-            and stopped.get("package") != pkg_name
+            and (stopped.get("package") != pkg_name or not archive)
             and _ends_the_stopped_transaction(args, "install", stopped))
-        if resume_dependency:
-            # Resolve the recorded command's queue before trying its named
-            # package: the unfinished dependency must be reached first.
-            # Each install still refuses another package's standing record.
+        if resolve_stopped:
+            # Resolve an unfinished dependency first. A stopped package
+            # with no trusted local archive also needs the repository now.
+            # Its unfinished row is not the result of a new install.
             ok, msg = False, ""
         else:
             # A cached or named archive is one package's write: a TERM during
@@ -2939,26 +2939,27 @@ def cmd_install(db, args):
         # a missing archive, whatever the hook's output said ("not found" in a
         # hook's stderr would otherwise send this down the repository path to
         # install it again).
-        unfinished = _unfinished_install(db, pkg_name, ok)
-        stopped = _stopped_install_record(db, pkg_name) if not ok else None
-        if stopped:
-            reporter.error(msg)
-            print(_stopped_install_message(stopped), file=sys.stderr)
-            sys.exit(1)
-        if args.archive and (unfinished or not db.get_installed(pkg_name)):
-            msg = _failed_install_message(
-                pkg_name, msg, _pretxn_result, unfinished=unfinished)
-        if unfinished:
-            reporter.error(msg)
-            reporter.error(
-                f"{pkg_name} is installed, but its install did not finish "
-                f"({unfinished}). {_unfinished_advice(pkg_name, unfinished)}")
-            sys.exit(1)
+        if not resolve_stopped:
+            record = _stopped_install_record(db, pkg_name)
+            if record:
+                reporter.error(msg)
+                print(_stopped_install_message(record), file=sys.stderr)
+                sys.exit(1)
+            unfinished = _unfinished_install(db, pkg_name, ok)
+            if args.archive and (unfinished or not db.get_installed(pkg_name)):
+                msg = _failed_install_message(
+                    pkg_name, msg, _pretxn_result, unfinished=unfinished)
+            if unfinished:
+                reporter.error(msg)
+                reporter.error(
+                    f"{pkg_name} is installed, but its install did not finish "
+                    f"({unfinished}). {_unfinished_advice(pkg_name, unfinished)}")
+                sys.exit(1)
 
         # No usable local archive — either none is cached, or a cached one was
         # unverifiable and install()'s S5-1 backstop refused it. Either way, fetch
         # the verified package from the repo.
-        if (resume_dependency or "No archive found" in msg or "not found" in msg.lower()
+        if (resolve_stopped or "No archive found" in msg or "not found" in msg.lower()
                 or "no signed-index verification reference" in msg):
             reporter.info(f"Resolving '{pkg_name}'…")
 
@@ -2966,6 +2967,8 @@ def cmd_install(db, args):
             dep_ok, deps = repo.resolve_dependencies(pkg_name, db)
             if not dep_ok:
                 reporter.error(str(deps))
+                if resolve_stopped:
+                    reporter.error("Nothing was changed. The install is still stopped.")
                 sys.exit(1)
 
             # THE CONFIRMATION GATE — BEFORE ANY DOWNLOAD.
@@ -3026,12 +3029,19 @@ def cmd_install(db, args):
                 )
                 if not dl_ok:
                     reporter.error(str(dl_result))
+                    if resolve_stopped and dep_name == stopped["package"]:
+                        reporter.error("Nothing was changed. The install is still stopped.")
                     sys.exit(1)
 
                 # L-021: extract expected sha256 from repo index for the
                 # installer-side TOCTOU re-verification gate.
                 dep_pkg = repo.get_package(dep_name)
                 dep_sha = dep_pkg.get("sha256") if dep_pkg else None
+                if resolve_stopped and dep_name == stopped["package"] and not dep_sha:
+                    reporter.error(
+                        f"No signed index checksum for {dep_name}. "
+                        "Nothing was changed. The install is still stopped.")
+                    sys.exit(1)
                 # Q9: the user-requested package is the install_reason=
                 # 'manual' anchor; everything else in the resolved queue
                 # is dep-resolution-pulled. autoremove later uses this to

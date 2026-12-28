@@ -61,18 +61,26 @@ class Repo:
     def __init__(self, *args, **kwargs):
         pass
     def get_package(self, name):
+        if spec.get('offline'):
+            return None
         path, digest, size = spec['archives'][name]
         return dict(name=name, version='1.0', release=1, sha256=digest,
                     size=size, installed_size=size, download_size=size,
                     description='test package', filename=Path(path).name,
                     depends=[n for n in spec['orders'].get(name, [name]) if n != name])
     def resolve_dependencies(self, name, db):
+        if spec.get('resolve_with_index'):
+            from pkm.repo import RepoManager
+            return RepoManager.resolve_dependencies(self, name, db)
         # As pkm/repo.py resolves: the package whose install stopped before
         # its commit is not installed, though its row stands marked unfinished.
         stopped = journal.stopped_install(db, db.root)
         return True, [n for n in spec['orders'].get(name, [name])
                       if not db.get_installed(n) or n == stopped]
     def download_package(self, name, *args, **kwargs):
+        print('FETCH ' + name, flush=True)
+        if spec.get('unreachable'):
+            return False, 'repository unreachable'
         return True, spec['archives'][name][0]
 
 stop_package = os.environ.get('TEST_STOP_PACKAGE')
@@ -91,6 +99,11 @@ if stop_operation == 'install':
         at_file(path)
         return original(path)
     installer._unlink_existing_file_or_link = place
+elif stop_operation == 'handoff':
+    def stop_before_install(*args, **kwargs):
+        print('STOP after removal, before install', flush=True)
+        os.kill(os.getpid(), signal.SIGINT)
+    installer.PackageInstaller.install = stop_before_install
 elif stop_operation == 'remove':
     original = os.remove
     def remove(path, *args, **kwargs):
