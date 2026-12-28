@@ -171,7 +171,9 @@ def test_a_pre_existing_directory_is_not_re_owned_even_for_a_system_account(
 def test_a_directory_that_already_has_the_recorded_owner_is_not_warned_about(
         tmp_path, monkeypatch, capsys):
     """/etc/cups on every upgrade: the machine's folder and the package's
-    record name the same owner, so there is nothing to tell."""
+    record name the same system account, so there is nothing to tell."""
+    # The account that runs the tests stands in for lp.
+    monkeypatch.setattr("pkm.installer._ORDINARY_ID_MIN", max(os.getuid(), os.getgid()) + 1)
     root = _target_root(tmp_path)
     (root / "etc" / "passwd").write_text(
         f"root:x:0:0:root:/root:/bin/bash\nlp:x:{os.getuid()}:{os.getgid()}::/:/bin/false\n")

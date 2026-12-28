@@ -3341,9 +3341,13 @@ class PackageInstaller:
                         recorded = (
                             0 if uname in ("", "root") else _ids[0].get(uname),
                             0 if gname in ("", "root") else _ids[1].get(gname))
-                        # The same owner on both sides is nothing to tell:
-                        # every upgrade of CUPS warned about /etc/cups.
-                        if recorded != (here.st_uid, here.st_gid):
+                        # The same system account on both sides is nothing
+                        # to tell: every upgrade of CUPS warned about
+                        # /etc/cups. An archive that names an ordinary
+                        # account is always told, whoever owns it here.
+                        if (recorded != (here.st_uid, here.st_gid)
+                                or any(i is not None and i >= _ORDINARY_ID_MIN
+                                       for i in recorded)):
                             print(
                                 f"  WARNING: archive records the DIRECTORY "
                                 f"{_member_display_path(member.name)} as "
