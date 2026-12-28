@@ -60,6 +60,8 @@ spec = json.loads(Path('/work/repo.json').read_text())
 class Repo:
     def __init__(self, *args, **kwargs):
         pass
+    def has_synced_index(self):
+        return True
     def get_package(self, name):
         if spec.get('offline'):
             return None

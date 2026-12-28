@@ -50,7 +50,7 @@ def ingest(db, name, payload, release, reattach=False):
 
 
 def listing(db, what, remote=None):
-    repo = SimpleNamespace(get_package=lambda name: remote)
+    repo = SimpleNamespace(get_package=lambda name: remote, has_synced_index=lambda: True)
     out = io.StringIO()
     with patch.object(cli, "repo_manager", return_value=repo), \
             patch.object(cli, "_app_status", return_value="[installed]"), \

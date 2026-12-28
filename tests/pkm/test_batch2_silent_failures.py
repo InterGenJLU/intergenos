@@ -69,7 +69,7 @@ class _FakeRepo:
         self._r = remotes
 
     def sync(self, reporter=None):
-        return []                      # no repo failed
+        return [("core", True, "updated")]
 
     def get_package(self, name):
         return self._r.get(name)
