@@ -391,7 +391,8 @@ def test_a_question_whether_a_thing_works_is_not_taught_as_its_fault(said, taugh
     ("do you listen to me all the time", "microphone"), ("are you always listening?", "microphone"), ("can you hear me", "microphone"),
     ("do you use my microphone", "microphone"), ("can I talk to you", "microphone"), ("are you watching me", "microphone"),
     ("can you hear the difference between these two songs", None), ("is my microphone on", None), ("does google listen to me", None),
-    ("does Firefox collect data about me", None), ("is my data backed up", None), ("can I talk to a real person", None), ("back up my data", None)])
+    ("does Firefox collect data about me", None), ("is my data backed up", None), ("can I talk to a real person", None), ("back up my data", None), ("how do I send my data to the cloud", None),
+    ("how can I move my data to another computer", None), ("how do I save my photos to the cloud", None)])
 def test_what_it_hears_and_what_becomes_of_the_data_is_told(said, text):
     from types import SimpleNamespace
     from intergen.class_routes import the_assistant

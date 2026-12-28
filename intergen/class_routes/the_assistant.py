@@ -43,7 +43,7 @@ _ASKS = re.compile(
     r"^(?: (?:hey|hi|so|and|but|ok|okay|well|wait|intergen|please|tell me))*"
     r" (?:do|does|are|is|will|what|what's|which|how|where|when|why|who|can|could) ")
 _A_DEED = re.compile(r" (?:can|could|would) you (?:please )?(?:record|save|store|keep|log|capture|delete|clear|erase|send|share|upload|collect) "
-                     r"| how to (?:send|share|upload|sell|collect) "
+                     r"| how (?:to|(?:do|can|could|would|should) i) (?:send|share|upload|sell|collect|move|copy|put|save|get) "
                      r"| (?:do|can|could|should) i (?:record|save|store|keep|log) (?:what|anything|everything) ")
 _OF_IT = ("you", "your", "intergen", "assistant", "ai", "model", "conversation", "chat", "my question", "my data", "to the cloud",
           *(f"{all_of} i {said}" for all_of in ("what", "anything", "everything") for said in ("say", "type")))
