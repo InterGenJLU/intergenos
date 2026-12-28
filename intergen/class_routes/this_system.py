@@ -16,10 +16,18 @@ import re
 
 from intergen.class_routes import asked, attached_devices
 from intergen.package_questions import RecordUnreadable
-from intergen.readings import sessions
+from intergen.readings import backup, sessions
 from intergen.state_cache import read_display_adapters
 
 _ROOT = Path("/")
+
+_BACKUP = re.compile(
+    r"(?:(?:when|what time) was (?:my|our|the) (?:last|most recent) (?:chronicle )?backup"
+    r"|(?:is|was) (?:my|our|the) (?:last|most recent) (?:chronicle )?backup (?:from )?today"
+    r"|when did (?:i|we|chronicle|this (?:computer|machine)) last back up(?: (?:my |our )?files)?"
+    r"|did (?:i|we|chronicle) back up(?: (?:my |our )?files)? today"
+    r"|when (?:were (?:my|our) files|was (?:this computer|my system)) last backed up)")
+
 _BESIDE = "what which what's who who's am i running using on installed or number name full version called"
 _SUBJECTS = (
     ("logins", ("logged in", "logged into", "logged on", "signed in", "signed into",
@@ -151,6 +159,9 @@ def _logins(router, *, current: bool = False) -> str | None:  # noqa: ANN001
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    if _BACKUP.fullmatch(asked.in_short(typed)):
+        told = asked.ran_nothing(router, "your last backup") or backup.last_home_backup(_ROOT)
+        return asked.answered(router, turn, told, "this_system")
     about, words = asked.subject(typed, _SUBJECTS), asked.said(typed)
     if about is None or (about != "logins" and not asked.holds(words, _WHICH)) or re.search(r" on (?:my|the|our) desktop ", words):
         return None
