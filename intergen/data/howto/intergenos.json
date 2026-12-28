@@ -532,7 +532,8 @@
       "what does the InterGenOS Welcomer do",
       "how do I run the first login setup again",
       "bring back the welcome screen",
-      "what is the InterGenOS Welcome app used for"
+      "what is the InterGenOS Welcome app used for",
+      "how do I get the welcome screen back on this computer"
     ],
     "answer": "Open **InterGenOS Welcomer** from your applications to revisit the choices offered at first login. You can review the desktop layout and optional services there. From **Terminal**, `intergen-welcome --force` reopens the setup window.",
     "doc_source": "intergen-welcome.desktop; docs/users/desktop-experience.md; docs/users/security-defaults.md",
@@ -561,7 +562,8 @@
       "what can you help me set up on day one",
       "what should I set up on my first day here",
       "what can the assistant help with after installation",
-      "how can you help me get started on this computer"
+      "how can you help me get started on this computer",
+      "what can I ask you after installing InterGenOS"
     ],
     "answer": "Open **InterGenOS Welcomer** to review desktop choices and **Settings** for your accounts. You can ask me how to connect to Wi-Fi, find an app or check free space. Try asking “How much disk space is free?” or “How do I install Firefox?” You get a chance to review a software installation before giving approval.",
     "doc_source": "docs/users/intergen.md; docs/users/desktop-experience.md; intergen-welcome.desktop",

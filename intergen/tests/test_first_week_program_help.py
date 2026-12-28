@@ -137,10 +137,10 @@ PACKAGES_OTHERS = (
         "do I need to refresh my package list before installing software",
         "what's the difference between updating a program and refreshing the list",
     )),
-    ("pkm-update-system", ("sudo pkm sync", "sudo pkm upgrade --all",), (
+    ("pkm-waiting-updates", ("sudo pkm sync", "sudo pkm upgrade --all",), (
         "how do I put on the updates that are waiting",
         "how can I apply pending updates here",
-        "how do I install the updates waiting for me",
+        "how do I see and apply pending software updates",
     )),
     ("pkm-cache-keep", ("sudo pkm cache clean --keep 2", "modification",), (
         "how do I clear the pkm cache but keep two copies",
@@ -285,3 +285,13 @@ ORIENTATION_OTHERS = (
 ])
 def test_orientation_guidance(corpus, key, expected, questions):
     _check(corpus, key, expected, questions, ORIENTATION_OTHERS)
+
+
+def test_a_reset_without_an_account_cannot_choose_a_login(corpus):
+    for question in ("how do I reset a password", "reset my wireless password"):
+        assert _entry(corpus, question) not in (
+            "users-groups-password", "user-how-do-i-change-the-root-password")
+
+
+def test_firewall_state_is_not_an_explanation_of_its_purpose(corpus):
+    assert _entry(corpus, "is the firewall protecting me now") != "igos-firewall-purpose"

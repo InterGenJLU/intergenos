@@ -15,9 +15,7 @@
       "what are the commands to update this system",
       "show me the update commands in a code block with a comment on each",
       "I have updates waiting, how do I apply them",
-      "how do I install the waiting updates",
-      "I've got updates waiting how do I put them on",
-      "how do I apply pending software updates"
+      "how do I install the waiting updates"
     ],
     "answer": "Update installed packages in two explicit steps:\n\n```\nsudo pkm sync            # refresh the signed package index\nsudo pkm upgrade --all   # install available upgrades for installed packages\n```\n\nSync refreshes metadata; it does not install updates. The upgrade uses the synced index and installs newer package builds. To upgrade only selected packages, name them instead of using `--all`, for example `sudo pkm upgrade firefox`. A bare `pkm upgrade` without names or `--all` is refused.",
     "action": {
@@ -323,7 +321,7 @@
       "where do I find apps to install",
       "where can I get more apps",
       "is there something like an app store",
-      "whats the app for getting new software called"
+      "where can I get new apps and what's the software store called"
     ],
     "answer": "InterGenOS has no graphical app store; software is managed with the **pkm** command line. To find and install things:\n```\npkm search <term>            # browse the index\npkm info <name>              # details\nsudo pkm install <name>      # install\n```\n`pkm list available` shows everything in the synced index.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -574,6 +572,19 @@
     "requires": []
   },
   {
+    "id": "pkm-waiting-updates",
+    "domain": "pkm",
+    "triggers": [
+      "I've got updates waiting how do I put them on",
+      "how do I apply pending software updates",
+      "what do I do when I have updates waiting to be installed",
+      "my computer says updates are available how can I put them on"
+    ],
+    "answer": "Open **Terminal** and run `sudo pkm sync` to get the latest package list. Use `pkm list upgradable` to see which programs have updates waiting. Run `sudo pkm upgrade --all` to apply the available updates, and review the proposed changes before confirming.",
+    "doc_source": "docs/users/package-management.md; pkm(1)",
+    "requires": []
+  },
+  {
     "id": "pkm-cache-keep",
     "domain": "pkm",
     "triggers": [
@@ -581,7 +592,8 @@
       "how do I clean the package cache and keep two copies",
       "can I keep the last two downloads per package",
       "how can I remove old cached packages but keep the latest two",
-      "what does pkm cache clean --keep 2 do"
+      "what does pkm cache clean --keep 2 do",
+      "how do I clear out the pkm cache but keep two versions"
     ],
     "answer": "Open **Terminal** and run `sudo pkm cache clean --keep 2` to remove older downloaded archives. This keeps up to two archives per package in total, chosen by file modification time. The installed version gets no extra slot. Installed programs stay in place.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py, cmd_cache_clean",
@@ -608,7 +620,8 @@
       "how do I upgrade my packages and then clean the cache",
       "how do I install updates and clear the package cache in one command",
       "what command upgrades the system and cleans the pkm cache",
-      "how can I update this system and clean the package cache"
+      "how can I update this system and clean the package cache",
+      "how do I upgrade all packages and clean the cache afterwards"
     ],
     "answer": "Open **Terminal** and run `sudo pkm sync && sudo pkm upgrade --all && sudo pkm cache clean`. Review each request before confirming. The commands refresh the list, install updates and then remove old cached archives. Each step starts only if the previous one succeeded.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py",
@@ -621,7 +634,8 @@
       "which pkm commands should I not use to remove things",
       "how do I avoid removing too much with pkm",
       "is pkm autoremove the same as removing one program",
-      "what should I check before I uninstall a package"
+      "what should I check before I uninstall a package",
+      "how do I avoid uninstalling programs I still need with pkm"
     ],
     "answer": "Open **Terminal** and use `sudo pkm remove <name>` for one package. Check the proposed changes before accepting, and stop if another program needs it. Avoid forcing removal. For unused dependencies, `pkm autoremove --dry-run` shows what a separate cleanup would remove.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py",

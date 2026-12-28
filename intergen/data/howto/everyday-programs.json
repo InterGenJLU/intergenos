@@ -48,7 +48,7 @@
       "what app should I use for email setup?",
       "how do I add my email account if Thunderbird can't find it",
       "what do I enter if it doesn't detect my provider automatically",
-      "how do I set up mail manually",
+      "what if Thunderbird cannot detect my mail provider automatically",
       "what do I type if my email provider is not detected"
     ],
     "answer": "Open **Thunderbird** and enter your name and email address. If Thunderbird cannot find your provider, choose **Configure manually**. Copy the server names, ports and security settings from your provider’s instructions. Use **IMAP** or **POP3** for incoming mail and **SMTP** for outgoing mail. Enter your password only in Thunderbird.",
@@ -230,7 +230,7 @@
       "which server do I put in for incoming mail",
       "what do IMAP and SMTP mean in mail settings",
       "is SMTP the one for sending or getting email",
-      "which mail server sends my messages",
+      "what is the incoming email server in Thunderbird",
       "what is the outgoing email server",
       "what's the difference between POP3 and IMAP",
       "which is incoming and which is outgoing in Thunderbird",
