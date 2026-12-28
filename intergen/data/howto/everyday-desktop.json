@@ -32,7 +32,11 @@
       "how do I make the cursor bigger",
       "how do I make my mouse pointer larger",
       "how can I increase the size of the cursor",
-      "how do I get a bigger mouse pointer"
+      "how do I get a bigger mouse pointer",
+      "the mouse pointer is tiny",
+      "my mouse pointer is too small",
+      "I can't see my mouse pointer",
+      "the cursor is too small"
     ],
     "answer": "Open **Settings → Accessibility → Seeing** and choose **Cursor Size**. Select a larger pointer from the sizes shown.",
     "doc_source": "GNOME Settings 49, Accessibility and Cursor Size",
@@ -110,7 +114,10 @@
       "how do I change my profile picture",
       "how do I set my account photo",
       "how do I change the avatar for my user account",
-      "how do I set a picture for my user account"
+      "how do I set a picture for my user account",
+      "how do I change my login picture",
+      "how do I change the picture on the login screen",
+      "how do I put my photo on the login screen"
     ],
     "answer": "Open **Settings → System → Users** and click **Change Avatar** beside your picture. Pick one of the pictures shown or choose **Select a File** to use a photo from your computer.",
     "doc_source": "GNOME Settings 49, Users and Change Avatar",
@@ -314,7 +321,10 @@
       "how do I type an accented letter",
       "how do I type the euro sign",
       "how do I type a degree sign",
-      "how do I insert a symbol"
+      "how do I insert a symbol",
+      "how do I get emojis",
+      "how do I put an emoji in a message",
+      "is there an emoji keyboard"
     ],
     "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy Character**, then paste it with **Ctrl+V**. In many programs **Ctrl+.** opens a small list of emojis where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
     "doc_source": "GNOME Characters; GNOME Settings 49, Keyboard; /usr/share/X11/locale/en_US.UTF-8/Compose",
@@ -349,6 +359,40 @@
     ],
     "answer": "Open **Settings → Sound**. Under **Input**, the **Mute** button beside **Input Volume** turns the microphone off and on, and the slider sets how loud you are heard. While a program listens, a microphone stands in the bar at the top, and the menu at the top right has the same slider.\n\nIn a terminal, `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` turns it off or on.",
     "doc_source": "GNOME Settings 49, Sound; wpctl(1)",
+    "requires": []
+  },
+  {
+    "id": "desktop-full-screen",
+    "domain": "desktop",
+    "triggers": [
+      "how do I get out of full screen",
+      "how do I exit full screen",
+      "how do I leave full screen mode",
+      "my window is stuck in full screen",
+      "how do I go full screen",
+      "how do I make a video full screen",
+      "the bar at the top is gone in full screen",
+      "how do I close full screen mode"
+    ],
+    "answer": "Press **F11**: it switches full screen on and off in Firefox and in most programs. In a video, **Esc** leaves it.\n\nIf a window only fills the screen and the bar at the top is still there, **Super+Down** gives it its old size back. Super is the key with the Windows logo on most keyboards.",
+    "doc_source": "GNOME Shell 49 keybindings; Firefox 140 ESR",
+    "requires": []
+  },
+  {
+    "id": "desktop-alert-sound",
+    "domain": "desktop",
+    "triggers": [
+      "how do I turn off that beep",
+      "how do I stop the beeping",
+      "how do I turn off the alert sound",
+      "how do I change the alert sound",
+      "how do I turn off system sounds",
+      "how do I get rid of the error sound",
+      "my computer beeps at me all the time",
+      "how do I stop the ding sound"
+    ],
+    "answer": "Open **Settings → Sound**. **Alert Sound** is the short sound the desktop makes when something needs you: choose another one there, or **None** to have it quiet.\n\nA beep in the terminal has its own switch: in the terminal's menu open **Preferences**, choose your profile and turn off **Terminal bell**.",
+    "doc_source": "GNOME Settings 49, Sound; GNOME Terminal preferences",
     "requires": []
   }
 ]

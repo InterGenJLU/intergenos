@@ -75,7 +75,11 @@
       "how do I change the font size",
       "how do I make text larger",
       "how can I get bigger text that is easier to read",
-      "where is Large Text in Settings"
+      "where is Large Text in Settings",
+      "how do I make the letters easier to read",
+      "make everything on the screen bigger",
+      "the letters are too small to read",
+      "everything on my screen is tiny"
     ],
     "answer": "Open GNOME Settings → Displays to make the entire desktop bigger. Increase **Scale** and confirm the change. To increase just the font size, go to **Settings → Accessibility → Seeing** and turn on **Large Text**. To magnify part of the screen, use **Accessibility → Zoom**.",
     "doc_source": "GNOME Help, a11y-font-size.page and GNOME Settings, Displays",

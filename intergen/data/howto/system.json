@@ -37,7 +37,9 @@
       "how do I get a file back later if I delete it by accident",
       "I accidentally deleted a photo, can I get it back",
       "I deleted something by mistake, can I get it back",
-      "can I get a deleted file back"
+      "can I get a deleted file back",
+      "how do I get at my old files",
+      "how do I get my old files back"
     ],
     "answer": "A file deleted in the Files app is in the **Trash**: open Trash in Files, select the file and choose \"Restore From Trash\". A file removed with `rm` is not there; like an earlier version of a document, a photo or any other file, it can only come from a backup.\n\nFirst find whether a **user-data** backup from yesterday is available:\n```\nchronicle list user-data\n```\nChoose the version whose time matches what you need, then inspect its saved paths and preview the restore:\n```\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\nReplace `<version>` with the listed version and `<saved-path>` with the exact path shown by `contents`; quote a path containing spaces. A directory selects all saved paths beneath it. Review the preview before running the restore without `--dry-run`; the normal restore asks for confirmation. `--mode beside` restores files next to the originals instead of overwriting them.\n\nNo files have been restored by this explanation. If no suitable version is available, Chronicle cannot recreate yesterday's documents from it.",
     "action": {
@@ -174,7 +176,11 @@
       "how do I find large files",
       "how do I find the biggest files",
       "how do I find big files",
-      "how can I find files that take up a lot of space"
+      "how can I find files that take up a lot of space",
+      "how do I find out what's filling up my drive",
+      "how do I find out what's taking up my space",
+      "how do I see what's using my disk space",
+      "how do I find what's eating my disk"
     ],
     "answer": "Find the largest files and directories under your home:\n```\ndu -ah ~ | sort -rh | head -20\n```\nFor one filesystem, `sudo du -ahx / | sort -rh | head -20` stays on that filesystem. The desktop also includes **Disk Usage Analyzer** for a graphical view. Check package names with `pkm search <term>` before trying to install an additional tool.",
     "doc_source": "docs/users/desktop-experience.md; docs/users/package-management.md",
@@ -358,7 +364,13 @@
       "how do I check whether my SSD is failing",
       "how do I read the SMART data of a drive",
       "how do I know if my drive is failing",
-      "is my hard drive dying"
+      "is my hard drive dying",
+      "is my hard drive healthy",
+      "is my drive about to die",
+      "is my ssd dying",
+      "is my disk healthy",
+      "is my hard drive ok",
+      "is my ssd ok"
     ],
     "answer": "A drive keeps a record of its own faults, and you can ask it for that record as administrator. Find the drive's name first, then ask it:\n\n```\nlsblk -d                          # the drives: nvme0n1, sda, ...\nsudo smartctl -H /dev/nvme0n1     # put your drive's name here\n```\n\n`PASSED` means that the drive reports no failure now. `FAILED` means: save your files at once and replace the drive. `sudo smartctl -a /dev/nvme0n1` shows the whole record.\n\nFor a SATA drive the **Disks** app shows the same: choose the drive at the left, open the menu at the top right and choose **SMART Data & Self-Tests…**. Many USB sticks keep no such record.\n\n`PASSED` is no promise: a drive can fail without a warning, so keep a backup.",
     "doc_source": "smartctl(8); GNOME Disks 46",

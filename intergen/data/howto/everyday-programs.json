@@ -71,7 +71,9 @@
       "how do I import photos from my phone?",
       "copy pictures from my phone to this computer",
       "transfer phone photos into Pictures",
-      "get camera images from my phone"
+      "get camera images from my phone",
+      "how do I get my photos off my iPhone",
+      "how do I get pictures from my phone onto this computer"
     ],
     "answer": "Plug the phone in with its USB cable and unlock it: it appears in the sidebar of **Files**. Open it, find the photos (most phones keep them in a folder called **DCIM**) and copy them into **Pictures**. If the phone asks what the connection is for, choose the transfer of files or photos.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
@@ -84,7 +86,9 @@
       "my phone doesn't show up when I plug it in",
       "Files cannot see my connected phone",
       "why is my USB phone missing?",
-      "my phone is not appearing in Files"
+      "my phone is not appearing in Files",
+      "nothing happens when I plug in my phone",
+      "my phone does nothing when I connect it to the computer"
     ],
     "answer": "Unlock the phone, and if it asks, allow the transfer of files or photos over USB. Then look in the sidebar of **Files** again. If it is still missing, try another cable, because some only charge, and another USB port. Nothing on the phone has to be erased for this.",
     "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
@@ -184,6 +188,35 @@
     ],
     "answer": "A TV can't play files from this computer over the network by itself: that needs a media server, and there is none in this system's package index. Two ways work without one:\n\n- **With an HDMI cable.** Connect the TV and open **Settings → Displays**. **Mirror** shows on the TV what your screen shows, **Join** makes it a second screen.\n- **With a USB stick.** Copy the video to it and plug it into the TV.",
     "doc_source": "GNOME Settings 49, Displays; the package index",
+    "requires": []
+  },
+  {
+    "id": "everyday-import-bookmarks",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I move my bookmarks from Chrome",
+      "how do I import my bookmarks",
+      "how do I get my bookmarks into Firefox",
+      "how do I bring over my bookmarks from my old computer",
+      "how do I import my passwords from Chrome",
+      "how do I switch from Chrome to Firefox"
+    ],
+    "answer": "If the other browser is on this computer, open the menu at the top right of **Firefox**, choose **Settings**, and under **Import Browser Data** click **Import Data**. It brings over bookmarks, passwords, history and autofill data.\n\nIf the bookmarks are on another computer, export them there as an HTML file (in Chrome: **Bookmark Manager**, then **Export bookmarks**) and copy that file here. In Firefox press **Ctrl+Shift+O**, open **Import and Backup** and choose **Import Bookmarks from HTML…**.",
+    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl",
+    "requires": []
+  },
+  {
+    "id": "everyday-sign-a-pdf",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how do I sign a pdf",
+      "how do I sign a document",
+      "how do I put my signature on a pdf",
+      "how do I fill in and sign a form",
+      "can I sign a contract on this computer"
+    ],
+    "answer": "Open the PDF in **Firefox**: right-click it in Files, choose **Open With** and pick Firefox. The tools at the top right have **Add signature**: type your name, draw it with the mouse, or use a picture of it. Put it where it belongs and click **Save**. The **Text** tool fills in the other fields.\n\nThat puts your name on the page as a picture. A digital signature with a certificate is another thing: LibreOffice has it under **File → Digital Signatures**.",
+    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; LibreOffice",
     "requires": []
   }
 ]

@@ -16,7 +16,7 @@ from intergen.state_cache import read_display_adapters
 
 # What the reading answers of each of them: that it is there, which and how many.
 _THERE = ("connected attached plugged inserted installed detected recognized recognised external "
-          "second another other extra more than one what which what's")
+          "second another other extra more than one what which what's into port ports")
 _ONE = _THERE + " kind type model"  # and where it tells the model
 _SUBJECTS = (
     ("dock", ("docked", "dock", "docking station", "undocked"), _THERE),

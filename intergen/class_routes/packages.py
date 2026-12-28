@@ -113,11 +113,19 @@ _SUBJECTS = (
 )
 _DAY = (" what what's which when was were did i been package packages program programs app apps software thing things one ones time "
         "history yesterday today")
+# "Did the last update go well?" got the offer to run another one.
+_WENT = (" did go went gone well work worked working ok okay fine alright good smoothly through successful successfully succeed succeeded "
+         "finish finished complete completed done fail failed wrong anything everything any problem problems error errors without the "
+         "change changed changes has have not it")
+_HOW_IT_WENT = re.compile(r" (?:well|work(?:ed)?|ok|okay|fine|alright|good|smoothly|through|success\w*|succeed(?:ed)?|finish(?:ed)?|completed?|done|fail(?:ed)?|wrong|"
+                          r"problems?|errors?) ")
 # By what pkm's history calls it: what was done last, and on a day.
 _LAST = (
     ("upgrade", ("last update", "latest update", "recent update", "last updated", "updated last", "recently updated", "updated recently",
                  "last upgrade", "upgraded last", "last upgraded", "updated today", "updated yesterday", "update last",
-                 "update today", "update yesterday", "update recently", "last thing i updated", "last thing updated"), _DAY),
+                 "update today", "update yesterday", "update recently", "last thing i updated", "last thing updated",
+                 *(f"did {whose} update {go}" for whose in ("the", "my", "our", "that", "last") for go in ("go", "work", "finish", "succeed", "complete", "fail")),
+                 *(f"update {went}" for went in ("went", "worked", "finished", "successful", "succeeded", "completed", "failed"))), _DAY + _WENT),
     ("install", ("installed last", "install last", "last installed", "last install", "recently installed", "installed recently",
                  "install recently", "installed today", "installed yesterday", "install yesterday", "install today", "last package",
                  "last thing i installed", "last thing installed",
@@ -185,6 +193,16 @@ def _when(row: dict) -> datetime:
     return datetime.fromisoformat(str(row["timestamp"])).astimezone()
 
 
+def _the_last(typed: str) -> str | None:
+    """The operation whose last run the request asks for. "What if the update fails" asks what to do then."""
+    return None if re.search(r"^\W*(?:(?:and|but|so)\W+)?if\b|\bwhat\s+if\b", typed, re.IGNORECASE) else asked.subject(typed, _LAST)
+
+
+def asks_what_was_done_last(typed: str) -> bool:
+    """Whether the whole request asks for the last update or installation, or how it went."""
+    return _the_last(typed) is not None
+
+
 def _last(_router, record, asks: tuple[str, str]) -> tuple[str, list[str]]:  # noqa: ANN001
     """What was installed or updated last, or on the day that is named, and
     the packages it names. The install that an update makes is no install of
@@ -212,8 +230,13 @@ def _last(_router, record, asks: tuple[str, str]) -> tuple[str, list[str]]:  # n
                 told = f"pkm's history records nothing {done}{name.rstrip()}. "
     rows = [row for row in rows if _when(row).date() == last.date()]
     names = dict.fromkeys(f"{row['package_name']} {row['new_version'] or ''}".strip() for row in rows)
+    went = ""
+    if operation == "upgrade" and _HOW_IT_WENT.search(words):
+        missed = dict.fromkeys(row["package_name"] for row in record.history("") if row["operation"] == operation and not row["success"]
+                               and _when(row).date() >= last.date() and row["package_name"] not in {done_row["package_name"] for done_row in rows})
+        went = f" pkm recorded a failure for {asked.listed(list(missed))}." if missed else " pkm recorded no failure."
     return (f"{told}The last {one} {'of that day ' if rows and not told and re.search(' (?:today|yesterday) ', words) else ''}was on "
-            f"{last:%B %-d at %H:%M}. {done.capitalize()} that day: {asked.listed(list(names))}. `pkm history` in a terminal shows the rest.",
+            f"{last:%B %-d at %H:%M}. {done.capitalize()} that day: {asked.listed(list(names))}.{went} `pkm history` in a terminal shows the rest.",
             [row["package_name"] for row in rows])
 
 
@@ -459,7 +482,7 @@ def _asks(typed: str, known):  # noqa: ANN001, ANN202
             return _can_be_had, name
     if asked.subject(typed, _SUBJECTS):
         return _installed, None
-    last = asked.subject(typed, _LAST)
+    last = _the_last(typed)
     if last or asked.subject(typed, _KERNEL):
         return (_last, (last, asked.said(typed))) if last else (_kernel, None)
     wish = _wish_of(text)

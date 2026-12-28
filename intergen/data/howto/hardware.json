@@ -171,7 +171,10 @@
       "can I add memory to this laptop",
       "can I upgrade the RAM",
       "how do I add more memory",
-      "is the memory upgradeable"
+      "is the memory upgradeable",
+      "can this laptop take more ram",
+      "how much ram can my computer take",
+      "can I put more memory in this computer"
     ],
     "answer": "Adding RAM is a **physical hardware** change — a compatible memory module is fitted inside the machine; it isn't something software installs. InterGenOS can show what's fitted right now:\n```\nfree -h                # total / used / available RAM\n```\nWhether you can add more depends on the machine itself — free memory slots, the maximum the board supports, and the module type (DDR4/DDR5, SO-DIMM vs DIMM, speed). Your laptop or motherboard manual (or the manufacturer's spec page) lists the slot count and maximum capacity.\n\nOne clarification: `pkm` manages **software packages**, not hardware or software repositories — there is no `pkm add`. The package commands are `pkm install`, `pkm remove`, `pkm search`, `pkm update`, and `pkm upgrade`.",
     "doc_source": "tools/intergen-coverage/drafts",

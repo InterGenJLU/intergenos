@@ -758,7 +758,23 @@ def _an_end(router, found: re.Match) -> "str | None":  # noqa: ANN001
     return f"The {end} {'line' if many == 1 else f'{many} lines'} of {name}:\n{asked.block(said)}"
 
 
-_FORMS = ((_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),
+# "What's the newest thing in my downloads" was offered a search of the web.
+_LATEST = r"(?:newest|latest|last|most recent(?:ly (?:added|changed|modified|saved|downloaded))?)"
+_THE_NEWEST = (
+    _form(rf"(?:(?:what(?:'s|’s| is| was)|which(?: one)? is|{_SHOW}|find(?: me)?) )?(?:my |the )?{_LATEST} (?:thing|file|item|download|one)"
+          rf"(?: (?:that |which )?i(?:'ve|’ve| have)? (?:put|saved|downloaded))? (?:in|on|from) {_THEIR}{_KNOWN}(?: (?:folder|directory))?"),
+    _form(rf"(?:what(?:'s|’s| is| was)|{_SHOW}|find(?: me)?|where(?:'s|’s| is)) (?:my|the) {_LATEST} "
+          r"(?:download|(?:thing|file|item)(?: (?:that |which )?i(?:'ve|’ve| have)?(?: just)? downloaded))"),
+    _form(r"what (?:did i (?:just )?download (?:last|just now|most recently)|did i last download|have i downloaded last|did i just download)"))
+
+
+def asks_for_the_newest(typed: str) -> bool:
+    """Whether the whole request asks for the newest file of one of the person's folders."""
+    text = " ".join(typed.split())
+    return any(form.match(text) for form in _THE_NEWEST)
+
+
+_FORMS = (*((form, lambda router, found: _the_newest(router, found)) for form in _THE_NEWEST), (_COUNT, lambda router, found: _holds(router, found, False)), (_WORDS, _measured), (_ENDS, _an_end),
           (_FIND, _of_a_kind), (_HOME_FIND, _in_home), (_UNOPENED, _unopened), (_SOUGHT, _by_name),
           *((form, _stands) for form in _PLACE),
           *((form, lambda router, found: _holds(router, found, True)) for form in (*_LIST, *_ALL)))
@@ -773,23 +789,30 @@ _ANOTHER_TOPIC = _form(rf"(?:(?:what|how) about )?{_THEIR}{_PAPER}")
 _ANOTHER_TIME = _form(r"(?:(?:what|how) about )?(today|yesterday|(?:this|last) (?:week|month|year))")
 
 
-def _newest(router, place: str) -> str:  # noqa: ANN001
+def _newest(router, place: str, said: str = "that folder") -> str:  # noqa: ANN001
     """Compare regular files at the same depth as the previous listing."""
     try:
         folder = _search_folder(place)
     except (OSError, RuntimeError, ValueError):
         folder = None
     if folder is None:
-        return "I couldn't verify that folder inside your home folder."
+        return f"I couldn't find {said} inside your home folder."
     rows = _inventory(router, folder, [""], shallow=True)
     if isinstance(rows, str):
         return rows
     if not rows:
-        return "I found no visible regular files directly in that folder."
+        return f"I found no visible regular files directly in {said}."
     newest = [asked.quoted(_shown(path)) for stamp, path in rows if stamp == rows[0][0]]
     if len(newest) > 1:
         return "These files share the latest modification time: " + asked.listed(newest) + "."
-    return f"The most recently modified file in that folder is {newest[0]}."
+    return f"The most recently modified file in {said} is {newest[0]}."
+
+
+def _the_newest(router, found: re.Match) -> str:  # noqa: ANN001
+    """The newest file of a folder, asked for outright; a download is looked for where downloads go."""
+    known = (found.groupdict().get("known") or "downloads").lower()
+    known = {"photos": "pictures"}.get(known, known if known.endswith("s") or known in ("home", "desktop", "music", "public") else known + "s")
+    return _newest(router, known, "your home folder" if known == "home" else f"your {known.capitalize()} folder")
 
 
 def _repeat(router, question: str, answer: str, reply: str) -> str | None:  # noqa: ANN001

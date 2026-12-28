@@ -9191,11 +9191,17 @@ def _whole_read_question(text: str) -> bool:
     return any(p.fullmatch(text) for p in detectors)
 
 
+# "What does it mean when a drive is mounted" was told the free space of this machine's disk.
+_ASKS_WHAT_IT_MEANS_RE = re.compile(r"\W*(?:(?:so|and|ok(?:ay)?|hey)\W+)*what\s+does\s+it\s+mean\s+(?:when|if|that)\b", re.IGNORECASE)
+
+
 def _general_reading_question(text: str) -> bool:
     """A reading's name inside a definition or another subject is not a value ask."""
     text = SemanticMatcher._normalize_input(text).lower().strip(" ,?.!")
     noun = _LOCAL_READING_NOUN
     from intergen.intents import _phrase_names_this_machine
+    if _ASKS_WHAT_IT_MEANS_RE.match(text):
+        return True
     timed = re.search(r"\b(?:date|time)\s+(?:of|for)\s+(.+)$", text)
     if (timed and not re.search(r"\b(?:today|current|my)\b|\btime\s+of\s+day\b", text)
             and not _a_clock_place(timed.group(1))):
@@ -13315,11 +13321,15 @@ class ConversationRouter(RouterInterface):
                 # An explicit search of personal files can be labelled web
                 # or memory. Ask the local reader under the usual read guards.
                 from intergen import personal_search
-                if named.kind in ("web", "two", "memory", "manual") and personal_search.requested(dispatch.text):
+                from intergen.class_routes import files, packages
+                local = ("a search of personal files" if personal_search.requested(dispatch.text)
+                         else "the newest file of a folder" if files.asks_for_the_newest(dispatch.text)
+                         else "what pkm did last" if packages.asks_what_was_done_last(dispatch.text) else "")
+                if named.kind in ("web", "two", "memory", "manual", "words") and local:
                     read = route_dispatch.kind_named("read")
                     if read and not self._why_no_kind_is_followed(
                             turn, named._replace(kind="read", margin=1.0), read):
-                        asked = {"asked": "read", "because": "a search of personal files"}
+                        asked = {"asked": "read", "because": local}
                         kind, why, over = read, "", ()
                 self._turn_is_of_the_assistant = self._asks_of_the_assistant(turn, named)
         except Exception as error:  # noqa: BLE001 - any failure is the closed side
@@ -13776,6 +13786,9 @@ class ConversationRouter(RouterInterface):
         if row.mark is not None or said.margin < row.least_margin:
             record(said, False, "marked" if row.mark is not None
                    else "below row least margin")
+            return None, 0
+        if _ASKS_WHAT_IT_MEANS_RE.match(dispatch.text):
+            record(said, False, "asks what a thing means")
             return None, 0
         if dispatch.writing and route_dispatch.KIND_OF_CLASS[row.number] == "read":
             record(said, False, "the subject is part of the requested text")
@@ -18561,6 +18574,7 @@ class ConversationRouter(RouterInterface):
             "are you artificial intelligence": "are you an ai",
             "what are your capabilities": "what can you do",
             "what can you help me with": "what can you do",
+            "show me what you can do": "what can you do",
             "what can you help with": "what can you do",
             "are you local": "do you run locally",
             "where do you run": "do you run locally",

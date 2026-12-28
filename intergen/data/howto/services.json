@@ -180,7 +180,11 @@
       "how do I see startup programs",
       "how do I disable startup programs",
       "how do I stop a program from starting automatically",
-      "how do I manage startup applications"
+      "how do I manage startup applications",
+      "what starts up when I log in",
+      "what opens by itself when I log in",
+      "what starts when I turn the computer on",
+      "what runs when I turn the computer on"
     ],
     "answer": "Programs that start when you log in are listed in the **Tweaks** app under **Startup Applications**. The trash can beside a program takes it off the list; the program itself stays installed.\n\nServices start with the computer, before anybody logs in. These two lines show the ones that are turned on, the system's and then your own:\n\n```\nsystemctl list-unit-files --type=service --state=enabled\nsystemctl --user list-unit-files --type=service --state=enabled\n```\n\n`sudo systemctl disable <name>` keeps a service from starting at the next boot, and `sudo systemctl enable <name>` takes that back. Turn off only what you know: the login screen, the network and the firewall are on that list too.",
     "doc_source": "GNOME Tweaks 49, Startup Applications; systemctl(1)",

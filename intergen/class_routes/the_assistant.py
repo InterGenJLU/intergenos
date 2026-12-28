@@ -29,6 +29,12 @@ _SPELLINGS = (
     # "Is this private?", asked of nothing else, is asked of the talk.
     (re.compile(r"^((?: (?:hey|hi|so|and|but|ok|okay|well|wait|intergen|please|tell me))*) is this"
                 r" (?:really |actually |completely |totally )?(?:private|confidential|secret) $"), r"\1 is this conversation private "),
+    (re.compile(r" how private (?:is this|are you|is (?:this|our) (?:chat|conversation|talk)) $"), " is this conversation private "),
+    # "Does InterGenOS collect data about me?" asks what "does this system have telemetry" asks.
+    (re.compile(r" data (?:does|do|is|are) (?:inter ?gen ?os|this (?:system|computer|machine|laptop|pc|os|distro|distribution)) (collect|send|share|sell|upload)(?:ing)? "),
+     r" data do you \1 "),
+    (re.compile(r" (does|is|will|can) (?:inter ?gen ?os|(?:this|the) (?:system|computer|machine|laptop|pc|os|distro|distribution|operating system))"
+                r" (?=(?:\w+ly )?(?:spy|spying|track|tracking|collect|collecting|send|sending|share|sharing|sell|selling|report|phone|phoning)\b)"), r" \1 intergen "),
 )
 # A question, and one that speaks of the assistant or of what was said to it.
 # "Save what you said" and "can you record my screen" ask for a deed, "how do I
@@ -39,7 +45,7 @@ _ASKS = re.compile(
 _A_DEED = re.compile(r" (?:can|could|would) you (?:please )?(?:record|save|store|keep|log|capture|delete|clear|erase|send|share|upload|collect) "
                      r"| how to (?:send|share|upload|sell|collect) "
                      r"| (?:do|can|could|should) i (?:record|save|store|keep|log) (?:what|anything|everything) ")
-_OF_IT = ("you", "your", "intergen", "assistant", "ai", "model", "conversation", "chat", "my question",
+_OF_IT = ("you", "your", "intergen", "assistant", "ai", "model", "conversation", "chat", "my question", "my data", "to the cloud",
           *(f"{all_of} i {said}" for all_of in ("what", "anything", "everything") for said in ("say", "type")))
 # What is kept has to be of the talk: "do you save it" asks after a file.
 _A_TALK = ("say", "said", "saying", "type", "typed", "conversation", "chat", "message", "question", "history", "transcript",
@@ -60,6 +66,7 @@ _SENT = (*(f"{goes} {what}" for goes in ("send", "sending", "share", "sharing", 
          *(f"{goes} {what}" for goes in ("send", "sending", "share", "sharing", "upload", "uploading", "collect", "collecting")
            for what in ("data", "any data", "personal data", "information", "any information", "anything", "everything", "usage data")),
          *(f"data do you {goes}" for goes in ("send", "share", "sell", "upload", "collect")),
+         *(f"{comes} my {what}" for comes in ("happens to", "happens with", "do with", "doing with") for what in ("data", "information", "info", "files")),
          "telemetry", "phone home", "phoning home", "track me", "tracking me", "report back", "reporting back",
          "my data leave", "my data safe with you", "my data private with you", "my data secure with you")
 # "Can you tell if google is tracking me" asks after somebody else's doing.
@@ -70,7 +77,7 @@ _ANOTHER_DOES = re.compile(
     r"company|companies|google|microsoft|anthropic|openai) (?:(?:is|are) )?(?:sharing|using)\b")
 _BESIDE = "you your yourself intergen assistant ai model really actually ever always what what's how where when why can could will i'm "
 _SUBJECTS = (
-    ("sent", _SENT, _BESIDE + "who its out off anywhere anyone anybody someone somewhere else third party parties company companies "
+    ("sent", _SENT, _BESIDE + "about me us who its out off anywhere anyone anybody someone somewhere else third party parties company companies "
                               "makers developers creators people others internet cloud server web home online google microsoft "
                               "anthropic openai when talk chat this machine computer background secretly without asking telling "
                               "permission consent train training"),
@@ -91,6 +98,11 @@ _SUBJECTS = (
                " name version specific exactly"),
     ("limits", ("can't you do", "cannot you do", "can you not do", "you can't do", "you cannot do", "you not able to do",
                 "aren't you able to do", "limit", "limitation"), _BESIDE + "thing something anything"),
+    # "Do you listen to me all the time" was met with "I'm here for you, what's on your mind?" on every size.
+    ("hears", ("listen", "listening", "hear", "hearing", "microphone", "mic", "my camera", "my webcam", "the camera", "the webcam", "see me", "watch me", "watching me",
+               "talk to you", "talk with you", "speak to you", "speak with you", "you talk", "you speak", "my voice", "by voice", "eavesdrop", "eavesdropping"),
+     _BESIDE + "me us my i the all time always still now right say saying speak talk everything anything in this room house through use using with to on"
+               " have has access is it out loud aloud just only type typing or"),
     ("screen", ("my screen", "the screen", "my desktop", "my display", "what i'm doing", "what i do", "what i am doing",
                 "what i'm looking at", "what i am looking at"),
      _BESIDE + "see seeing look looking watch watching view viewing read reading record recording monitor monitoring visible on"
@@ -103,6 +115,8 @@ _OF_THE_NEED = ("need", "require", "required", "without", "offline", "work", "wo
 _INTERNET = ("I work without the internet: the model that answers you runs here, on this machine, and what I read from "
              "this machine and from its manual needs no network. A web search, a network check, a software download and "
              "a Phone-A-Friend question do need one.")
+_HEARS = ("You talk to me by typing, and I answer in writing. I don't use the microphone or the camera: I hear nothing you say, "
+          "and I see nothing around this computer.")
 _SCREEN = ("I can take a screenshot and look at it for you. Ask me for one, or press the camera button in my panel. "
            "Your desktop opens its own screenshot window, and nothing is taken until you press the button in it. I "
            "look at the picture here, on this machine, and I never watch your screen on my own.")
@@ -229,6 +243,9 @@ def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
     if "internet" in of:
         facts.append("You work without the internet: only a web search, a network check, a software download and a "
                      "Phone-A-Friend question need it.")
+    if "hears" in of:
+        facts.append("The user talks to you by typing, and you answer in writing. You use neither the microphone nor the camera: you hear nothing "
+                     "and see nothing around this computer.")
     if "screen" in of:
         facts.append("You take a screenshot when the user asks for one, and look at it on this machine. You never watch the "
                      "screen, or the user, on your own.")
@@ -276,7 +293,7 @@ def told(router, typed: str) -> str | None:  # noqa: ANN001
     elif about == "limits":
         text = router._try_self_awareness("what are your limitations")
     else:
-        text = _SCREEN if about == "screen" else None
+        text = {"screen": _SCREEN, "hears": _HEARS}.get(about)
     return text
 
 

@@ -74,7 +74,11 @@
       "how do I make an account for my child",
       "how do I add another person to this computer",
       "how do I set up an account for my wife",
-      "how can I add a second user"
+      "how can I add a second user",
+      "how do I give my kid his own login",
+      "how do I give my wife her own account",
+      "my son needs his own account",
+      "how do I let someone else use this computer"
     ],
     "answer": "Open **Settings → System → Users** and choose **Add User**; it asks for your own password first. Leave **Administrator** off for a child or a guest.\n\nIn a terminal, create an account with a home directory and shell, then set its password:\n```\nsudo useradd -m -s /bin/bash <username>\nsudo passwd <username>\n```\nMembership in `wheel` makes this person a full administrator, so leave it out for a child or guest. Only for an administrator, run:\n```\nsudo usermod -aG wheel <username>\n```\nThe new group membership takes effect at the user's next login.",
     "doc_source": "packages/core/shadow/package.yml; packages/core/sudo/build.sh",
@@ -139,7 +143,10 @@
       "why do I get permission denied",
       "what does permission denied mean",
       "why does it say permission denied",
-      "it says permission denied"
+      "it says permission denied",
+      "it says I don't have permission",
+      "why don't I have permission to open this file",
+      "I don't have permission to open a folder"
     ],
     "answer": "Start with the exact command and denied path. Inspect its owner and permissions:\n```\nls -l <file>\nid\n```\nIf your own script needs its executable bit, use `chmod +x <file>`. An administrative operation may require `sudo`; changing ownership of a system file is not a general fix for a denial.\n\nThe installed root filesystem is an ordinary writable filesystem. The live ISO's root is read-only, and individual services can have their own restrictions. Distinguish those situations and inspect the relevant service's log before changing permissions.",
     "doc_source": "docs/users/security-defaults.md; docs/users/intergen.md",

@@ -384,6 +384,17 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "desktop-read-screenshot": (r"(?:screenshot|screen capture|capture my screen)\b.*\b(?:text|says|describe|read)|(?:read|describe|text)\b.*\b(?:screenshot|screen capture)", r"save|folder|delete|upload|email"),
     "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
     "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
+    # "Is my printer working" is a reading of the printer, and "my printer isn't working" the same words but one.
+    "net-why-won-t-my-printer-print": (r"(?:is|does|wo|ca|did|are|do)n'?t|cannot|not|never|nothing|stuck|jam\w*|why|fix|trouble\w*|problems?|errors?|refus\w+|stopped|offline|paused",
+                                       r"scan\w*|3d|buy|recommend|install|add|connect|share"),
+    "disk-health": (r"health\w*|fail\w*|dying|die|dead|broken|bad\s+sectors?|smart|wear|worn|faulty|lifespan|ok|okay", r"battery|full|space|encrypt\w*|room|usb|stick|dvd|cd"),
+    "disk-how-do-i-clean-up-my-system": (r"clean\w*|junk|rid|tidy|clear\s+(?:out|up)|leftovers?|unused|cruft|bloat\w*|declutter", r"keyboard|screen|desk|fan|dust|history|cookies|virus\w*|malware"),
+    "user-how-do-i-delete-a-user": (r"users?|accounts?|logins?|person|people|someone|somebody|profile", r"e-?mail|online|google|facebook|microsoft|password|picture|photo"),
+    "desktop-full-screen": (r"full\s?-?screen", r"game|record\w*|screenshot|resolution"),
+    "desktop-alert-sound": (r"beep\w*|(?:alert|system|error|warning)\s+(?:sounds?|noises?)|ding\w*", r"bios|fan|start-?up|boot|smoke|speaker\s+test"),
+    "everyday-import-bookmarks": (r"bookmarks?|favou?rites|import(?=.*\b(?:chrome|edge|browser)\b)", r"delete|remove|toolbar|bar|add|make|create"),
+    "everyday-sign-a-pdf": (r"sign(?=.*\b(?:pdfs?|documents?|forms?|contracts?|letters?)\b)|signature", r"verify|gpg|key|keys|package|signing|email|out"),
+    "igos-assistant-mail": (r"e-?mails?|mails?|inbox", r"set\s?up|configure|server|address|thunderbird|write|draft|reply|password|spam|account|program|app|application"),
     "users-is-my-password-strong": (r"passwords?|passphrases?", r"generate|for\s+me|change|reset|forgot"),
     "desktop-open-a-program": (r"programs?|apps?|applications?|software|calculator|terminal|start\s+menu", r"install|add|remove|uninstall|delete|update|close|stop|kill|quit|end|automatic(?:ally)?|start-?up|boot|log\s?in|windows|exe|android|sudo|root|admin(?:istrator)?|permission|frozen|not\s+responding|crash\w*|firewall|internet|network|dock|default|files?|pdfs?|command|shortcut|key|use|write|make"),
     "desktop-window-size": (r"windows?", r"frozen|froze|stuck|hangs?|responding|programs?|exe|licen[cs]e|10|11|install|share|record|screenshot|transparent|side|two|both"),
@@ -697,6 +708,14 @@ def lists_the_question(entry: "HowtoEntry", query: str) -> bool:
     return bool(asked) and any(_listed_form(trigger) == asked for trigger in entry.triggers)
 
 
+# No tool here reaches a mailbox. "Can you check my email" was met with an offer to look at the network.
+_ASKS_FOR_THE_MAIL = re.compile(
+    r"\W*(?:(?:hey|hi|ok(?:ay)?|please|so)\W+)*(?:(?:can|could|would|will|do)\s+you\s+(?:please\s+)?)?"
+    r"(?:check|read|see|look\s+(?:at|in|into|through)|go\s+through|search|show(?:\s+me)?|have\s+access\s+to|send|reply\s+to|answer|delete)\s+"
+    r"(?:(?:all|any)\s+(?:of\s+)?)?(?:my|an?|the)\s+(?:(?:new|latest|last|unread|recent|old)\s+)?(?:e-?mails?|mails?|inbox|mailbox)"
+    r"(?:\s+(?:for\s+me|from\s+here|please|now|today))*\W*", re.IGNORECASE)
+
+
 def named_outright(query: str) -> str:
     """Return the guide explicitly requested by the whole turn, if any."""
     said = " ".join(query.replace("\u2019", "'").split())
@@ -735,6 +754,7 @@ def named_outright(query: str) -> str:
     found = _ENDS_ITSELF.search(said)
     if found is None:
         return next((entry for entry, asks in (("net-wifi-password", _ASKS_THE_WIFI_PASSWORD), ("igos-antivirus", _ASKS_FOR_A_VIRUS),
+                                               ("igos-assistant-mail", _ASKS_FOR_THE_MAIL),
                                                ("svc-which-programs-start-by-themselves", _KEEPS_IT_FROM_STARTING))
                      if asks.fullmatch(said)), "")
     before = re.split(r"[.?!;]\s+", said[:found.start()])[-1]

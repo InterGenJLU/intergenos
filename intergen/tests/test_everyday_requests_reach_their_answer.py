@@ -7,6 +7,8 @@ written, "check for updates and install them" was split and asked which package 
 meant, and "will you remember this tomorrow" was taken as a request to remember."""
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -374,3 +376,95 @@ def test_a_word_of_the_files_own_name_holds_no_reading_back(machine, said, tool)
 def test_a_request_that_does_more_than_read_is_still_weighed(said):
     from intergen.class_routes import files
     assert files.without_its_path(said) == said
+
+
+@pytest.mark.parametrize("said, taught", [("is my printer working", False), ("does my printer work", False), ("my printer isn't working", True), ("why won't my printer print", True)])
+def test_a_question_whether_a_thing_works_is_not_taught_as_its_fault(said, taught):
+    # "My printer isn't working" is one word from "is my printer working", which the printer's own reading answers.
+    found, _score = CORPUS.retrieve(said)
+    assert (found is not None and found.id == "net-why-won-t-my-printer-print") == taught, (said, found and found.id)
+
+
+@pytest.mark.parametrize("said, text", [
+    ("what happens to my data", "PRIVACY"), ("what do you do with my data?", "PRIVACY"), ("does InterGenOS collect data about me?", "PRIVACY"),
+    ("does this computer spy on me", "PRIVACY"), ("what data does intergenos collect", "PRIVACY"), ("is anything sent to the cloud", "PRIVACY"),
+    ("do you listen to me all the time", "microphone"), ("are you always listening?", "microphone"), ("can you hear me", "microphone"),
+    ("do you use my microphone", "microphone"), ("can I talk to you", "microphone"), ("are you watching me", "microphone"),
+    ("can you hear the difference between these two songs", None), ("is my microphone on", None), ("does google listen to me", None),
+    ("does Firefox collect data about me", None), ("is my data backed up", None), ("can I talk to a real person", None), ("back up my data", None)])
+def test_what_it_hears_and_what_becomes_of_the_data_is_told(said, text):
+    from types import SimpleNamespace
+    from intergen.class_routes import the_assistant
+    told = the_assistant.told(SimpleNamespace(_privacy_answer=lambda: "PRIVACY"), said)
+    assert (told is None) if text is None else (told is not None and text in told), (said, told)
+
+
+@pytest.mark.parametrize("said", ["did the last update go well?", "did the last update work", "was the last update successful", "did the update finish", "did the update go through",
+                                  "did anything go wrong with the last update", "what did the last update change", "when was the last update"])
+def test_how_the_last_update_went_is_read_and_no_update_is_offered(said):
+    from intergen.class_routes import packages
+    assert packages.asks_what_was_done_last(said)
+
+
+@pytest.mark.parametrize("said", ["what's the last update on the war", "update everything", "did my firefox update work", "when is the next update", "how do I update everything",
+                                  "what if the system update fails", "what if the update failed"])
+def test_other_words_about_an_update_ask_no_history(said):
+    from intergen.class_routes import packages
+    assert not packages.asks_what_was_done_last(said)
+
+
+@pytest.mark.parametrize("bad, told", [((), "pkm recorded no failure."), (("firefox",), "pkm recorded a failure for firefox.")])
+def test_a_failure_of_the_last_update_is_named(monkeypatch, bad, told):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from intergen.class_routes import packages
+    monkeypatch.setattr(packages, "_when", lambda row: datetime(2026, 12, 27, 10, row["at"]))
+    rows = [{"package_name": name, "new_version": "2", "operation": "upgrade", "success": False, "at": 9} for name in bad]
+    rows.append({"package_name": "curl", "new_version": "8", "operation": "upgrade", "success": True, "at": 7})
+    text, _names = packages._last(None, SimpleNamespace(history=lambda _name: rows), ("upgrade", " did the last update go well "))
+    assert told in text and "curl 8" in text
+
+
+class _Reads:
+    """A router that runs the file route's own fixed command, and nothing else."""
+    _turn_forbids_tools = False
+
+    def _run_fixed_command(self, command, failures=None):  # noqa: ANN001
+        return subprocess.run(command, shell=True, capture_output=True, text=True, check=False).stdout
+
+
+@pytest.mark.parametrize("said", ["what's the newest thing in my downloads", "what did I download last?", "what's the last file I downloaded", "show me the most recent file in my downloads folder",
+                                  "where is the last file I downloaded"])
+def test_the_newest_file_of_a_folder_is_read_here(monkeypatch, tmp_path, said):
+    from intergen.class_routes import files
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "Downloads").mkdir()
+    for age, name in ((300, "old.pdf"), (20, "ticket.pdf"), (90, "photo.jpg")):
+        (tmp_path / "Downloads" / name).write_text("x")
+        os.utime(tmp_path / "Downloads" / name, (1_800_000_000 - age,) * 2)
+    assert files.asks_for_the_newest(said)
+    form = next(form for form in files._THE_NEWEST if form.match(said))
+    told = files._the_newest(_Reads(), form.match(said))
+    assert "ticket.pdf" in told and "your Downloads folder" in told, told
+
+
+@pytest.mark.parametrize("said", ["what's the latest news", "what is the newest iphone", "what's the last song by Adele", "show me the latest thing in fashion", "what files did I download today",
+                                  "what's the last file I opened", "what is the latest version of firefox"])
+def test_the_newest_of_anything_else_is_no_file(said):
+    from intergen.class_routes import files
+    assert not files.asks_for_the_newest(said)
+
+
+def test_what_a_thing_means_is_no_reading_of_this_machine():
+    from intergen.router import _general_reading_question
+    assert _general_reading_question("what does it mean when a drive is mounted")
+    assert not _general_reading_question("how full is my drive")
+
+
+@pytest.mark.parametrize("said", ["can you check my email", "can you read my emails?", "do you have access to my email", "can you send an email for me"])
+def test_mail_is_said_to_be_out_of_reach(machine, monkeypatch, said):  # noqa: F811
+    monkeypatch.setattr(machine.router, "_howto", CORPUS)
+    machine._fresh("")
+    result = machine.router.route(said)
+    assert "Thunderbird" in result.text and "no way into your mail" in result.text, (said, result.source, result.text[:200])
+    assert not _calls(machine)

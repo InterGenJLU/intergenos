@@ -376,7 +376,10 @@
     "id": "igos-desktop-tour",
     "domain": "intergenos",
     "triggers": [
-      "What can I do with this system?"
+      "What can I do with this system?",
+      "what's something fun I can try",
+      "what fun things can I do on here",
+      "what's something cool I can do with this computer"
     ],
     "answer": "Press **Super** to find applications by name. Open **Files** to manage documents, **Text Editor** to write, or **Settings** to connect to Wi-Fi and adjust the desktop. Search for **Firefox** for the web or **Thunderbird** for mail. On older installations these may be optional. You can also ask InterGen which programs are installed.",
     "doc_source": "wiki desktop/graphical-session.md",
@@ -500,6 +503,22 @@
     ],
     "answer": "The private key that signs the InterGenOS index stays on a hardware token. It is never distributed to clients. Your package manager uses a public key to verify the signature.",
     "doc_source": "wiki packages/repositories.md",
+    "requires": []
+  },
+  {
+    "id": "igos-assistant-mail",
+    "domain": "intergenos",
+    "triggers": [
+      "can you read my emails",
+      "can you check my email",
+      "do you have access to my email",
+      "can you send an email for me",
+      "can you see my inbox",
+      "do I have any new emails",
+      "send an email to my boss"
+    ],
+    "answer": "No, I have no way into your mail: I can't read it, search it or send it. Your mail is in **Thunderbird**, or on your provider's website. Ask me to \"open thunderbird\", or press **Super** and type its name.\n\nI can write the text of a mail for you to paste: tell me who it is for and what it should say.",
+    "doc_source": "intergen/tools: the assistant has no tool for mail",
     "requires": []
   }
 ]
