@@ -4,7 +4,7 @@
 
 **A Linux distribution built from source with a custom package manager, a tiered local AI assistant, and an integrated local security scanner.**
 
-The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them. Some of its packages also install compiled files that stand ready-made in their makers' source archives: the WebAssembly modules inside Firefox, Thunderbird and Node.js, the Java archives of the DocBook style sheets, and the Windows launchers of Python's pip and setuptools; the default install runs neither of the last two. At build time its Rust compiler is bootstrapped from a binary seed, and its adw-gtk3 theme is compiled with the vendor-built Dart Sass compiler. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, the Dart Sass compiler, Composer, the WebAssembly runtime inside InfluxDB, the WebAssembly modules inside Docker Buildx and Unsloth, the compiled modules of Erlang/OTP, the GPU bitcode libraries inside Triton, and a Java class or two in Nmap and R as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK, Zig and the CUDA-enabled packages; each of these binary inputs is pinned by sha256 in its recipe. Fonts, cursor images and some desktop themes are installed as their makers publish them, and so are the compiled samples that a few packages carry for their own tests and examples.
+The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them. Some of its packages also install compiled files that stand ready-made in their makers' source archives: the WebAssembly modules inside Firefox, Thunderbird and Node.js, the Java archives of the DocBook style sheets, and the Windows launchers of Python's pip and setuptools; the default install runs neither of the last two. At build time its Rust compiler is bootstrapped from a binary seed, and its adw-gtk3 theme is compiled with the vendor-built Dart Sass compiler. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, the Dart Sass compiler, Composer, the WebAssembly runtime inside InfluxDB, the WebAssembly modules inside Docker Buildx and Unsloth, the compiled modules of Erlang/OTP, the GPU bitcode libraries inside Triton, and a Java class or two in Nmap and R as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK, Zig and the CUDA-enabled packages. The recipes use SHA-256 pins. InfluxDB checks its separately supplied runtime during the build. Fonts, cursor images and some desktop themes are installed as their makers publish them, and so are the compiled samples that a few packages carry for their own tests and examples.
 
 **[Website](https://intergenos.org)** · **[Updates](https://intergenos.org/news.html)** · **[Documentation](https://wiki.intergenos.org)** · **[InterGen Studios](https://intergenstudios.com)**
 
@@ -174,10 +174,10 @@ flowchart TD
     V["&nbsp;validate&nbsp;"] --> VS["&nbsp;verify-sources<br/>(SHA-256 source gate)&nbsp;"]
     VS --> TC["&nbsp;toolchain&nbsp;"] --> CO["&nbsp;core&nbsp;"] --> BA["&nbsp;base&nbsp;"] --> KE["&nbsp;kernel&nbsp;"]
     KE --> DE["&nbsp;desktop&nbsp;"] --> EX["&nbsp;extra&nbsp;"] --> CM["&nbsp;compute&nbsp;"] --> AI["&nbsp;ai&nbsp;"]
-    AI --> BL["&nbsp;bootloader<br/>(MOK-sign shim → GRUB → UKI)&nbsp;"]
-    BL --> IM["&nbsp;image → manifest<br/>(signed package index)&nbsp;"]
+    AI --> BL["&nbsp;bootloader<br/>(stage signed shim and build GRUB)&nbsp;"]
+    BL --> IM["&nbsp;image → manifest<br/>(signed archive manifest)&nbsp;"]
     IM --> SQ["&nbsp;squashfs&nbsp;"] --> UV["&nbsp;ukis-verity<br/>(dm-verity roothash → signed UKI)&nbsp;"]
-    UV --> ISO["&nbsp;signed ISO&nbsp;"]
+    UV --> ISO["&nbsp;ISO and signed checksum file&nbsp;"]
 ```
 
 Resume from any phase with `--start-at`, stop with `--stop-after`. With `--checkpoint`, a restore tarball is saved after the toolchain, core, and desktop phases.
@@ -188,12 +188,12 @@ Resume from any phase with `--start-at`, stop with `--stop-after`. With `--check
 # Build the OS on the Ubuntu 24.04 build VM using the canonical
 # transient-unit invocation in “Build System” above.
 
-# Query the BLFS package database
+# Query the local database built from the BLFS book with scripts/parse-blfs-book.py
 python3 scripts/blfs-query.py info samba
 python3 scripts/blfs-query.py deps mesa --recursive
 python3 scripts/blfs-query.py chain-cost openldap
 
-# Meson feature database — what flags does a package need?
+# Query the Meson tables after running scripts/populate-meson-db.py on the source archives
 python3 scripts/blfs-query.py meson-flags gtk4
 python3 scripts/blfs-query.py meson-audit --tier desktop
 python3 scripts/blfs-query.py meson-impact shaderc
@@ -202,8 +202,8 @@ python3 scripts/blfs-query.py meson-impact shaderc
 sudo pkm install alsa-utils
 sudo pkm install chrome              # Proprietary: fetched from Google, installed via pkm
 sudo pkm install vscode              # Proprietary: fetched from Microsoft, installed via pkm
-sudo pkm install claude-code         # Proprietary: fetched from Anthropic, installed via pkm
-sudo pkm install codex               # OpenAI Codex CLI + extension: fetched from OpenAI, installed via pkm
+sudo pkm install claude-code         # Anthropic's Claude Code CLI from npm
+sudo pkm install codex               # OpenAI's CLI from npm, then an attempt to install the VS Code extension from the gallery
 sudo pkm install chatgpt             # Proprietary: ChatGPT desktop app with Codex, fetched from OpenAI
 sudo pkm remove htop
 pkm list installed
@@ -248,7 +248,7 @@ intergenos/
 ├── pkm/                 # Package manager (Python — install, remove, query, verify)
 ├── installer/           # Forge installer (Python — GUI + TUI + backend)
 ├── intergen/            # InterGen, the local AI assistant (Python — daemon, CLI, panel)
-├── packages/            # 1,100+ package templates (YAML + build.sh)
+├── packages/            # 1,100+ YAML package templates, many with a build.sh script
 │   ├── toolchain/       # LFS Ch. 5-7 cross-toolchain
 │   ├── core/            # LFS Ch. 8 + TLS/PAM/SSH + Forge SB primitives
 │   ├── base/            # End-user CLI tools
@@ -259,7 +259,7 @@ intergenos/
 ├── scripts/             # Build orchestrator, chroot scripts, BLFS tools
 ├── data/                # Curated metadata (meson option-to-dep mappings)
 ├── config/              # Kernel config, systemd units, gsettings overrides
-├── build/               # Patches (committed), plus sources, logs and archives (not committed)
+├── build/               # Tracked patches and selected sources, plus local logs and archives
 ├── tests/               # Repo-level test suites
 └── docs/                # Project documentation, governance, security policy, and research
 ```
