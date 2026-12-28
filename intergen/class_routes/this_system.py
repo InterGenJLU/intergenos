@@ -16,10 +16,30 @@ import re
 
 from intergen.class_routes import asked, attached_devices
 from intergen.package_questions import RecordUnreadable
-from intergen.readings import backup, sessions
+from intergen.readings import backup, language, sessions
 from intergen.state_cache import read_display_adapters
 
 _ROOT = Path("/")
+
+_LANGUAGE = re.compile(
+    r"(?:(?:what(?:'s| is)|which is) (?:my |the )?(?:system|current|menu|display) language"
+    r"|(?:what|which) language (?:is (?:my|this|the) (?:computer|system|pc|laptop) (?:using|set to)"
+    r"|are (?:the|my) menus (?:in|set to)))")
+
+
+def _language(router, words: str) -> str:  # noqa: ANN001
+    session = bool(re.search(r"\b(?:menus?|display|current)\b", words))
+    stopped = asked.ran_nothing(router, "the language setting")
+    if stopped:
+        return stopped
+    setting = language.display(_ROOT, session=session)
+    where = "Settings → System → Region & Language"
+    if not setting:
+        return f"I couldn't read the language setting, so check {where}."
+    if session:
+        return f"This session requests {asked.plain(setting)} for messages, and you can check the menu language in {where}."
+    return f"The system language is set to {asked.plain(setting)}."
+
 
 _BACKUP = re.compile(
     r"(?:(?:when|what time) was (?:my|our|the) (?:last|most recent) (?:chronicle )?backup"
@@ -159,7 +179,10 @@ def _logins(router, *, current: bool = False) -> str | None:  # noqa: ANN001
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
-    if _BACKUP.fullmatch(asked.in_short(typed)):
+    short = asked.in_short(typed)
+    if _LANGUAGE.fullmatch(short):
+        return asked.answered(router, turn, _language(router, short), "this_system")
+    if _BACKUP.fullmatch(short):
         told = asked.ran_nothing(router, "your last backup") or backup.last_home_backup(_ROOT)
         return asked.answered(router, turn, told, "this_system")
     about, words = asked.subject(typed, _SUBJECTS), asked.said(typed)
