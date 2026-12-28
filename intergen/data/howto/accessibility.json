@@ -1,0 +1,291 @@
+[
+  {
+    "id": "access-reader",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on the screen reader",
+      "is there a screen reader",
+      "does intergenos have a screen reader",
+      "do you ship orca for reading the screen",
+      "is there a screen reader built in here",
+      "why is screen reader greyed out",
+      "how do i get a screen reader to speak",
+      "can i get orca on intergenos"
+    ],
+    "answer": "InterGenOS doesn’t include a screen reader. Orca is absent from the package collection. In **Settings → Accessibility → Seeing**, the **Screen Reader** switch is locked off. If you can use enlarged text, try **Large Text** there or **Desktop Zoom** under **Accessibility → Zoom**. If you need spoken navigation, keep a system with a working screen reader available.",
+    "doc_source": "GNOME Settings 49, Accessibility → Seeing, packages/core/intergenos-default-settings/assets/dconf/db/local.d/locks/01-screen-reader-availability and the package collection",
+    "requires": []
+  },
+  {
+    "id": "access-blind",
+    "domain": "accessibility",
+    "triggers": [
+      "i am blind can i use this",
+      "can i use intergenos if i am blind",
+      "i'm blind can i use this computer",
+      "is intergenos accessible to blind people",
+      "does this work for someone who is blind",
+      "i can't see the screen at all can i use this",
+      "can i use this without sight",
+      "can blind users navigate this desktop"
+    ],
+    "answer": "If you rely on a screen reader, this release can’t give you spoken access to the desktop. InterGenOS doesn’t include Orca or another screen reader, and I reply in text. If you use another system with a working screen reader, keep it available while you try this one. If magnification helps you, press **Super+Alt+8** to switch desktop zoom on or off. Super is usually the Windows key.",
+    "doc_source": "GNOME Settings 49, Accessibility → Seeing and Zoom, packages/core/intergenos-default-settings, GNOME media keys and docs/users/intergen.md",
+    "requires": []
+  },
+  {
+    "id": "access-speech",
+    "domain": "accessibility",
+    "triggers": [
+      "can the computer read text aloud",
+      "can you read the words on my screen out loud",
+      "do i have a text to speech program",
+      "can you speak your answers",
+      "can it read a document aloud",
+      "can you read your reply to me aloud",
+      "does intergenos have a speech synthesizer",
+      "is there text to speech"
+    ],
+    "answer": "InterGenOS doesn’t include a speech synthesizer to read text aloud. I can work with text you type or paste here, but my replies are text too. If larger print helps, open **Settings → Accessibility → Seeing** and turn on **Large Text**. If you need audio, use a device with working text-to-speech.",
+    "doc_source": "GNOME Settings 49, Accessibility → Seeing, docs/users/intergen.md and the package collection",
+    "requires": []
+  },
+  {
+    "id": "access-dictation",
+    "domain": "accessibility",
+    "triggers": [
+      "can i dictate text",
+      "is there speech to text",
+      "can i talk instead of typing",
+      "how do i use dictation on this computer",
+      "is there any voice typing",
+      "can i dictate an email here",
+      "can i use the microphone to type",
+      "can i dictate notes instead of typing"
+    ],
+    "answer": "InterGenOS doesn’t include dictation or speech-to-text. I can work with words you type or paste here. If using a physical keyboard is difficult, open **Settings → Accessibility → Typing** and turn on **Screen Keyboard**. Select a text field to type by clicking or tapping the keys.",
+    "doc_source": "GNOME Settings 49, Accessibility → Typing, GNOME Help keyboard-osk.page, docs/users/intergen.md and the package collection",
+    "requires": []
+  },
+  {
+    "id": "access-voice",
+    "domain": "accessibility",
+    "triggers": [
+      "can i use voice commands",
+      "can i control my computer with my voice",
+      "how do i turn on voice control",
+      "can i control the desktop by speaking",
+      "can i give you spoken commands",
+      "can i use my voice to open apps",
+      "does intergenos have voice control",
+      "can i run my computer by voice"
+    ],
+    "answer": "InterGenOS doesn’t include voice control for the desktop. I take requests in writing, so you can type what you’d like to do here. To use a number pad in place of a mouse, open **Settings → Accessibility → Pointing and Clicking** and turn on **Mouse Keys**. Turn Num Lock off to move the pointer.",
+    "doc_source": "GNOME Settings 49, Accessibility → Pointing and Clicking, GNOME Help mouse-mousekeys.page, docs/users/intergen.md and the package collection",
+    "requires": []
+  },
+  {
+    "id": "access-keyboard",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on the on screen keyboard",
+      "how can i use an on-screen keyboard",
+      "where is the screen keyboard",
+      "how do i bring up the onscreen keyboard",
+      "how do i get a virtual keyboard",
+      "how do i type without a keyboard",
+      "how can i type on my screen",
+      "how do i turn off the on screen keyboard"
+    ],
+    "answer": "Open **Settings → Accessibility → Typing** and turn on **Screen Keyboard**. Click or tap a text field, such as the writing area in **Text Editor**. A keyboard appears on the screen so you can click or tap its keys. To turn it off, return to **Typing** and switch **Screen Keyboard** off.",
+    "doc_source": "GNOME Settings 49, Accessibility → Typing, GNOME Help keyboard-osk.page and org.gnome.desktop.a11y.applications screen-keyboard-enabled",
+    "requires": []
+  },
+  {
+    "id": "access-overview",
+    "domain": "accessibility",
+    "triggers": [
+      "what accessibility features are there",
+      "how do i get to my accessibility settings",
+      "how can i find accessibility on here",
+      "what options are there for people with disabilities",
+      "what accessibility tools does intergenos have",
+      "how can i make the desktop more accessible",
+      "where are the accessibility settings",
+      "what accessibility aids are built in"
+    ],
+    "answer": "Open **Settings → Accessibility**. Choose **Seeing** for larger text or higher contrast, **Zoom** for magnification, or **Hearing** for flashing alerts. **Typing** has the screen keyboard and help with key presses. **Pointing and Clicking** lets you move the pointer with a number pad or click by hovering. This release doesn’t include a screen reader, dictation or voice control.",
+    "doc_source": "GNOME Settings 49, Accessibility, docs/users/desktop-experience.md and packages/core/intergenos-default-settings",
+    "requires": []
+  },
+  {
+    "id": "access-contrast",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on high contrast",
+      "is there a high contrast mode",
+      "how can i make text stand out against the background",
+      "how do i get more contrast on the desktop",
+      "how do i turn high contrast off",
+      "how can i get stronger contrast in menus",
+      "where can i change high contrast",
+      "how can i use high contrast on my desktop"
+    ],
+    "answer": "Open **Settings → Accessibility → Seeing** and turn on **High Contrast**. It makes the foreground stand out more from the background in the desktop interface. If the letters are also hard to read, turn on **Large Text** on the same page. To undo it, turn the same switch off.",
+    "doc_source": "GNOME Settings 49, Accessibility → Seeing and org.gnome.desktop.a11y.interface high-contrast",
+    "requires": []
+  },
+  {
+    "id": "access-zoom",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i zoom the screen",
+      "how do i make the screen zoom in",
+      "how do i turn on the screen magnifier",
+      "what shortcut can i use to magnify my desktop screen",
+      "how do i turn the magnifier back off",
+      "what is the keyboard shortcut for desktop zoom",
+      "how can i zoom in on my screen",
+      "what keys switch on the magnifier"
+    ],
+    "answer": "Open **Settings → Accessibility → Zoom** and turn on **Desktop Zoom**. Adjust **Magnification Factor** to choose how large things look. The default shortcut **Super+Alt+8** turns the magnifier on or off. Hold **Super+Alt** and press **=** to zoom in or **-** (minus) to zoom out. Super is usually the Windows key.",
+    "doc_source": "GNOME Settings 49, Accessibility → Zoom, GNOME Help a11y-mag.page and org.gnome.settings-daemon.plugins.media-keys",
+    "requires": []
+  },
+  {
+    "id": "access-sticky",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on sticky keys",
+      "how do i use sticky keys",
+      "i can't hold two keys down at once",
+      "how can i use keyboard shortcuts with one hand",
+      "how do i press ctrl and c separately",
+      "how do i turn off sticky keys",
+      "how do i use shortcuts one key at a time",
+      "what are sticky keys"
+    ],
+    "answer": "Open **Settings → Accessibility → Typing**. Under **Typing Assist**, turn on **Sticky Keys**. You can now press the keys of a shortcut one at a time. For example, to copy selected text, press and release **Ctrl**, then press **C**. Turn the switch off to go back to pressing keys together.",
+    "doc_source": "GNOME Settings 49, Accessibility → Typing, GNOME Help a11y-stickykeys.page and org.gnome.desktop.a11y.keyboard stickykeys-enable",
+    "requires": []
+  },
+  {
+    "id": "access-slow",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on slow keys",
+      "how do i stop accidental key presses",
+      "can the keyboard ignore quick taps on keys",
+      "where is the slow keys setting",
+      "how do i make keys wait before typing",
+      "how do i switch off slow keys",
+      "i keep hitting keys by accident",
+      "what does slow keys do"
+    ],
+    "answer": "Open **Settings → Accessibility → Typing**. Under **Typing Assist**, turn on **Slow Keys** and adjust **Acceptance Delay**. A key must stay down for that long before it counts, so a brief accidental tap is ignored. Start with a short delay and try typing a few words. To stop the delay, switch Slow Keys off.",
+    "doc_source": "GNOME Settings 49, Accessibility → Typing, GNOME Help a11y-slowkeys.page and org.gnome.desktop.a11y.keyboard slowkeys-delay",
+    "requires": []
+  },
+  {
+    "id": "access-bounce",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on bounce keys",
+      "how can i stop repeated key presses from shaky fingers",
+      "my hands shake and i hit the same key twice",
+      "the keyboard types letters twice when i shake",
+      "how do i turn off bounce keys",
+      "what are bounce keys",
+      "how do i enable bounce keys",
+      "how can i stop typing letters twice by accident"
+    ],
+    "answer": "Open **Settings → Accessibility → Typing**. Under **Typing Assist**, turn on **Bounce Keys**. Adjust **Acceptance Delay** to ignore a second tap on the same key if it comes too soon. If you can’t type a double letter on purpose, shorten the delay. Turn the switch off to stop filtering taps.",
+    "doc_source": "GNOME Settings 49, Accessibility → Typing, GNOME Help a11y-bouncekeys.page and org.gnome.desktop.a11y.keyboard bouncekeys-delay",
+    "requires": []
+  },
+  {
+    "id": "access-mouse",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on mouse keys",
+      "can i use my keyboard as a mouse",
+      "how do i move the mouse with the keyboard",
+      "how do i move the pointer with the keypad",
+      "how can i click with the number pad",
+      "how do i use the numeric keypad as a mouse",
+      "can i move my pointer with the number pad",
+      "what are mouse keys"
+    ],
+    "answer": "Open **Settings → Accessibility → Pointing and Clicking** and turn on **Mouse Keys**. Turn **Num Lock off**. On the numeric keypad, use **8** to move up, **2** to move down, **4** to move left and **6** to move right. Press **5** to click. The number row above the letters won’t move the pointer.",
+    "doc_source": "GNOME Settings 49, Accessibility → Pointing and Clicking, GNOME Help mouse-mousekeys.page and org.gnome.desktop.a11y.keyboard mousekeys-enable",
+    "requires": []
+  },
+  {
+    "id": "access-hover",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on hover click",
+      "can i click without pressing a mouse button",
+      "how do i click by hovering",
+      "can the mouse click automatically when i stop moving it",
+      "how do i change the delay for hover click",
+      "how do i get hover click",
+      "i can move the mouse but can't press the button",
+      "what is dwell click"
+    ],
+    "answer": "Open **Settings → Accessibility → Pointing and Clicking**. Under **Click Assist**, turn on **Hover Click**. Rest the pointer on a button to click it without pressing a mouse button. Adjust **Delay** for how long to wait and **Motion Threshold** for how much the pointer can move while you wait. Turn the switch off to stop automatic clicks.",
+    "doc_source": "GNOME Settings 49, Accessibility → Pointing and Clicking, GNOME Help a11y-dwellclick.page and org.gnome.desktop.a11y.mouse dwell-click-enabled",
+    "requires": []
+  },
+  {
+    "id": "access-motion",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn off animations",
+      "how do i reduce motion on the desktop",
+      "how do i stop the desktop moving when windows open",
+      "desktop animations make me dizzy",
+      "where can i turn animation effects off",
+      "where can i disable desktop animations",
+      "how do i turn animations back on",
+      "how do i reduce screen motion"
+    ],
+    "answer": "Open **Settings → Accessibility → Seeing** and turn **Animation Effects** off. Windows will appear and disappear more abruptly. You can turn the same switch back on if you find that uncomfortable.",
+    "doc_source": "GNOME Settings 49, Accessibility → Seeing and org.gnome.desktop.interface enable-animations",
+    "requires": []
+  },
+  {
+    "id": "access-alerts",
+    "domain": "accessibility",
+    "triggers": [
+      "how do i turn on visual alerts",
+      "can my screen flash when the computer beeps",
+      "i can't hear the alert sound can i see it",
+      "can i get a visual alert for sounds",
+      "how do i make a window flash instead of a beep",
+      "how can i make the screen flash for alerts",
+      "how do i stop the screen flashing for alerts",
+      "i am deaf can i see alerts"
+    ],
+    "answer": "Open **Settings → Accessibility → Hearing** and turn on **Visual Alerts**. Under **Flash Area**, choose **Entire Window** or **Entire Screen**. This adds a flash when an alert sound occurs. If flashing light is safe for you, choose **Test Flash** to try it. Turn the switch off to stop these flashes.",
+    "doc_source": "GNOME Settings 49, Accessibility → Hearing, GNOME Help a11y-visualalert.page and org.gnome.desktop.wm.preferences visual-bell",
+    "requires": []
+  },
+  {
+    "id": "access-colour",
+    "domain": "accessibility",
+    "triggers": [
+      "i am colorblind",
+      "i'm colour blind",
+      "is there a color blind mode",
+      "are there filters for colour blindness",
+      "can i tell if a switch is on without color",
+      "how do i see on and off without using colour",
+      "i can't tell red and green apart",
+      "where are the color filters for the screen"
+    ],
+    "answer": "Open **Settings → Accessibility → Seeing** and turn on **On/Off Shapes**. This adds shapes to switches so you can tell their state without relying on color. You can also try **High Contrast** on the same page. For a magnified view, turn on **Desktop Zoom** under **Accessibility → Zoom** and adjust **Color** or **Contrast** under **Color Filters**. That page has no presets for specific types of color blindness.",
+    "doc_source": "GNOME Settings 49, Accessibility → Seeing and Zoom, org.gnome.desktop.a11y.interface show-status-shapes and org.gnome.desktop.a11y.magnifier",
+    "requires": []
+  }
+]
