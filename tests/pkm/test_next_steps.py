@@ -265,10 +265,10 @@ class FormatNextStepsTests(unittest.TestCase):
         with patch.object(services_mod, "reload_owed",
                           side_effect=lambda units, scope: ([], unknown) if scope == "user" else ([], [])):
             out = format_next_steps([("pkg", cls)])
-        self.assertIn("Your user manager could not be checked", out)
-        self.assertIn("systemctl --user daemon-reload", out)
+        self.assertIn("Some background services of your own session have new descriptions.", out)
+        self.assertIn("To load them, run this without sudo: systemctl --user daemon-reload", out)
         self.assertNotIn("unit0.service", out)
-        self.assertEqual(out.count("Your user manager could not be checked"), 1)
+        self.assertNotIn("user manager", out)
         self.assertNotIn("Active now", out)
 
 

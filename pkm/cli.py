@@ -4315,7 +4315,9 @@ def cmd_upgrade(db, args):
             sys.exit(1)
 
     # Q3: plan summary + Q5 service-restart classification integration.
-    _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_packages)
+    # A list handed over by the process before was shown and approved there.
+    if approved is None:
+        _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_packages)
 
     # Q3: confirmation gate.
     if not _confirm_upgrade(plan_args):
@@ -4725,11 +4727,17 @@ def cmd_upgrade(db, args):
                 )
         elif unfinished:
             _installed_row = db.get_installed(remote_pkg["name"]) or remote_pkg
-            emit_error(f"upgrading {remote_pkg['name']}: {msg}")
+            # A step that refused to sign has said why by itself, on the
+            # terminal. What any other step said stands only in this message.
+            unsigned = unfinished == (
+                f"{remote_pkg['name']} post-install (refused to sign)")
+            if not unsigned:
+                emit_error(f"upgrading {remote_pkg['name']}: {msg}")
             emit_error(
                 f"{remote_pkg['name']} is upgraded to "
                 f"{txn.format_vr(_installed_row)}, but its install did not "
-                f"finish ({unfinished}); nothing was rolled back.")
+                f"finish ({unfinished}); nothing was rolled back."
+                + (" Please do not reboot for it yet." if unsigned else ""))
             unfinished_this_txn.append(remote_pkg["name"])
             unfinished_reasons[remote_pkg["name"]] = unfinished
         else:
@@ -4766,12 +4774,13 @@ def cmd_upgrade(db, args):
             absent_this_txn, _pretxn_result, _returned, installed_deps_this_txn))
     if unfinished_this_txn:
         emit_error(
-            f"{len(unfinished_this_txn)} of {len(upgradable)} package(s) "
+            f"{len(unfinished_this_txn)} of {len(batch)} package(s) "
             f"upgraded but did not finish: {', '.join(unfinished_this_txn)}.")
         for name in unfinished_this_txn:
             emit_error(f"  {name}: {_unfinished_advice(name, unfinished_reasons[name])}")
     failed_status = (
-        _did_not_upgrade([n for n, _ in failed_this_txn], asked)
+        _did_not_upgrade([n for n, _ in failed_this_txn],
+                         len(batch) + len(refused))
         if failed_this_txn else 0)
 
     # What actually needs another action, in the order a person can do it.
@@ -6619,9 +6628,11 @@ def _did_not_upgrade(names, asked):
     """The closing line of an upgrade that did not do all it was asked, and
     its exit status."""
     emit_error(
-        f"{len(names)} of {asked} package(s) did not "
-        f"upgrade: {', '.join(names)}. See the errors above. Exiting non-zero so a "
-        f"caller that checks the exit code is not told this succeeded."
+        f"{len(names)} of {asked} package(s) did not upgrade: "
+        f"{', '.join(names)}. The reason is above; once that is put right, run "
+        f"the same upgrade command again."
+        + (" Until then this machine starts with its old boot image."
+           if "linux-kernel" in names else "")
     )
     return 1
 
@@ -7160,8 +7171,6 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_package
             f" -> {_vr_str(remote_pkg['version'], remote_pkg.get('release', 1))}"
             + (f"  (reinstall: {_why})" if _why else "")
         )
-    if any(pkg["name"] == "linux-kernel" for pkg, _ in upgradable):
-        print("  Near the end, you will be asked once for the signing key passphrase you set at install; the question waits 15 minutes.")
 
     # Download size summary — sum repo-declared sizes for packages where
     # the repo index provides one. Missing size is treated as 0 (no warn).
@@ -7220,6 +7229,12 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_package
         "Configuration-file changes (.pkmnew sidecars) are reported "
         "per-package at install time; review them at end of upgrade."
     )
+    # Last, so that it stands right above the question.
+    if sys.stdin.isatty() and any(
+            pkg["name"] == "linux-kernel" for pkg, _ in upgradable):
+        emit_info(
+            "Near the end you will be asked once for the signing key passphrase "
+            "you set at install. The question waits 15 minutes.")
 
 
 def _removal_order(db, names):

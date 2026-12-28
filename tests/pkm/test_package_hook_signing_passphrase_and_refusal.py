@@ -233,7 +233,8 @@ class HookStatusLineTest(unittest.TestCase):
 
     def test_a_refusal_keeps_its_own_line(self):
         line = self._line(77)
-        self.assertIn("REFUSED TO SIGN (exit 77)", line)
+        self.assertIn("REFUSED TO SIGN", line)
+        self.assertNotIn("exit 77", line)
         self.assertNotIn("BOOT PATH", line)
 
 

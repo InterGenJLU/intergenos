@@ -210,6 +210,7 @@ def test_after_the_restart_only_the_approved_rest_goes_on(machine, words, left):
     machine.offer("newcomer", security=True)  # offered since the question
     code, said, _ = machine.upgrade(*argv, env=env)
     assert code == 0, said
+    assert "Upgrade plan" in shown and "Upgrade plan" not in said, "the approved list is shown once"
     assert sorted(n for n, v in machine.now().items() if v == "1.0") == sorted(["newcomer", *left])
     assert unnamed([n for n, v in machine.now().items() if v == "2.0"], shown) == []
 
@@ -405,6 +406,7 @@ def test_a_tool_that_did_not_upgrade_stops_the_remaining_writes(machine):
     assert code == 1
     assert machine.now() == {_BACKUP: "1.0", "app": "1.0"}
     assert "waiting" in said
+    assert f"1 of 1 package(s) did not upgrade: {_BACKUP}." in " ".join(said.split())
 
 
 def test_a_repeated_backup_offer_after_its_own_restart_cannot_loop(machine):

@@ -267,13 +267,31 @@ class KernelGateTests(_CmdUpgradeHarness):
         self.assertIn(("intel-ucode", False), self.install_context)
         self.assertIn(("nvidia", False), self.install_context)
 
-    def test_plan_announces_one_fifteen_minute_signing_question(self):
-        self._install_pkg("linux-kernel")
+    def _plan(self, name, person):
+        self._install_pkg(name)
         shown = io.StringIO()
-        with redirect_stdout(shown):
-            self._run(_upgrade_args(upgrade_allow_kernel_replace=True))
-        self.assertEqual(shown.getvalue().lower().count("signing key passphrase"), 1)
-        self.assertIn("15 minutes", shown.getvalue())
+        with redirect_stdout(shown), patch.object(
+                sys, "stdin", SimpleNamespace(isatty=lambda: person)):
+            cli._print_upgrade_plan_summary(
+                [(self.db.get_installed(name), {"name": name, "version": "9", "release": 1})],
+                [], self.db)
+        return shown.getvalue()
+
+    def test_plan_announces_the_signing_question_right_above_its_own(self):
+        shown = " ".join(self._plan("linux-kernel", person=True).split())
+        self.assertEqual(shown.lower().count("signing key passphrase"), 1)
+        self.assertTrue(shown.endswith(
+            "Near the end you will be asked once for the signing key passphrase "
+            "you set at install. The question waits 15 minutes."), shown)
+
+    def test_plan_keeps_its_words_whole_on_a_narrow_terminal(self):
+        with patch.dict("os.environ", {"COLUMNS": "60"}):
+            shown = self._plan("linux-kernel", person=True)
+        self.assertLessEqual(max(map(len, shown.split("Near the end")[1].splitlines())), 60)
+
+    def test_plan_announces_no_question_where_nobody_sits(self):
+        shown = self._plan("linux-kernel", person=False)
+        self.assertNotIn("signing key passphrase", shown.lower())
 
     def test_plan_without_kernel_has_no_signing_question_notice(self):
         self._install_pkg("acl")

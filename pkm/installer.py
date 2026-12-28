@@ -3964,9 +3964,8 @@ class PackageInstaller:
                 result = subprocess.run(cmd, env=env)  # trace-coverage: allow — _trace shim unavailable fallback
             if result.returncode == SIGNING_REFUSED_EXIT:
                 print(
-                    f"  ERROR: post-install hook for {name} REFUSED TO SIGN "
-                    f"(exit {result.returncode}); its own output above says "
-                    f"why and how to finish. This install is not finished.",
+                    f"  ERROR: {name} REFUSED TO SIGN, so its install is not "
+                    f"finished; its own lines above say why.",
                     file=sys.stderr,
                 )
             elif result.returncode == BOOT_PATH_STALE_EXIT:

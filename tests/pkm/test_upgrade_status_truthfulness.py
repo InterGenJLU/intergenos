@@ -198,7 +198,7 @@ class ExitCodeTruthTest(UpgradeTruthTestBase):
         self.assertEqual(rc, 1)
         flat = _flat(text)
         self.assertIn("did not upgrade: kern", flat)
-        self.assertIn("Exiting non-zero", flat)
+        self.assertIn("run the same upgrade command again", flat)
 
     def test_a_refused_removal_also_fails_the_transaction(self):
         """The remove step's return value was discarded outright, so a refused
@@ -243,6 +243,66 @@ class UpgradeEndingTruthTest(UpgradeTruthTestBase):
         self.assertLess(flat.index("sudo pkm reinstall linux-kernel"),
                         flat.rindex("REBOOT REQUIRED"))
         self.assertIn("After that, run: sudo reboot", flat)
+
+
+    def offer(self, *names):
+        for name in names:
+            self.db.add_installed(name, "1.0", tier="core")
+            self.remote[name] = {"name": name, "version": "2.0", "release": 1,
+                                 "sha256": "0" * 64, "size": 10, "depends": []}
+
+    def upgrade_without(self, lost, *names):
+        def download(_repo, name, **_):
+            return ((False, "the connection was lost") if name == lost
+                    else (True, f"/tmp/{name}.igos.tar.gz"))
+
+        with patch.object(FakeRepo, "download_package", download):
+            rc, text = self.run_upgrade(FakeInstaller(), packages=list(names))
+        self.assertEqual(rc, 1)
+        return _flat(text)
+
+    def test_a_kernel_that_does_not_arrive_names_the_way_on_before_the_restart(self):
+        self.offer("intel-ucode", "linux-kernel")
+        shown = self.upgrade_without("linux-kernel", "intel-ucode", "linux-kernel")
+        way_on = ("1 of 2 package(s) did not upgrade: linux-kernel. The reason is "
+                  "above; once that is put right, run the same upgrade command "
+                  "again. Until then this machine starts with its old boot image.")
+        self.assertEqual(shown.count(way_on), 1, shown)
+        self.assertLess(shown.index(way_on), shown.rindex("REBOOT REQUIRED"))
+        self.assertIn("After that, run: sudo reboot", shown)
+        self.assertNotIn("exit code", shown)
+
+    def test_another_package_that_does_not_arrive_says_nothing_of_the_boot_image(self):
+        shown = self.upgrade_without("kern", "kern")
+        self.assertIn("1 of 1 package(s) did not upgrade: kern. The reason is above; "
+                      "once that is put right, run the same upgrade command again.", shown)
+        self.assertNotIn("boot image", shown)
+
+    def unfinished(self, reason, said):
+        with patch.object(cli, "_unfinished_install", lambda db, name, ok: reason):
+            rc, text = self.run_upgrade(FakeInstaller(result=(False, said)),
+                                        packages=["linux-kernel"])
+        self.assertEqual(rc, 1)
+        return _flat(text)
+
+    def test_a_missed_passphrase_is_told_in_plain_words(self):
+        self.offer("linux-kernel")
+        reason = "linux-kernel post-install (refused to sign)"
+        shown = self.unfinished(reason, (
+            f"Installed linux-kernel 2.0 (3 files), but critical post-install hook(s) "
+            f"FAILED: {reason}. Live system state may diverge from package metadata. "
+            f"Package marked DEGRADED (see `pkm list`/`pkm verify`)."))
+        for word in ("hook(s)", "DEGRADED", "package metadata"):
+            self.assertNotIn(word, shown)
+        self.assertEqual(shown.count("its install did not finish"), 1)
+        self.assertEqual(shown.count("do not reboot for it yet"), 1)
+        self.assertEqual(shown.count("sudo pkm reinstall linux-kernel"), 1)
+
+    def test_a_step_that_did_not_say_why_by_itself_is_still_told_whole(self):
+        self.offer("linux-kernel")
+        for reason in ("sysusers", "sysusers, linux-kernel post-install (refused to sign)"):
+            with self.subTest(reason):
+                self.assertIn("the disk is full", self.unfinished(reason, "sysusers: the disk is full"))
 
 
 class AdvisoryTruthTest(UpgradeTruthTestBase):

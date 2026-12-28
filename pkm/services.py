@@ -917,7 +917,8 @@ def format_next_steps(classifications, estimate=False, color=False,
                    else "your own user manager")
         if scope == "user" and not owed:
             lines.append("")
-            lines.append("  Your user manager could not be checked; after signing in, run: systemctl --user daemon-reload.")
+            lines.append("  Some background services of your own session have new descriptions.")
+            lines.append("  To load them, run this without sudo: systemctl --user daemon-reload")
             continue
         lines.append("")
         lines.append(f"  RELOAD SYSTEMD — {manager} is running an older")
