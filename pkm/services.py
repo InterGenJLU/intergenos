@@ -381,10 +381,7 @@ def reload_owed(units, scope="system"):
 # structural REBOOT_TRIGGER_PACKAGES name set (e.g. an out-of-tree module pkg
 # that did not declare reboot_required).
 _BOOT_ARTIFACT_RE = re.compile(
-    r"^boot/"                      # kernel image / initramfs / bootloader files
-    r"|^usr/lib/modules/[^/]+/"    # kernel modules for a specific kernel version
-    r"|(^|/)vmlinuz"
-    r"|(^|/)initramfs"
+    r"^(?:boot/|usr/lib/modules/[^/]+/)"  # installed boot path or kernel modules
 )
 
 # Desktop-shell payloads the running GNOME session compiles/loads once at
