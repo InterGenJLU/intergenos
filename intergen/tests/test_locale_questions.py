@@ -43,3 +43,48 @@ def test_only_the_language_of_this_system(question):
 ))
 def test_general_language_questions_have_no_local_subject(question):
     assert _tell(this_system, question) is None
+
+
+def _settings(tmp_path, monkeypatch, session, system="en_US.UTF-8"):
+    (tmp_path / "proc/self").mkdir(parents=True)
+    (tmp_path / "proc/self/environ").write_bytes(session)
+    if system:
+        (tmp_path / "etc").mkdir()
+        (tmp_path / "etc/locale.conf").write_text(f"LANG={system}\n")
+    monkeypatch.setattr(this_system, "_ROOT", tmp_path)
+
+
+@pytest.mark.parametrize("question", (
+    "what's my locale", "which locale am i using", "the locale in use",
+    "what is the locale in use", "what is my current locale", "what locale is in use",
+))
+def test_session_and_default_are_told_apart(tmp_path, monkeypatch, question):
+    _settings(tmp_path, monkeypatch, b"LANG=de_DE.UTF-8\0LC_TIME=fr_FR\0LC_MESSAGES=it_IT\0OTHER=omit\0")
+    answer = _tell(this_system, question)
+    assert answer and "LANG=de_DE.UTF-8" in answer and "LC_TIME=fr_FR" in answer
+    assert "LC_MESSAGES=it_IT" in answer and "en_US.UTF-8" in answer and "omit" not in answer
+
+
+def test_system_locale_alone(tmp_path, monkeypatch):
+    _settings(tmp_path, monkeypatch, b"LANG=fr_FR\0LC_ALL=C\0")
+    answer = _tell(this_system, "what's my system locale")
+    assert "en_US" in answer and "fr_FR" not in answer and "LC_ALL" not in answer
+
+
+def test_matching_session_and_missing_default(tmp_path, monkeypatch):
+    _settings(tmp_path, monkeypatch, b"LANG=en_US.UTF-8\0")
+    answer = _tell(this_system, "what is my locale")
+    assert "LANG=en_US.UTF-8" in answer and answer.count("en_US") == 1
+    (tmp_path / "etc/locale.conf").unlink()
+    (tmp_path / "proc/self/environ").write_bytes(b"LC_ALL=C.UTF-8\0LC_OTHER=omit\0")
+    answer = _tell(this_system, "my locale")
+    assert "LC_ALL=C.UTF-8" in answer and "omit" not in answer and "couldn't read" in answer
+
+
+@pytest.mark.parametrize("session", (b"", b"LANG=/omit\0", b"LANG=fr\0LANG=de\0", b"LC_TIME=omit\n"))
+def test_session_unreadable_is_never_replaced_by_default(tmp_path, monkeypatch, session):
+    _settings(tmp_path, monkeypatch, session)
+    answer = _tell(this_system, "which locale am i using")
+    assert "couldn't read" in answer and "en_US" in answer and "omit" not in answer
+    monkeypatch.setattr(_Router, "_turn_forbids_tools", True, raising=False)
+    assert "ran nothing" in _tell(this_system, "what is my locale")

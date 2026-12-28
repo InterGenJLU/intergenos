@@ -23,10 +23,49 @@ _ROOT = Path("/")
 
 _LANGUAGE = asked.frames(
     r"(?:language|locale)",
+    r"(?:(?:what(?:'s| is)|which is) )?(?:the |my )?(?:current |session )?locale in use",
+    r"(?:what|which) locale is (?:currently )?in use",
+    r"(?:my|my current|my session|the current|the session) locale",
     r"(?:what(?:'s| is)|which is) (?:my |(?:my |the |this )?(?:system|current|menu|display) ){thing}",
     r"(?:which|what) {thing} (?:is {machine} (?:in|using|set to)|does {machine} use|am i using)",
     r"(?:which|what) language are (?:the|my) menus (?:in|set to)",
     r"is {machine} (?:set to|in) (?:english|french|spanish|german|chinese|japanese|italian|portuguese|korean|russian)")
+
+
+_LOCALE_KEYS = frozenset(
+    b"LANG LC_ALL LC_CTYPE LC_NUMERIC LC_TIME LC_COLLATE LC_MONETARY LC_MESSAGES "
+    b"LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT LC_IDENTIFICATION".split())
+_LOCALE_CODE = re.compile(rb"(?:[a-z]{2,3}(?:_[A-Z]{2})?|C|POSIX)(?:\.[a-zA-Z0-9-]+)?(?:@[a-zA-Z0-9-]+)?")
+
+
+def _personal_locale() -> str:
+    """Only report locale settings inherited by this process, never unrelated entries."""
+    default = language.display(_ROOT, session=False)
+    values = {}
+    try:
+        source = (_ROOT / "proc/self/environ").resolve()
+        if not source.is_relative_to(_ROOT.resolve()):
+            raise ValueError("environment outside root")
+        for item in source.read_bytes().split(b"\0"):
+            key, sep, value = item.partition(b"=")
+            if key not in _LOCALE_KEYS:
+                continue
+            if not sep or key in values or (value and not _LOCALE_CODE.fullmatch(value)):
+                raise ValueError("ambiguous locale setting")
+            values[key] = value
+    except (OSError, ValueError, RuntimeError):
+        values = {}
+    fields = [f"{key.decode('ascii')}={value.decode('ascii')}" for key, value in sorted(values.items()) if value]
+    if not fields:
+        system = f" (the system default is {asked.plain(default)})" if default else ""
+        return f"I couldn't read the session locale{system}, so run `locale` in a terminal to check it."
+    text = "This session reports " + ", ".join(fields)
+    if not default:
+        return text + ", but I couldn't read the system default in `/etc/locale.conf`."
+    codes = [value.decode("ascii") for value in values.values() if value]
+    if any(default != code and not default.endswith(f"({code})") for code in codes):
+        text += f", and the system default is {asked.plain(default)}"
+    return text + "."
 
 
 def _language(router, words: str) -> str:  # noqa: ANN001
@@ -34,6 +73,9 @@ def _language(router, words: str) -> str:  # noqa: ANN001
     stopped = asked.ran_nothing(router, "the language setting")
     if stopped:
         return stopped
+    if re.search(r"\b(?:my|current|session) locale$|\blocale (?:am i using|(?:is (?:currently )?)?in use)$",
+                 words.removesuffix(" please")):
+        return _personal_locale()
     setting = language.display(_ROOT, session=session)
     where = "Settings → System → Region & Language"
     if not setting:
