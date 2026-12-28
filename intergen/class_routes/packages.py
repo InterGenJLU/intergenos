@@ -217,7 +217,12 @@ def _last(_router, record, asks: tuple[str, str]) -> tuple[str, list[str]]:  # n
             updated.add(release)
     one = "update" if operation == "upgrade" else "installation"
     done = "updated" if operation == "upgrade" else "installed"
+    failed = [row for row in record.history("") if row["operation"] == operation and not row["success"]]
     if not rows:
+        if failed:
+            names = dict.fromkeys(row["package_name"] for row in failed if _when(row).date() == _when(failed[0]).date())
+            return (f"pkm's history records no {one} that went in on this machine. The last try was on {_when(failed[0]):%B %-d at %H:%M} and failed for "
+                    f"{asked.listed(list(names))}. `pkm history` in a terminal shows the rest.", list(names))
         return f"pkm's history records no {one} on this machine.", []
     told, last = "", _when(rows[0])
     for name, back in ((" today ", 0), (" yesterday ", 1)):
@@ -232,9 +237,12 @@ def _last(_router, record, asks: tuple[str, str]) -> tuple[str, list[str]]:  # n
     names = dict.fromkeys(f"{row['package_name']} {row['new_version'] or ''}".strip() for row in rows)
     went = ""
     if operation == "upgrade" and _HOW_IT_WENT.search(words):
-        missed = dict.fromkeys(row["package_name"] for row in record.history("") if row["operation"] == operation and not row["success"]
-                               and _when(row).date() >= last.date() and row["package_name"] not in {done_row["package_name"] for done_row in rows})
-        went = f" pkm recorded a failure for {asked.listed(list(missed))}." if missed else " pkm recorded no failure."
+        since = dict.fromkeys(row["package_name"] for row in failed if _when(row).date() >= last.date())
+        # The history has no name for one whole update: what failed and went in on a later try is told as that.
+        later = [name for name in since if any(row["package_name"] == name and _when(row) > max(_when(f) for f in failed if f["package_name"] == name) for row in rows)]
+        missed = [name for name in since if name not in later]
+        went = "".join((f" pkm recorded a failure for {asked.listed(missed)}." if missed else "",
+                        f" {asked.listed(later)} failed at first and went in on a later try." if later else "")) or " pkm recorded no failure."
     return (f"{told}The last {one} {'of that day ' if rows and not told and re.search(' (?:today|yesterday) ', words) else ''}was on "
             f"{last:%B %-d at %H:%M}. {done.capitalize()} that day: {asked.listed(list(names))}.{went} `pkm history` in a terminal shows the rest.",
             [row["package_name"] for row in rows])

@@ -487,3 +487,18 @@ def test_the_camera_is_named_as_it_is_used():
     from intergen.class_routes import the_assistant
     told = the_assistant.told(SimpleNamespace(), "do you use my camera")
     assert "only after you say yes" in told and "don't use the microphone" in told
+
+
+@pytest.mark.parametrize("rows, told, untold", [
+    ([("curl", True, 9), ("curl", False, 7)], "curl failed at first and went in on a later try", "no failure"),
+    ([("curl", False, 9), ("curl", True, 7)], "recorded a failure for curl", "no failure"),
+    ([("curl", False, 9)], "failed for curl", "records no update on this machine"),
+    ([], "records no update on this machine", "failed")])
+def test_a_try_that_failed_is_told(monkeypatch, rows, told, untold):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from intergen.class_routes import packages
+    monkeypatch.setattr(packages, "_when", lambda row: datetime(2026, 12, 27, 10, row["at"]))
+    held = [{"package_name": name, "new_version": "8", "operation": "upgrade", "success": good, "at": at} for name, good, at in rows]
+    text, _names = packages._last(None, SimpleNamespace(history=lambda _name: held), ("upgrade", " did the last update go well "))
+    assert told in text and untold not in text, text
