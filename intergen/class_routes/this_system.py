@@ -52,9 +52,9 @@ def _dmi(field: str) -> str:
 def _computer(router) -> str | None:  # noqa: ANN001
     vendor = _dmi("sys_vendor")
     version, product = _dmi("product_version"), _dmi("product_name")
-    # Some manufacturers put the retail model in product_version. A
-    # revision number alone is less useful than the product name.
-    model = version if version and not re.fullmatch(r"[vV]?[\d.]+", version) else product
+    # Lenovo puts the model's name in product_version and a type number in
+    # product_name. Elsewhere product_version is a revision or a placeholder.
+    model = version if version and vendor.casefold() == "lenovo" else product or version
     kind = _CHASSIS.get(_dmi("chassis_type"))
     cpu = router._run_fixed_command("lscpu") or ""
     if (_VIRTUAL.search(" ".join((vendor, product, version)))

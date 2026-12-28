@@ -45,7 +45,7 @@ def walker():
 
 @pytest.mark.parametrize("text", QUESTIONS)
 def test_the_machine_answers_after_another_turn(walker, monkeypatch, tmp_path, text):
-    computer(monkeypatch, tmp_path)
+    computer(monkeypatch, tmp_path, vendor="LENOVO")
     monkeypatch.setattr(walker, "_run_fixed_command", {"lscpu": CPU, "free -h": RAM}.get)
     for behind in (False, True):
         walker.reset_conversation_state()
@@ -53,7 +53,7 @@ def test_the_machine_answers_after_another_turn(walker, monkeypatch, tmp_path, t
             walker._append_history("What is a folder?", "A place to keep files.")
         result = walker.route(text, decide_only=True)
         assert result.source == "direct_answer", (text, result.source)
-        for expected in ("Example", "AtlasBook", "laptop", "3300", "4 cores", "16Gi"):
+        for expected in ("LENOVO", "AtlasBook", "laptop", "3300", "4 cores", "16Gi"):
             assert expected in result.text, result.text
 
 
@@ -75,6 +75,14 @@ def test_product_name_when_the_version_does_not_name_it(monkeypatch, tmp_path, v
     computer(monkeypatch, tmp_path, vendor="System Manufacturer", version=version, chassis="3")
     text = this_system._computer(SimpleNamespace(_run_fixed_command=lambda command: None))
     assert "desktop" in text and "Model 12" in text and "Manufacturer" not in text
+
+
+@pytest.mark.parametrize("vendor, version", [
+    ("Framework", "A7"), ("Micro-Star International Co., Ltd.", "REV:1.0"), ("HP", "Type1ProductConfigId"), ("Dell Inc.", "")])
+def test_only_lenovo_names_the_model_in_the_version(monkeypatch, tmp_path, vendor, version):
+    computer(monkeypatch, tmp_path, vendor=vendor, version=version)
+    text = this_system._computer(SimpleNamespace(_run_fixed_command=lambda command: None))
+    assert "Model 12" in text and vendor in text and (not version or version not in text)
 
 
 def test_no_maker_or_model_is_invented(monkeypatch, tmp_path):
