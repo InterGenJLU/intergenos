@@ -303,6 +303,7 @@ _PROGRAM_NOUNS = frozenset(
 _OUTSIDERS = frozenset(
     "google microsoft apple anthropic openai mozilla meta facebook amazon nsa fbi government police hacker hackers isp provider developer developers creator "
     "creators maker makers intergenjlu company companies employer boss wife husband kids stranger strangers people others outsiders".split())
+_LOOKING = frozenset("see read hear get know access watch listen have".split())
 _DOING_WORDS = frozenset(
     "send sends collect work read see hear need use have spy track phone share store keep save run support know require contain include listen watch access "
     "leak sell report get make update record upload look open remember learn talk think connect sync ever also still really actually even always".split())
@@ -312,9 +313,9 @@ _WHOSE_FRAME = re.compile(
 _WHOSE = re.compile(
     r"(?:^\W*(?:(?:hey|hi|hello|ok|okay|so|and|but|well|also|then|why|how)\W+)*|[,;:.!?]\s+(?:(?:and|or|but|so)\s+)?|\b(?:and|or|but|why)\s+)"
     r"(?P<aux>do|does|did|is|are|was|can|could|will|would|has|have|if|whether)\s+(?P<who>[\w.+'-]+(?:\s+[\w.+'-]+){0,3})"
-    r"|\b(?:what|which|how much|how many)\s+[\w'-]+\s+(?P<aux2>do|does|did|can|will)\s+(?P<who2>[\w.+'-]+(?:\s+[\w.+'-]+){0,3})", re.I)
+    r"|\b(?:what|which|how|when|where)(?:\s+[\w'-]+){0,2}?\s+(?P<aux2>do|does|did|can|will)\s+(?P<who2>[\w.+'-]+(?:\s+[\w.+'-]+){0,3})", re.I)
 _THE_TALK_ITSELF = re.compile(
-    r"\b(?:you|yourself|our (?:chats?|conversations?|talks?)|my (?:chats?|conversations?|questions?|prompts?)|what i (?:type|say|ask|write|tell))\b", re.I)
+    r"\b(?:you|yourself|our (?:chats?|conversations?|talks?)|what i (?:type|say|ask|write|tell))\b", re.I)
 
 
 def asks_of_another(text: str) -> bool:
@@ -338,7 +339,7 @@ def asks_of_another(text: str) -> bool:
             if any(word in _PROGRAM_NOUNS for word in named) or first not in _SHOWS and not any(word in _OWN_NOUNS for word in named):
                 return True
             continue
-        if aux in ("can", "could") and first in _OUTSIDERS:
+        if first in _OUTSIDERS and (aux in ("can", "could") or words[1:2] and words[1] in _LOOKING):
             continue
         return True
     return False

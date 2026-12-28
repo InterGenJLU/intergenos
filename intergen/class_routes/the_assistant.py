@@ -90,8 +90,8 @@ _SUBJECTS = (
      _BESIDE + "run runs running work works working based be being on own else somewhere remote service only entirely"
                " question message conversation chat anything what i say type go goes sent send"),
     ("internet", ("internet", "offline", "online", "network", "connection", "wifi"),
-     _BESIDE + "need needs require requires required talk without work works working function run running use used using answer be if no"
-               " off go access"),
+     _BESIDE + "need needs needed require requires required talk without work works working function run running use used using answer answers"
+               " answering my question questions be if no off go access"),
     # Which model answers: "what model is this computer" asks after another.
     ("model", ("what model", "which model", "the model", "your model", "ai model", "language model", "llm"),
      _BESIDE + "use using used run running serve serves serving answer answers answering based on behind chat conversation"

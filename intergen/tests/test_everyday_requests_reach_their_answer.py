@@ -475,12 +475,14 @@ _ANOTHERS = [
     "does firefox send telemetry", "does steam phone home", "does the browser have telemetry", "does google chrome send telemetry", "does this browser send telemetry",
     "does my email app phone home", "does this app phone home", "does this game send telemetry", "does your browser send telemetry", "does steam work offline",
     "can thunderbird see my files", "is discord watching me", "is this game watching me", "does my browser read my messages", "does libreoffice use ai",
+    "what does steam do with my data", "is this editor sharing my conversations", "where does discord store my messages", "does chrome save my conversations",
     "do you know if firefox sends telemetry", "what data does chrome collect", "does google collect my data", "does the app on my computer spy on me"]
 _ITS_OWN = [
     "do you have telemetry", "does it phone home", "does the assistant phone home", "does this computer phone home", "does this system have telemetry",
     "does InterGenOS phone home?", "is there any telemetry", "does the operating system send telemetry", "is my data sent anywhere", "are my chats kept private",
     "can google see my files", "does this send my data", "is this a cloud service", "does this distro spy on me", "can you tell me if my data is private", "is this private", "is my data shared with google",
-    "can anyone read what I type", "is telemetry on", "does the ai read my files", "are my files private", "why is my data here"]
+    "can firefox read our conversations", "are my chats visible to chrome", "does google read my chats", "what do you do with my data", "how does this work",
+    "what does the assistant do with my data", "where do my files go", "how do I turn you off", "can anyone read what I type", "is telemetry on", "does the ai read my files", "are my files private", "why is my data here"]
 
 
 @pytest.mark.parametrize("said, another", [*((said, True) for said in _ANOTHERS), *((said, False) for said in _ITS_OWN)])
@@ -512,6 +514,15 @@ def test_the_order_of_downloads_is_not_claimed_from_a_files_date(monkeypatch, tm
     form = next(form for form in files._THE_NEWEST if form.match(said))
     told = files._the_newest(None, form.match(said))
     assert told.startswith("The most recently modified file") and (more in told if more else told.endswith("`a`.")), told
+
+
+@pytest.mark.parametrize("said", [
+    "do you need the internet to answer my questions", "do you need the internet to answer questions", "can you answer questions offline",
+    "can you answer my questions without the internet"])
+def test_whether_an_answer_needs_the_internet_is_told_and_nothing_is_looked_up(machine, said):  # noqa: F811
+    machine._fresh("")
+    result = machine.router.route(said)
+    assert result.text.startswith("I work without the internet") and not _calls(machine), (said, result.source, result.text[:200])
 
 
 def test_the_camera_is_named_as_it_is_used():
