@@ -74,7 +74,7 @@ def run(local, monkeypatch, argv, repo, call=None):
     monkeypatch.setattr(cli, "repo_manager", lambda: repo)
     monkeypatch.setattr(cli, "_save_rollback_archive", lambda *a: None)
     monkeypatch.setattr(cli, "refresh_available_updates_after_transaction", lambda *a: None)
-    monkeypatch.setattr(cli, "_print_transaction_next_steps", lambda *a: None)
+    monkeypatch.setattr(cli, "_print_transaction_next_steps", lambda *a, **k: None)
     monkeypatch.setattr(pretxn, "run_pre_transaction_hook", lambda *a, **k: captured)
     monkeypatch.setattr(cli, "_INSTALL_ROOT", local.root)
     said = io.StringIO()

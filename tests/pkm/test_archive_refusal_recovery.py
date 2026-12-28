@@ -100,7 +100,7 @@ def attempt(local, monkeypatch, *, verb="upgrade", rollback=False, names=None,
     monkeypatch.setattr(cli, "repo_manager", lambda: repo or FakeRepo())
     monkeypatch.setattr(cli, "_save_rollback_archive", saved if rollback else lambda *a: None)
     monkeypatch.setattr(cli, "refresh_available_updates_after_transaction", lambda *a: None)
-    monkeypatch.setattr(cli, "_print_transaction_next_steps", lambda *a: None)
+    monkeypatch.setattr(cli, "_print_transaction_next_steps", lambda *a, **k: None)
     monkeypatch.setattr(pretxn, "run_pre_transaction_hook", capture)
     monkeypatch.setattr(cli, "_INSTALL_ROOT", local.root)
     said = io.StringIO()
