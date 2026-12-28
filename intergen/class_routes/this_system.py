@@ -43,12 +43,28 @@ def _language(router, words: str) -> str:  # noqa: ANN001
     return f"The system language is set to {asked.plain(setting)}."
 
 
-_BACKUP = re.compile(
-    r"(?:(?:when|what time) was (?:my|our|the) (?:last|most recent) (?:chronicle )?backup"
-    r"|(?:is|was) (?:my|our|the) (?:last|most recent) (?:chronicle )?backup (?:from )?today"
-    r"|when did (?:i|we|chronicle|this (?:computer|machine)) last back up(?: (?:my |our )?files)?"
-    r"|did (?:i|we|chronicle) back up(?: (?:my |our )?files)? today"
-    r"|when (?:were (?:my|our) files|was (?:this computer|my system)) last backed up)")
+_WHEN = (
+    r"(?:when|what time) was {thing}(?: made| taken| created| run)?",
+    r"how (?:old is|long ago was) {thing}(?: made| taken| created)?",
+    r"(?:when did (?:i|we|chronicle|{machine}) last|when was the last time (?:i|we|chronicle)) "
+    r"(?:make|made|take|took|create|created|run|ran) {thing}",
+    r"(?:was there|did (?:i|we|chronicle) (?:make|take|run)) {thing} (?:today|yesterday|last night|recently)",
+    r"(?:is|was) {thing} (?:from )?(?:today|yesterday|last night)",
+    *asked.HAVE,
+)
+_RECENT = r"(?:today|yesterday|last night|recently|lately)"
+_HOME = r"(?:(?:my|our|the) )?(?:files|stuff|data|documents|home folder)"
+_COPY = r"(?:(?:my|our|the|a|an|any) )?(?:(?:last|latest|most recent|recent) )?(?:chronicle )?"
+_RESTORE = asked.frames(_COPY + "restore point", *_WHEN)
+_BACKUP = asked.frames(
+    _COPY + rf"(?:home )?back[- ]?up(?: of {_HOME})?", *_WHEN,
+    rf"(?:when|how long ago) did (?:i|we|chronicle|{{machine}}) (?:last )?back up(?: {_HOME})?",
+    rf"when was the last time (?:i|we|chronicle|{{machine}}) backed up(?: {_HOME})?",
+    rf"have (?:i|we) (?:backed up(?: {_HOME})?|made {{thing}})(?: {_RECENT})?",
+    rf"(?:is|are|was|were|has|have) (?:{_HOME}|{{machine}}) (?:last |been )?backed up(?: {_RECENT})?",
+    rf"when (?:was|were) (?:{_HOME}|{{machine}}) (?:last )?backed up",
+    rf"did (?:i|we|chronicle|{{machine}}) back up(?: {_HOME})?(?: {_RECENT})?",
+    rf"did {{thing}} run(?: {_RECENT})?")
 
 _BESIDE = "what which what's who who's am i running using on installed or number name full version called"
 _SUBJECTS = (
@@ -184,8 +200,10 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
     short = asked.in_short(typed)
     if _LANGUAGE.fullmatch(short):
         return asked.answered(router, turn, _language(router, short), "this_system")
-    if _BACKUP.fullmatch(short):
-        told = asked.ran_nothing(router, "your last backup") or backup.last_home_backup(_ROOT)
+    restore = _RESTORE.fullmatch(short)
+    if restore or _BACKUP.fullmatch(short):
+        subject = "your last restore point" if restore else "your last backup"
+        told = asked.ran_nothing(router, subject) or backup.last_capture(_ROOT, restore_point=bool(restore))
         return asked.answered(router, turn, told, "this_system")
     about, words = asked.subject(typed, _SUBJECTS), asked.said(typed)
     if about is None or (about != "logins" and not asked.holds(words, _WHICH)) or re.search(r" on (?:my|the|our) desktop ", words):
