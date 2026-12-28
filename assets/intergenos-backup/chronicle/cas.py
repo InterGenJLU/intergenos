@@ -88,6 +88,9 @@ class ContentStore:
         damaged = dest.exists()
         dest.parent.mkdir(mode=_paths.STORE_DIR_MODE, parents=True,
                           exist_ok=True)
+        # Noted before it stands there: whoever takes a version back finds it
+        # here, even when the work ends in the middle of the read-back.
+        (self.renewed if damaged else self.brought).append(sha)
         os.replace(tmp_path, dest)
         # Read-back verification (spec §3.1): re-hash what actually landed.
         actual = sha256_file(dest, self._tick)
@@ -98,7 +101,6 @@ class ContentStore:
                 f"target returned {actual} (the destination volume may be "
                 f"failing)"
             )
-        (self.renewed if damaged else self.brought).append(sha)
         return sha
 
     def put_bytes(self, data):

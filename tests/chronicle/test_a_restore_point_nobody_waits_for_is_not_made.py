@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import api, cas, engine, manifest, paths
+from chronicle import api, cas, engine, manifest, paths, restorepoint
 from chronicle.config import Config
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "intergenos-backup"
@@ -136,6 +136,26 @@ def test_a_caller_that_leaves_leaves_no_restore_point_and_no_file(machine, monke
 
     [answer] = Caller(machine, layer="restore-point", scope=footprint(machine.files), sync=True).answer()
     assert holds(machine, answer["result"]["version_id"]) == {"AFTER"}
+
+
+@pytest.mark.parametrize("piece", range(1, 8))
+def test_a_caller_that_leaves_inside_a_file_leaves_nothing_of_it(machine, monkeypatch, piece):
+    """A small file is read to name it, read to copy it and read back: the
+    caller leaves in each of the three, and the file is in the store by then."""
+    caller = Caller(machine, layer="restore-point", scope=footprint(machine.files), sync=True)
+    real, seen = restorepoint.Waiting.in_a_file, []
+
+    def in_a_file(waiting):
+        seen.append(None)
+        if len(seen) == piece:
+            caller.leave()
+        real(waiting)
+
+    monkeypatch.setattr(restorepoint.Waiting, "in_a_file", in_a_file)
+    caller.wait()
+    assert len(seen) == piece, "it stops where it is"
+    assert versions(machine) == []
+    assert [p for p in (machine.local_root / "cas").rglob("*") if p.is_file()] == []
 
 
 def test_a_caller_that_leaves_while_the_disk_takes_the_files_leaves_nothing(machine, monkeypatch):
