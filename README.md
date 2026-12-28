@@ -101,7 +101,7 @@ The local model needs no cloud account or API key. Web searches and page
 retrieval you request, and Phone-A-Friend requests you approve, use the network
 only when you choose those features.
 
-What separates InterGen from a generic local-LLM wrapper is the permission model. Every tool call is classified before dispatch: read-only operations may run automatically, state-changing operations require confirmation, and blocked operations are refused. Confirmed privileged operations cross PolicyKit through a short-lived runner rather than inheriting the assistant daemon's `NoNewPrivileges` setting. The built-in tools declare their safety tiers in the shipped code. InterGen tries to log each tool call separately for review and warns if it cannot write the record. The AI is a system component, not a hole in it.
+What separates InterGen from a generic local-LLM wrapper is the permission model. Every tool call is classified before dispatch: read-only operations may run automatically, state-changing operations require confirmation, and blocked operations are refused. Confirmed privileged operations cross PolicyKit through a short-lived runner rather than inheriting the assistant daemon's `NoNewPrivileges` setting. The built-in tools declare their safety tiers in the shipped code. InterGen tries to record each tool call separately for review. If the write fails, it logs a warning. The AI is a system component, not a hole in it.
 
 **InterGen Sentinel** checks text from web results, files and screenshots on your machine. `Local-Rules` runs first. A block is final. With the default settings, flagged text and text selected for deep scanning can also go to `Local-Qwen` once InternVL3.5-2B is present and verified.
 
