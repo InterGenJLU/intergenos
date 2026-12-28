@@ -24374,9 +24374,9 @@ class ConversationRouter(RouterInterface):
         # A question that one of our texts lists word for word is that text's: "what should I set up on my first day"
         # only looks like a request, and "do I have to refresh the list first" asks for no reading.
         if not prior and self._looks_like_state_question(user_input.lower()):
-            entry, score = self._howto.retrieve(normalized)
-            if (entry is not None and lists_the_question(entry, normalized)
-                    and _ASKS_NO_READING_RE.match(normalized)):
+            # A question for a reading is not looked up: the lookup waits behind the shared embedding server.
+            entry, score = self._howto.retrieve(normalized) if _ASKS_NO_READING_RE.match(normalized) else (None, 0.0)
+            if entry is not None and lists_the_question(entry, normalized):
                 return prior, (("path_entry", ("retrieval",), tuple(
                     (name, _held(value)) for name, value in {
                         **(glass.path_take_note("retrieval", store="howto", query=normalized) or {}),
