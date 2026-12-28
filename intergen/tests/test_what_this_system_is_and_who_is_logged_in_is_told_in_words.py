@@ -62,7 +62,8 @@ def _tell(typed, here):  # noqa: ANN001, ANN202
 @pytest.mark.parametrize("typed, told", [
     *((typed, "This is InterGenOS R001.4 (Revival), on the Linux kernel 6.18.51-igos-11.") for typed in (
         "which version of InterGenOS is this", "what version am I on", "What operating system is this?", "which kernel am I running",
-        "what os am i running", "what's my kernel version?", "which InterGenOS release is installed here")),
+        "what os am i running", "what's my kernel version?", "which InterGenOS release is installed here",
+        "is this InterGenOS R001.4?", "is this intergenos r001.3", "am I running InterGenOS R002?")),
     *((typed, "The desktop here is GNOME 49.4, on Wayland.") for typed in (
         "which desktop am I running", "which desktop environment is this", "am I on wayland or x11", "what display server am i using?",
         "which version of gnome do I have")),
@@ -160,6 +161,7 @@ def test_what_was_not_read_is_not_told(here, monkeypatch):
     "install the nvidia driver", "who logged in yesterday", "is anyone spying on my computer", "who is using my wifi", "am I logged in as root",
     "which desktop should I use", "what version are you", "what's on my desktop", "which operating system is best", "is there a newer kernel",
     "is gnome better than kde", "is my kernel hardened", "show me my desktop", "who is logged in to my email", "is my desktop encrypted",
+    "what is InterGenOS R001.5", "what is new in InterGenOS R001.5", "when does InterGenOS R002 come out", "should I install InterGenOS R001.5",
 ])
 def test_what_is_no_reading_of_this_system_goes_on(here, typed):
     assert _tell(typed, here) is None

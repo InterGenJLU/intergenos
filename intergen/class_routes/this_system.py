@@ -248,7 +248,10 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
         subject = "your last restore point" if restore else "your last backup"
         told = asked.ran_nothing(router, subject) or backup.last_capture(_ROOT, restore_point=bool(restore))
         return asked.answered(router, turn, told, "this_system")
-    about, words = asked.subject(typed, _SUBJECTS), asked.said(typed)
+    words = asked.said(typed)
+    # "Is this InterGenOS R001.5?": a release's number stands beside its name.
+    release = asked.holds(words, ("is this", "am i")) and re.search(r" (r\d{3})(?: (\d+))? ", words)
+    about = asked.subject(typed, _SUBJECTS, named=tuple(filter(None, release.groups())) if release else ())
     if about is None or (about != "logins" and not asked.holds(words, _WHICH)) or re.search(r" on (?:my|the|our) desktop ", words):
         return None
     if about == "logins":

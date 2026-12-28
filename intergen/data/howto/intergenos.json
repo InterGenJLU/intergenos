@@ -262,6 +262,8 @@
       "is InterGenOS based on debian",
       "is InterGenOS based on ubuntu",
       "what is this system based on",
+      "what is this distro based on",
+      "what linux is this based on",
       "is InterGenOS built on linux from scratch",
       "is this debian based",
       "is this arch"
