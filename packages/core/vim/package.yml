@@ -1,11 +1,11 @@
 name: vim
-version: "9.2.1355"
-release: 2  # r2: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
+version: "9.2.1611"
+release: 3  # r3: moves to 9.2.1611, which holds the upstream repairs of six faults published on 2026-12-27 (CVE-2026-160589, CVE-2026-160590, CVE-2026-160591, CVE-2026-160592, CVE-2026-160593 and CVE-2026-160641): a text file, or the name of a folder or file from somebody else, could run commands when it was opened. The build options and /etc/vimrc are unchanged; configure gives the answers it gave for 9.2.1355. r2: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
 description: Vi IMproved text editor
 license: Vim
 source:
 - url: https://github.com/vim/vim/archive/v${version}/vim-${version}.tar.gz
-  sha256: 4290f6ca08613564329d8e384ab2406d75ba5dca3971b824238967c4e0090665
+  sha256: a4478176d1fc0d3adcef3ccdb32c72c8fd6179773253508d359e293613376be4
 dependencies:
   build: []
   host: []
