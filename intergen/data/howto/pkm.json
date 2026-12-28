@@ -136,7 +136,9 @@
       "how do packages work on InterGenOS",
       "what is pkm",
       "how does pkm work",
-      "tell me about package management"
+      "tell me about package management",
+      "what package manager does this use",
+      "which package manager does InterGenOS use"
     ],
     "answer": "InterGenOS manages software with **pkm**:\n\n```\nsudo pkm sync             # refresh the signed package index\nsudo pkm upgrade --all    # upgrade all installed packages with newer builds\nsudo pkm install <name>   # install a package\nsudo pkm remove <name>    # remove a package\npkm search <term>         # search the synced index\npkm list installed       # list installed packages\nsudo pkm verify --all    # check recorded filesystem state\n```\n\nTo upgrade a single package, use `sudo pkm upgrade <name>`. Sync only refreshes the index; it does not install updates. pkm verifies the InterGenOS index signature and each downloaded package archive's SHA-256 before extracting it. Verification of installed files has separate rules for ordinary files, configuration files and files generated during package setup.",
     "doc_source": "docs/users/package-management.md",
@@ -168,10 +170,11 @@
       "can I install deb files",
       "how do I open a .deb file",
       "can I use apt here",
-      "can I install debian packages"
+      "can I install debian packages",
+      "can pkm install a deb file"
     ],
-    "answer": "You can't — InterGenOS is a from-source distro with its own format (`.igos.tar.gz`), not\nDebian's, so `.deb` packages are not compatible and there is no `dpkg`/`apt`. Install the\nInterGenOS build of what you want instead:\n```\npkm search <name>\nsudo pkm install <name>\n```\nIf it's a proprietary app (Chrome, VS Code, Spotify, Discord), pkm ships a download-helper —\njust `sudo pkm install chrome` (etc.). If nothing matches, the app isn't packaged yet.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "InterGenOS uses its own `.igos.tar.gz` packages. You can’t install Debian `.deb` files with **pkm**. Open Terminal and run `pkm search <name>` to look for an InterGenOS package instead.",
+    "doc_source": "pkm/cli.py, install and docs/users/package-management.md",
     "requires": []
   },
   {
@@ -304,10 +307,17 @@
     "id": "pkm-what-s-the-difference-between-snap-flatpak-and-a",
     "domain": "pkm",
     "triggers": [
-      "what's the difference between snap, flatpak and apt"
+      "what's the difference between snap, flatpak and apt",
+      "can i use flatpak",
+      "does it support snap",
+      "are flatpak apps supported here",
+      "is flatpak available on intergenos",
+      "can i install snap packages here",
+      "does this distro have flatpak support",
+      "do you ship snapd"
     ],
     "answer": "**APT** manages native `.deb` packages on Debian and Ubuntu. **Snap** distributes application bundles through the `snapd` daemon and has an automatic-update model. **Flatpak** is another system for sandboxed application bundles, separate from a distribution's native package manager.\n\nInterGenOS uses none of those package systems: Snap and Flatpak are not packaged here, and APT is not its package manager. Use **pkm** for native `.igos.tar.gz` packages:\n```\npkm search <term>\nsudo pkm install <name>\n```\nThe InterGenOS index is signed, archive hashes are checked, and package upgrades happen when you explicitly request them.",
-    "doc_source": "docs/users/package-management.md; docs/users/desktop-experience.md",
+    "doc_source": "docs/users/desktop-experience.md, Software and docs/users/package-management.md",
     "requires": []
   },
   {
@@ -386,7 +396,9 @@
       "how do I downgrade a package",
       "how do I get the previous version of a package back",
       "how do I return to an older version of a program",
-      "how do I revert an update"
+      "how do I revert an update",
+      "does pkm support rollback",
+      "can pkm undo an update"
     ],
     "answer": "There is no command that undoes a whole update. You can go back to the version before with **one package** at a time, if pkm kept a copy of it.\n\nAsk me to \"roll back the last update\", or to \"roll back firefox\", and I look for the copy and give you the exact command. By hand, the first line lists the copies pkm kept:\n\n```\nls /var/cache/pkm/rollback\nsudo pkm upgrade --archive /var/cache/pkm/rollback/<file> --allow-downgrade --archive-trust loose <name>\nsudo pkm hold <name>              # keeps the next update from bringing the newer version back\n```\n\n`--archive-trust loose` is needed because pkm's own check knows only the newest version. It skips that check, so use it only for a copy from this folder. After a new installation there are no copies yet: the first update of a package has none to keep.\n\n`sudo pkm unhold <name>` lets the package be updated again. Do that as soon as you can, because an old version misses the security fixes of the newer one.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py",
@@ -639,6 +651,204 @@
     ],
     "answer": "Open **Terminal** and use `sudo pkm remove <name>` for one package. Check the proposed changes before accepting, and stop if another program needs it. Avoid forcing removal. For unused dependencies, `pkm autoremove --dry-run` shows what a separate cleanup would remove.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py",
+    "requires": []
+  },
+  {
+    "id": "pkm-catalog",
+    "domain": "pkm",
+    "triggers": [
+      "how big is the repository",
+      "does it have the aur",
+      "how many packages are available",
+      "how big is the intergenos package repository",
+      "can i use the arch user repository here",
+      "can pkm install from the aur",
+      "how many packages are in the repos"
+    ],
+    "answer": "InterGenOS has its own package repository. The Arch User Repository (AUR) is for Arch packages, which pkm doesn’t install. In Terminal, `pkm list available` shows the count and names from your last index refresh. Run `sudo pkm sync` first if you need a fresh count.",
+    "doc_source": "pkm/cli.py, cmd_list and docs/users/package-management.md",
+    "requires": []
+  },
+  {
+    "id": "pkm-appimage",
+    "domain": "pkm",
+    "triggers": [
+      "can i run appimages",
+      "does intergenos support appimage files",
+      "will an appimage work here",
+      "can i use appimages on this distro",
+      "can i install appimages with pkm",
+      "can i use appimages with pkm",
+      "does pkm handle appimages"
+    ],
+    "answer": "Some **AppImage** files may run as standalone programs, but I haven’t tested yours. The package manager doesn’t install or update them. Look for a packaged version first with `pkm search <name>` in Terminal.",
+    "doc_source": "pkm/cli.py, install and packages/core/fuse3/package.yml",
+    "requires": []
+  },
+  {
+    "id": "pkm-binaries",
+    "domain": "pkm",
+    "triggers": [
+      "do i have to compile everything",
+      "does pkm build from source",
+      "does pkm install binaries",
+      "are packages compiled on my computer",
+      "do i need to build packages from source",
+      "do i have to compile programs myself",
+      "does intergenos make me compile software"
+    ],
+    "answer": "You don’t have to compile everything. The project builds packages from source and **pkm** normally downloads prebuilt archives. Some optional programs have a helper package that downloads the software from its publisher after you accept the license.",
+    "doc_source": "docs/users/package-management.md, Installing Software and pkm/repo.py",
+    "requires": []
+  },
+  {
+    "id": "pkm-graphical",
+    "domain": "pkm",
+    "triggers": [
+      "does it have a gui for updates",
+      "does pkm have a gui",
+      "is there a graphical package manager",
+      "can i update packages with a gui",
+      "does pkm have a graphical interface",
+      "is there a gui for pkm",
+      "is there a graphical updater",
+      "do package updates have a gui"
+    ],
+    "answer": "**pkm** is a command-line package manager. The desktop update indicator can open a preview in Terminal. To update everything, run `sudo pkm sync` and then `sudo pkm upgrade --all` in Terminal and review the changes before confirming.",
+    "doc_source": "docs/users/desktop-experience.md and assets/intergen-pkm-notifier/pkm-notifier@intergenos.org/extension.js",
+    "requires": []
+  },
+  {
+    "id": "pkm-privacy",
+    "domain": "pkm",
+    "triggers": [
+      "does pkm send telemetry",
+      "does pkm phone home",
+      "does pkm collect usage data",
+      "does the package manager track me",
+      "does pkm send analytics",
+      "does pkm contact the mirror in the background"
+    ],
+    "answer": "**pkm** sends no usage telemetry. Its daily update check reads the local package list without contacting the mirror. Commands you start, such as `sudo pkm sync`, do contact the mirror to get fresh data.",
+    "doc_source": "docs/users/package-management.md, At A Glance and What pkm Does NOT Do",
+    "requires": []
+  },
+  {
+    "id": "pkm-index-trust",
+    "domain": "pkm",
+    "triggers": [
+      "does pkm verify signatures",
+      "does pkm use signatures",
+      "is pkm safe",
+      "how does pkm verify downloaded packages",
+      "is the package index signed",
+      "how safe are pkm downloads",
+      "does pkm check package signatures"
+    ],
+    "answer": "**pkm** checks the package index’s signature against the InterGenOS release key. It then checks each downloaded archive’s SHA-256 checksum against that signed index. This tells you the package matches what the project published. It can’t guarantee the software has no bugs.",
+    "doc_source": "docs/users/package-management.md, The Trust Chain and pkm/repo.py",
+    "requires": []
+  },
+  {
+    "id": "pkm-old-versions",
+    "domain": "pkm",
+    "triggers": [
+      "can pkm downgrade a package",
+      "does pkm keep old versions",
+      "does pkm keep a copy before upgrading",
+      "does pkm save previous package versions",
+      "is it possible to downgrade with pkm",
+      "does pkm keep rollback copies"
+    ],
+    "answer": "Before an upgrade, pkm saves the old package archive if it’s available locally. You can downgrade one package if you have the right archive. An older version may lack security fixes, and a saved copy isn’t guaranteed.",
+    "doc_source": "pkm/cli.py, cmd_cache and docs/users/package-management.md, Upgrading Installed Software",
+    "requires": []
+  },
+  {
+    "id": "pkm-speed",
+    "domain": "pkm",
+    "triggers": [
+      "is pkm fast",
+      "how fast is pkm",
+      "how long do package downloads take",
+      "is pkm quick at installing software",
+      "how quickly does pkm install packages",
+      "is the package manager fast"
+    ],
+    "answer": "I haven’t measured pkm’s speed on this computer. Installation time depends on the size of the downloads, your connection and which other packages are needed.",
+    "doc_source": "docs/users/package-management.md, Installing Software and pkm/cli.py, cmd_install",
+    "requires": []
+  },
+  {
+    "id": "pkm-dependencies",
+    "domain": "pkm",
+    "triggers": [
+      "does pkm check dependencies",
+      "does pkm install dependencies automatically",
+      "how does pkm handle dependencies",
+      "will pkm fetch required packages",
+      "does pkm resolve dependencies for me"
+    ],
+    "answer": "Yes. When installing from the repository, pkm checks the package index for other packages the program needs. It fetches missing dependencies as part of the installation.",
+    "doc_source": "docs/users/package-management.md, Installing Software and pkm/cli.py, cmd_install",
+    "requires": []
+  },
+  {
+    "id": "pkm-cleanup",
+    "domain": "pkm",
+    "triggers": [
+      "does pkm clean up old packages",
+      "does pkm remove old downloads automatically",
+      "how does pkm clean its cache",
+      "does pkm delete old packages",
+      "can pkm clear cached packages"
+    ],
+    "answer": "Cleaning old downloads and removing installed programs are separate jobs. `sudo pkm cache clean` removes old package archives according to the cache policy. To preview which installed dependencies are no longer needed, run `pkm autoremove --dry-run`.",
+    "doc_source": "pkm/cli.py, cmd_cache_clean and autoremove",
+    "requires": []
+  },
+  {
+    "id": "pkm-authorship",
+    "domain": "pkm",
+    "triggers": [
+      "who made pkm",
+      "who made this package manager",
+      "who wrote pkm",
+      "who develops the package manager",
+      "is pkm made by intergenos",
+      "where did pkm come from"
+    ],
+    "answer": "**pkm** is the InterGenOS project’s own package manager. Its source is in the `pkm` folder of the [project repository](https://github.com/InterGenJLU/intergenos) under GPL-3.0-or-later.",
+    "doc_source": "README.md, Legal and AUTHORS",
+    "requires": []
+  },
+  {
+    "id": "pkm-offline",
+    "domain": "pkm",
+    "triggers": [
+      "does pkm work offline",
+      "can i use pkm without internet",
+      "does pkm need a network connection",
+      "can i list installed packages offline",
+      "which pkm commands work offline",
+      "can the package manager work offline"
+    ],
+    "answer": "You can run `pkm list installed` offline. The available list reflects your last successful sync. Refreshing the index or fetching missing packages requires a connection to the mirror.",
+    "doc_source": "docs/users/package-management.md and pkm/cli.py, cmd_list",
+    "requires": []
+  },
+  {
+    "id": "pkm-graphics",
+    "domain": "pkm",
+    "triggers": [
+      "how do i update graphics drivers",
+      "how do i get the latest mesa drivers",
+      "does pkm update the graphics driver",
+      "how are video drivers updated",
+      "how do i update my gpu driver"
+    ],
+    "answer": "The desktop uses **Mesa** for Intel and AMD graphics. For newer versions of installed packages, open Terminal and run `sudo pkm sync` followed by `sudo pkm upgrade --all`. The proprietary NVIDIA driver is a separate, optional package. An ordinary update won’t select it for you.",
+    "doc_source": "docs/users/desktop-experience.md, Graphics and docs/users/package-management.md, Upgrading Installed Software",
     "requires": []
   }
 ]
