@@ -352,5 +352,62 @@
     "answer": "Open **Files**, go to the folder and double-click it: a folder opens in the same window, a PDF in **Document Viewer**, a picture in **Image Viewer**, a text in **Text Editor**, and a Word or Excel file in **LibreOffice**. What you downloaded is in **Downloads**.\n\nTo use another program, right-click the file and choose **Open With…**. In a terminal, `less <file>` shows a text.",
     "doc_source": "packages/core/intergenos-base-files/files/usr/share/applications/mimeapps.list",
     "requires": []
+  },
+  {
+    "id": "files-hidden-items",
+    "domain": "files",
+    "triggers": [
+      "how do I see files that start with a dot",
+      "how do I show dot files in files",
+      "why are files starting with a dot hidden",
+      "how can I see hidden folders in files",
+      "how do I hide the dot files again",
+      "how do I show hidden folders beginning with a dot"
+    ],
+    "answer": "Files normally hides names that start with a dot. In **Files**, open the folder and press **Ctrl+H** to show hidden items. Press **Ctrl+H** again to hide them. In a terminal, `ls -a` lists hidden items too.",
+    "doc_source": "GNOME Help files-hidden and ls(1)",
+    "requires": []
+  },
+  {
+    "id": "files-home-directory",
+    "domain": "files",
+    "triggers": [
+      "what is the home folder for",
+      "what is my home directory",
+      "what does home mean in files",
+      "what goes in the home folder",
+      "where is my personal folder"
+    ],
+    "answer": "**Home** is your personal folder on this computer. Open **Files** and choose **Home** in the sidebar to find folders such as **Documents**, **Downloads** and **Pictures**. In a terminal, `nautilus` opens Files.",
+    "doc_source": "GNOME Help files-browse, Files 49 sidebar and org.gnome.Nautilus.desktop",
+    "requires": []
+  },
+  {
+    "id": "files-trash-meaning",
+    "domain": "files",
+    "triggers": [
+      "where do the things I delete go",
+      "what is the trash folder",
+      "where does a deleted file go",
+      "how does the trash work in files",
+      "what happens when I move something to trash"
+    ],
+    "answer": "When you move a file to **Trash**, it stays there until it is removed permanently. Open **Files → Trash** to look for it. To put it back, select it and choose **Restore From Trash**. A file deleted permanently skips Trash. You can open Files with `nautilus`.",
+    "doc_source": "GNOME Help files-delete, Files 49 context menu and org.gnome.Nautilus.desktop",
+    "requires": []
+  },
+  {
+    "id": "files-zip-meaning",
+    "domain": "files",
+    "triggers": [
+      "what is a ZIP file used for",
+      "what is a ZIP archive",
+      "why ZIP a folder",
+      "what does it mean to ZIP files",
+      "what is a compressed folder"
+    ],
+    "answer": "A ZIP file packages files and folders together and often makes them smaller. In **Files**, right-click a ZIP file and choose **Extract** to unpack it. You can also open **File Roller** with `file-roller` to look inside an archive.",
+    "doc_source": "GNOME Help archive-create and archive-extract, Files 49 context menu and org.gnome.FileRoller.desktop",
+    "requires": []
   }
 ]

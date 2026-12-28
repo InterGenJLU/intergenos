@@ -39,10 +39,16 @@
       "how do I connect a bluetooth device",
       "how can I connect my wireless headphones",
       "how do I pair my speaker",
-      "how do I hook up my earbuds"
+      "how do I hook up my earbuds",
+      "how do I put my Bluetooth speaker in the sound list",
+      "what is Bluetooth pairing for",
+      "what does pairing mean for Bluetooth",
+      "how do I pair this laptop with a speaker",
+      "how does Bluetooth pairing work",
+      "how do I link a speaker to my laptop using Bluetooth"
     ],
-    "answer": "Open GNOME Settings → Bluetooth, make sure Bluetooth is on, then put your headphones in pairing mode and click them in the \"Devices\" list. Once paired they connect automatically and become the audio output. If sound doesn't switch to them, open Settings → Sound and pick them under \"Output Device\". Audio runs on PipeWire, which handles the high-quality A2DP and hands-free profiles.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Pairing connects two Bluetooth devices so they recognize each other. Open **Settings → Bluetooth**, turn it on and put the other device in pairing mode. Select its name when it appears, and confirm only if the devices and any displayed codes match. For headphones or a speaker, choose the device under **Settings → Sound → Output Device**. The command `gnome-control-center bluetooth` opens Bluetooth settings.",
+    "doc_source": "GNOME Help bluetooth-connect-device, GNOME Settings 49 cc-sound-panel.ui and gnome-bluetooth-panel.desktop",
     "requires": []
   },
   {
@@ -85,7 +91,11 @@
       "why is there no sound",
       "I have no sound",
       "my sound isn't working",
-      "there is no sound on my computer"
+      "there is no sound on my computer",
+      "my laptop speakers have gone quiet",
+      "why have my laptop speakers gone silent",
+      "why cant I hear the sound on my laptop",
+      "why is my computer silent"
     ],
     "answer": "First check GNOME Settings → Sound: confirm the volume isn't muted and the right device is selected under \"Output Device\" (a plugged-in HDMI monitor or headset often steals the default). Audio runs on PipeWire + WirePlumber. If the device list looks wrong, look at what the audio stack sees, and restart it (no `sudo`: it runs as you):\n\n```\nwpctl status\nsystemctl --user restart pipewire pipewire-pulse wireplumber\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -97,10 +107,15 @@
     "triggers": [
       "how do I change my audio output device",
       "how do I send the sound to my tv",
-      "how do I choose a different speaker"
+      "how do I choose a different speaker",
+      "how do I get sound out of my monitor instead",
+      "play the sound through my headset instead",
+      "what is an output device for sound",
+      "how do I switch from speakers to headphones",
+      "how do I play audio through a monitor"
     ],
-    "answer": "Open GNOME Settings → Sound and choose the device under \"Output Device\", or click the volume control in the top-right menu and use the device chooser there. The change is instant. (Under the hood this sets the default sink in PipeWire/WirePlumber.)",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "An output device plays sound through speakers, headphones or a monitor. Open **Settings → Sound** and choose the one you want under **Output Device**. Click **Test…** to check the sound. The terminal command `gnome-control-center sound` opens the same page.",
+    "doc_source": "GNOME Help sound-usespeakers, GNOME Settings 49 cc-sound-panel.ui and gnome-sound-panel.desktop",
     "requires": []
   },
   {
@@ -114,10 +129,14 @@
       "people can't hear me on calls",
       "how do I test my microphone",
       "why doesn't my mic work",
-      "my microphone is not picking up sound"
+      "my microphone is not picking up sound",
+      "why cant the people in my meeting hear me",
+      "why can nobody hear me on my video call",
+      "my microphone is silent in a meeting",
+      "people cannot hear me through my microphone"
     ],
-    "answer": "Open GNOME Settings → Sound and check the \"Input\" section: pick the correct \"Input Device\" and speak — the input level bar should move. Mic input runs through PipeWire; `wpctl status` lists capture devices if you want to verify.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Open **Settings → Sound** and select your microphone under **Input Device**. Speak and check whether the level moves. If it stays still, check that the microphone is on and raise **Input Volume**. If it moves but people cannot hear you, check whether you are muted in the call. To open these settings from a terminal, run `gnome-control-center sound`.",
+    "doc_source": "GNOME Help sound-usemic, GNOME Settings 49 cc-sound-panel.ui and gnome-sound-panel.desktop",
     "requires": []
   },
   {
@@ -130,10 +149,14 @@
       "my camera doesn't work",
       "how do I test my webcam",
       "my webcam is not detected",
-      "my camera won't start"
+      "my camera won't start",
+      "how do I let people see me on a video call",
+      "where can I let my video app use the camera",
+      "my webcam says it is disabled",
+      "how do I check my camera access for a call"
     ],
-    "answer": "Most UVC webcams work out of the box on the built-in kernel driver. Test the camera in an app that uses it (video call, etc.). If a sandboxed app (a Flatpak) is the one that can't see it, check Settings → Privacy & Security → Cameras. If you want to confirm the device is detected, I can list the video devices.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Test the camera in your video app. Open **Settings → Privacy & Security → Cameras** and check **Camera Access**. Under **Permitted Apps**, check the video app if it appears there. Only sandboxed apps that have asked for camera access appear in that list. Open the privacy settings from a terminal with `gnome-control-center privacy`.",
+    "doc_source": "GNOME Settings 49 cc-privacy-panel.ui, cc-camera-page.ui and gnome-privacy-panel.desktop",
     "requires": []
   },
   {
@@ -238,6 +261,86 @@
     ],
     "answer": "If it is wireless, switch it off and on and put in a fresh battery. If it has a cable, plug it into another port. A touchpad may only be switched off: see **Settings → Mouse & Touchpad**, under **Touchpad**.\n\nTo see whether the computer notices the device, run `sudo dmesg --follow` in a terminal, unplug it and plug it in again, and watch for new lines. **Ctrl+C** ends that. No new line at all points to the cable, the port or the device itself.",
     "doc_source": "dmesg(1); GNOME Settings 49, Mouse & Touchpad",
+    "requires": []
+  },
+  {
+    "id": "hw-automatic-sleep",
+    "domain": "hardware",
+    "triggers": [
+      "how do I make my laptop sleep sooner on battery",
+      "what is automatic suspend",
+      "where do I change automatic suspend on battery",
+      "how do I adjust the delay before my laptop sleeps",
+      "how do I set a different sleep time on battery power",
+      "how do I set the automatic suspend delay",
+      "how do I shorten the delay before my laptop goes to sleep"
+    ],
+    "answer": "Automatic suspend puts the computer to sleep after a period of inactivity, leaving your work open. In **Settings → Power → Power Saving**, find **Automatic Suspend**. On a laptop, turn on **On Battery Power** and choose a **Delay**. You can choose a different delay under **When Plugged In**. To open Power from a terminal, run `gnome-control-center power`.",
+    "doc_source": "GNOME Settings 49 cc-power-panel.ui and gnome-power-panel.desktop, GNOME Help power-autosuspend and power-suspend",
+    "requires": []
+  },
+  {
+    "id": "hw-scan-pages",
+    "domain": "hardware",
+    "triggers": [
+      "how can I get a page from my scanner onto the computer",
+      "what app scans documents here",
+      "how do I scan a sheet of paper",
+      "how do I get my scanner working",
+      "how can I scan pages into one PDF",
+      "how do I use a document scanner",
+      "what app should I use for a scanner",
+      "which app do I use to scan a document"
+    ],
+    "answer": "Connect the scanner, switch it on and open **Document Scanner**. Select the scanner if more than one is listed and click **Scan**. For a multipage PDF, scan the other pages before pressing **Ctrl+S** and choosing PDF. The terminal command to open the app is `simple-scan`.",
+    "doc_source": "Document Scanner Help, scanner.page, scanning.page and save.page, org.gnome.SimpleScan.desktop",
+    "requires": [
+      "simple-scan"
+    ]
+  },
+  {
+    "id": "hw-import-pictures",
+    "domain": "hardware",
+    "triggers": [
+      "how do I bring pictures over from my phone",
+      "how can I get photos off my digital camera",
+      "how can I copy photos from my camera to my laptop",
+      "how do I move photos from a phone over USB",
+      "where do I find the pictures on my camera",
+      "how do I bring pictures over",
+      "how do I bring over photos"
+    ],
+    "answer": "Connect your phone or camera with a USB data cable and unlock it. If the device asks, choose file or photo transfer. Open the device in the **Files** sidebar, select the pictures and press **Ctrl+C**. Open **Pictures** and press **Ctrl+V** to copy them. The command `nautilus` opens Files from a terminal.",
+    "doc_source": "GNOME Help files-copy and files-browse, org.gnome.Nautilus.desktop and everyday-phone-not-shown",
+    "requires": []
+  },
+  {
+    "id": "hw-sound-input",
+    "domain": "hardware",
+    "triggers": [
+      "what is an input device in sound",
+      "what is the difference between input and output in sound",
+      "which device is my sound input",
+      "what does microphone input mean",
+      "where is the input device setting",
+      "what does audio input mean"
+    ],
+    "answer": "An input device picks up sound, usually through a microphone. An output device plays it through speakers or headphones. Open **Settings → Sound**, choose **Input Device** and speak to check that the level moves. From a terminal, `gnome-control-center sound` opens the same panel.",
+    "doc_source": "GNOME Help sound-usemic and sound-usespeakers, GNOME Settings 49 cc-sound-panel.ui and gnome-sound-panel.desktop",
+    "requires": []
+  },
+  {
+    "id": "hw-eject-drive",
+    "domain": "hardware",
+    "triggers": [
+      "where is the eject button for my flash drive",
+      "what does eject mean on a USB drive",
+      "what does it mean to safely eject a drive",
+      "where do I click to eject a memory stick",
+      "why should I eject a USB stick before removing it"
+    ],
+    "answer": "Ejecting a drive lets the computer finish using it before you unplug it. In **Files**, click the eject icon beside the drive in the sidebar or right-click it and choose **Eject**. If it is busy, close files on the drive and try again. Wait for it to disappear from the sidebar before unplugging it. You can open Files with `nautilus`.",
+    "doc_source": "GNOME Help files-removedrive, Files 49 context menu and org.gnome.Nautilus.desktop",
     "requires": []
   }
 ]

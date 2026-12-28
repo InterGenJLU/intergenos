@@ -39,14 +39,19 @@
       "I deleted something by mistake, can I get it back",
       "can I get a deleted file back",
       "how do I get at my old files",
-      "how do I get my old files back"
+      "how do I get my old files back",
+      "how do I put an old copy of a photo back",
+      "how can I bring a file back from the rubbish bin",
+      "how do I get just one file back from a Chronicle backup",
+      "how do I restore an old copy of a picture",
+      "how do I get one document back after deleting it"
     ],
-    "answer": "A file deleted in the Files app is in the **Trash**: open Trash in Files, select the file and choose \"Restore From Trash\". A file removed with `rm` is not there; like an earlier version of a document, a photo or any other file, it can only come from a backup.\n\nFirst find whether a **user-data** backup from yesterday is available:\n```\nchronicle list user-data\n```\nChoose the version whose time matches what you need, then inspect its saved paths and preview the restore:\n```\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\nReplace `<version>` with the listed version and `<saved-path>` with the exact path shown by `contents`; quote a path containing spaces. A directory selects all saved paths beneath it. Review the preview before running the restore without `--dry-run`; the normal restore asks for confirmation. `--mode beside` restores files next to the originals instead of overwriting them.\n\nNo files have been restored by this explanation. If no suitable version is available, Chronicle cannot recreate yesterday's documents from it.",
+    "answer": "In **Files**, open **Trash**, select the file and choose **Restore From Trash** if it is there. In **Chronicle → Timeline**, choose **user-data** to see available backups from yesterday or earlier. The **Restore…** button selects all the files in that version, so preview a single file in a terminal instead.\n\n```\nchronicle list user-data\nsudo chronicle contents user-data <version>\nsudo chronicle restore user-data <version> <saved-path> --dry-run\n```\n\nReplace `<version>` with the listed version and `<saved-path>` with the exact file path from `contents`, quoting the path as one argument. If the preview names only that file, replace `--dry-run` with `--mode beside` and confirm to recover a copy alongside the original.",
     "action": {
       "command": "chronicle list user-data",
       "tool": "run_command"
     },
-    "doc_source": "assets/intergenos-backup/man/chronicle.1",
+    "doc_source": "assets/intergenos-backup/man/chronicle.1, chronicle/gui.py and chronicle/cli.py, Files context menu",
     "requires": [
       "chronicle"
     ]
@@ -250,7 +255,9 @@
       "how big is this folder",
       "how do I see how big a folder is",
       "how do I check the size of a folder",
-      "how can I see a folder's size"
+      "how can I see a folder's size",
+      "how do I find out how much room a folder uses",
+      "how do I see how much space a folder takes up"
     ],
     "answer": "In **Files**, right-click the folder and choose **Properties**: its size stands there.\n\nIn a terminal:\n\n```\ndu -sh .            # total size of the current folder\ndu -sh <path>       # size of a specific folder\ndu -sh ./*          # size of each item inside it\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -402,10 +409,17 @@
       "how often are my files backed up",
       "can I back up my files automatically every day",
       "how do I back up my computer automatically",
-      "how do I leave a folder out of the backup"
+      "how do I leave a folder out of the backup",
+      "how do I choose what Chronicle saves and set the time",
+      "can I tell Chronicle which folders to skip",
+      "does Chronicle back up every day or every hour",
+      "how do I change how often Chronicle backs up my files",
+      "can I choose the folders Chronicle backs up",
+      "how do I exclude a folder from Chronicle",
+      "how do I pick the folders that Chronicle backs up"
     ],
-    "answer": "There is nothing to schedule. Once **Chronicle** has a disk to write to, it backs up by itself, every hour while that disk is attached. It takes the whole home folder of everybody on this computer and leaves out only caches and the Trash.\n\nTo leave out something else, add it to `exclude_globs` in the settings file (`sudo nano /etc/chronicle/chronicle.conf`). This leaves out the Videos folders:\n\n```\nexclude_globs = */.cache/*, */.local/share/Trash/*, */.thumbnails/*, */Videos/*\n```\n\nIf you have not chosen a disk yet, attach one and choose it in the **Chronicle** app. `chronicle status` shows when the last backup was made.",
-    "doc_source": "assets/intergenos-backup/man/chronicle.1; chronicle.conf(5); chronicle-userdata.timer",
+    "answer": "Choose a backup drive in **Chronicle → Setup**. With the drive attached, Chronicle normally backs up `/home` every hour, skipping caches, Trash and thumbnails. The app has no schedule or folder picker for these backups. An administrator can set the folders in `user_data_paths` and exclusions in `exclude_globs` under `[chronicle]` in `/etc/chronicle/chronicle.conf`. The schedule comes from `chronicle-userdata.timer`, and `chronicle status` shows when a backup actually ran.",
+    "doc_source": "assets/intergenos-backup/man/chronicle.conf.5, chronicle/config.py, chronicle/gui.py and systemd/chronicle-userdata.timer",
     "requires": [
       "chronicle"
     ]
@@ -422,6 +436,39 @@
     ],
     "answer": "**This erases everything on the stick.** Copy what you want to keep to another place first.\n\n1. Plug the stick in. In **Files**, right-click the `.iso` file, choose **Open With…** and then **Disk Image Writer**.\n2. Choose the stick as the destination. Check its name and its size: a wrong choice erases another disk.\n3. Click **Start Restoring…** and confirm. Wait until it has finished before you pull the stick out.",
     "doc_source": "gnome-disk-utility (gnome-disk-image-writer)",
+    "requires": []
+  },
+  {
+    "id": "system-backup-location",
+    "domain": "system",
+    "triggers": [
+      "where on the external drive are my Chronicle backups",
+      "what is Chronicle for",
+      "how do I see what files are in my backup",
+      "where does Chronicle store backups",
+      "how do I check when Chronicle last backed up",
+      "where can I see my backup history",
+      "what is Chronicle",
+      "how can I browse the contents of my backups"
+    ],
+    "answer": "**Chronicle** keeps earlier versions of your files on the backup drive. Open **Timeline**, choose **user-data** under **Layer** and check the dates in **Versions**. In a terminal, `chronicle status` identifies the drive and the last capture. The `userdata` folder is at the root of a dedicated target or inside `ChronicleBackups` on a size-limited folder target. Use `chronicle list user-data` and then `sudo chronicle contents user-data <version>` with a listed version to see the saved paths.",
+    "doc_source": "assets/intergenos-backup/chronicle/gui.py, chronicle/cli.py, chronicle/paths.py and chronicle/userdata.py",
+    "requires": [
+      "chronicle"
+    ]
+  },
+  {
+    "id": "disk-mount-meaning",
+    "domain": "system",
+    "triggers": [
+      "what does it mean to mount a disk",
+      "what does mounting a drive mean",
+      "what is a mount point",
+      "what is a mounted drive",
+      "what does unmount mean"
+    ],
+    "answer": "Mounting a disk makes the files on it available in a folder called a mount point. Open **Files** and select the drive in the sidebar to browse it. Unmounting disconnects the files from that folder without erasing them. In a terminal, `lsblk` shows drives and their mount points.",
+    "doc_source": "mount(8), lsblk(8) and GNOME Help files-browse and files-removedrive",
     "requires": []
   }
 ]

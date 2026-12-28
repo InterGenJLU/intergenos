@@ -12,7 +12,11 @@
       "how do I connect to my home network",
       "how do I join my home wifi",
       "how do I connect to the internet",
-      "how do I get online"
+      "how do I get online",
+      "how can I get back on my home wifi",
+      "how do I reconnect to my home wireless network",
+      "how can I join the wifi at home",
+      "how do I get my laptop back online over wifi"
     ],
     "answer": "Open the menu at the top right of the screen, click the arrow beside **Wi-Fi**, choose your network and type its password. From then on the computer joins it by itself.\n\nIn a terminal, InterGenOS uses **NetworkManager**, so the CLI is `nmcli` (or the menu UI `nmtui`):\n\n```\nnmcli device wifi list                          # scan for networks\nnmcli --ask device wifi connect \"NAME\"\n```\n\nFor an interactive menu instead, just run `nmtui` and pick \"Activate a connection\". On the desktop, use the network icon in the top-right. Saved networks reconnect automatically.\n\nReplace `NAME` with your network name. Enter the password only when prompted.",
     "doc_source": "wiki sysadmin/networking.md, nmcli(1) options and device wifi connect",
@@ -357,10 +361,14 @@
       "how do I connect to a hidden wifi",
       "how do I join a hidden network",
       "my wifi network isn't in the list",
-      "I can't see my wifi network"
+      "I can't see my wifi network",
+      "how do I join wifi if its name doesnt show",
+      "how can I join wifi that is not in the list",
+      "what is a hidden wireless network",
+      "how do I connect to hidden wifi by name"
     ],
-    "answer": "Open **Settings → Wi-Fi** and choose **Connect to Hidden Network…**, below **Saved Networks**. Enter the network's name exactly as the router has it, then its security and its password.\n\nIf the network isn't hidden and still isn't in the list, go closer to the router, see that Airplane Mode is off, and switch Wi-Fi off and on again.",
-    "doc_source": "GNOME Settings 49, Wi-Fi",
+    "answer": "Open **Settings → Wi-Fi** and choose **Connect to Hidden Network…** if the network hides its name. A hidden network does not appear in the normal list. Enter the exact network name, select the security type and enter the password if needed. For an ordinary network, check that Airplane Mode is off and Wi-Fi is on. The command `gnome-control-center wifi` opens this page.",
+    "doc_source": "GNOME Settings 49 NetDeviceWifi, gnome-wifi-panel.desktop and GNOME Help net-wireless-hidden",
     "requires": []
   },
   {
@@ -378,5 +386,86 @@
     "answer": "First see whether another device gets online over the same network. If none does, the trouble is the router or the provider: switch the router off, wait half a minute and switch it on again.\n\nIf only this computer is offline, open the menu at the top right: Airplane Mode has to be off and the right network chosen. A cable has to sit firmly at both ends. Then switch the connection off and on there.\n\nIn a terminal, `nmcli networking connectivity` says `full` where the internet can be reached.",
     "doc_source": "nmcli(1); GNOME Shell 49 system menu",
     "requires": []
+  },
+  {
+    "id": "net-browse-share",
+    "domain": "networking",
+    "triggers": [
+      "how do I get into a shared folder on another computer",
+      "how do I open a shared folder on another PC",
+      "where do I type a Windows share address",
+      "how do I connect to a Samba share in Files",
+      "how do I browse files shared by another computer",
+      "where do I enter a network folder address",
+      "how do I access a shared folder in Files",
+      "how do I access a Windows share"
+    ],
+    "answer": "Open **Files** and press **Ctrl+L** to enter a location. For a Windows or Samba share, type `smb://computer/share`, replacing both names with the ones the owner gave you. Press **Enter** and sign in if asked. You can open Files from a terminal with `nautilus`.",
+    "doc_source": "Files 49 Enter Location shortcut, org.gnome.Nautilus.desktop and GNOME Help nautilus-connect",
+    "requires": []
+  },
+  {
+    "id": "net-share-one-folder",
+    "domain": "networking",
+    "triggers": [
+      "how can I give my other PC access to just one folder",
+      "what does Samba do",
+      "how do I choose just one folder to share",
+      "can I share just one folder with another PC",
+      "what is a Samba share",
+      "how do I choose a folder to share on my network",
+      "what is Samba for"
+    ],
+    "answer": "**Samba** lets other computers use a folder over the network. In **Files**, right-click the folder and choose **Properties** to check its location. Starting Samba alone does not select that folder. An administrator sets `path` to that folder in its own share section of `smb.conf`, limits access with `valid users` and can keep it read-only with `read only = yes`. Use `man 5 smb.conf` to see the settings.",
+    "doc_source": "Files 49 context menu and Properties window, smb.conf(5) share sections, path, valid users and read only",
+    "requires": []
+  },
+  {
+    "id": "net-tv-folder",
+    "domain": "networking",
+    "triggers": [
+      "where do I pick which folder the TV can see",
+      "how do I choose which folder gets shared to the TV",
+      "can my TV see a folder on this computer",
+      "where do I set the media folder for my television",
+      "how do I share a video folder with my smart TV"
+    ],
+    "answer": "There is no TV media folder to pick in **Files**. For a TV connected by HDMI, open **Settings → Displays**, choose **Mirror** and click **Apply** to show the same picture on both screens. You can open that page with `gnome-control-center display`. If your TV plays video from USB, copy the video to a USB stick in Files and eject it before unplugging it.",
+    "doc_source": "Files 49 context menu, GNOME Settings 49 cc-display-panel.ui and gnome-display-panel.desktop, GNOME Help files-copy and files-removedrive",
+    "requires": []
+  },
+  {
+    "id": "net-print-queue",
+    "domain": "networking",
+    "triggers": [
+      "why are my print jobs sitting there",
+      "what is the print queue",
+      "how do I see jobs waiting to print",
+      "why is a document stuck in my print queue",
+      "where can I see the printer queue",
+      "how can I check my print jobs"
+    ],
+    "answer": "The print queue lists documents waiting to print or still printing. Open **Settings → Printers** and click the job count for your printer to see **Active Jobs**. Check that the printer has paper and is ready before sending the document again. In a terminal, `lpstat -o` lists queued jobs.",
+    "doc_source": "GNOME Help printing-cancel-job, GNOME Settings 49 pp-jobs-dialog.ui and lpstat(1)",
+    "requires": [
+      "lpstat"
+    ]
+  },
+  {
+    "id": "net-wifi-pages-wont-load",
+    "domain": "networking",
+    "triggers": [
+      "why is wifi conected but nothing loads",
+      "wifi is connected but nothing loads",
+      "why do websites not load even though wifi is connected",
+      "wifi works but the internet doesnt",
+      "why is there no internet when connected to wifi",
+      "why can't I get online even though wifi is connected"
+    ],
+    "answer": "A Wi-Fi connection tells you the computer has joined a network. In **Settings → Wi-Fi**, check that you joined the right one. Try the same site on another device on that network. In a terminal, `nmcli networking connectivity` shows the last known state. If it says `portal`, the network may require a sign-in, and `limited` means there is no full internet access.",
+    "doc_source": "GNOME Settings 49 cc-wifi-panel.ui, GNOME Help net-wireless-troubleshooting-initial-check and nmcli(1) networking connectivity",
+    "requires": [
+      "nmcli"
+    ]
   }
 ]

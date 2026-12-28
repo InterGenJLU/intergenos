@@ -45,7 +45,10 @@
       "my external monitor isn't being detected, what's wrong",
       "my monitor isn't showing up",
       "my external monitor is not detected",
-      "there is no signal on my second monitor"
+      "there is no signal on my second monitor",
+      "why is the screen on my TV blank over HDMI",
+      "why does the TV say no signal when I plug in HDMI",
+      "my HDMI display is blank"
     ],
     "answer": "Check that the monitor is on and set to the input the cable is plugged into, then unplug the cable and plug it in again. The system looks for monitors by itself, and **Settings → Displays** shows each one it finds. Some USB-C ports carry no picture, so try another port and another cable too.\n\nIn a terminal, this shows which ports have a monitor on them:\n\n```\ngrep -H . /sys/class/drm/card*-*/status\n```\n\nOn a laptop with an NVIDIA card, a port on the outside is sometimes wired to that card alone. Such a monitor stays dark until the NVIDIA driver is installed: `sudo pkm install nvidia`.",
     "doc_source": "GNOME Settings 49, Displays; the kernel's /sys/class/drm",
@@ -96,10 +99,14 @@
       "how do I turn off night light",
       "why does my screen turn orange at night",
       "is there a blue light filter on this computer",
-      "why does my screen go yellow in the evening"
+      "why does my screen go yellow in the evening",
+      "what does night light do to the screen",
+      "what is night light for",
+      "why does night light make the screen warmer",
+      "how do I adjust the night light schedule"
     ],
-    "answer": "Open GNOME Settings → Displays → Night Light and turn it on. It ships off by default; you can set it to run on a sunset-to-sunrise schedule or a custom time and adjust the warmth. (This maps to the `org.gnome.settings-daemon.plugins.color` night-light setting.)",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "Night Light makes screen colors warmer, which can be easier on your eyes in the evening. Open **Settings → Displays → Night Light** and switch it on or off. Choose **Sunset to Sunrise** or **Manual Schedule**, then adjust **Color Temperature**. From a terminal, `gnome-control-center display` opens Displays.",
+    "doc_source": "GNOME Settings 49 cc-night-light-page.ui, cc-display-panel.ui and gnome-display-panel.desktop",
     "requires": []
   },
   {
