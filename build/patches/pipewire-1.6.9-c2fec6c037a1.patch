@@ -1,0 +1,23 @@
+Upstream-Commit: c2fec6c037a191d535319f99d7720232d03f315b
+Upstream-URL: https://gitlab.freedesktop.org/pipewire/pipewire/-/commit/c2fec6c037a191d535319f99d7720232d03f315b
+Scope: Upstream hunk unchanged. libX11 1.8.14 enters _XIOError() twice for one
+ lost display, and the handler freed its source a second time.
+
+diff --git a/src/modules/module-x11-bell.c b/src/modules/module-x11-bell.c
+--- a/src/modules/module-x11-bell.c
++++ b/src/modules/module-x11-bell.c
+@@ -161,8 +161,12 @@
+ 
+ 	pw_log_warn("X11 display (%s) has encountered a fatal I/O error", DisplayString(display));
+ 
+-	pw_loop_destroy_source(impl->loop, impl->source);
+-	impl->source = NULL;
++	/* _XIOError() can be entered more than once for the same dead
++	 * connection, so only destroy the source while it is still valid */
++	if (impl->source) {
++		pw_loop_destroy_source(impl->loop, impl->source);
++		impl->source = NULL;
++	}
+ 
+ 	pw_impl_module_schedule_destroy(impl->module);
+ }
