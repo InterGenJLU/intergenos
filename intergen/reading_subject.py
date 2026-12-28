@@ -71,17 +71,56 @@ def _selected(folder: str, selector: str | None, answer: str) -> Resolution:
     return Resolution()
 
 
-def resolve(typed: str, previous: list[Message], services: tuple[str, ...]) -> Resolution:
+_TOPIC = re.compile(
+    r"(?:what(?: is|'s)|tell me about|how (?:do i|can i|to) "
+    r"(?:install|use|open|set up|enable|disable|change|turn on|turn off|connect to)) "
+    r"(?P<noun>[a-z0-9][a-z0-9-]*(?: [a-z0-9][a-z0-9-]*){0,3})")
+_SINGLE = r"(?:it|that|this one|that one|one)"
+_STATE = re.compile(
+    rf"(?:is {_SINGLE}|do i have {_SINGLE}) ((?:turned |switched )?(?:on|off|enabled|disabled|running|installed))")
+_HOW = re.compile(
+    rf"(how (?:do i|can i|to) (?:open|use|change|enable|disable|install|configure|set up|turn|switch)) "
+    rf"{_SINGLE}( on| off)?")
+
+
+def _question(asked: str, reply: str) -> str:
+    """Carry a subject from the person's words into a whole information request."""
+    if re.fullmatch(r"how much (?:disk |storage )?space (?:do i have left|is left|is free)", asked):
+        if re.fullmatch(r"what(?:'s| is) (?:taking|using) (?:up )?the most(?: space)?", reply):
+            return "what's filling up my drive?"
+    if re.fullmatch(rf"what(?:'s| is) (?:{_MACHINE}'s name|the name of {_MACHINE}|my hostname)", asked):
+        if re.fullmatch(rf"how (?:do|can) i change {_SINGLE}", reply):
+            return "how do I change my hostname?"
+    topic = _TOPIC.fullmatch(asked)
+    if not topic or re.search(r"\b(?:and|or|then|it|that|one|this|them|not)\b", topic["noun"]):
+        return ""
+    noun = topic["noun"]
+    if re.fullmatch(r"(?:my |the )?(?:wi-?fi|wireless)(?: network)?", noun):
+        if re.fullmatch(r"(?:what if i (?:forgot|forget)|i forgot) (?:the|my|its) password", reply):
+            return "what is my wifi password?"
+    if state := _STATE.fullmatch(reply):
+        return f"is {noun} {state[1]}?"
+    if how := _HOW.fullmatch(reply):
+        return f"{how[1]} {noun}{how[2] or ''}?"
+    return ""
+
+
+def resolve(typed: str, previous: list[Message], services: tuple[str, ...], *,
+            questions_only: bool = False) -> Resolution:
     """Read only complete questions and replies, never part of a compound."""
     words = _plain(typed)
-    if re.fullmatch(r"is (?:my|the) (?:disk|drive) (?:nearly|almost) full", words):
+    if not questions_only and re.fullmatch(r"is (?:my|the) (?:disk|drive) (?:nearly|almost) full", words):
         return Resolution("how much disk space do I have?")
-    if re.fullmatch(rf"(?:and )?the name of {_MACHINE}", words):
+    if not questions_only and re.fullmatch(rf"(?:and )?the name of {_MACHINE}", words):
         return Resolution("what is the name of this computer?")
     if ([m.role for m in previous] != [MessageRole.USER, MessageRole.ASSISTANT]
             or not previous[1].content):
         return Resolution()
     asked = _plain(previous[0].content)
+    if question := _question(asked, words):
+        return Resolution(question)
+    if questions_only:
+        return Resolution()
     reply = re.sub(r"^(?:can|could|would|will) you (?:please )?", "", words)
     reply = reply.removesuffix(" for me")
     place = re.fullmatch(r"(?:in|(?:what|how) about(?: in)?) ([\w ,'-]+)", reply)

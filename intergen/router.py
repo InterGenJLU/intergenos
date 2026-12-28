@@ -14200,12 +14200,16 @@ class ConversationRouter(RouterInterface):
         # Only the request the ordinary routes read gets its missing object.
         # A filtered-out exchange must never expose an older subject.
         resolved = reading_subject.Resolution()
-        if (not turn.offer_stood and not turn.refused_offer and not conv.with_a_picture
+        if ((not turn.offer_stood or conv.pending_action_offer is not None)
+                and not turn.refused_offer and not conv.with_a_picture
                 and not self._turn_forbids_tools and turn.at_risk is None):
             last = talk[-2:]
             if len(last) != 2 or last[-1] is not conv.history[-1] or last[0] is not conv.history[-2]:
                 last = []
-            resolved = reading_subject.resolve(turn.user_input, last, self._KNOWN_SERVICES)
+            # A question about the subject of an offer can stand on its
+            # own. Leave acceptance, refusal and action replies untouched.
+            resolved = reading_subject.resolve(turn.user_input, last, self._KNOWN_SERVICES,
+                                               questions_only=turn.offer_stood)
             # A service or package operand needs the existing re-entry's
             # typed-argument check. It isn't a literal in this message.
             turn.reading_action = resolved.action
