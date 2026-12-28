@@ -199,8 +199,8 @@
       "is there a start menu",
       "how do I find a program I installed"
     ],
-    "answer": "Press **Super**, the key with the Windows logo on most keyboards, type the first letters of the program's name and press Enter. **Super+A** shows all your programs.\n\nYou can also ask me: \"open Firefox\". A program you use often can stay in the dock: right-click it there and choose **Pin to Dash**.",
-    "doc_source": "GNOME Shell 49 keybindings",
+    "answer": "Press **Super**, the key with the Windows logo on most keyboards, type the first letters of the program's name and press Enter. **Super+A** shows all your programs.\n\nYou can also ask me: \"open Firefox\". A program you use often can be pinned: right-click it in the app grid and choose Pin to Dock in the default dock layout, or Pin to Dash in the other layouts.",
+    "doc_source": "GNOME Shell 49 keybindings; Dash to Dock, docking.js",
     "requires": []
   },
   {
@@ -215,8 +215,8 @@
       "how do I minimize all windows",
       "where did my window go"
     ],
-    "answer": "Hold **Alt** and press **Tab** to go from one open program to the next. Press **Super**, the key with the Windows logo on most keyboards, to see all open windows, and click the one you want.\n\n**Super+D** puts all windows away and shows the desktop, and the same keys bring them back. A window that was put away comes back with a click on its program in the dock.",
-    "doc_source": "GNOME Shell 49 keybindings; config/gsettings/92_intergenos-desktop.gschema.override",
+    "answer": "Hold **Alt** and press **Tab** to go from one open program to the next. Press **Super**, the key with the Windows logo on most keyboards, to see all open windows, and click the one you want.\n\nSuper+D shows the desktop; press the same keys again to bring the windows back.",
+    "doc_source": "GNOME Shell 49 keybindings; config/gsettings/92_intergenos-desktop.gschema.override; config/gsettings/92_intergenos-desktop.gschema.override",
     "requires": []
   },
   {
@@ -263,8 +263,8 @@
       "how do I get a taskbar",
       "how do I add an app to my favorites"
     ],
-    "answer": "Press **Super+A** to see all your programs, right-click the one you want and choose **Pin to Dash**. In the dock, a right-click and **Unpin** takes it out again. Super is the key with the Windows logo on most keyboards.\n\nTo hide, move or shrink the dock, open **Extensions** from your apps and then the settings of **Dash to Dock**: **Intelligent autohide** hides the dock while a window is in its place.\n\nFor no dock at all, or for a taskbar with a start menu, open **InterGenOS Welcomer** and choose another arrangement on its **Layout** page.",
-    "doc_source": "GNOME Shell 49; dash-to-dock settings; assets/intergen-welcome/intergen-welcome.py",
+    "answer": "Press Super+A to see all your programs, right-click the one you want and choose Pin to Dock. In the dock, right-click and choose Unpin to remove it. Super is the key with the Windows logo on most keyboards.\n\nTo hide, move or shrink the dock, open **Extensions** from your apps and then the settings of **Dash to Dock**: **Intelligent autohide** hides the dock while a window is in its place.\n\nFor no dock at all, or for a taskbar with a start menu, open **InterGenOS Welcomer** and choose another arrangement on its **Layout** page.",
+    "doc_source": "GNOME Shell 49; dash-to-dock settings; assets/intergen-welcome/intergen-welcome.py; Dash to Dock, docking.js",
     "requires": []
   },
   {
@@ -294,8 +294,8 @@
       "how do I right-click with the touchpad",
       "how do I stop the touchpad while I type"
     ],
-    "answer": "Open **Settings → Mouse & Touchpad** and choose **Touchpad** at the top: the switch there turns it off and on. With the touchpad off you need a mouse to come back to that switch.\n\nThe same page has **Tap to Click**, **Disable Touchpad While Typing** and **Secondary Click**, which sets how a right click is made.",
-    "doc_source": "GNOME Settings 49, Mouse & Touchpad",
+    "answer": "Open **Settings → Mouse & Touchpad** and choose **Touchpad** at the top: the switch there turns it off and on. If you turn the touchpad off, use a mouse or the keyboard's Tab and Space keys to return to the switch.\n\nThe same page has **Tap to Click**, **Disable Touchpad While Typing** and **Secondary Click**, which sets how a right click is made.",
+    "doc_source": "GNOME Settings 49, Mouse & Touchpad; GNOME Help, keyboard-nav.page",
     "requires": []
   },
   {
@@ -329,8 +329,8 @@
       "how do I put an emoji in a message",
       "is there an emoji keyboard"
     ],
-    "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy Character**, then paste it with **Ctrl+V**. In many programs **Ctrl+.** opens a small list of emojis where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
-    "doc_source": "GNOME Characters; GNOME Settings 49, Keyboard; /usr/share/X11/locale/en_US.UTF-8/Compose",
+    "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy Character**, then paste it with **Ctrl+V**. In programs that support it, press Ctrl+; to open the emoji picker where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
+    "doc_source": "GNOME Characters; GNOME Settings 49, Keyboard; /usr/share/X11/locale/en_US.UTF-8/Compose; GNOME Help, tips-specialchars.page",
     "requires": []
   },
   {
@@ -394,8 +394,8 @@
       "my computer beeps at me all the time",
       "how do I stop the ding sound"
     ],
-    "answer": "Open **Settings → Sound**. **Alert Sound** is the short sound the desktop makes when something needs you: choose another one there, or **None** to have it quiet.\n\nA beep in the terminal has its own switch: in the terminal's menu open **Preferences**, choose your profile and turn off **Terminal bell**.",
-    "doc_source": "GNOME Settings 49, Sound; GNOME Terminal preferences",
+    "answer": "Open **Settings → Sound**. **Alert Sound** is the short sound the desktop makes when something needs you: choose another one there, or **None** to have it quiet.\n\nIn the terminal's menu, open Preferences, choose your profile, open the Text tab, and turn off Terminal bell.",
+    "doc_source": "GNOME Settings 49, Sound; GNOME Terminal preferences; GNOME Terminal Help, pref-bell.page",
     "requires": []
   },
   {

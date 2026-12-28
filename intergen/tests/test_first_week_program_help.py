@@ -295,3 +295,21 @@ def test_a_reset_without_an_account_cannot_choose_a_login(corpus):
 
 def test_firewall_state_is_not_an_explanation_of_its_purpose(corpus):
     assert _entry(corpus, "is the firewall protecting me now") != "igos-firewall-purpose"
+
+
+@pytest.mark.parametrize("key, words", [
+    ("desktop-alert-sound", "Text tab"),
+    ("desktop-dock", "Pin to Dock"),
+    ("desktop-open-a-program", "Pin to Dock"),
+    ("desktop-special-characters", "Ctrl+;"),
+    ("desktop-switch-windows", "press the same keys again"),
+    ("desktop-touchpad", "Tab and Space"),
+    ("everyday-import-bookmarks", "when the source browser provides them"),
+    ("everyday-sign-a-pdf", "Download"),
+    ("igos-assistant-mail", ".eml"),
+])
+def test_instructions_name_the_available_controls(corpus, key, words):
+    text = next(item.answer for item in corpus._entries if item.id == key)
+    assert words in text
+    if key == "igos-assistant-mail":
+        assert "cannot send mail" in text and "its path" in text

@@ -205,8 +205,8 @@
       "how do I import my passwords from Chrome",
       "how do I switch from Chrome to Firefox"
     ],
-    "answer": "If the other browser is on this computer, open the menu at the top right of **Firefox**, choose **Settings**, and under **Import Browser Data** click **Import Data**. It brings over bookmarks, passwords, history and autofill data.\n\nIf the bookmarks are on another computer, export them there as an HTML file (in Chrome: **Bookmark Manager**, then **Export bookmarks**) and copy that file here. In Firefox press **Ctrl+Shift+O**, open **Import and Backup** and choose **Import Bookmarks from HTML…**.",
-    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl",
+    "answer": "If the other browser is on this computer, open the menu at the top right of **Firefox**, choose **Settings**, and under **Import Browser Data** click **Import Data**. Choose which available data to import. Firefox offers bookmarks, saved passwords, browsing history and form autofill when the source browser provides them.\n\nIf the bookmarks are on another computer, export them there as an HTML file (in Chrome: **Bookmark Manager**, then **Export bookmarks**) and copy that file here. In Firefox press **Ctrl+Shift+O**, open **Import and Backup** and choose **Import Bookmarks from HTML…**.",
+    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; Firefox migrationWizard.ftl",
     "requires": []
   },
   {
@@ -219,8 +219,8 @@
       "how do I fill in and sign a form",
       "can I sign a contract on this computer"
     ],
-    "answer": "Open the PDF in **Firefox**: right-click it in Files, choose **Open With** and pick Firefox. The tools at the top right have **Add signature**: type your name, draw it with the mouse, or use a picture of it. Put it where it belongs and click **Save**. The **Text** tool fills in the other fields.\n\nThat puts your name on the page as a picture. A digital signature with a certificate is another thing: LibreOffice has it under **File → Digital Signatures**.",
-    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; LibreOffice",
+    "answer": "Open the PDF in Firefox: in Files, right-click it, choose Open With…, and select Firefox. Click Add signature in the PDF toolbar, type or draw your name (or choose an image), place it, then click Download to save a copy. The Text tool lets you add words. This is a visible mark, not a certificate-based digital signature; LibreOffice has a separate File → Digital Signatures menu for certificate signing.",
+    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; LibreOffice; Firefox pdfviewer/viewer.ftl",
     "requires": []
   },
   {
