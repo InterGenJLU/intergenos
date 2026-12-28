@@ -123,7 +123,7 @@ Then apply any available upgrades with:
 ```bash
 sudo pkm upgrade --all
 ```
-This upgrades your installed packages to the newest signed versions from the refreshed index (`pkm sync` only refreshes the index; `pkm upgrade` is what applies updates). A bare `pkm upgrade` with no package names and no `--all` refuses to run rather than risk silently mass-modifying the system — pass `--all` for a full upgrade, `--security-only` for the security fixes alone, or name specific packages (e.g. `sudo pkm upgrade firefox`) to upgrade only those. A new kernel comes with `--all` too, in the package `linux-kernel-pass2`, and starts at the next reboot. pkm's notice that it is excluding `linux-kernel` is about another package and leaves nothing for you to do.
+This upgrades your installed packages to the newest signed versions from the refreshed index (`pkm sync` only refreshes the index; `pkm upgrade` is what applies updates). A bare `pkm upgrade` with no package names and no `--all` refuses to run rather than risk silently mass-modifying the system — pass `--all` for a full upgrade, `--security-only` for the security fixes alone, or name specific packages (e.g. `sudo pkm upgrade firefox`) to upgrade only those. A new kernel comes only when you ask for it: `--all` leaves `linux-kernel` out and says so, and `sudo pkm upgrade --all --allow-kernel-replace` brings it with everything else. It starts at the next reboot. When a release or an advisory names a kernel fix, your machine has it only after that.
 
 For details on the cryptographic verification your machine performs during every pkm sync, see the [Repository Trust Model](repository-trust.md).
 

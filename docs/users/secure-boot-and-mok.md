@@ -65,7 +65,7 @@ A Machine Owner Key is a per-machine signing key generated on your machine. MokM
 
 It exists for two reasons:
 
-1. **Your machine signs the kernels you install.** Whenever pkm installs, reinstalls, or upgrades a kernel package (`linux-kernel-pass2`, which brings the new kernel with `sudo pkm upgrade --all`, or `linux-kernel`), InterGenOS rebuilds the UKI and signs it with your MOK. The InterGenOS release key never sees the kernels you install; it only signs the live ISO and install media that ship from us.
+1. **Your machine signs the kernels you install.** Whenever pkm installs, reinstalls, or upgrades the kernel package (`linux-kernel`; `sudo pkm upgrade --all --allow-kernel-replace` brings a new one), InterGenOS rebuilds the UKI and signs it with your MOK. The InterGenOS release key never sees the kernels you install; it only signs the live ISO and install media that ship from us.
 2. **You can trust your own third-party drivers.** If you build out-of-tree modules (e.g., a proprietary GPU driver through its package's hook), they can be signed by your MOK and load on a Secure Boot system without disabling enforcement.
 
 The MOK is yours. It lives at `/var/lib/intergen/mok/` on the installed system. If you reinstall, Forge generates a fresh MOK; if you migrate to a new machine, you generate a new MOK there.
@@ -131,7 +131,7 @@ If Secure Boot is enabled and you skip the pending enrollment, shim cannot valid
 
 ## Kernel install and upgrade
 
-When pkm installs, reinstalls, or upgrades a kernel package (`linux-kernel-pass2`, which brings the new kernel with `sudo pkm upgrade --all`, or `linux-kernel`; `sudo pkm reinstall linux-kernel` reruns the current one), its `post_install` hook does the following on your machine, with no key material from the InterGenOS release infrastructure:
+When pkm installs, reinstalls, or upgrades the kernel package (`linux-kernel`; `sudo pkm upgrade --all --allow-kernel-replace` brings a new one, and `sudo pkm reinstall linux-kernel` installs the current one again), its `post_install` hook does the following on your machine, with no key material from the InterGenOS release infrastructure:
 
 1. Reads the kernel, the standard initramfs (and an additional FDE initramfs if your system is LUKS-encrypted — see below), and the canonical command-line for your system.
 2. Runs `ukify` to bundle them into a single UKI in the systemd-stub envelope.
