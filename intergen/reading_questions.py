@@ -40,6 +40,31 @@ ROUTES = {
     "root-encryption": ("disks", "is my disk encrypted"),
 }
 
+# A strong subject match tells us what to read, never what the value is.
+_BACKUPS = "I couldn't read the backup history, so check the timeline in Chronicle."
+_SOUND = "I couldn't read the microphone inputs, so check Settings → Sound → Input Device."
+_USERS = "I couldn't read the local accounts, so check Settings → System → Users."
+_LANGUAGE = "I couldn't read the language setting, so check Settings → System → Region & Language."
+_UNAVAILABLE = {
+    "home-backup": _BACKUPS,
+    "restore-point": "I couldn't read the restore point history, so check the timeline in Chronicle.",
+    "microphone": _SOUND,
+    "internal-microphone": _SOUND,
+    "external-microphone": _SOUND,
+    "local-users": _USERS,
+    "other-users": _USERS,
+    "user-count": _USERS,
+    "guest-account": _USERS,
+    "my-groups": "I couldn't read your groups, so run `id` in a terminal to list them.",
+    "administrator": "I couldn't read your account's groups, so run `id -nG` in a terminal and look for wheel.",
+    "system-language": _LANGUAGE,
+    "session-locale": "I couldn't read the current locale, so run `locale` in a terminal to check it.",
+    "menu-language": _LANGUAGE,
+    "last-boot": "I couldn't read the last start time, so check it in a terminal with `uptime -s`.",
+    "last-shutdown": "I couldn't read the last shutdown time, so check the record with `last -x shutdown` in a terminal.",
+    "root-encryption": "I couldn't read the root drive's encryption status, so check its layout with `lsblk -f`.",
+}
+
 # Instructions, explanations and compound requests cannot be selected by
 # resemblance. The remaining words must belong to the named subject.
 _ASK = re.compile(
@@ -132,6 +157,11 @@ def answer(router, turn, text):  # noqa: ANN001, ANN201
         return None
     route, question = ROUTES[name]
     if route == "disks":
-        result = disks.encryption(question)
-        return result and asked.answered(router, turn, result, "disks")
-    return router._class_route(route, turn, question)
+        state = disks.encryption(question)
+        if state:
+            return asked.answered(router, turn, state, route)
+    else:
+        result = router._class_route(route, turn, question)
+        if result is not None:
+            return result
+    return asked.answered(router, turn, _UNAVAILABLE[name], route)

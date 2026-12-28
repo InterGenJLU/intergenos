@@ -114,3 +114,29 @@ def test_reading_reuses_a_fixed_local_route(tmp_path):
     assert got == [("this_system", "when was my last backup")]
     obj._turn_forbids_tools = True
     assert rq.answer(obj, turn, _QUERY) is None and len(got) == 1
+
+
+@pytest.mark.parametrize(("name", "where"), (
+    ("home-backup", "Chronicle"), ("restore-point", "Chronicle"),
+    ("microphone", "Sound"), ("internal-microphone", "Sound"), ("external-microphone", "Sound"),
+    ("local-users", "Users"), ("other-users", "Users"), ("user-count", "Users"),
+    ("guest-account", "Users"), ("my-groups", "id"), ("administrator", "wheel"),
+    ("system-language", "Language"), ("session-locale", "locale"), ("menu-language", "Language"),
+    ("last-boot", "uptime"), ("last-shutdown", "last -x"), ("root-encryption", "lsblk"),
+))
+def test_winning_read_without_a_value_still_answers(monkeypatch, name, where):
+    from intergen import reading_questions as rq
+    monkeypatch.setattr(rq, "match", lambda book, text: name)
+    monkeypatch.setattr(rq.disks, "encryption", lambda question: None)
+    router = SimpleNamespace(
+        _class_route=lambda *args: None,
+        _direct_answer_result=lambda q, text, *args, **kwargs: text)
+    turn = SimpleNamespace(user_input="a question", t0=0)
+    answer = rq.answer(router, turn, turn.user_input)
+    assert answer and "couldn't read" in answer and where in answer
+
+
+def test_declining_a_reading_preserves_the_existing_path(monkeypatch):
+    from intergen import reading_questions as rq
+    monkeypatch.setattr(rq, "match", lambda book, text: None)
+    assert rq.answer(SimpleNamespace(), SimpleNamespace(), "show a diagram") is None
