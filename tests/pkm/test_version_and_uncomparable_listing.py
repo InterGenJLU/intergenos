@@ -91,6 +91,9 @@ class _Repo:
     def __init__(self, entries):
         self._entries = entries
 
+    def has_synced_index(self):
+        return True
+
     def get_package(self, name):
         return self._entries.get(name)
 

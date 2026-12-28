@@ -42,7 +42,7 @@ from .installer import (
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
 from .hookrecord import WalkInterrupted
 from .verifier import PackageVerifier
-from .repo import RepoManager, ArchiveReadError, _read_package_meta
+from .repo import RepoManager, ArchiveReadError, IndexFormatError, _read_package_meta
 from .output import (
     Reporter, QUIET, NORMAL, VERBOSE,
     set_process_level, emit, emit_info, emit_note, emit_done, emit_warn, emit_error,
@@ -4142,7 +4142,8 @@ def cmd_upgrade(db, args):
             db, repo, args, local_archive)
     else:
         upgradable, held_excluded_names = _repository_upgrade_candidates(
-            db, repo, args)
+            db, repo, args, remaining=(
+                len(approved["upgrade"]) if approved is not None else None))
     if approved is not None:
         if any(p["name"] == "pkm" for p, _ in upgradable):
             _refuse_to_loop(_continued)
@@ -4887,6 +4888,7 @@ def cmd_list(db, args):
     elif args.what in ("upgradable", "upgradeable"):  # A29: accept both spellings
         from .version import is_upgradable, VersionParseError
         repo = repo_manager()
+        _require_package_list(repo)
         installed = db.list_installed()
         stopped = _stopped_install_record(db)
         if stopped:
@@ -4972,7 +4974,29 @@ def _print_uncomparable(names):
         print(f"    … and {n - UNCOMPARABLE_NAMES_SHOWN} more")
 
 
-def _say_the_index_could_not_be_read(exc, doing):
+def _missing_package_list(remaining=None):
+    message = ("pkm has no list of available packages, so it cannot check "
+               "for updates. Run sudo pkm sync and try again.")
+    if remaining is not None:
+        noun = "package is" if remaining == 1 else "packages are"
+        message += f" {remaining} {noun} still waiting for the upgrade."
+    return message
+
+
+def _require_package_list(repo, *, remaining=None):
+    """Stop before planning or reporting a comparison with no reference."""
+    try:
+        if repo.has_synced_index():
+            return
+    except (OSError, IndexFormatError) as exc:
+        emit_error(f"The repository index could not be read ({exc}). "
+                   + _missing_package_list(remaining))
+        sys.exit(1)
+    emit_error(_missing_package_list(remaining))
+    sys.exit(1)
+
+
+def _say_the_index_could_not_be_read(exc, doing, *, remaining=None):
     """Report an index the filesystem would not let pkm read, for a READ command.
 
     The index layer raises here rather than deleting the cached file and
@@ -4996,7 +5020,7 @@ def _say_the_index_could_not_be_read(exc, doing):
         f"{doing} The repository index could not be read "
         f"({type(exc).__name__}: {exc}). It is left on disk, and an index that "
         f"cannot be read is not a repository with nothing in it — fix the read "
-        f"error, or run `pkm sync` to replace the file."
+        f"error. " + _missing_package_list(remaining)
     )
 
 
@@ -6621,7 +6645,7 @@ def _reinstall_reason(installed_pkg, remote_pkg):
     return "its last install did not finish"
 
 
-def _repository_upgrade_candidates(db, repo, args):
+def _repository_upgrade_candidates(db, repo, args, *, remaining=None):
     """The upgrade queue from the signed index: every installed package the
     repository carries a newer (or, with --allow-downgrade, different) build
     of, filtered to the named packages, the security flag and the holds.
@@ -6636,6 +6660,8 @@ def _repository_upgrade_candidates(db, repo, args):
     # 1.10 sorts above 1.9, release-suffix bumps are detected, and the
     # downgrade case requires explicit --allow-downgrade.
     installed = db.list_installed()
+    if not installed:
+        _require_package_list(repo, remaining=remaining)
     upgradable = []
     # Packages the repository would move BACKWARDS. Without --allow-downgrade
     # these are correctly not upgraded — but they were also silently dropped,
@@ -6644,8 +6670,17 @@ def _repository_upgrade_candidates(db, repo, args):
     downgrade_blocked = []
 
     for pkg in installed:
-        remote = repo.get_package(pkg["name"])
+        try:
+            remote = repo.get_package(pkg["name"])
+        except (OSError, IndexFormatError) as exc:
+            _say_the_index_could_not_be_read(
+                exc, f"Upgrades could not be checked for {pkg['name']}.",
+                remaining=remaining)
+            sys.exit(1)
         if not remote:
+            # A missing entry only means this package is absent after
+            # a list was loaded. Check before moving to the next name.
+            _require_package_list(repo, remaining=remaining)
             continue
         try:
             if is_upgradable(pkg, remote, allow_downgrade=allow_downgrade):
