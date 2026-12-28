@@ -5933,7 +5933,15 @@ def _search_output_as_plain_signs(output: str) -> str:
     said = wrapped[2] if wrapped else output
     # The first line is the result as data, for the code that reads it. The same
     # result stands behind it in words.
-    told = said.partition("\n")[2] if said.startswith(_EVIDENCE_LEAD) and "\n" in said else said
+    if _EVIDENCE_LEAD in said:
+        frame = _web_evidence(output)
+        if not frame:
+            return _NO_PLAIN_ANSWER
+        told = said.partition("\n")[2]
+        if not told or _readable_search_text(told) != told:
+            return _search_without_answer(output)
+    else:
+        told = said
     return output.replace(said, _as_plain_signs(told))
 
 
@@ -5975,6 +5983,97 @@ def _web_search_snippets(output: str) -> str:
            for result in results):
         return ""
     return "\n".join(_as_plain_signs(result["snippet"]) for result in results if result["snippet"])
+
+
+_NO_PLAIN_ANSWER = "The results give no plain answer."
+
+
+def _readable_search_text(text: str) -> str:
+    """Drop a run of short navigation labels, keeping surrounding prose,
+    times and prices. Never pass on the tool's internal record."""
+    if _EVIDENCE_LEAD in text or re.search(
+            r'"\s*(?:source|page|results)"\s*:\s*["\[]', text):
+        return ""
+    lines = text.splitlines(keepends=True)
+    kept, labels = [], []
+    for line in lines:
+        words = line.split()
+        if 0 < len(words) <= 4 and all(word.isalpha() for word in words):
+            labels.append(line)
+            continue
+        if len(labels) < 4:
+            kept.extend(labels)
+        labels.clear()
+        if line.count("|") >= 3 and not re.search(r"\d", line):
+            continue
+        kept.append(line)
+    if len(labels) < 4:
+        kept.extend(labels)
+    return "".join(kept)
+
+
+def _search_without_answer(output: str, *, link_only: bool = False) -> str:
+    """Compose from the tool's fields only. Never treat its wire format,
+    page navigation or additional fetched text as an answer."""
+    from intergen.spotlighting import extract_first_wrapped_region
+    from intergen.tools.web_search import _names_a_site
+
+    frame = _web_evidence(output)
+    items = frame.get("results")
+    if not isinstance(items, list):
+        return _NO_PLAIN_ANSWER
+    sources = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title, address, snippet = (item.get(field) for field in ("title", "url", "snippet"))
+        if not isinstance(address, str) or not _names_a_site(address):
+            continue
+        address = _as_plain_signs(address, address=True)
+        if address in sources:
+            continue
+        title = " ".join(_readable_search_text(title).split()) if isinstance(title, str) else ""
+        snippet = _readable_search_text(snippet) if isinstance(snippet, str) else ""
+        sources[address] = (_as_plain_signs(title) or "Source", _as_plain_signs(snippet))
+        if len(sources) == 3:
+            break
+    if not sources:
+        return _NO_PLAIN_ANSWER
+    page = frame.get("page")
+    parts = []
+    readable = _readable_search_text(page).strip() if isinstance(page, str) else ""
+    if readable:
+        label = "From the page:" if link_only else "Here is what web_search returned:"
+        parts.append(f"{label}\n{_as_plain_signs(readable[:1200].rstrip())}")
+    snippets = "\n".join(snippet for _, snippet in sources.values() if snippet)
+    first, *others = sources
+    title = sources[first][0]
+    source = frame.get("source")
+    if readable and isinstance(source, str) and _names_a_site(source):
+        source = _as_plain_signs(source, address=True)
+    else:
+        source = first
+    if readable and not others and not link_only:
+        # The single-result listing and the fetched page can have different
+        # addresses after a redirect. Keep both, as on the full listing.
+        parts.extend((f"Source: {source}", f"{title}\n   {first}"))
+        if snippets:
+            parts.append(snippets[:1200].rstrip())
+    else:
+        if snippets:
+            label = ("From the search snippets:" if page else
+                     "The page returned no readable text. From the search snippets:")
+            parts.append(f"{label}\n{snippets[:1200].rstrip()}")
+        parts.extend((title, f"Source: {source}"))
+    if others:
+        parts.append("More results:\n" + "\n".join(
+            f"- {sources[address][0]}: {address}" for address in others))
+    body = "\n\n".join(parts)
+    # Preserve the outside-text boundary for the next turn in the conversation.
+    wrapped = extract_first_wrapped_region(output)
+    if wrapped:
+        body = output.replace(wrapped[2], body, 1)
+    return f"{_NO_PLAIN_ANSWER}\n\n{body}"
 
 _LIVE_ACTION_RE = re.compile(
     r"^\s*(?:restart|stop|start|enable|disable|open|launch|run|install|remove|"
@@ -23519,6 +23618,11 @@ class ConversationRouter(RouterInterface):
         conversation."""
         if call.name != "web_search":
             return result
+        if _NO_PLAIN_ANSWER in result.text:
+            # The history already has the marked result. This is the display
+            # copy, with all its sources already present.
+            from intergen.spotlighting import for_the_person
+            return dataclasses.replace(result, text=for_the_person(result.text).rstrip())
         held = {word.strip(".,;:!?()[]<>\"'") for word in result.text.split()}
         others = _web_evidence(result.full_output).get("results") or []
         links = [f"- {_as_plain_signs(other['title'])}: {address}" for other in others[1:]
@@ -31927,6 +32031,11 @@ class ConversationRouter(RouterInterface):
                 return told
             page = _web_page_details(result.content)
             snippets = _web_search_snippets(result.content)
+            if page is not None and not page[1]:
+                items = _web_evidence(result.content).get("results")
+                if (isinstance(items, list) and len(items) > 1
+                        or _readable_search_text(snippets) != snippets):
+                    return _search_without_answer(result.content)
             if page is not None and not page[1] and snippets:
                 excerpt = snippets[:1200].rstrip()
                 if len(snippets) > 1200:
@@ -33059,7 +33168,9 @@ class ConversationRouter(RouterInterface):
                 r"|(?:find|read|see|visit) (?:it|the (?:page|link|source|headline)).*"
                 r"|(?:here(?:'s| is)|this is) (?:the )?(?:link|source|page)"
                 r"|source|link|here|here it is)", prose, re.IGNORECASE)
-            if not prose or referral:
+            if _readable_search_text(text) != text:
+                reason = "web_result_dump"
+            elif not prose or referral:
                 reason = "web_link_only"
         # Recorded on EVERY decision, pass and reject alike — the agentic lane
         # records its gate the same way, and for the same reason: a served
@@ -33085,13 +33196,10 @@ class ConversationRouter(RouterInterface):
             return content_answer
         if reason == "web_page_unavailable" and page is not None:
             return f"The page returned no readable text; the link is {page[0]}"
-        if reason == "web_link_only" and page is not None:
-            evidence = page[1] or snippets
-            label = "page" if page[1] else "search snippets"
-            excerpt = evidence[:1200].rstrip()
-            if len(evidence) > 1200:
-                excerpt += "…"
-            return f"From the {label}:\n{excerpt}\n\nSource: {page[0]}"
+        if page is not None:
+            self._last_synthesis_rejection = "web_result_dump"
+            return _search_without_answer(raw_output or tool_output,
+                                          link_only=reason == "web_link_only")
         return self._tool_output_answer(
             tool_name, raw_output if raw_output is not None else tool_output,
             succeeded=success)
@@ -33311,6 +33419,8 @@ class ConversationRouter(RouterInterface):
         verdict is failure, as the synthesis's failed-result rule reads them.
         """
         if raw_output and raw_output.strip():
+            if tool_name == "web_search" and _EVIDENCE_LEAD in raw_output:
+                return _search_without_answer(raw_output)
             if succeeded is False:
                 message = re.sub(r"\n{3,}", "\n\n",
                                  self._RUN_LABEL_RE.sub("", raw_output)).strip()
@@ -33334,8 +33444,8 @@ class ConversationRouter(RouterInterface):
         """
         if not used_llm:
             return "template"
-        if getattr(self, "_last_synthesis_rejection", None) == "web_link_only":
-            return "web_page_excerpt"
+        if getattr(self, "_last_synthesis_rejection", None) == "web_result_dump":
+            return "tool_content"
         if getattr(self, "_last_synthesis_rejection", None) == "web_page_unavailable":
             return "web_page_unavailable"
         # getattr-safe: a partially-built router (no __init__, as several tests
