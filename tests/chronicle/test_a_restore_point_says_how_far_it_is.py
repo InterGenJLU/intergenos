@@ -94,7 +94,10 @@ def at_socket(tmp_path):
 
     def serve(answer):
         def one():
-            conn, _ = listening.accept()
+            try:
+                conn, _ = listening.accept()
+            except OSError:     # the test ended before it asked
+                return
             with conn:
                 answer(conn)
         threads.append(threading.Thread(target=one))
@@ -102,6 +105,7 @@ def at_socket(tmp_path):
         return where
 
     yield serve
+    listening.shutdown(socket.SHUT_RDWR)
     for thread in threads:
         thread.join(60)
     listening.close()
