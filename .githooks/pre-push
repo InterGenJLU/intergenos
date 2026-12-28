@@ -115,6 +115,60 @@ while IFS= read -r line; do
     PUSH_REFS+=("$line")
 done
 
+# ---- Exit check (private term list; fail-closed where required) -----------
+# Reads, in every pushed ref: the added lines of each new commit and their
+# joined runs, each commit message whole with its trailers, every header
+# line of each new commit and pushed annotated tag (the author, committer
+# and tagger lines among them), file names, ref names, annotated tag
+# messages, and the whole bytes of any file git does not show as text; each
+# text is read as UTF-8 and as Latin-1. Replace refs are not followed, so
+# what is read is what the push sends. What counts as new is bounded only
+# by what the receiving remote itself reports holding (git ls-remote on the
+# push address) and by the old values in git's own push lines, never by
+# local tracking refs. The terms come from a list kept privately outside the
+# repository, read with the load and compile functions of a copy of the
+# term-list matcher and no exemption; the first 40 places that hold a term
+# are named by their place, the rest counted, never a term's text. The
+# check is required where the account's private folder
+# (~/.config/intergenos) holds the list or the marker file
+# exit-check-required, or where this repository's own configuration sets
+# exitcheck.required to true. Where it is required, the push stops on a
+# listed term; on a list that is missing, unreadable or empty; on a missing
+# marker; on a checker, matcher copy or helper copy that is missing or
+# differs from the sha256 the marker names; on a ref that ends at a blob or
+# a tree; on a grafts file; on a url setting in this repository that
+# rewrites the push address; on a remote whose refs cannot be read; and on
+# any other failure to run the check or read the push. Where it is not, one
+# line says the check did not run, and the hook goes on.
+_ec_home="$(/usr/bin/getent passwd "$(/usr/bin/id -u)" | /usr/bin/cut -d: -f6 || true)"
+_ec_dir=""
+for _ec_d in "${_ec_home:-/nonexistent}/.config/intergenos" "${HOME:-/nonexistent}/.config/intergenos"; do
+    if [ -e "$_ec_d/exit-check-required" ] || [ -e "$_ec_d/exit-check-list" ]; then
+        _ec_dir="$_ec_d"
+        break
+    fi
+done
+_ec_cfg="$(/usr/bin/git rev-parse --git-common-dir 2>/dev/null || true)/config"
+_ec_req="$(/usr/bin/git config --file "$_ec_cfg" --get exitcheck.required 2>/dev/null || true)"
+if [ -z "$_ec_dir" ] && [ "$_ec_req" != "true" ]; then
+    echo "[exit-check] not run: this machine holds no term list for it, and this repository does not require it"
+elif [ -z "$_ec_dir" ] || [ ! -f "$_ec_dir/exit-check-required" ]; then
+    echo "[exit-check] BLOCK: the marker file is missing from the account's private folder (~/.config/intergenos/exit-check-required)"
+    exit 1
+else
+    _ec_checker="$(/usr/bin/awk '$1 == "checker" { print $2; exit }' "$_ec_dir/exit-check-required")"
+    _ec_sum="$(/usr/bin/awk '$1 == "checker" { print $3; exit }' "$_ec_dir/exit-check-required")"
+    if [ -z "$_ec_checker" ] || [ "$(/usr/bin/sha256sum "$_ec_checker" 2>/dev/null | /usr/bin/cut -d' ' -f1 || true)" != "$_ec_sum" ]; then
+        echo "[exit-check] BLOCK: the checker is missing or differs from the sha256 its marker names"
+        exit 1
+    fi
+    if ! printf '%s\n' ${PUSH_REFS[@]+"${PUSH_REFS[@]}"} | /usr/bin/python3 -I -B "$_ec_checker" "$_ec_dir" "${1:-}" "${2:-}"; then
+        echo "[exit-check] BLOCK: exit check failed (see above)"
+        exit 1
+    fi
+fi
+# ---- end of the exit check -------------------------------------------------
+
 echo "[pre-push] running local gates..."
 
 # ---- 0. Force-push HARD-block on master ----------------------------------
