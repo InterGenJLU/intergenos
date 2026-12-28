@@ -310,14 +310,12 @@ class TheTransactionSaysWhatItHasToRollBackTo(unittest.TestCase):
             output._process_reporter.err_stream = None
         return " ".join(buf.getvalue().split())
 
-    def test_no_pre_upgrade_copy_is_stated_on_the_step_it_applies_to(self):
-        """Writing nothing is right; writing nothing SILENTLY is the same
-        mistake in a quieter voice."""
+    def test_the_summary_counts_the_missing_copy_before_starting_work(self):
         text = self._run(_Installer((True, "Installed kern 2.0")), None)
-
-        self.assertIn("no pre-upgrade copy of kern", text)
-        self.assertIn("rollback for this step relies on the chronicle "
-                      "restore point", text)
+        self.assertIn("1 of 1", text)
+        self.assertNotIn("no pre-upgrade copy of kern", text)
+        self.assertNotIn("relies on", text)
+        self.assertNotIn("engine is running", text)
 
     def test_a_mislabelled_rollback_file_is_not_restored_from(self):
         """The upgrade has already failed. This is the worst moment to put a

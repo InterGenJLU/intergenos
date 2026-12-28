@@ -330,7 +330,7 @@ class AnUpgradeLeavesSomethingToRollBackTo(unittest.TestCase):
             f"the snapshot was taken after the download: {self.order}",
         )
 
-    def test_with_no_local_copy_at_all_the_step_still_says_so(self):
+    def test_with_no_local_copy_the_summary_says_so(self):
         """The honest line stays for the case it was written for."""
         text = self._run(_Installer((True, "Installed forge 1.0.0-245")),
                          self._overwriting_download())
@@ -339,7 +339,9 @@ class AnUpgradeLeavesSomethingToRollBackTo(unittest.TestCase):
             sorted(self.rollback.glob("*.igos.tar.gz")), [],
             "a snapshot was written although nothing local carried 241",
         )
-        self.assertIn("no pre-upgrade copy of forge", text)
+        self.assertIn("1 of 1", text)
+        self.assertNotIn("no pre-upgrade copy of forge", text)
+        self.assertNotIn("relies on", text)
 
 
 # ── The cleaner keeps what a rollback needs, and invents nothing ──────────

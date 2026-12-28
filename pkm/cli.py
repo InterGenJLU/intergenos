@@ -4307,44 +4307,24 @@ def cmd_upgrade(db, args):
         reason=f"pre-transaction upgrade: {', '.join(_upgrade_names)}",
         handler_dir=pretxn.handler_directory(install_root()),
     )
-    # Tell the user what protection this transaction actually has, ONCE,
-    # before anything is mutated. Three truthful states:
-    #   - a pre-transaction handler captured a restore point (the backup
-    #     engine's capture covers every touched file + the pkm db);
-    #   - no restore point, but the outgoing versions' archives are cached,
-    #     so a rollback copy is kept per package;
-    #   - neither — typical for the first upgrade after installation, when
-    #     nothing has ever been downloaded into the pkg cache. One calm
-    #     line, not a warning per package: absence of first-hop rollback
-    #     is the normal state of a fresh system, not an error the user
-    #     caused or can fix.
-    _restore_point_ok = bool(
-        _pretxn_result is not None and _pretxn_result.ran and any(
-            h not in _pretxn_result.failures
-            for h in _pretxn_result.handlers))
-    _uncovered = [
-        p["name"] for p, _ in upgradable
-        if _cached_old_archive(
-            p["name"], p["version"], p.get("release", 1)) is None
-    ]
-    if _restore_point_ok:
-        emit_info(
-            "Restore point captured — if this upgrade fails, the previous "
-            "state can be restored with chronicle(1)."
-        )
-    elif not _uncovered:
-        emit_info(
-            "A rollback copy of each package's current archive will be "
-            "kept under /var/cache/pkm/rollback/."
-        )
-    else:
-        emit_info(
-            f"No restore-point engine is running and no cached archive "
-            f"exists for {len(_uncovered)} of {len(upgradable)} "
-            f"package(s) (normal for the first upgrade after "
-            f"installation) — automatic rollback is unavailable for "
-            f"those if an install step fails."
-        )
+    # Count copies actually saved, not cache hits. A copy can fail even
+    # when its source is present. Keep the same verified paths and hashes
+    # for recovery, before any download can replace the cached release.
+    rollback_copies = {
+        p["name"]: _save_rollback_archive(
+            p["name"], p["version"], p.get("release", 1))
+        for p, _ in upgradable
+    }
+    if not getattr(_pretxn_result, "restore_points", ()):
+        missing = [name for name, copy in rollback_copies.items() if not copy]
+        if missing:
+            emit_done(
+                f"{len(missing)} of {len(upgradable)} packages have neither "
+                "a confirmed restore point nor a rollback copy.")
+            if getattr(args, "verbose", False):
+                emit_info("  Without a copy: " + ", ".join(missing))
+        else:
+            emit_done("Kept rollback copies of all packages being upgraded.")
 
     upgraded_this_txn = []
     # Every package whose upgrade did NOT succeed, with the reason. The
@@ -4425,24 +4405,7 @@ def cmd_upgrade(db, args):
                 "a dependency its new release introduces could not be installed"))
             continue
 
-        # THE SNAPSHOT IS TAKEN BEFORE THE DOWNLOAD, not merely before the
-        # remove. Its source is the cached archive of the release being
-        # replaced, and the download writes into that same cache. While this
-        # ran after the download, the two raced over one directory and the
-        # download won: measured on an installed machine 2026-09-19,
-        # `pkm upgrade forge --yes` exited 0 saying no pre-upgrade copy of
-        # 1.0.0-241 was available, because the cached archive it would have
-        # copied had already been replaced by 1.0.0-245's bytes. Release-
-        # qualified cache names (see repo.download_package) stop the two
-        # colliding; taking the copy first means the order no longer has to be
-        # reasoned about at all. Missing archive → rollback unavailable for
-        # this package, said on this step.
-        rollback_saved = _save_rollback_archive(
-            installed_pkg["name"],
-            installed_pkg["version"],
-            installed_pkg.get("release", 1),
-        )
-
+        rollback_saved = rollback_copies[installed_pkg["name"]]
         if remote_pkg.get("local_archive"):
             # The file was checked (identity, trust, direction, dependencies)
             # before the plan; its sha256 rides into the install-time re-hash.
@@ -4458,27 +4421,6 @@ def cmd_upgrade(db, args):
         rollback_archive, rollback_sha = (
             rollback_saved if rollback_saved is not None else (None, None)
         )
-        if rollback_archive is None:
-            # SAY IT, ON THE STEP IT APPLIES TO. Writing nothing is the right
-            # answer when no archive of the replaced release is cached — but
-            # writing nothing SILENTLY leaves a person believing the rollback
-            # cache covers this step, which is the same mistake in a quieter
-            # voice. The line names the release so it cannot be mistaken for a
-            # different step's.
-            #
-            # This USED to be the ordinary case, because the download had
-            # already overwritten the outgoing release's archive by the time
-            # this ran. It is not ordinary any more: the copy is taken before
-            # the download and the two releases no longer share a filename. It
-            # remains an INFO line rather than a warning because the cases that
-            # still reach it are legitimate — the package was installed from a
-            # local archive that was never cached, or `pkm cache clean` removed
-            # it — and none of them is something the person did wrong.
-            emit_info(
-                f"no pre-upgrade copy of {installed_pkg['name']} "
-                f"{txn.format_vr(installed_pkg)} was available; rollback for "
-                f"this step relies on the chronicle restore point"
-            )
 
         if remote_pkg.get("local_archive"):
             _, refusal = archive_preflight(
