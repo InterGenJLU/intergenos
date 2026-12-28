@@ -3779,6 +3779,42 @@ class CapitalizedFollowUpTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(depends_on_an_earlier_turn(message), carried)
 
+    def test_this_alone_is_the_machine_where_the_question_names_the_system(self):
+        for message in (
+                "what version of InterGenOS is this?", "what version of intergenos is this?",
+                "Which version of InterGenOS is this", "which release is this?",
+                "which release of InterGenOS is this?", "what OS is this?", "what os is this exactly?",
+                "what operating system is this?", "what distro is this?", "what linux is this?",
+                "what kind of linux distribution is this?", "what kernel is this running?",
+                "what desktop is this?", "what desktop environment is this?",
+                "what kind of computer is this?", "what laptop is this?", "what kind of laptop is this?",
+                "is this InterGenOS R001.5?", "is this intergenos?", "is this Debian?", "is this debian?",
+                "is this based on arch?", "is this a laptop?", "is this running wayland?", "is this still gnome?",
+                "is this Debian or Arch?", "is this Debian-based?",
+                "is this a rolling release?", "is this a real operating system?", "is this a gaming laptop?",
+                "what processor is in this?", "which cpu does this have?", "how much RAM does this have?",
+                "how much memory is in this?", "how many cores does this have?",
+                "what graphics card is in this?", "how much storage does this have?"):
+            with self.subTest(message=message):
+                self.assertFalse(depends_on_an_earlier_turn(message))
+
+    def test_a_name_with_a_capital_inside_is_a_name(self):
+        for message in ("is that in LibreOffice?", "does this need NetworkManager?", "is that part of InterGenOS?"):
+            with self.subTest(message=message):
+                self.assertFalse(depends_on_an_earlier_turn(message))
+
+    def test_what_was_spoken_of_is_still_carried(self):
+        for message in (
+                "what version is this?", "which version is that?", "what is this?", "is this safe?",
+                "what does this mean?", "how do I fix this?", "is this a bug?", "is this the right one?",
+                "what is this for?", "how much space does it need?", "how much memory does it use?",
+                "what processor does it need?", "is that a distro?", "why is this so slow?",
+                "does this work on a laptop?", "how do I open this?", "can I delete this?",
+                "is this the system's fault?", "is this a system file?", "is this a desktop icon?",
+                "is this a good release of it?", "is this the right driver?", "what else is in this?", "who made this?"):
+            with self.subTest(message=message):
+                self.assertTrue(depends_on_an_earlier_turn(message))
+
 
 # ── a completed state reported on a turn that ran nothing ────────────────────
 # Seven sentences that report the state an act would have left, each the

@@ -465,7 +465,7 @@ _THIS_MACHINE_WORDS = frozenset({
 # unrelated how-to page while its lower-case twin was held as the follow-up it
 # is.
 _NAMES_ITS_OWN_SUBJECT = re.compile(r"[/~]\S|\.\w{2,4}\b")
-_CAPITALIZED_NAME = re.compile(r"\b[A-Z][a-z]+\b")
+_CAPITALIZED_NAME = re.compile(r"\b[A-Z][a-z]+(?:[A-Z][A-Za-z]*)?\b")
 _FIRST_WORD = re.compile(r"^\W*[A-Za-z']+")
 
 
@@ -475,6 +475,26 @@ _FIRST_WORD = re.compile(r"^\W*[A-Za-z']+")
 # system" was taken for a follow-up and stood every code-owned route aside.
 _DETERMINER_NAMES_THE_MACHINE = re.compile(
     r"\b(?:this|that)\s+(?:machine|system|computer|pc|box|laptop|desktop)\b",
+    re.IGNORECASE)
+
+
+# "this" with no word behind it is the machine too, where the question itself
+# names the system, its release or a part of the machine: "which release is
+# this?", "what processor is in this?", "is this Debian?". Behind an answer
+# about the free space each of them went to a model with nothing read, which
+# named another release and another maker's processor (measured on a laptop,
+# 2026-12-28). "What version is this?" names none of these and stays with the
+# talk: the version of what was spoken of.
+_A_SYSTEM = (r"(?:os|operating system|distro|distribution|release|kernel|desktop(?: environment)?|"
+             r"computer|machine|laptop|notebook|pc|system|(?:gnu/?)?linux|intergen ?os)")
+_A_PART = (r"(?:ram|memory|storage|(?:hard |free |disk )?(?:disk|drive|space)|processors?|cpus?|cores?|gpus?|"
+           r"graphics(?: cards?)?|video cards?|battery|screen|display|bios|firmware)")
+_THIS_IS_THE_MACHINE = re.compile(
+    rf"\b(?:what|which)\b(?: [\w.-]+){{0,4}} {_A_SYSTEM} is this(?= (?:running|on|based on|again|please|then|exactly)\b|[\s?!.]*$)"
+    rf"|\bis this(?: (?:an?|the|really|actually|still|already|running|based on))*(?: [\w-]+)? (?:{_A_SYSTEM}|debian|ubuntu|fedora|arch|"
+    r"mint|suse|red hat|windows|gnome|kde|plasma|wayland|x11|xorg)"
+    r"(?=(?:-based)?(?: r?\d[\w.]*)?(?: (?:or|and|then|please|running|based)\b|[\s?!.]*$))"
+    rf"|\b{_A_PART}(?: (?:is|are|do|does|has|have|there))+ (?:in |on |inside )?this(?= have\b| got\b|[\s?!.]*$)",
     re.IGNORECASE)
 
 
@@ -499,6 +519,7 @@ def depends_on_an_earlier_turn(text: str) -> bool:
     if _BACK_REFERENCE.search(text):
         return True
     text = _DETERMINER_NAMES_THE_MACHINE.sub("the machine", text)
+    text = _THIS_IS_THE_MACHINE.sub(lambda found: re.sub(r"(?i)\bthis\b", "the machine", found[0]), text)
     words = re.findall(r"[a-zA-Z']+", text.lower())
     if not words:
         return False
