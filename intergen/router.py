@@ -8542,6 +8542,8 @@ _DA_ENCRYPTION_RE = re.compile(
     r"|\b(?:is|do\s+i\s+have|have\s+i\s+got|does\s+(?:this|my)\s+\w+\s+(?:have|use))"
     r"\s+(?:\w+\s+){0,2}?(?:full[\s-]+)?(?:disk|drive|root|storage)\s+encryption\b",
     re.IGNORECASE)
+_FIREWALL_PRESENT = re.compile(
+    r"(?:(?:do (?:i|we)|does (?:my|this) (?:machine|computer|pc|laptop|system)) have|is there) a firewall")
 _DA_FIREWALL_RE = re.compile(
     r"\bis\s+(?:the|my|a|this\s+(?:machine|computer|system)(?:'?s)?)\s+firewall\s+"
     r"(?:on|off|enabled|disabled|active|running|up|working|turned\s+on|set\s+up|"
@@ -19666,6 +19668,19 @@ class ConversationRouter(RouterInterface):
         local = self._try_direct_local(user_input, t0, never_given=never_given)
         if local is not None:
             return local
+        # Keep the full drive inventory and service status first. A missing
+        # reading must not become a guess about the person's protections.
+        from intergen.class_routes import asked, disks
+        query = original_input or text
+        if not getattr(self, "_turn_forbids_tools", False):
+            state = disks.encryption(query)
+            if state is None and _FIREWALL_PRESENT.fullmatch(asked.in_short(query)):
+                state = ("I couldn't read the firewall status, so check it in a terminal "
+                         "with `systemctl status nftables.service`.")
+            if state:
+                return self._direct_answer_result(
+                    user_input, state, "security_posture", "local", t0,
+                    AnswerLinkage(kind="code", renderer="security_posture"))
         return self._try_direct_external(user_input, original_input, t0, turn)
 
     def _personal_schedule(self, text: str, t0: float) -> RouteResult:

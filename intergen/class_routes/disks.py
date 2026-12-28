@@ -37,6 +37,25 @@ from intergen.disk_usage import DiskUsageReport, FilesystemTotals, human_size
 from intergen.llm import TurnStopped, bound_turn_stop
 from intergen.readings import attached, mounts
 
+_ROOT = Path("/")
+_ENCRYPTION = asked.frames(
+    r"(?:disk|hard disk|drive|hard drive|ssd|storage|root filesystem|root partition|system drive|system disk)",
+    r"is (?:my|our|the|this) {thing} encrypted",
+    r"is (?:full[- ]|my |the )?{thing} encryption (?:on|enabled|active)",
+    r"(?:do i have|does {machine} (?:have|use)) (?:full[- ])?{thing} encryption")
+
+
+def encryption(typed: str) -> str | None:
+    """A narrower answer when the full drive inventory could not be read."""
+    if not _ENCRYPTION.fullmatch(asked.in_short(typed)):
+        return None
+    encrypted = mounts.root_luks(_ROOT)
+    if encrypted is None:
+        return "I couldn't tell whether the root filesystem uses LUKS, so check the drive layout with `lsblk -f`."
+    state = "uses LUKS encryption" if encrypted else "has no LUKS mapping"
+    return f"The root filesystem {state}, but I couldn't check the other mounts."
+
+
 WALK_S = 15.0
 _DEEPEST = 64
 _NEARLY = 90
