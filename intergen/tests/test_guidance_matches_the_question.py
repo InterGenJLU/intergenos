@@ -66,6 +66,36 @@ def test_other_password_questions_get_no_sudoers_rule(router, question):
 
 
 @pytest.mark.parametrize("question", [
+    "How do I sign in without a password?",
+    "How can I log in without a password?",
+    "How do I sign in automatically?",
+    "How do I enable automatic login?",
+])
+def test_automatic_login_explains_access_and_what_stays_locked(router, question):
+    entry, _ = router._howto.retrieve(question)
+    assert entry and entry.id == "users-automatic-login"
+    text = reply(router, question)
+    assert entry.answer in text
+    for wording in ("Settings → System → Users", "Unlock", "Automatic Login",
+                    "anyone", "your files", "passphrase", "keyring password"):
+        assert wording in text, question
+    assert not router._conv.pending_action_offer
+
+
+@pytest.mark.parametrize("question", [
+    "How do I change the password I sign in with?",
+    "How do I use sudo without a password?",
+    "How do I sign in to a website without a password?",
+    "How do I log in automatically with SSH?",
+    "How do I turn off automatic login?",
+    "How do I unlock my screen without a password?",
+])
+def test_other_account_questions_are_not_instructions_to_enable_automatic_login(router, question):
+    entry, _ = router._howto.retrieve(question)
+    assert not entry or entry.id != "users-automatic-login"
+
+
+@pytest.mark.parametrize("question", [
     "How do I make the text bigger and easier to read?",
     "How do I make desktop text larger?",
     "Where is Large Text in Settings?",

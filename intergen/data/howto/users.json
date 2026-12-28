@@ -315,6 +315,21 @@
     "requires": []
   },
   {
+    "id": "users-automatic-login",
+    "domain": "users",
+    "triggers": [
+      "how do I sign in without a password?",
+      "how do I log in without typing my password",
+      "how do I turn on automatic login",
+      "how can I sign in automatically when my computer starts",
+      "how do I log in automatically at startup",
+      "how do I enable automatic login for my account"
+    ],
+    "answer": "Open **Settings → System → Users**, click **Unlock** and enter an administrator's password if asked. Turn on **Automatic Login** for your account. This signs you in at startup without asking for your login password, so anyone who starts the computer can access your files. An encrypted system disk still asks for its passphrase first. If your saved passwords are locked, the first app that needs one may ask for your keyring password, usually your login password.",
+    "doc_source": "GNOME Settings 49 cc-system-panel.ui, cc-users-page.ui and cc-user-page.ui, GNOME Help user-autologin.page, docs/users/full-disk-encryption.md, GNOME Keyring login prompt",
+    "requires": []
+  },
+  {
     "id": "users-admin-account",
     "domain": "users",
     "triggers": [

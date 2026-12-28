@@ -419,6 +419,9 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "everyday-import-bookmarks": (r"bookmarks?|favou?rites|import(?=.*\b(?:chrome|edge|browser)\b)", r"delete|remove|toolbar|bar|add|make|create"),
     "everyday-sign-a-pdf": (r"sign(?=.*\b(?:pdfs?|documents?|forms?|contracts?|letters?)\b)|signature", r"verify|gpg|key|keys|package|signing|email|out"),
     "igos-assistant-mail": (r"e-?mails?|mails?|inbox", r"set\s?up|configure|server|address|thunderbird|write|draft|reply|password|spam|account|program|app|application"),
+    "users-automatic-login": (
+        r"auto(?:matic)?[ -]?(?:log|sign)[ -]?in|(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password)",
+        r"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|disable|stop|off"),
     "users-groups-password": (
         r"groups?|username|(?:chang(?:e|ing)|(?:re)?set(?:ting)?|update|replace)\b.*\bpasswords?|passwords? (?:change|reset)",
         r"root|wi-?fi|wireless|e-?mail|browser|generate|strong|router|network|website|saved|"
