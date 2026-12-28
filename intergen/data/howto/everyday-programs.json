@@ -51,8 +51,8 @@
       "what if Thunderbird cannot detect my mail provider automatically",
       "what do I type if my email provider is not detected"
     ],
-    "answer": "Open **Thunderbird** and enter your name and email address. If Thunderbird cannot find your provider, choose **Configure manually**. Copy the server names, ports and security settings from your provider’s instructions. Use **IMAP** or **POP3** for incoming mail and **SMTP** for outgoing mail. Enter your password only in Thunderbird.",
-    "doc_source": "Thunderbird omni.ja, accountSetup.ftl, accountHub.ftl and accountSetup.js",
+    "answer": "Open **Thunderbird Mail** and, if the setup form is missing, choose **New Account → Email** from the app menu. Enter your name and email address, then click **Continue**. If Thunderbird cannot find your settings, click **Configure manually**. Use your provider’s incoming **IMAP** or **POP3** and outgoing **SMTP** details, including server names, ports, security settings and usernames. Click **Re-test**, check the results, then click **Done** and sign in when prompted.",
+    "doc_source": "Thunderbird 140 appmenu.ftl, messenger.xhtml, accountSetup.xhtml, accountSetup.js and accountSetup.ftl",
     "requires": []
   },
   {
@@ -205,8 +205,8 @@
       "how do I import my passwords from Chrome",
       "how do I switch from Chrome to Firefox"
     ],
-    "answer": "If the other browser is on this computer, open the menu at the top right of **Firefox**, choose **Settings**, and under **Import Browser Data** click **Import Data**. Choose which available data to import. Firefox offers bookmarks, saved passwords, browsing history and form autofill when the source browser provides them.\n\nIf the bookmarks are on another computer, export them there as an HTML file (in Chrome: **Bookmark Manager**, then **Export bookmarks**) and copy that file here. In Firefox press **Ctrl+Shift+O**, open **Import and Backup** and choose **Import Bookmarks from HTML…**.",
-    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; Firefox migrationWizard.ftl",
+    "answer": "In **Firefox**, open the top-right menu, select **Settings** and click **Import Data** under **Import Browser Data**. Select the browser, choose the items you want and click **Import**. Bookmarks, history and form autofill are options when the source browser provides them. For bookmarks exported on another computer, copy the file here and choose **Bookmarks from HTML file** in the wizard. Firefox on Linux cannot import passwords directly from Chrome, but the wizard offers **Passwords from CSV file** for a password export you keep private.",
+    "doc_source": "Firefox 140 ESR preferences.ftl, migrationWizard.ftl, migration-wizard.mjs, ChromeMigrationUtils.sys.mjs and ChromeProfileMigrator.sys.mjs",
     "requires": []
   },
   {
@@ -219,8 +219,8 @@
       "how do I fill in and sign a form",
       "can I sign a contract on this computer"
     ],
-    "answer": "Open the PDF in Firefox: in Files, right-click it, choose Open With…, and select Firefox. Click Add signature in the PDF toolbar, type or draw your name (or choose an image), place it, then click Download to save a copy. The Text tool lets you add words. This is a visible mark, not a certificate-based digital signature; LibreOffice has a separate File → Digital Signatures menu for certificate signing.",
-    "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; LibreOffice; Firefox pdfviewer/viewer.ftl",
+    "answer": "In **Files**, right-click the PDF, choose **Open With…** and select **Firefox**. Use **Text** to fill in words and select **Add signature → Add new signature** to make a visible signature. Choose **Type**, **Draw** or **Image**, add your name or image, click **Add** and position the signature. Click **Save** to download the edited copy to your download folder or choose where to save it if Firefox asks. A visible signature does not provide certificate-based signing.",
+    "doc_source": "Firefox 140 ESR PdfJsDefaultPrefs.js, pdfjs viewer.html, viewer.ftl and viewer.mjs, GNOME Help files-open.page",
     "requires": []
   },
   {
@@ -236,8 +236,8 @@
       "which is incoming and which is outgoing in Thunderbird",
       "do I use SMTP to send or receive email"
     ],
-    "answer": "In **Thunderbird**, use **IMAP** for incoming mail to keep messages and folders in sync with the server. **POP3** is another incoming option if your provider offers it. **SMTP** sends outgoing mail. Check your provider’s settings for the exact server names, ports and connection security.",
-    "doc_source": "Thunderbird omni.ja, accountSetup.js and accountcreation/accountHub.ftl",
+    "answer": "In **Thunderbird**, **IMAP** keeps incoming messages and folders in sync with the server. **POP3** downloads messages to your computer and has separate settings for leaving copies on the server. **SMTP** sends outgoing mail. Use the server names, ports and security settings from your email provider.",
+    "doc_source": "Thunderbird accountSetup.ftl, accountSetup.js and accountHub.ftl",
     "requires": []
   },
   {
@@ -250,8 +250,8 @@
       "how can I undo closing a browser tab",
       "can I bring back a tab I closed"
     ],
-    "answer": "In **Firefox**, open **History → Recently Closed Tabs** and choose the page you want. For the most recent one, right-click a tab and choose **Reopen Closed Tab**.",
-    "doc_source": "Firefox browser/omni.ja, menubar.ftl, tabContextMenu.ftl and browser.xhtml",
+    "answer": "In **Firefox**, press **Ctrl+Shift+T** to bring back the last tab you closed. To pick a specific tab, open the top-right menu and choose **History → Recently closed tabs**. On the menu bar the same list is under **History → Recently Closed Tabs**.",
+    "doc_source": "Firefox 140 ESR browser.xhtml, appmenu.ftl, menubar.ftl, tabContextMenu.ftl and shortcut strings",
     "requires": []
   }
 ]

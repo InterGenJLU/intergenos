@@ -393,7 +393,7 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "desktop-full-screen": (r"full\s?-?screen", r"game|record\w*|screenshot|resolution"),
     "desktop-alert-sound": (r"beep\w*|(?:alert|system|error|warning)\s+(?:sounds?|noises?)|ding\w*", r"bios|fan|start-?up|boot|smoke|speaker\s+test"),
     "system-backup-schedule": (r"chronicle|backups?|back(?:s|ed)? up", r"install|update|upgrade|remove|uninstall|restore|recover|deleted|last backup|back up now|phone"),
-    "system-backup-location": (r"chronicle|backups?|backed up", r"install|update|upgrade|uninstall|delete|remove|restore|recover|schedule|skip|exclude|phone"),
+    "system-backup-location": (r"chronicle|backups?|backed up", r"install|update|upgrade|uninstall|delete|remove|restore|recover|schedule|skip|exclude|phone|what(?: is|['’]s) chronicle (?:used )?for"),
     "hw-automatic-sleep": (r"sleep\w*|suspend\w*", r"display|blank|monitor|disk|hibernate|hibernation|lid|accounts?|process|service|tabs?|apps?|stop|prevent|off|disable|never|won.t|can.t"),
     "net-browse-share": (r"shar(?:e|ed|es)|samba|smb|network folder", r"let|give|publish|make available|tv|television|nfs|printer|screen|share my|stop sharing"),
     "net-share-one-folder": (r"samba|(?:shar(?:e|ed|ing)|access)\b.*\bfolders?|folders?\b.*\b(?:shar(?:e|ed|ing)|access)", r"tv|television|stream|nfs|screen|printer|photo sharing|password|internet connection|open|browse|into|connect|address|stop|disable|remove|access (?:a |the )?shared"),

@@ -94,8 +94,8 @@
       "does Steam run Windows games",
       "what does Steam Play use Proton for"
     ],
-    "answer": "In **Steam**, look for the game in your library. **Proton** helps games made for Windows run on Linux, and Steam manages its own Proton downloads. Compatibility varies by game. If you need Steam, the helper package is installed with `sudo pkm install steam` and you review the vendor license before continuing.",
-    "doc_source": "packages/extra/gaming/build.sh; packages/extra/steam/package.yml",
+    "answer": "Steam uses **Proton** to run Windows games on Linux, and compatibility varies by game. Steam downloads and manages its own Proton builds. If you need Steam, open **Terminal** and run `sudo pkm install steam`. This installs a helper that downloads the Steam client from Valve. Review the Steam Subscriber Agreement when prompted and continue only if you accept it.",
+    "doc_source": "packages/extra/gaming/build.sh, packages/extra/steam/build.sh and pkm/cli.py _proprietary_install",
     "requires": []
   }
 ]

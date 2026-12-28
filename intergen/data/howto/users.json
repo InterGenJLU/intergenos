@@ -325,8 +325,8 @@
       "what is a standard user account",
       "how is an administrator different from a regular user"
     ],
-    "answer": "In **Settings → System → Users**, a standard account is a good choice for someone who only needs their own files and apps. **Administrator** gives that person a way to make system-wide changes, including installing software. Administrators belong to the `wheel` group and can use `sudo` with their own password.",
-    "doc_source": "gnome-users-panel.desktop; GNOME Settings user panel; packages/core/sudo/build.sh; installer/backend/users.py",
+    "answer": "Open **Settings → System → Users** and select the account. Choose a standard account for someone who only needs their own files and apps. Turning on **Administrator** requests membership in the wheel group. Its members can use `sudo` with their own password to make system-wide changes, including installing software. Give this access only to someone you trust.",
+    "doc_source": "GNOME Settings 49 cc-user-page.ui, packages/desktop/accountsservice/build.sh, packages/core/sudo/build.sh and installer/backend/users.py",
     "requires": []
   }
 ]

@@ -215,8 +215,8 @@
       "how do I minimize all windows",
       "where did my window go"
     ],
-    "answer": "Hold **Alt** and press **Tab** to go from one open program to the next. Press **Super**, the key with the Windows logo on most keyboards, to see all open windows, and click the one you want.\n\nSuper+D shows the desktop; press the same keys again to bring the windows back.",
-    "doc_source": "GNOME Shell 49 keybindings; config/gsettings/92_intergenos-desktop.gschema.override; config/gsettings/92_intergenos-desktop.gschema.override",
+    "answer": "Hold **Alt** and press **Tab** to cycle through open programs. Press **Super** (the Windows logo key on many keyboards) to see windows on this workspace, then click the one you want. If the window is on another workspace, use **Super+Page Up** or **Super+Page Down** to switch workspaces.\n\n**Super+D** shows the desktop, and you can press the same keys again to bring the windows back.",
+    "doc_source": "GNOME Shell 49 overview, GNOME Help shell-windows-switching, docs/users/desktop-experience.md and config/gsettings/92_intergenos-desktop.gschema.override",
     "requires": []
   },
   {
@@ -263,8 +263,8 @@
       "how do I get a taskbar",
       "how do I add an app to my favorites"
     ],
-    "answer": "Press **Super+A** to see all your programs, right-click the one you want and choose Pin to Dock. In the dock, right-click and choose Unpin to remove it. Super is the key with the Windows logo on most keyboards.\n\nTo hide, move or shrink the dock, open **Extensions** from your apps and then the settings of **Dash to Dock**: **Intelligent autohide** hides the dock while a window is in its place.\n\nFor no dock at all, or for a taskbar with a start menu, open **InterGenOS Welcomer** and choose another arrangement on its **Layout** page.",
-    "doc_source": "GNOME Shell 49; dash-to-dock settings; assets/intergen-welcome/intergen-welcome.py; Dash to Dock, docking.js",
+    "answer": "Press **Super+A** to see all your programs, right-click an app and choose **Pin to Dock** in the default dock layout. To remove it from the dock, right-click its icon and choose **Unpin**. In **Extensions**, open the settings for **Dash to Dock** and select **Position and size**. Use **Position on screen** to move it, **Dock size limit** to shrink it or **Intelligent autohide** to hide it when it gets in the way.\n\nFor a different layout, use **Next** in **InterGenOS Welcomer** to reach **Layout** and choose **GNOME top bar** for no dock or **Windows-style taskbar** for a taskbar with a start menu.",
+    "doc_source": "Dash to Dock docking.js, appIcons.js and Settings.ui, GNOME Extensions extension-row.ui, assets/intergen-welcome/intergen-welcome.py",
     "requires": []
   },
   {
@@ -294,8 +294,8 @@
       "how do I right-click with the touchpad",
       "how do I stop the touchpad while I type"
     ],
-    "answer": "Open **Settings → Mouse & Touchpad** and choose **Touchpad** at the top: the switch there turns it off and on. If you turn the touchpad off, use a mouse or the keyboard's Tab and Space keys to return to the switch.\n\nThe same page has **Tap to Click**, **Disable Touchpad While Typing** and **Secondary Click**, which sets how a right click is made.",
-    "doc_source": "GNOME Settings 49, Mouse & Touchpad; GNOME Help, keyboard-nav.page",
+    "answer": "Open **Settings → Mouse & Touchpad** and choose **Touchpad** at the top. The switch turns it off or on. If it is off, use a mouse or the keyboard’s Tab and Space keys to reach and toggle the switch. The same page has **Tap to Click** and **Disable Touchpad While Typing**. For a right click, select **Two Finger Push** under **Secondary Click** and press with two fingers.",
+    "doc_source": "GNOME Settings 49 cc-mouse-panel.ui and GNOME Help keyboard-nav.page",
     "requires": []
   },
   {
@@ -329,8 +329,8 @@
       "how do I put an emoji in a message",
       "is there an emoji keyboard"
     ],
-    "answer": "Open **Characters** from your apps, search for the emoji or the sign, click it and choose **Copy Character**, then paste it with **Ctrl+V**. In programs that support it, press Ctrl+; to open the emoji picker where you type.\n\nFor letters with accents, open **Settings → Keyboard → Compose Key** and choose a key for it. Then press that key, `'` and `e`, one after the other, for é, or that key, `=` and `e` for €.\n\nIf you often write in another language, add its keyboard on the same page.",
-    "doc_source": "GNOME Characters; GNOME Settings 49, Keyboard; /usr/share/X11/locale/en_US.UTF-8/Compose; GNOME Help, tips-specialchars.page",
+    "answer": "Open **Characters** from your apps, search for the symbol or emoji, click it and choose **Copy Character**. Paste it with **Ctrl+V**. In apps that support it, **Ctrl+;** opens an emoji picker.\n\nFor accents, open **Settings → Keyboard → Compose Key**, turn it on and choose a key you can spare. Press and release that key, then type an apostrophe and **e** for é, or **=** and **e** for €.",
+    "doc_source": "GNOME Characters character_dialog.ui, GNOME Settings 49 cc-keyboard-panel.ui and cc-xkb-modifier-page.ui, GNOME Help tips-specialchars.page, /usr/share/X11/locale/en_US.UTF-8/Compose",
     "requires": []
   },
   {
@@ -407,8 +407,8 @@
       "how do I type an acute accent on e",
       "how do I use a compose key to type accents"
     ],
-    "answer": "Open **Settings → Keyboard → Compose Key** and choose a key you can spare. To type **é**, press and release your Compose key, then type an apostrophe and the letter **e**.",
-    "doc_source": "GNOME Settings keyboard panel; X11 locale en_US.UTF-8 Compose table",
+    "answer": "Open **Settings → Keyboard → Compose Key**, turn it on and choose a key you can spare. To type **é**, press and release your Compose key, then type an apostrophe and the letter **e**.",
+    "doc_source": "GNOME Settings 49 cc-keyboard-panel.ui and cc-xkb-modifier-page.ui, GNOME Help tips-specialchars.page, /usr/share/X11/locale/en_US.UTF-8/Compose",
     "requires": []
   }
 ]

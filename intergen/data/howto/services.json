@@ -200,8 +200,8 @@
       "where do I enable the SSH server",
       "how do I enable remote login on my computer"
     ],
-    "answer": "In **InterGenOS Welcomer**, open **Enable Services** and turn on remote login (SSH) only if you need it. Check the sign-in method the switch shows. With an SSH key set up for your account, the server accepts keys only. Otherwise it allows your account password, so use a strong one. Root cannot log in over SSH.",
-    "doc_source": "docs/users/security-defaults.md, Remote Login Posture",
+    "answer": "Open **InterGenOS Welcomer** and click **Next** until you reach **Enable Services**. Check the sign-in method shown under **Enable SSH Server** before you turn it on. Enabling it opens port 22 for incoming connections and asks for administrator approval. If passwords are accepted, use a strong one. When the switch says only SSH keys are accepted, you need the matching key on the other computer, and the default configuration blocks root login either way.",
+    "doc_source": "assets/intergen-welcome/intergen-welcome.py and intergen-welcome-privhelper, packages/core/openssh/build.sh and docs/users/security-defaults.md",
     "requires": []
   }
 ]

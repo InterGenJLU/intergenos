@@ -524,8 +524,8 @@
       "do I have any new emails",
       "send an email to my boss"
     ],
-    "answer": "I cannot open your Thunderbird inbox or webmail, and I cannot send mail for you. If you save one message as a small text or .eml file in your home folder and tell me its path, I can read that file when you ask. You can ask me to open Thunderbird, or press Super and type Thunderbird. I can draft a message for you to check and send yourself.",
-    "doc_source": "intergen/tools: the assistant has no tool for mail; intergen/tools/read_file.py; thunderbird.desktop",
+    "answer": "I cannot open individual messages in your inbox or webmail, and I cannot send mail for you. I can open **Thunderbird Mail** or help draft a reply for you to send. To share one message, select it in Thunderbird and press **Ctrl+S** to save it as an **.eml** file in your home folder. If it is readable and no larger than 1 MiB, tell me its path and ask me to read the raw text.",
+    "doc_source": "Thunderbird messenger.xhtml and saveAsFileCmd.key, intergen/tools/read_file.py, intergen/tools/open_application.py and the installed Thunderbird desktop entry",
     "requires": []
   },
   {
@@ -557,8 +557,8 @@
       "what is Chronicle for",
       "what does Chronicle do here"
     ],
-    "answer": "Open **Chronicle** to check your backups. It keeps system settings and restore points locally. For personal files, it saves versions of home folders hourly while the configured external backup drive is connected. Open **Terminal** and run `chronicle status` to check the target and when the last backups ran.",
-    "doc_source": "chronicle(1), chronicled(8) and org.intergenos.Chronicle.desktop",
+    "answer": "Open **Chronicle** to check which backups are available. It keeps system settings and package state on the computer. A restore point records the package database and the files a package operation is about to change. For personal files, Chronicle normally saves home folders hourly while the configured external drive is attached. Open **Terminal** and run `chronicle status` to check the backup drive and when each backup last ran.",
+    "doc_source": "assets/intergenos-backup/man/chronicle.1, chronicled(8) and org.intergenos.Chronicle.desktop",
     "requires": []
   },
   {
@@ -572,8 +572,8 @@
       "how can you help me get started on this computer",
       "what can I ask you after installing InterGenOS"
     ],
-    "answer": "Open **InterGenOS Welcomer** to review desktop choices and **Settings** for your accounts. You can ask me how to connect to Wi-Fi, find an app or check free space. Try asking “How much disk space is free?” or “How do I install Firefox?” You get a chance to review a software installation before giving approval.",
-    "doc_source": "docs/users/intergen.md; docs/users/desktop-experience.md; intergen-welcome.desktop",
+    "answer": "Open **InterGenOS Welcomer** for desktop choices and **Settings → System → Users** for local accounts. I can help you connect to Wi-Fi, find a program or check free space. Try asking “How much disk space is free?” or “How do I install Firefox?” If you ask me to install software, I show you the proposed change for approval first.",
+    "doc_source": "docs/users/intergen.md, docs/users/desktop-experience.md, intergen-welcome.desktop and gnome-users-panel.desktop",
     "requires": []
   },
   {

@@ -305,7 +305,7 @@ def test_firewall_state_is_not_an_explanation_of_its_purpose(corpus):
     ("desktop-switch-windows", "press the same keys again"),
     ("desktop-touchpad", "Tab and Space"),
     ("everyday-import-bookmarks", "when the source browser provides them"),
-    ("everyday-sign-a-pdf", "Download"),
+    ("everyday-sign-a-pdf", "Save"),
     ("igos-assistant-mail", ".eml"),
 ])
 def test_instructions_name_the_available_controls(corpus, key, words):
