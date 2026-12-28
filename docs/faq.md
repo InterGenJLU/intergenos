@@ -26,7 +26,7 @@ When you run pkm sync, your machine fetches the InterGenOS.db index and verifies
 If you encounter a signature verification failure or a persistent hash mismatch, **halt installations**. This indicates either a corrupted download or a compromised upstream source (a security incident). Check your network, and if the issue persists, contact the maintainers per the [SECURITY.md](../SECURITY.md) guidelines. For more details, see the [Repository Trust Model](repository-trust.md).
 
 **How do I keep my system secure?**
-Regularly run `sudo pkm sync` followed by `sudo pkm upgrade --all`, or by `sudo pkm upgrade --security-only` for the security fixes alone. See the "Keeping Your System Secure and Up To Date" section in the [Getting Started Guide](getting-started.md).
+Regularly run `sudo pkm sync` followed by `sudo pkm upgrade --all`, or by `sudo pkm upgrade --security-only` for the security fixes alone. Both leave a new kernel out and say so: `sudo pkm upgrade --all --allow-kernel-replace` brings it, and a restart starts it. See the "Keeping Your System Secure and Up To Date" section in the [Getting Started Guide](getting-started.md).
 
 ## 3. Boot and Kernel Security
 

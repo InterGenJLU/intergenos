@@ -77,7 +77,8 @@ from source.
 InterGenOS is a **curated rolling** distribution with a single supported line:
 
 - **The latest release is the supported release.** Run `sudo pkm sync` to refresh
-  the index, then `sudo pkm upgrade --all` to install available updates.
+  the index, then `sudo pkm upgrade --all --allow-kernel-replace` to install
+  the available updates, the kernel included, and restart.
   We refresh the installation image at each point release.
 - **No maintenance branches, no backports.** Fixes are not reworked onto older
   releases. Security fixes reach users by advancing the supported line.
