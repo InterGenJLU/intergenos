@@ -58,7 +58,7 @@ class CasTest(unittest.TestCase):
     def test_put_bytes_writes_a_corrupt_existing_blob_again(self):
         payload = b"deduplicated bytes"
         sha = self.store.put_bytes(payload)
-        self.store.begin()
+        self.store = _cas.ContentStore(self.tmp)
         self.store.blob_path(sha).write_bytes(b"corrupt")
 
         self.assertEqual(self.store.put_bytes(payload), sha)
@@ -69,7 +69,7 @@ class CasTest(unittest.TestCase):
         source = Path(self.tmp) / "source"
         source.write_bytes(b"file payload")
         sha = self.store.put_file(source)
-        self.store.begin()
+        self.store = _cas.ContentStore(self.tmp)
         self.store.blob_path(sha).write_bytes(b"corrupt")
 
         self.assertEqual(self.store.put_file(source), sha)

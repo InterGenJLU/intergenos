@@ -9,6 +9,11 @@ sentinel/pkm hook — consume exactly these verbs; the engine holds all policy.
 A request is one JSON line: {"verb": "...", "args": {...}}. The response is one
 JSON line: {"ok": true, "result": ...} or {"ok": false, "error": "..."}.
 
+A request that also carries "progress": true may be sent lines of the form
+{"progress": {"done": 60000, "total": 119697}} ahead of its response, while the
+restore point of a pending transaction is made. A caller that does not ask gets
+the one line, and an engine that does not know the wish sends the one line.
+
 The socket is root-owned, mode 0660, group `chronicle`, so only root and the
 accounts placed in that group can open it at all. Two polkit actions then
 authorize a desktop user's verbs (the recipe ships
@@ -482,6 +487,19 @@ def _listens(conn):
     return lambda: not poller.poll(0)
 
 
+def _teller(conn):
+    """tell(done, total) for the caller at the other end of `conn`. One that
+    does not read its lines misses some: it never holds up the work, and never
+    gets half a line."""
+    poller = select.poll()
+    poller.register(conn, select.POLLOUT)
+
+    def tell(done, total):
+        if dict(poller.poll(0)).get(conn.fileno()) == select.POLLOUT:
+            _send(conn, {"progress": {"done": done, "total": total}})
+    return tell
+
+
 def _handle_conn(engine, conn):
     """Serve one request. Authorization happens AFTER the request is read,
     because which authorization is required depends on the verb — a status read
@@ -526,7 +544,9 @@ def _handle_conn(engine, conn):
         _send(conn, {"ok": False, "error": reason})
         return
 
-    response = dispatch(engine, request, _restorepoint.Waiting(_listens(conn)))
+    response = dispatch(engine, request, _restorepoint.Waiting(
+        _listens(conn),
+        _teller(conn) if request.get("progress") is True else None))
     if tier == "read" and response.get("ok"):
         response = dict(response)
         response["result"] = _redact_for_read(verb, response.get("result"))
@@ -617,8 +637,13 @@ class Client:
         self.socket_path = str(socket_path or _paths.SOCKET_PATH)
         self.timeout = timeout
 
-    def call(self, verb, **args):
-        request = json.dumps({"verb": verb, "args": args}) + "\n"
+    def call(self, verb, *, told=None, **args):
+        """Ask one verb and return the engine's response. `told(done, total)`
+        hears how far the restore point of a pending transaction is, from an
+        engine that says it."""
+        request = {"verb": verb, "args": args}
+        if told is not None:
+            request["progress"] = True
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(self.timeout)
         try:
@@ -630,16 +655,21 @@ class Client:
             s.close()
             raise
         try:
-            s.sendall(request.encode("utf-8"))
+            s.sendall((json.dumps(request) + "\n").encode("utf-8"))
             buf = b""
-            while b"\n" not in buf:
-                chunk = s.recv(65536)
-                if not chunk:
-                    break
-                buf += chunk
+            while True:
+                while b"\n" not in buf:
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                line, _, buf = buf.partition(b"\n")
+                answer = json.loads(line.decode("utf-8").strip() or "{}")
+                if told is None or "progress" not in answer:
+                    return answer
+                told(**answer["progress"])
         finally:
             s.close()
-        return json.loads(buf.decode("utf-8").strip() or "{}")
 
     def available(self):
         """Whether there is an engine to talk to.

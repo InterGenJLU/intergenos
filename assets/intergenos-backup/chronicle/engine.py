@@ -397,15 +397,16 @@ class Engine:
     @contextlib.contextmanager
     def _one_local_version(self, waiting=None):
         """The writing of one version into the machine's own store. Yields
-        confirm, which stands right before the version gets its name: the disk
-        has taken every file, and whoever waits for the version still does.
+        (the store to write to, confirm). confirm() stands right before the
+        version gets its name: the disk has taken every file, and whoever
+        waits for the version still does.
 
         The store is held from before the first write, because a write that
         fails is told to a descriptor that was open by then. Whatever ends the
         version takes back the files it alone brought, so that neither a
         caller that left nor a full disk leaves the system disk fuller."""
-        store = self.local_store
-        store.begin()
+        store = _cas.ContentStore(
+            self.local_root, waiting.in_a_file if waiting else None)
         fd = os.open(self.local_root,
                      os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
 
@@ -415,7 +416,7 @@ class Engine:
                 waiting.still_there()
 
         try:
-            yield confirm
+            yield store, confirm
         except BaseException:
             try:
                 self._discard_unreferenced_blobs(self.local_root, store.brought)
@@ -680,10 +681,10 @@ class Engine:
         mirror_refused = None
         if layer == _paths.LAYER_CONFIG_STATE:
             paths_set = scope or _configstate.DEFAULT_CONFIG_PATHS
-            with self._one_local_version() as confirm:
+            with self._one_local_version() as (store, confirm):
                 vid = _configstate.capture(
-                    paths_set, self.local_root, self.local_store, seq, wall,
-                    reason, store_roots=self._capture_store_roots(),
+                    paths_set, self.local_root, store, seq, wall, reason,
+                    store_roots=self._capture_store_roots(),
                     confirm=confirm,
                 )
         elif layer == _paths.LAYER_RESTORE_POINT:
@@ -697,9 +698,9 @@ class Engine:
                     footprint = _restorepoint.on_demand_footprint(scope, reason)
                 except ValueError as error:
                     raise EngineError(str(error)) from error
-            with self._one_local_version(waiting) as confirm:
+            with self._one_local_version(waiting) as (store, confirm):
                 vid = _restorepoint.capture_from_footprint(
-                    footprint, self.local_root, self.local_store, seq, wall,
+                    footprint, self.local_root, store, seq, wall,
                     confirm=confirm, waiting=waiting,
                 )
         elif layer == _paths.LAYER_USER_DATA:
@@ -728,7 +729,7 @@ class Engine:
             raise EngineError(f"unhandled layer: {layer}")
         if layer in _paths.LOCAL_LAYERS:
             try:
-                mirror_refused = self._mirror_to_target(layer, vid)
+                mirror_refused = self._mirror_to_target(layer, vid, waiting)
             except Exception as mirror_error:
                 try:
                     self._rollback_local_capture(layer, vid)
@@ -821,7 +822,7 @@ class Engine:
                 ) from cap_error
             raise
 
-    def _mirror_to_target(self, layer, version_id):
+    def _mirror_to_target(self, layer, version_id, waiting=None):
         """Copy a local-layer version (manifest + its blobs) to the target when
         one is attached, so the target is a complete recovery source (spec §10:
         config-state + restore-points live local AND on target)."""
@@ -839,7 +840,7 @@ class Engine:
         self._cap_inventory_preflight(target_root)
         try:
             with self._held_target(target_root) as (held, confirm):
-                created = self._copy_to_target(m, held, confirm)
+                created = self._copy_to_target(m, held, confirm, waiting)
         except TargetAbsent as gone:
             # As with a disk that was away from the start: the local version
             # is what the disk's copy is a copy of, and it is kept.
@@ -854,27 +855,27 @@ class Engine:
         )
         self._forget_failure(layer)
 
-    def _copy_to_target(self, m, target_root, confirm):
-        """Write one local version to the backup disk; returns the blobs made."""
-        tstore = _cas.ContentStore(target_root)
+    def _copy_to_target(self, m, target_root, confirm, waiting=None):
+        """Write one local version to the backup disk; returns the blobs made.
+
+        Whoever waits is given a sign of life and is not asked whether it
+        still does: the version has its name, its files were all read while it
+        waited, and the copy is made from them."""
+        tstore = _cas.ContentStore(
+            target_root, waiting.sign_of_life if waiting else None)
         created = tstore.brought
         try:
             for e in m.get("entries", []):
                 if e.get("type") == _manifest.T_FILE and e.get("sha256"):
                     expected = e["sha256"]
                     if not tstore.holds(expected):
-                        data = self.local_store.read_bytes(expected)
-                        actual = _cas.sha256_bytes(data)
-                        if actual != expected:
-                            raise _cas.CorruptBlob(
-                                f"source blob changed while mirroring: expected "
-                                f"{expected}, found {actual}"
-                            )
-                        stored = tstore.put_bytes(data)
+                        # A file of the store may be larger than the memory.
+                        stored = tstore.put_file(
+                            self.local_store.blob_path(expected))
                         if stored != expected:
                             raise _cas.CorruptBlob(
-                                f"target stored source blob as {stored}: expected "
-                                f"{expected}"
+                                f"source blob changed while mirroring: expected "
+                                f"{expected}, found {stored}"
                             )
             _manifest.commit_manifest(target_root, m, confirm)
         except Exception as mirror_error:

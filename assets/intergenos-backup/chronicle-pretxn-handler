@@ -13,6 +13,9 @@ as root during the pkm transaction, so it can write /var/lib/chronicle). Either
 way the restore point lands even when the external target is absent (it falls
 back to the local CAS), so a package transaction is never blocked — and a real
 failure exits non-zero, which pkm reports loudly without blocking (spec §6).
+
+While the files are saved it writes `chronicle: progress DONE TOTAL` on its
+error output, about once a second, for pkm to show.
 """
 
 import json
@@ -24,13 +27,19 @@ import sys
 sys.path.insert(0, "/usr/libexec/chronicle")
 
 
+def _say_how_far(done, total):
+    sys.stderr.write(f"chronicle: progress {done} {total}\n")
+    sys.stderr.flush()
+
+
 def _capture(footprint):
     # Prefer the running engine (single writer, current state).
     try:
         from chronicle import api as _api
         client = _api.Client()
         if client.available():
-            resp = client.call("capture", layer="restore-point",
+            resp = client.call("capture", told=_say_how_far,
+                               layer="restore-point",
                                scope=footprint, reason=footprint.get("reason"),
                                sync=True)
             if not resp.get("ok"):
@@ -41,9 +50,13 @@ def _capture(footprint):
                          f"falling back to in-process local capture\n")
     # Fallback: capture directly against the local store.
     from chronicle import engine as _engine
+    from chronicle import restorepoint as _restorepoint
     eng = _engine.Engine()
+    # pkm ends this helper when it gives up, and the work ends with it.
+    waiting = _restorepoint.Waiting(lambda: True, _say_how_far)
     return eng.capture("restore-point", scope=footprint,
-                       reason=footprint.get("reason"), sync=True)
+                       reason=footprint.get("reason"), sync=True,
+                       waiting=waiting)
 
 
 def main():

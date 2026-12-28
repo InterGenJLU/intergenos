@@ -16,6 +16,8 @@ Paths in the footprint that do NOT exist at capture (a fresh install's not-yet-
 created files) are recorded as absent, so a reversal knows to delete them.
 """
 
+import time
+
 from . import held_open as _held
 from . import manifest as _manifest
 from . import paths as _paths
@@ -37,16 +39,39 @@ class Waiting:
     came after. So `listening()` is asked between files, once more behind the
     last one, and again right before the version gets its name: every file of
     a named version was read while the package manager still waited.
+
+    `tell(done, total)` is for one that asked how far it is. It is told once a
+    second while files are saved, and also while the count stands still: in
+    the middle of a large file, and while the copy goes to a backup disk.
     """
 
-    def __init__(self, listening):
-        self._listening = listening
+    #: Seconds between two lines. The last one, which says "all of them", may
+    #: come right behind another: never more than two in a second.
+    EVERY = 1.0
+
+    def __init__(self, listening, tell=None, clock=time.monotonic):
+        self._listening, self._tell, self._clock = listening, tell, clock
         self._done = self._total = 0
+        self._due, self._told = clock() + self.EVERY, False
 
     def at(self, done, total):
         """`done` of `total` files are saved. Raises CallerGone."""
         self._done, self._total = done, total
         self.still_there()
+        self.sign_of_life(last=done == total)
+
+    def in_a_file(self):
+        """A piece of a file was read or written. Raises CallerGone."""
+        self.still_there()
+        self.sign_of_life()
+
+    def sign_of_life(self, last=False):
+        now = self._clock()
+        if self._tell is None or (now < self._due
+                                  and not (last and self._told)):
+            return
+        self._due, self._told = now + self.EVERY, True
+        self._tell(self._done, self._total)
 
     def still_there(self):
         if not self._listening():

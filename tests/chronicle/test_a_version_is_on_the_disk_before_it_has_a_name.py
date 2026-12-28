@@ -244,10 +244,10 @@ def test_a_file_the_disk_can_not_read_any_more_is_written_again(machine, monkeyp
     lost, real = machine.stored("003"), cas.sha256_file
     before = lost.stat().st_ino
 
-    def unreadable(path):
+    def unreadable(path, *tick):
         if os.path.exists(path) and os.stat(path).st_ino == before:
             raise OSError(errno.EIO, os.strerror(errno.EIO))
-        return real(path)
+        return real(path, *tick)
 
     monkeypatch.setattr(cas, "sha256_file", unreadable)
     version = machine.take()
@@ -259,7 +259,7 @@ def test_a_failure_that_says_nothing_of_the_file_is_no_reason_to_write_it_again(
     sha = store.put_bytes(b"whole")
     before = store.blob_path(sha).stat().st_ino
 
-    def no_descriptor(_path):
+    def no_descriptor(*_):
         raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
 
     monkeypatch.setattr(cas, "sha256_file", no_descriptor)

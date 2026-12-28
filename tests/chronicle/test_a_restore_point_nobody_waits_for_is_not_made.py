@@ -129,10 +129,10 @@ def test_a_caller_that_leaves_leaves_no_restore_point_and_no_file(machine, monke
         caller.wait()
     assert versions(machine) == []
     assert list(machine.local_store.iter_blobs()) == [], "what it brought is taken back"
-    assert len(seen) <= number, "it stops at the next file"
+    assert len(seen) == number, "it stops where it is"
     told = [r.getMessage() for r in caplog.records]
     assert told == [f"No restore point was saved: the program that asked for it stopped waiting "
-                    f"after {number} of {FILES} files. Nothing was recorded."]
+                    f"after {number if behind else number - 1} of {FILES} files. Nothing was recorded."]
 
     [answer] = Caller(machine, layer="restore-point", scope=footprint(machine.files), sync=True).answer()
     assert holds(machine, answer["result"]["version_id"]) == {"AFTER"}
@@ -195,15 +195,15 @@ def test_a_restore_point_that_was_named_in_time_is_kept(machine, monkeypatch, tm
     disk.mkdir()
     machine.target_adopt(str(disk))
     caller = Caller(machine, layer="restore-point", scope=footprint(machine.files), sync=True)
-    real = cas.ContentStore.put_bytes
+    real = cas.ContentStore.put_file
 
-    def put_bytes(store, data):
+    def put_file(store, path):
         if caller.ours.fileno() >= 0:
             caller.leave()
             write(machine.files, "AFTER")
-        return real(store, data)
+        return real(store, path)
 
-    monkeypatch.setattr(cas.ContentStore, "put_bytes", put_bytes)
+    monkeypatch.setattr(cas.ContentStore, "put_file", put_file)
     caller.wait()
     [made] = versions(machine)
     assert holds(machine, made["version_id"]) == {"BEFORE"}

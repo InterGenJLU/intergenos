@@ -40,8 +40,8 @@ class CasMirrorIntegrityTest(unittest.TestCase):
     def _target_reads_back_other_bytes(self):
         """A backup disk that does not give back what was written to it."""
         real = _cas.sha256_file
-        return mock.patch.object(_cas, "sha256_file", side_effect=lambda path: (
-            "0" * 64 if "/proc/self/fd/" in str(path) else real(path)))
+        return mock.patch.object(_cas, "sha256_file", side_effect=lambda path, *tick: (
+            "0" * 64 if "/proc/self/fd/" in str(path) else real(path, *tick)))
 
     def _capture(self):
         return self.engine.capture(

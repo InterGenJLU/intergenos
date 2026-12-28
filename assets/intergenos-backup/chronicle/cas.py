@@ -42,13 +42,23 @@ class CorruptBlob(Exception):
     """A blob's bytes do not hash to its name."""
 
 
-def sha256_file(path):
+def sha256_file(path, tick=None):
     """Return the hex sha256 of a file's contents, streamed."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(_CHUNK), b""):
+        for chunk in _chunks(lambda: f.read(_CHUNK), tick):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _chunks(read, tick=None):
+    """What read() gives, piece by piece, until it gives nothing. `tick()` is
+    called for each, so that a file of many gigabytes is no long silence;
+    what it raises ends the work."""
+    for chunk in iter(read, b""):
+        if tick is not None:
+            tick()
+        yield chunk
 
 
 def sha256_bytes(data):
@@ -56,20 +66,20 @@ def sha256_bytes(data):
 
 
 class ContentStore:
-    """A sha256 content-addressed blob store rooted at a store root's cas/."""
+    """A sha256 content-addressed blob store rooted at a store root's cas/.
 
-    def __init__(self, store_root):
+    The writing of a version has one of these to itself: `brought` lists the
+    blobs it added, `renewed` those it found damaged and wrote again, and
+    `tick` is called for every piece it reads or writes."""
+
+    def __init__(self, store_root, tick=None):
         self.root = Path(store_root)
         self.cas = _paths.cas_dir(self.root)
-        self.begin()
-
-    # -- write ----------------------------------------------------------
-
-    def begin(self):
-        """A version begins: from here on `brought` lists the blobs it alone
-        brought, and `renewed` those it found damaged and wrote again."""
         self.brought = []
         self.renewed = []
+        self._tick = tick
+
+    # -- write ----------------------------------------------------------
 
     def _finalize(self, tmp_path, sha):
         dest = _paths.blob_path(self.root, sha)
@@ -80,7 +90,7 @@ class ContentStore:
                           exist_ok=True)
         os.replace(tmp_path, dest)
         # Read-back verification (spec §3.1): re-hash what actually landed.
-        actual = sha256_file(dest)
+        actual = sha256_file(dest, self._tick)
         if actual != sha:
             os.unlink(dest)
             raise CorruptBlob(
@@ -125,7 +135,7 @@ class ContentStore:
         blob and once to copy it, and the copy must hash to the same name, so
         a source that changes between the reads stores nothing. Streamed, so
         arbitrarily large files never load whole into memory."""
-        sha = _sha256_fd(src_fd)
+        sha = _sha256_fd(src_fd, self._tick)
         if self.holds(sha):
             return sha
         shard = _paths.blob_path(self.root, sha).parent
@@ -135,7 +145,8 @@ class ContentStore:
             copied = hashlib.sha256()
             with os.fdopen(fd, "wb") as out:
                 os.lseek(src_fd, 0, os.SEEK_SET)
-                for chunk in iter(lambda: os.read(src_fd, _CHUNK), b""):
+                for chunk in _chunks(lambda: os.read(src_fd, _CHUNK),
+                                     self._tick):
                     copied.update(chunk)
                     out.write(chunk)
             if copied.hexdigest() != sha:
@@ -169,7 +180,7 @@ class ContentStore:
         p = _paths.blob_path(self.root, sha)
         if not p.exists():
             return False
-        return sha256_file(p) == sha.lower()
+        return sha256_file(p, self._tick) == sha.lower()
 
     def holds(self, sha):
         """Whether the store holds the bytes this name promises. Dedup is valid
@@ -227,11 +238,11 @@ class ContentStore:
         return sorted(deleted)
 
 
-def _sha256_fd(fd):
+def _sha256_fd(fd, tick=None):
     """The sha256 of everything readable from `fd`, from its start."""
     os.lseek(fd, 0, os.SEEK_SET)
     h = hashlib.sha256()
-    for chunk in iter(lambda: os.read(fd, _CHUNK), b""):
+    for chunk in _chunks(lambda: os.read(fd, _CHUNK), tick):
         h.update(chunk)
     return h.hexdigest()
 

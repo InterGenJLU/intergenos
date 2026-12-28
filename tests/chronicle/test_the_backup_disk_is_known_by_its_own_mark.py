@@ -454,17 +454,17 @@ def test_a_disk_changed_for_another_during_a_backup_leaves_the_other_untouched(
 def test_the_copy_on_the_machine_is_kept_when_the_disk_goes_during_its_own_copy(
         machine, disk, pulled, monkeypatch):
     machine.target_adopt(str(disk))
-    real = cas.ContentStore.put_bytes
+    real = cas.ContentStore.put_file
     away = disk.with_name("the disk, pulled out")
 
-    def pull_then_put(store, data):
+    def pull_then_put(store, path):
         if not away.exists():
             disk.rename(away)
             disk.mkdir()
             pulled.add(str(disk))
-        return real(store, data)
+        return real(store, path)
 
-    monkeypatch.setattr(cas.ContentStore, "put_bytes", pull_then_put)
+    monkeypatch.setattr(cas.ContentStore, "put_file", pull_then_put)
     result = machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.scope)
     assert "went away while the backup ran" in result["target_refused"]
     assert machine.verify(paths.LAYER_CONFIG_STATE, result["version_id"])["ok"]
@@ -716,10 +716,10 @@ def failing_with(monkeypatch, code):
     def refuse(*_args):
         raise OSError(code, os.strerror(code))
 
-    put = cas.ContentStore.put_bytes
+    put = cas.ContentStore.put_file
     monkeypatch.setattr(userdata, "_copy_from_descriptor", refuse)
-    monkeypatch.setattr(cas.ContentStore, "put_bytes", lambda store, data: (
-        refuse() if "/proc/self/fd/" in str(store.root) else put(store, data)))
+    monkeypatch.setattr(cas.ContentStore, "put_file", lambda store, path: (
+        refuse() if "/proc/self/fd/" in str(store.root) else put(store, path)))
 
 
 @pytest.mark.parametrize("code, words, state", [
