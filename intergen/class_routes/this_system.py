@@ -21,10 +21,12 @@ from intergen.state_cache import read_display_adapters
 
 _ROOT = Path("/")
 
-_LANGUAGE = re.compile(
-    r"(?:(?:what(?:'s| is)|which is) (?:my |the )?(?:system|current|menu|display) language"
-    r"|(?:what|which) language (?:is (?:my|this|the) (?:computer|system|pc|laptop) (?:using|set to)"
-    r"|are (?:the|my) menus (?:in|set to)))")
+_LANGUAGE = asked.frames(
+    r"(?:language|locale)",
+    r"(?:what(?:'s| is)|which is) (?:my |the |this )?(?:(?:system|current|menu|display) )?{thing}",
+    r"(?:which|what) {thing} (?:is {machine} (?:in|using|set to)|does {machine} use|am i using)",
+    r"(?:which|what) language are (?:the|my) menus (?:in|set to)",
+    r"is {machine} (?:set to|in) (?:english|french|spanish|german|chinese|japanese|italian|portuguese|korean|russian)")
 
 
 def _language(router, words: str) -> str:  # noqa: ANN001
