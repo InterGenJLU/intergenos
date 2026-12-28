@@ -141,15 +141,14 @@ class ASearchThatCouldNotReadTheIndex(unittest.TestCase):
         self.assertIn("could not be read", said)
         self.assertNotIn("No repository index yet", said)
 
-    def test_an_absent_index_keeps_todays_words_and_todays_exit(self):
-        """The control: nothing synced yet is a different fact and still reads
-        exactly as it did."""
+    def test_an_absent_index_names_sync_and_keeps_the_search_exit(self):
+        """An unavailable list does not invalidate the local search."""
         db = MagicMock()
         db.search.return_value = []
         rc, raised, said = _run(cli.cmd_search, db, self._args(),
                                 _Layer(search=[], has_synced_index=False))
         self.assertIsNone(raised)
-        self.assertIn("No repository index yet", said)
+        self.assertIn("no list of available packages", said)
         self.assertIn("sudo pkm sync", said)
 
     def test_a_working_index_with_no_match_keeps_todays_words(self):

@@ -2640,7 +2640,12 @@ def cmd_install(db, args):
         # install. An explicit --archive install falls through to the normal
         # path (the helper can still be run via the package's own infra).
         if not archive:
-            _rp = repo.get_package(pkg_name)
+            try:
+                _rp = repo.get_package(pkg_name)
+            except OSError as exc:
+                _say_the_index_could_not_be_read(
+                    exc, f"Could not check whether {pkg_name} is available.")
+                sys.exit(1)
             _payload_license = (_rp or {}).get("payload_license")
             # Offline-reliable routing: repo.get_package() only sees a synced
             # repo index (/var/cache/pkm/db), which a clean ISO install does
@@ -2966,6 +2971,8 @@ def cmd_install(db, args):
             # Resolve dependencies
             dep_ok, deps = repo.resolve_dependencies(pkg_name, db)
             if not dep_ok:
+                if not args.archive and not _rp:
+                    _require_package_list(repo)
                 reporter.error(str(deps))
                 if resolve_stopped:
                     reporter.error("Nothing was changed. The install is still stopped.")
@@ -3424,7 +3431,12 @@ def cmd_reinstall(db, args):
         # the signed index — and nothing compared them. The comparison happens
         # here, before the acquire, so a refusal costs no download and touches
         # nothing.
-        _resolved = repo.get_package(pkg_name)
+        try:
+            _resolved = repo.get_package(pkg_name)
+        except OSError as exc:
+            _say_the_index_could_not_be_read(
+                exc, f"Could not check the replacement for {pkg_name}.")
+            sys.exit(1)
         _decision = txn.downgrade_decision(
             pkg_name, existing, _resolved,
             allow_downgrade=getattr(args, "allow_downgrade", False),
@@ -3476,6 +3488,7 @@ def cmd_reinstall(db, args):
         if not archive_path:
             repo_pkg = repo.get_package(pkg_name)
             if not repo_pkg:
+                _require_package_list(repo)
                 reporter.error(
                     f"cannot reinstall '{pkg_name}': no local archive cached "
                     f"and the package is not available from any configured "
@@ -3759,6 +3772,9 @@ def cmd_update(db, args):
         reporter.error(f"{name}: {msg}")
     if failures:
         sys.exit(1)
+
+    if not results or all(msg == "skipped (disabled)" for _, _, msg in results):
+        _require_package_list(repo)
 
     # Descriptive summary (apt/dnf style) so `pkm update` tells the user what
     # it did and what to do next, instead of returning silently. `pkm update`
@@ -4863,6 +4879,9 @@ def cmd_list(db, args):
         repo = repo_manager()
         try:
             packages = repo.list_available(tier=args.tier)
+            if not packages and not repo.has_synced_index():
+                emit_done(_missing_package_list())
+                return
         except OSError as e:
             _say_the_index_could_not_be_read(
                 e, "the available packages could not be listed.")
@@ -4967,7 +4986,7 @@ def _print_uncomparable(names):
 
 def _missing_package_list(remaining=None):
     message = ("pkm has no list of available packages, so it cannot check "
-               "for updates. Run sudo pkm sync and try again.")
+               "for updates. Run 'sudo pkm sync' to download the list and try again.")
     if remaining is not None:
         noun = "package is" if remaining == 1 else "packages are"
         message += f" {remaining} {noun} still waiting for the upgrade."
@@ -5039,28 +5058,19 @@ def cmd_search(db, args):
         if r["name"] not in local_names:
             all_results.append(r)
 
-    if not all_results:
+    if not remote:
         try:
             synced = repo.has_synced_index()
         except OSError as e:
-            # Reached when the first read succeeded and a later one did not —
-            # the cache changing under the command. The answer below would
-            # otherwise be chosen between two sentences that are both false.
             _say_the_index_could_not_be_read(
-                e, f"nothing matching '{args.term}' is installed here, and "
-                f"whether the repository index holds it is not known.")
+                e, f"Whether the repository index lists '{args.term}' is not known.")
             sys.exit(1)
         if not synced:
-            # Fresh system, no index pulled yet — say WHY rather than imply
-            # the package doesn't exist (the non-root read path no longer
-            # crashes on the missing cache; advise the update instead).
-            emit_info(
-                "No repository index yet. Run 'sudo pkm sync' to download "
-                "it, then search again."
-            )
-        else:
+            emit_done(_missing_package_list())
+        elif not all_results:
             emit_info(f"No packages matching '{args.term}'")
-        return
+        if not all_results:
+            return
     print(f"  Search results for '{args.term}' ({len(all_results)} matches):")
     for pkg in all_results:
         status = ("[stopped install — not installed]"
@@ -5102,29 +5112,20 @@ def cmd_info(db, args):
         #
         # The report below never implies the package is present: the first line
         # says it is not installed, and only fields the index actually carries
-        # are printed. An index that is missing, unsynced or unreadable is not
-        # an error here; the answer degrades to the plain line it always was.
-        available = None
+        # are printed. Missing availability data is reported separately.
         try:
-            available = repo_manager().get_package(args.package)
+            repo = repo_manager()
+            available = repo.get_package(args.package)
+            if not available and not repo.has_synced_index():
+                emit_done(_missing_package_list())
         except OSError as e:
-            # Narrowed ahead of the bare except below (2026-10-01). The comment
-            # above is right that a missing or unsynced index must not break
-            # this report — but an index that cannot be READ is a third thing,
-            # and "is not installed" alone told the person the index had nothing
-            # to say about this package when nobody had been able to ask. The
-            # bare except keeps every other index fault, which is the decision
-            # recorded here and left standing.
-            # The absence from THIS MACHINE is known either way — the
-            # database answered — so the line this command has always printed
-            # stays exactly where it was, on stdout, and the new sentence is
-            # about the index alone.
             emit_info(f"Package '{args.package}' is not installed")
             _say_the_index_could_not_be_read(
                 e, f"whether the repository index describes "
                 f"'{args.package}' could not be established.")
             return 1
-        except Exception:  # noqa: BLE001 — an index fault must not break info
+        except Exception:  # noqa: BLE001 — local status is still known
+            emit_done(_missing_package_list())
             available = None
         if not available:
             emit_info(f"Package '{args.package}' is not installed")
@@ -7994,7 +7995,7 @@ def cmd_check_updates(db, args, output_path=None):
               f"({_err}), so no package could be checked against the index. "
               f"No update count was written and the previous advisory was "
               f"left as it is. Correct the permissions on that directory, "
-              f"then re-run.", file=sys.stderr)
+              f"then retry. " + _missing_package_list(), file=sys.stderr)
         return 1
     _has_index = getattr(repo, "has_synced_index", None)
     try:
@@ -8012,14 +8013,14 @@ def cmd_check_updates(db, args, output_path=None):
               f"READ ({type(e).__name__}: {e}), so nothing could be compared "
               f"against it. The file is left on disk. No update count was "
               f"written and the previous advisory was left as it is. Fix the "
-              f"read error, then re-run.", file=sys.stderr)
+              f"read error. " + _missing_package_list(), file=sys.stderr)
         return 1
     if _has_index is not None and not _synced:
         print(f"  ERROR: no repository index is synced in the local cache "
               f"({repo.cache_dir() if hasattr(repo, 'cache_dir') else ''}), "
               f"so nothing could be compared against it. No update count was "
-              f"written and the previous advisory was left as it is. Run "
-              f"`sudo pkm update` first.", file=sys.stderr)
+              f"written and the previous advisory was left as it is. "
+              + _missing_package_list(), file=sys.stderr)
         return 1
 
     try:
@@ -8035,8 +8036,8 @@ def cmd_check_updates(db, args, output_path=None):
               f"comparing the installed packages against it "
               f"({type(e).__name__}: {e}), so no package could be checked. The "
               f"file is left on disk. No update count was written and the "
-              f"previous advisory was left as it is. Fix the read error, then "
-              f"re-run.", file=sys.stderr)
+              f"previous advisory was left as it is. Fix the read error. "
+              + _missing_package_list(), file=sys.stderr)
         return 1
     summary = _available_updates_summary(packages, skipped)
 

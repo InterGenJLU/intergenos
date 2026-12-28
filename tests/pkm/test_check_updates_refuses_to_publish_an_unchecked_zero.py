@@ -143,7 +143,7 @@ def test_no_synced_index_is_refused_the_same_way(
 
     assert rc
     assert "Everything is up to date" not in text
-    assert "pkm update" in text, "the message does not say how to fix it"
+    assert "sudo pkm sync" in text, "the message does not say how to fix it"
     assert out.read_bytes() == before
 
 

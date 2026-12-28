@@ -30,10 +30,11 @@ def machine(tmp_path, monkeypatch):
 
 def _run(db, words, capsys):
     command, *args = words.split()
+    method = "update" if command == "sync" else command.replace("-", "_")
     parsed = cli.build_parser().parse_args([command, *args])
     capsys.readouterr()
     try:
-        code = getattr(cli, "cmd_" + command.replace("-", "_"))(db, parsed) or 0
+        code = getattr(cli, "cmd_" + method)(db, parsed) or 0
     except SystemExit as exc:
         code = exc.code
     out, err = capsys.readouterr()
@@ -75,3 +76,20 @@ def test_no_index_is_unknown_even_without_installed_packages(machine, capsys, mo
     db, repo = machine
     monkeypatch.setattr(db, "list_installed", lambda: [])
     assert _run(db, "upgrade --all", capsys)[0] == 1
+
+
+@pytest.mark.parametrize("words,expected", [
+    ("install cowsay", 1), ("install cowsay editor", 1), ("reinstall editor", 1),
+    ("search editor", 0), ("search cowsay", 0), ("info cowsay", 1),
+    ("list available", 0), ("check-updates", 1), ("sync", 1),
+])
+def test_every_other_index_reader_names_the_missing_list(
+        machine, capsys, words, expected, monkeypatch):
+    db, repo = machine
+    repo.repos.clear()  # no remote, even for an explicit sync
+    monkeypatch.setattr(cli, "helper_is_present", lambda name: False)
+    code, text = _run(db, words, capsys)
+    assert code == expected
+    if words == "search editor":
+        assert "editor" in text and "installed" in text.lower()
+    assert db.get_installed("editor")["version"] == "1"
