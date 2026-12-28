@@ -67,13 +67,17 @@ def _run_directly(root, hook):
 
 class PackageHookEnvironmentTest(unittest.TestCase):
 
-    def _fire(self, environ):
+    def _fire(self, environ, *, pending=False, terminal=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
             dump = Path(tmp) / "env.txt"
             _hook_script(root, "kpkg", f"env > {dump}\nexit 0\n")
             inst = PackageInstaller(db=MagicMock(), root=str(root))
+            inst._kernel_pending = pending
+            tty = MagicMock()
+            tty.isatty.return_value = terminal
             with patch.dict(os.environ, environ, clear=True), \
+                 patch.object(installer_mod.sys, "stdin", tty), \
                  patch.object(installer_mod, "_post_install_hook_cmd",
                               _run_directly), \
                  patch.object(installer_mod, "_TRACE_AVAILABLE", False):
@@ -99,15 +103,25 @@ class PackageHookEnvironmentTest(unittest.TestCase):
     def test_helpers_still_never_receive_it(self):
         self.assertNotIn(PASS_VAR, installer_mod.HELPER_ENV_ALLOWLIST)
 
-    def test_upgrade_metadata_reaches_only_the_package_hook(self):
-        rc, env = self._fire({"PKM_KERNEL_PENDING": "1",
-                              "MOK_ASK_TIMEOUT": "900",
-                              "PATH": "/usr/bin:/bin"})
+    def test_upgrade_queue_marker_reaches_only_the_package_hook(self):
+        rc, env = self._fire({"PATH": "/usr/bin:/bin"},
+                             pending=True)
         self.assertEqual(rc, 0)
         self.assertIn("PKM_KERNEL_PENDING=1", env.splitlines())
-        self.assertIn("MOK_ASK_TIMEOUT=900", env.splitlines())
         self.assertNotIn("PKM_KERNEL_PENDING", installer_mod.HELPER_ENV_ALLOWLIST)
+
+    def test_terminal_signing_timeout_reaches_only_the_package_hook(self):
+        rc, env = self._fire({"PATH": "/usr/bin:/bin"}, terminal=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("MOK_ASK_TIMEOUT=900", env.splitlines())
         self.assertNotIn("MOK_ASK_TIMEOUT", installer_mod.HELPER_ENV_ALLOWLIST)
+
+    def test_user_env_cannot_claim_a_queued_kernel(self):
+        rc, env = self._fire({"PKM_KERNEL_PENDING": "1",
+                              "MOK_ASK_TIMEOUT": "5", "PATH": "/usr/bin:/bin"})
+        self.assertEqual(rc, 0)
+        self.assertNotIn("PKM_KERNEL_PENDING=1", env.splitlines())
+        self.assertNotIn("MOK_ASK_TIMEOUT=5", env.splitlines())
 
 
 def _build_archive(tmp, name, version, hook_body):
