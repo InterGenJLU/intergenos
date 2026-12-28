@@ -7126,6 +7126,8 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_package
             f" -> {_vr_str(remote_pkg['version'], remote_pkg.get('release', 1))}"
             + (f"  (reinstall: {_why})" if _why else "")
         )
+    if any(pkg["name"] == "linux-kernel" for pkg, _ in upgradable):
+        print("  Near the end, you will be asked once for the signing key passphrase you set at install; the question waits 15 minutes.")
 
     # Download size summary — sum repo-declared sizes for packages where
     # the repo index provides one. Missing size is treated as 0 (no warn).
