@@ -168,6 +168,27 @@ def test_a_pre_existing_directory_is_not_re_owned_even_for_a_system_account(
     assert "already existed on the target" in err
 
 
+def test_a_directory_that_already_has_the_recorded_owner_is_not_warned_about(
+        tmp_path, monkeypatch, capsys):
+    """/etc/cups on every upgrade: the machine's folder and the package's
+    record name the same owner, so there is nothing to tell."""
+    root = _target_root(tmp_path)
+    (root / "etc" / "passwd").write_text(
+        f"root:x:0:0:root:/root:/bin/bash\nlp:x:{os.getuid()}:{os.getgid()}::/:/bin/false\n")
+    (root / "etc" / "group").write_text(f"root:x:0:\nlp:x:{os.getgid()}:\n")
+    (root / "etc" / "cups").mkdir()
+    events = _recording_chown(monkeypatch)
+
+    ok, msg = _install(tmp_path, root, "printpkg", [
+        {"name": "etc/cups/", "isdir": True, "mode": 0o755,
+         "uname": "lp", "gname": "lp"},
+        {"name": "usr/bin/printpkg-tool", "data": b"x\n", "mode": 0o755},
+    ])
+    assert ok, f"install failed: {msg}"
+    assert not [e for e in events if e[0].rstrip("/").endswith("/etc/cups")]
+    assert "already existed on the target" not in capsys.readouterr().err
+
+
 # --- an ordinary account, for a directory as for a file -------------------
 
 def test_a_new_directory_recorded_to_an_ordinary_account_is_refused(

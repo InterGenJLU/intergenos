@@ -3330,17 +3330,26 @@ class PackageInstaller:
                     # if one ever did stage a service-owned directory of its
                     # own making.
                     if _rel in _pre_existing_dirs:
-                        print(
-                            f"  WARNING: archive records the DIRECTORY "
-                            f"{_member_display_path(member.name)} as "
-                            f"{uname or 'root'}:{gname or 'root'}, but that "
-                            f"directory already existed on the target — its "
-                            f"ownership belongs to the machine and is left as "
-                            f"it is. A package that needs a service-owned "
-                            f"directory of its own sets that in its "
-                            f"post-install hook.",
-                            file=sys.stderr,
-                        )
+                        if _ids is None:
+                            _ids = _read_target_ids(self.root)
+                        here = deployed.stat()
+                        recorded = (
+                            0 if uname in ("", "root") else _ids[0].get(uname),
+                            0 if gname in ("", "root") else _ids[1].get(gname))
+                        # The same owner on both sides is nothing to tell:
+                        # every upgrade of CUPS warned about /etc/cups.
+                        if recorded != (here.st_uid, here.st_gid):
+                            print(
+                                f"  WARNING: archive records the DIRECTORY "
+                                f"{_member_display_path(member.name)} as "
+                                f"{uname or 'root'}:{gname or 'root'}, but that "
+                                f"directory already existed on the target — its "
+                                f"ownership belongs to the machine and is left as "
+                                f"it is. A package that needs a service-owned "
+                                f"directory of its own sets that in its "
+                                f"post-install hook.",
+                                file=sys.stderr,
+                            )
                         wants_owner = False
                 if wants_owner:
                     if _ids is None:
