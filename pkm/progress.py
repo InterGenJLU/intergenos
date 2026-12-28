@@ -518,3 +518,60 @@ class CountProgress(ByteProgress):
         prefix = f"{label} " if label else ""
         return (f"  {prefix}[{'=' * cells}{' ' * (bar_width - cells)}] "
                 f"{metrics}").ljust(width)
+
+
+class RestoreProgress(CountProgress):
+    """One terminal line, or spaced log entries only after a real wait.
+
+    The caller already waits for helper output. It uses the next heartbeat
+    as a wakeup even when the helper has no progress protocol.
+    """
+
+    def __init__(self, reporter):
+        from .output import Reporter, process_level
+        self.reporter = reporter or Reporter(level=process_level())
+        super().__init__("Saving a restore point", stream=self.reporter.stream,
+                         level=self.reporter.level)
+        self.next_beat = self._started + HEARTBEAT_AFTER
+        self._tty = self._is_tty(self._stream)
+        if self._tty:
+            self._rewrite(f"  {self.label}…")
+
+    def _rewrite(self, text):
+        try:
+            width = max(0, self._width())
+            print("\r" + text[:width].ljust(width), file=self._stream,
+                  end="" if text else "\r", flush=True)
+        except Exception:
+            pass
+
+    def beat(self):
+        now = time.monotonic()
+        if now < self.next_beat:
+            return
+        self.next_beat = now + HEARTBEAT_EVERY
+        try:
+            if not self._shown and not self._tty:
+                self.reporter.done(f"  {self.label}…")
+            self._shown = True
+            if self._level <= 0:
+                return
+            count = f"{self._done:,} of {self.total:,} files, " if self.total else ""
+            detail = f"{count}{now - self._started:.0f} s"
+            if self._tty:
+                self._rewrite(f"  {self.label}… {detail}")
+            else:
+                self.reporter.info(f"    {detail}")
+                self._stream.flush()
+        except Exception:
+            pass
+
+    def close(self, outcome=None):
+        if self._tty:
+            self._rewrite("")
+        if outcome:
+            try:
+                elapsed = time.monotonic() - self._started
+                self.reporter.done(f"  {outcome} ({elapsed:.0f} s).")
+            except Exception:
+                pass

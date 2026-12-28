@@ -49,12 +49,16 @@ be overwritten.
 
 import json
 import os
+import re
+import select
+import selectors
+import time
 import subprocess
 import sys
 from collections import namedtuple
 from pathlib import Path
 
-from . import rootpaths
+from . import progress, rootpaths
 from .hooks import HOOK_ENV_ALLOWLIST
 
 # Forensic-trace shim — defensive import (mirrors hooks.py).
@@ -181,6 +185,101 @@ def _emit(reporter, text, is_failure):
         sys.stderr.write(text + "\n")
 
 
+_PROGRESS = re.compile(rb"chronicle: progress ([0-9]{1,18}) ([0-9]{1,18})\r?")
+
+
+def _exchange(process, payload, display):
+    """Feed a large footprint without ever blocking a helper writing back."""
+    out, err = bytearray(), bytearray()
+    offset = line_start = 0
+    deadline = time.monotonic() + PRETXN_TIMEOUT
+    with selectors.DefaultSelector() as pipes:
+        pipes.register(process.stdin, selectors.EVENT_WRITE, None)
+        pipes.register(process.stdout, selectors.EVENT_READ, out)
+        pipes.register(process.stderr, selectors.EVENT_READ, err)
+        while pipes.get_map() or process.poll() is None:
+            display.beat()
+            now = time.monotonic()
+            if now >= deadline:
+                raise subprocess.TimeoutExpired(process.args, PRETXN_TIMEOUT)
+            delay = max(0, min(deadline, display.next_beat) - now)
+            if not pipes.get_map():
+                try:
+                    process.wait(timeout=delay)
+                except subprocess.TimeoutExpired:
+                    continue
+                break
+            for key, _ in pipes.select(delay):
+                if key.fileobj is process.stdin:
+                    try:
+                        offset += os.write(key.fd, payload[offset:offset + select.PIPE_BUF])
+                    except BrokenPipeError:
+                        offset = len(payload)
+                    if offset == len(payload):
+                        pipes.unregister(process.stdin)
+                        process.stdin.close()
+                    continue
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    pipes.unregister(key.fileobj)
+                    continue
+                key.data.extend(chunk)
+                if key.data is err:
+                    end = len(err) - len(chunk)
+                    while (end := err.find(b"\n", end)) != -1:
+                        match = _PROGRESS.fullmatch(err, line_start, end)
+                        line_start = end = end + 1
+                        if match:
+                            done, total = map(int, match.groups())
+                            if 0 <= done <= total and total:
+                                display.reset(done, total)
+    return subprocess.CompletedProcess(process.args, process.wait(), bytes(out), bytes(err))
+
+
+def _traced_capture(handler, payload, env, display):
+    """Trace both pipes with the shared redaction rules, without relaying raw output."""
+    cmd = [str(handler)]
+    start = time.monotonic()
+    tracing = _TRACE_AVAILABLE and _trace.is_verbose()
+    if tracing:
+        shared = _trace.module
+        hidden = shared._stdin_credential_reason(cmd, payload)
+        fields = dict(cmd=cmd, phase="pkm_pretxn_hook", pkg=None,
+                      intent="pre-transaction " + env["PKM_TXN_VERB"])
+        _trace.trace_event(
+            "subprocess_start", **fields, cwd=None, timeout=PRETXN_TIMEOUT,
+            stdin_bytes=len(payload), stdin_redacted=hidden,
+            stdin="<REDACTED>" if hidden else payload.decode(),
+            env_extra=shared._redact_env({k: v for k, v in env.items() if k not in os.environ}))
+    try:
+        with subprocess.Popen(  # trace-coverage: allow — this wrapper traces the live exchange
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env,
+        ) as process:
+            try:
+                result = _exchange(process, payload, display)
+            except BaseException:
+                process.kill()
+                raise
+    except BaseException as exc:
+        if tracing:
+            _trace.trace_event("subprocess_exception", **fields, exception=repr(exc),
+                               duration_ms=int((time.monotonic() - start) * 1000))
+        raise
+    if tracing:
+        for name in ("stdout", "stderr"):
+            data = getattr(result, name)
+            text = data.decode(errors="replace")
+            hidden = shared._output_credential_reason(cmd, text, name)
+            fields[name] = "<REDACTED>" if hidden else text
+            fields[name + "_bytes"] = len(data)
+            fields[name + "_redacted"] = hidden
+        _trace.trace_event("subprocess_end", **fields, rc=result.returncode,
+                           duration_ms=int((time.monotonic() - start) * 1000))
+    result.stderr = result.stderr.decode(errors="replace")
+    return result
+
+
 def run_pre_transaction_hook(db, verb, package_names, reason,
                              reporter=None, handler_dir=None):
     """Run the registered pre-transaction handlers for a pending transaction.
@@ -206,8 +305,9 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
     if not handlers:
         return PreTxnResult(ran=False, handlers=[], failures=[], messages=[])
 
+    display = progress.RestoreProgress(reporter)
     footprint = transaction_footprint(db, verb, package_names, reason)
-    payload = json.dumps(footprint)
+    payload = json.dumps(footprint).encode()
 
     env = {k: v for k, v in os.environ.items() if k in HOOK_ENV_ALLOWLIST}
     env.setdefault("PATH", "/usr/sbin:/usr/bin")
@@ -229,21 +329,11 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
     restore_points = []
     for h in handlers:
         try:
-            if _TRACE_AVAILABLE:
-                result = _trace.traced_run(
-                    [str(h)], input=payload, env=env, timeout=PRETXN_TIMEOUT,
-                    phase="pkm_pretxn_hook", intent=f"pre-transaction {verb}",
-                )
-            else:
-                result = subprocess.run(  # trace-coverage: allow — _trace shim unavailable fallback
-                    [str(h)], input=payload, env=env,
-                    capture_output=True, text=True, timeout=PRETXN_TIMEOUT,
-                )
+            result = _traced_capture(h, payload, env, display)
             if result.returncode == 0:
                 # Chronicle's existing handler reports this line on stderr.
                 # Retain only an identity returned by a successful handler;
                 # an unavailable identity must never become a recovery target.
-                import re
                 ids = re.findall(
                     r"^chronicle: restore point ([0-9]+-[0-9a-f]+) captured for "
                     + re.escape(verb) + r"$", result.stderr or "", re.MULTILINE)
@@ -252,7 +342,6 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
                 if ids:
                     msg += ": " + ", ".join(ids)
                 messages.append(msg)
-                _emit(reporter, msg, is_failure=False)
             else:
                 snip = (result.stderr or "").strip().replace("\n", " ")[:200]
                 msg = (
@@ -274,6 +363,8 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
             failures.append(h.name)
             _emit(reporter, msg, is_failure=True)
 
+    display.close("Restore point saved: " + ", ".join(restore_points)
+                  if restore_points else None)
     if _TRACE_AVAILABLE:
         try:
             _trace.trace_event(
