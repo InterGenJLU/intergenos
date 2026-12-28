@@ -46,8 +46,12 @@ its own syntax, or a tree copied in from elsewhere, meets the kernel instead.
 A location absent at the launch is not held (the leading "-"), so each state
 tree that is absent is made, owner-only, before the binds are written, and
 named without the "-": held, or the service is not started
-(held_state_trees). A rename of a directory above a held location is not a
-write to it, and the kernel's limit: the classifier refuses those it can see,
+(held_state_trees). A location behind another account's folder that this one
+may not enter (root's own files, where /root is closed) is not named at all:
+the "-" passes over what is absent, not over what may not be looked at, and
+the service, the same account with less, cannot reach it either
+(behind_a_closed_folder). A rename of a directory above a held location is not
+a write to it, and the kernel's limit: the classifier refuses those it can see,
 and one in a program's own syntax is a CONFIRM the person reviews.
 
 THE SAME HARDENING AS THE DAEMON. A transient service does not inherit the
@@ -562,6 +566,37 @@ def read_only_paths() -> tuple[Path, ...]:
         else:
             paths.append(Path(location.rstrip("/") or "/"))
     return tuple(dict.fromkeys(paths))
+
+
+def behind_a_closed_folder(path: Path) -> bool:
+    """Whether another account's folder, closed to this one, is on the way to `path`.
+
+    The user manager writes a service's binds as this account. The leading "-"
+    makes it pass over a location that is absent; one it may not look at is an
+    error to it, and the service is not started at all (226/NAMESPACE, measured
+    on systemd 259 with /root at mode 0750: every command a tool ran was
+    refused). Leaving such a location out opens nothing: a program in the
+    service is the same account with less, so the closed folder stands in its
+    way as well. That holds only for a folder this account can't open again. One
+    it owns it can, so a location behind that is named; there the manager may
+    look (measured, the same systemd), and it holds the location. Root enters
+    every folder, so under the privileged runner every location is named.
+    """
+    try:
+        os.lstat(path)
+        return False
+    except PermissionError:
+        pass
+    except OSError:
+        return False
+    for folder in reversed(path.parents):
+        try:
+            owner = os.stat(folder).st_uid
+        except OSError:
+            return False  # a link into a closed folder: whose way it is, is not known
+        if not os.access(folder, os.X_OK, effective_ids=True):
+            return owner != os.geteuid()
+    return False
 
 
 def held_state_trees() -> tuple[Path, ...]:
@@ -1170,7 +1205,8 @@ def launch_argv(argv: list[str], *, unit: str,
     run += [f"--property=InaccessiblePaths={_quoted(p)}" for p in credentials]
     run += [f"--property=ReadOnlyPaths={_quoted(p)}" for p in held_trees]
     run += [f"--property=ReadOnlyPaths={_quoted(p, if_present=True)}"
-            for p in held_read_only if p not in held_trees and p not in closed]
+            for p in held_read_only if p not in held_trees and p not in closed
+            and not behind_a_closed_folder(p)]
     run += [f"--property=InaccessiblePaths={_quoted(p, if_present=True)}"
             for p in (*manager_socket_paths(), *closed)]
     if runtime_max_sec is not None:
