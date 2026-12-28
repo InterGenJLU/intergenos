@@ -1,6 +1,6 @@
 name: accountsservice
 version: "23.13.9"
-release: 1
+release: 2  # r2: Use wheel for administrator accounts so Settings recognizes the initial administrator and assigns the group used by sudo and polkit.
 description: D-Bus interface for user account management
 license: GPL-3.0-or-later
 homepage: https://www.freedesktop.org/wiki/Software/AccountsService/

@@ -27,11 +27,12 @@ configure() {
     mkdir -p build
     cd    build
 
+    # Match the installer, sudo and polkit so Settings recognizes and grants the same administrator role.
     meson setup ..            \
           --prefix=/usr       \
           --libdir=/usr/lib   \
           --buildtype=release \
-          -Dadmin_group=adm
+          -Dadmin_group=wheel
 }
 
 build() {
