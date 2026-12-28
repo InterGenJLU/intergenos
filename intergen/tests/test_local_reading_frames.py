@@ -12,7 +12,7 @@ from intergen.tests.test_security_posture_answers import _router
     ("how old is the latest backup", "Chronicle"),
     ("when was the last restore point made", "restore point"),
     ("who uses this computer", "local"),
-    ("can this laptop hear me", "Sound"),
+    ("is there a mic on this laptop", "Sound"),
     ("when did i last restart", "computer"),
     ("what is the system locale", "language"),
     ("is vlc on here", "vlc"),

@@ -280,6 +280,7 @@ def both_floors():
     ("is there long term support for this distro", "igos-release-support", "InterGenOS supports only the latest release."),
     ("is the code of InterGenOS proprietary", "igos-open-source", "InterGenOS is open source"),
     ("can this computer hear me", "desktop-is-anything-listening", "Nothing that comes with InterGenOS waits for your voice"),
+    ("can my laptop hear me", "desktop-is-anything-listening", "Nothing that comes with InterGenOS waits for your voice"),
     ("is something using my mic", "desktop-is-anything-listening", "Nothing that comes with InterGenOS waits for your voice"),
     ("how do I turn off my microphone", "desktop-mute-microphone", "Open **Settings → Sound**. Under **Input**"),
     ("why can nobody hear me on my video call", "hw-my-microphone-isn-t-working", "Open **Settings → Sound** and select your microphone"),

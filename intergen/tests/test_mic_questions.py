@@ -17,8 +17,7 @@ def _tell(route, question):
 
 
 @pytest.mark.parametrize("question", (
-    "is there a microphone on this laptop", "can this computer hear me",
-    "does my computer have a built-in mic", "can my laptop hear me",
+    "is there a microphone on this laptop", "does my computer have a built-in mic",
     "do i have a mic on this machine", "is a microphone connected to this pc",
     "is there a mic on this computer",
 ))
@@ -35,8 +34,8 @@ def test_builtin_and_live_audio_are_different(tmp_path, monkeypatch):
     (card.parent / "pcm").write_text("00-00: Analog : Analog : capture 1\n")
     (card.parent / "cards").write_text(" 0 [PCH ]: HDA - Sound\n")
     (card / "codec#0").write_text("  Pin Default 0xb7a60130: [Fixed] Mic at Oth Mobile-In\n")
-    answer = _tell(attached_devices, "can this computer hear me")
-    assert "built-in" in answer and "Sound" in answer and "can't test" in answer
+    answer = _tell(attached_devices, "does this computer have a mic")
+    assert answer == "The sound driver reports a built-in microphone."
     (card.parent / "cards").write_text(" 0 [USB ]: USB-Audio - USB Microphone\n")
     (card / "codec#0").write_text("")
     assert "USB microphone" not in _tell(attached_devices, "does my laptop have a built-in microphone")
@@ -44,6 +43,8 @@ def test_builtin_and_live_audio_are_different(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("question", (
     "can you hear me", "can my browser hear me", "how do i turn on the mic",
+    # Whether anything listens is what is asked here, and the listed text says it.
+    "can this computer hear me", "can my laptop hear me",
     "is the microphone working", "does this phone have a microphone",
     "is there a mic on this laptop and is it muted",
 ))

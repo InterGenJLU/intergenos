@@ -176,8 +176,7 @@ _MIC = asked.frames(
     *asked.HAVE,
     r"(?:(?:do (?:i|we)|does {machine}) have|is there|does {machine} detect) "
     r"{thing}(?: (?:plugged in|connected|detected|attached))?{here}",
-    r"is (?:the |my )?{thing} (?:plugged in|connected|detected|attached){here}",
-    r"can {machine} hear (?:me|us)")
+    r"is (?:the |my )?{thing} (?:plugged in|connected|detected|attached){here}")
 
 _AUDIO = r"(?:mic(?:rophone)?|speaker|audio|sound|volume|(?:audio )?(?:input|output))"
 _LEVEL = re.compile(
@@ -241,9 +240,6 @@ def answer(router, turn, typed):  # noqa: ANN001, ANN201
             told = microphone.microphone(
                 _ROOT, plugged=bool(re.search(r"\b(?:plugged|connected|attached)\b", words)),
                 internal=bool(re.search(r"\b(?:internal|built[- ]in)\b", words)))
-            if words.startswith("can ") and "Sound" not in told:
-                told = (told.rstrip(".") + ", but I can't test what it picks up here, "
-                        "so check the input level in Settings → Sound.")
         return asked.answered(router, turn, told, "attached_devices")
     about = asked.subject(typed, _SUBJECTS)
     if about is None:

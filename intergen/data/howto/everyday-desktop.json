@@ -370,6 +370,7 @@
     "triggers": [
       "is the microphone always on",
       "can this computer hear me",
+      "can my laptop hear me",
       "is my computer listening to me",
       "is anyone listening to me through the microphone",
       "is something using my microphone",
