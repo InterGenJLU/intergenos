@@ -14,12 +14,68 @@ from pathlib import Path
 import pwd
 import re
 
+from intergen import router as walk
 from intergen.class_routes import asked, attached_devices
 from intergen.package_questions import RecordUnreadable
 from intergen.readings import backup, language, sessions
 from intergen.state_cache import read_display_adapters
 
 _ROOT = Path("/")
+
+_COMPUTER = asked.frames(
+    r"(?:laptop|computer|pc|notebook|machine|desktop pc|desktop computer)",
+    r"(?:what|which) (?:(?:kind|type|make|model|brand|make and model) of )?{thing} (?:is this|do i have|am i (?:using|on))",
+    r"(?:what|which) (?:make|model|brand|type|make and model) is (?:my|this|the) {thing}",
+    r"(?:what's|what is|tell me) (?:the )?(?:make|model|brand|manufacturer|make and model) of (?:my|this|the) {thing}",
+    r"(?:what's |what is )?(?:my|this) {thing}(?:'s)? (?:make|model|brand|manufacturer|make and model)",
+    r"who (?:made|built|manufactured) (?:my|this|the) {thing}",
+    r"(?:identify|describe) (?:my|this) {thing}")
+
+# SMBIOS enclosure types. Do not infer a laptop from the question alone.
+_CHASSIS = {"3": "desktop", "4": "desktop", "6": "mini tower", "7": "tower",
+            "8": "portable computer", "9": "laptop", "10": "laptop", "11": "handheld",
+            "13": "all-in-one computer", "14": "laptop", "23": "rack-mounted computer",
+            "30": "tablet", "31": "convertible laptop", "32": "detachable tablet", "35": "mini PC"}
+_VIRTUAL = re.compile(r"\b(?:virtual machine|vmware|virtualbox|qemu|kvm|parallels|bhyve|xen|bochs)\b", re.I)
+_EMPTY = {"", "none", "unknown", "notspecified", "notapplicable", "notavailable", "na", "defaultstring",
+          "tobefilledbyoem", "oem", "systemmanufacturer", "systemproductname", "systemversion", "default"}
+
+
+def _dmi(field: str) -> str:
+    try:
+        value = (_ROOT / "sys/class/dmi/id" / field).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return ""
+    return "" if re.sub(r"[^a-z0-9]", "", value.lower()) in _EMPTY else value
+
+
+def _computer(router) -> str | None:  # noqa: ANN001
+    vendor = _dmi("sys_vendor")
+    version, product = _dmi("product_version"), _dmi("product_name")
+    # Some manufacturers put the retail model in product_version. A
+    # revision number alone is less useful than the product name.
+    model = version if version and not re.fullmatch(r"[vV]?[\d.]+", version) else product
+    kind = _CHASSIS.get(_dmi("chassis_type"))
+    cpu = router._run_fixed_command("lscpu") or ""
+    if (_VIRTUAL.search(" ".join((vendor, product, version)))
+            or re.search(r"^Hypervisor vendor:\s*\S", cpu, re.M)):
+        kind = "virtual machine"
+    lines = []
+    if kind:
+        lines.append(f"This is a{'n' if kind.startswith('a') else ''} {kind}.")
+    if vendor:
+        lines.append(f"Manufacturer: {asked.quoted(vendor)}.")
+    if model and model.casefold() != vendor.casefold():
+        lines.append(f"Model: {asked.quoted(model)}.")
+    if not lines:
+        return None
+    memory = router._run_fixed_command("free -h") or ""
+    for noun, output in (("cpu", cpu), ("memory", memory)):
+        detail = walk._system_reading_sentence(noun, output)
+        if detail:
+            lines.append(asked.plain(detail))
+    return " ".join(lines)
+
 
 _LANGUAGE = asked.frames(
     r"(?:language|locale)",
@@ -241,6 +297,9 @@ def _logins(router, *, current: bool = False) -> str | None:  # noqa: ANN001
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     short = asked.in_short(typed)
+    if _COMPUTER.fullmatch(short):
+        told = asked.ran_nothing(router, "the make of this computer") or _computer(router)
+        return told and asked.answered(router, turn, told, "this_system")
     if _LANGUAGE.fullmatch(short):
         return asked.answered(router, turn, _language(router, short), "this_system")
     restore = _RESTORE.fullmatch(short)

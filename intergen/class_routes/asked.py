@@ -79,7 +79,7 @@ def local_route(typed: str) -> str | None:
     if crashes.question(words) is not None:
         return "crashes"
     for route, forms in (
-        ("this_system", (this_system._BACKUP, this_system._RESTORE, this_system._LANGUAGE)),
+        ("this_system", (this_system._BACKUP, this_system._RESTORE, this_system._LANGUAGE, this_system._COMPUTER)),
         ("account", (account._USERS, account._GUEST, account._GROUPS)),
         ("attached_devices", (attached_devices._MIC,)),
         ("machine_state", (machine_state._RESTART,)),
