@@ -28,6 +28,7 @@ _USERS = asked.frames(
     r"(?:which|what) (?:local )?users have (?:accounts|a login|an account){here}",
     r"(?:list|show|which|what) (?:the |all )?{thing}(?: are| exist)?{here}",
     r"how many {thing}(?: are(?: there)?| exist| do (?:i|we) have| does {machine} have)?{here}")
+_MAY_SIGN_IN = re.compile(r"\b(?:can|could|may) (?:log|sign) in\b")
 _GUEST = asked.frames(
     r"(?:a |any )?guest (?:user|login|account)", *asked.HAVE,
     r"are there (?:any )?guest (?:users|accounts|logins){here}")
@@ -68,7 +69,9 @@ def _local_accounts(router, words: str) -> str | None:  # noqa: ANN001
                 return f"I found no {'other ' if other else ''}regular local user accounts."
             people = asked.listed([asked.quoted(name) for name in names])
             has = "has a regular local account" if len(names) == 1 else "have regular local accounts"
-            return f"{people} {has} here{' besides yours' if other else ''}."
+            # The list shows who has an account. Whether its password is locked, only root can read.
+            limit = " An account can be locked, and I can't see that from here." if _MAY_SIGN_IN.search(words) else ""
+            return f"{people} {has} here{' besides yours' if other else ''}.{limit}"
         groups = accounts.local_groups(_ROOT, getuid())
     except (OSError, ValueError, RuntimeError):
         if users:

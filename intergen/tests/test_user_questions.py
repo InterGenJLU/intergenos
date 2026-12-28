@@ -70,3 +70,12 @@ def test_user_groups(local, question):
 ))
 def test_account_questions_keep_their_subject(question):
     assert _tell(account, question) is None
+
+
+@pytest.mark.parametrize("question, limited", [
+    ("who can log in to this pc", True), ("who else can sign in here", True), ("who uses this computer", False)])
+def test_who_can_sign_in_is_more_than_who_has_an_account(monkeypatch, question, limited):
+    monkeypatch.setattr(account.accounts, "local_users", lambda *_root, **_whose: ["alex", "sam"])
+    told = _tell(account, question)
+    assert "`alex` and `sam` have regular local accounts here" in told
+    assert ("can be locked" in told) is limited
