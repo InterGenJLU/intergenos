@@ -18,6 +18,7 @@ def command(monkeypatch):
                                    'payload_version':'1:1.0-2'}
     db.list_installed.return_value=[db.get_installed.return_value]
     db.list_held.return_value=[]
+    db.open_removals.return_value=[]
     installer=Mock()
     installer.query_helper_version.return_value=({'version':'1:1.0-10','comparison':1},'')
     repo=Mock()

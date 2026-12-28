@@ -448,12 +448,13 @@ def test_each_upgrade_and_dependency_reports_work_but_never_over_a_question(mach
     assert code == 0, text
     for index, name in enumerate(("libextra", "editor", "viewer"), 1):
         action = "Installing" if index == 1 else "Upgrading"
-        title = f"{action} {name} to 2.0-1 ({index} of 3)"
+        joiner = " to " if action == "Upgrading" else " "
+        title = f"{action} {name}{joiner}2.0-1 ({index} of 3)"
         assert text.index(title) < text.index(f"start-download-{name}")
         assert "still working" in text.split(f"start-download-{name}")[1].split(
             f"end-download-{name}")[0]
         assert f"question-{name} answer-{name}" in text
-    assert text.count("Installing libextra to") == 1
+    assert text.count("Installing libextra 2.0-1 (1 of 3)") == 1
     assert text.count("Upgraded editor to 2.0-1") == 1
 
 
@@ -487,3 +488,27 @@ def test_package_activity_stops_on_exception_and_at_a_nested_question(monkeypatc
     before, after = closed.split("inputend")
     assert "still working" in before and "still working" in after
     assert "\r" in before and "\r" in after
+
+
+def test_the_signing_notice_does_not_repeat_after_an_approved_restart(machine):
+    machine.offer("pkm")
+    machine.offer("linux-kernel")
+    shown, argv, env = restart(machine, "--all", "--allow-kernel-replace")
+    assert shown.count("signing key passphrase") == 1
+    code, rest, after = machine.upgrade(*argv, env=env)
+    assert code == 0 and "signing key passphrase" not in rest + after
+    assert machine.now()["linux-kernel"] == "2.0"
+
+
+def test_a_kernel_download_that_breaks_leaves_the_old_build_retryable(machine):
+    machine.offer("linux-kernel")
+    download = machine.repo.download_package
+    machine.patch.setattr(machine.repo, "download_package", lambda name: (False, "offline"))
+    words = ["upgrade", "linux-kernel", "--allow-kernel-replace"]
+    code, _, said = machine.upgrade(*words)
+    assert code == 1 and "offline" in said
+    assert "run the same upgrade command again" in said
+    assert "old boot image" in said and machine.now()["linux-kernel"] == "1.0"
+    machine.patch.setattr(machine.repo, "download_package", download)
+    assert machine.upgrade(*words)[0] == 0
+    assert machine.now()["linux-kernel"] == "2.0"

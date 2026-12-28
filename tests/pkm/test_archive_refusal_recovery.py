@@ -172,6 +172,7 @@ def test_absent_upgrade_keeps_transaction_recovery(local, monkeypatch, points):
     assert local.db.get_installed("widget") is None
     assert not (local.root / "usr/bin/widget").exists()
     assert "widget 1.0-3 was removed before this install attempt" in said
+    assert "same upgrade command" not in said
     assert "Nothing was changed" not in said
     if points:
         assert f"Recover from Chronicle restore point {RESTORE_ID}." in said
@@ -326,6 +327,7 @@ def test_database_failure_after_a_restored_rollback_names_no_install(local, monk
     assert (local.root / "usr/bin/widget").read_bytes() == b"old\n"
     assert "FAILED at DB transaction after deploy" in said
     assert "widget 1.0-3 was removed and restored from the rollback cache" in said
+    assert "run the same upgrade command again" in said
     for phrase in INSTALLER_ADVICE:
         assert phrase not in said
     assert "pkm install widget" not in said
@@ -484,4 +486,5 @@ def test_rollback_that_landed_degraded_names_the_command_that_finishes_it(
     assert said.count("sudo pkm reinstall widget") == 1, said
     assert (f"widget is back at 1.0-3 from the rollback cache, but its install "
             f"did not finish ({reason}). {finish}") in said
-    assert "1 of 1 package(s) did not upgrade: widget" in said
+    assert "same upgrade command" not in said
+    assert "did not upgrade: widget" not in said

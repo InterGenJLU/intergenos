@@ -3284,6 +3284,33 @@ def _unfinished_advice(name, reason):
     return f"Retry it with: sudo pkm reinstall {name}"
 
 
+def _unfinished_update(row):
+    name, reason = row["name"], row["degraded"]
+    return (f"{name} {txn.format_vr(row)} did not finish ({reason}). "
+            f"{_unfinished_advice(name, reason)}")
+
+
+def _report_unfinished_updates(db, installed):
+    """An empty update list says nothing about unfinished work.
+
+    The command entry point has already printed any standing transaction
+    with its recovery command. Its row must not get a second, conflicting
+    instruction to reinstall.
+    """
+    record = journal.standing(db, install_root())
+    stopped = record.get("package") if record else None
+    removals = [r for r in db.open_removals() if r["package_name"] != stopped]
+    _print_open_removals(removals)
+    pending = bool(record or removals)
+    for row in installed:
+        if row.get("degraded") and row["name"] != stopped:
+            emit(_unfinished_update(row))
+            pending = True
+    if record:
+        emit("No upgrades found among the completed installs.")
+    return pending
+
+
 def _stopped_install_record(db, name=None):
     """Read the transaction before presenting an unfinished package row."""
     root = install_root()
@@ -4199,8 +4226,9 @@ def cmd_upgrade(db, args):
         upgradable, held_excluded_names = _local_archive_upgrade_candidates(
             db, repo, args, local_archive)
     else:
+        installed = db.list_installed()
         upgradable, held_excluded_names = _repository_upgrade_candidates(
-            db, repo, args, remaining=(
+            db, repo, args, installed=installed, remaining=(
                 len(approved["upgrade"]) if approved is not None else None))
     if _continued:
         for package, _ in upgradable:
@@ -4210,6 +4238,11 @@ def cmd_upgrade(db, args):
         upgradable = [(p, r) for p, r in upgradable if p["name"] in approved["upgrade"]]
         _still_as_approved(approved["upgrade"], _builds(r for _, r in upgradable))
     if not upgradable:
+        if (not local_archive and not held_excluded_names
+                and not getattr(args, "upgrade_security_only", False)):
+            if _report_unfinished_updates(db, installed):
+                return 1
+            emit_info("Everything is up to date.")
         return 0
 
     # Q1 (O-002): kernel-replace gate. The running kernel image stays loaded in
@@ -4287,6 +4320,7 @@ def cmd_upgrade(db, args):
     # before the question: what is asked about and what is installed are both
     # read from it. An upgrade that cannot be planned is told now, left out,
     # and counted at the end like one that failed.
+    previous = {p["name"]: p for p, _ in upgradable}
     needed, refused = _new_packages_of(db, repo, upgradable)
     for name, reason in refused.items():
         emit_error(f"{name} is left out of this upgrade: {reason}")
@@ -4296,7 +4330,7 @@ def cmd_upgrade(db, args):
         refused.update(approved["refused"])
     asked = len(upgradable) + len(refused)
     if not upgradable:
-        return _did_not_upgrade(refused, asked)
+        return _did_not_upgrade(db, refused, asked, previous)
 
     # Ask once about the complete plan. Give each tool the rest of this
     # upgrade relies on its own small transaction, pkm before the backup
@@ -4336,6 +4370,9 @@ def cmd_upgrade(db, args):
         _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_packages)
 
     # Q3: confirmation gate.
+    plan_args = argparse.Namespace(**vars(plan_args))
+    plan_args.announce_signing = approved is None and any(
+        pkg["name"] == "linux-kernel" for pkg, _ in upgradable)
     if not _confirm_upgrade(plan_args):
         return 0
 
@@ -4390,6 +4427,7 @@ def cmd_upgrade(db, args):
     # exit code was told the upgrade worked. Collected here and turned into
     # a non-zero exit at the end, after every other package has had its turn.
     failed_this_txn = list(refused.items())
+    restored_unfinished = set()
     # Packages whose new release LANDED but did not finish (a critical
     # post-install hook failed, a refused signing among them): not "did not
     # upgrade", and named apart from those in the closing line.
@@ -4422,8 +4460,11 @@ def cmd_upgrade(db, args):
 
     def announce(action, package):
         name = package["name"]
+        version = txn.format_vr(package)
+        if action == "Upgrading":
+            version = f"to {version}"
         progress.begin_package(
-            name, f"{action} {name} to {txn.format_vr(package)} "
+            name, f"{action} {name} {version} "
             f"({positions[name]} of {len(positions)})")
 
     last_kernel_index = max(
@@ -4760,13 +4801,8 @@ def cmd_upgrade(db, args):
             emit_error(f"upgrading {remote_pkg['name']}: {msg}")
             failed_this_txn.append((remote_pkg["name"], msg))
             if rb_unfinished:
-                _back_row = db.get_installed(installed_pkg["name"]) or installed_pkg
-                emit_error(
-                    f"{installed_pkg['name']} is back at "
-                    f"{txn.format_vr(_back_row)} from the rollback cache, but "
-                    f"its install did not finish ({rb_unfinished}). "
-                    f"{_unfinished_advice(installed_pkg['name'], rb_unfinished)}")
-            elif not rb_ok:
+                restored_unfinished.add(installed_pkg["name"])
+            elif db.get_installed(installed_pkg["name"]) is None:
                 absent_this_txn.append(installed_pkg)
 
     progress.end_package()
@@ -4780,11 +4816,10 @@ def cmd_upgrade(db, args):
     # next-step block can then say when a reboot is safe instead of giving an
     # unconditional command below a refusal to sign.
     if absent_this_txn:
-        _before = {p["name"]: p for p, _ in upgradable}
         _landed = set(upgraded_this_txn) | set(unfinished_this_txn)
         _returned = [
-            f"{n} from {txn.format_vr(db.get_installed(n) or _before[n])} to "
-            f"{txn.format_vr(_before[n])}"
+            f"{n} from {txn.format_vr(db.get_installed(n) or previous[n])} to "
+            f"{txn.format_vr(previous[n])}"
             for n in (p["name"] for p, _ in upgradable) if n in _landed]
         emit_error(_absent_after_upgrade(
             absent_this_txn, _pretxn_result, _returned, installed_deps_this_txn))
@@ -4795,8 +4830,8 @@ def cmd_upgrade(db, args):
         for name in unfinished_this_txn:
             emit_error(f"  {name}: {_unfinished_advice(name, unfinished_reasons[name])}")
     failed_status = (
-        _did_not_upgrade([n for n, _ in failed_this_txn],
-                         len(batch) + len(refused))
+        _did_not_upgrade(db, [n for n, _ in failed_this_txn],
+                         len(batch) + len(refused), previous, restored_unfinished)
         if failed_this_txn else 0)
 
     # What actually needs another action, in the order a person can do it.
@@ -5044,10 +5079,8 @@ def cmd_list(db, args):
             except VersionParseError as e:
                 emit_warn(f"cannot compare versions for {pkg['name']}: {e}")
                 continue
-        if count == 0:
-            if stopped:
-                emit_info("No upgrades found among the completed installs.")
-            elif uncomparable:
+        if count == 0 and not _report_unfinished_updates(db, installed):
+            if uncomparable:
                 emit_info("Everything the repository index carries is up to "
                           "date.")
             else:
@@ -6640,9 +6673,36 @@ def _refuse_to_loop(move, name="pkm"):
     sys.exit(1)
 
 
-def _did_not_upgrade(names, asked):
-    """The closing line of an upgrade that did not do all it was asked, and
-    its exit status."""
+def _did_not_upgrade(db, failed, asked, previous, restored_unfinished=()):
+    """Only an intact old build can be retried with the same upgrade.
+
+    A stopped or absent package already has its recovery above. A failure
+    after deployment can leave a new build too.
+    An earlier process may have handed over a refusal before any write.
+    """
+    record = journal.standing(db, install_root())
+    names = []
+    for name in failed:
+        if record and record.get("package") == name:
+            continue
+        row = db.get_installed(name)
+        if not row:
+            continue
+        reason = row.get("degraded")
+        if reason:
+            if name in restored_unfinished:
+                emit_error(
+                    f"{name} is back at {txn.format_vr(row)} from the rollback "
+                    f"cache, but its install did not finish ({reason}). "
+                    f"{_unfinished_advice(name, reason)}")
+            else:
+                emit_error(_unfinished_update(row))
+            continue
+        if name in previous and txn.format_vr(row) != txn.format_vr(previous[name]):
+            continue
+        names.append(name)
+    if not names:
+        return 1
     emit_error(
         f"{len(names)} of {asked} package(s) did not upgrade: "
         f"{', '.join(names)}. The reason is above; once that is put right, run "
@@ -6734,12 +6794,12 @@ def _reinstall_reason(installed_pkg, remote_pkg):
     return "its last install did not finish"
 
 
-def _repository_upgrade_candidates(db, repo, args, *, remaining=None):
+def _repository_upgrade_candidates(db, repo, args, *, remaining=None, installed=None):
     """The upgrade queue from the signed index: every installed package the
     repository carries a newer (or, with --allow-downgrade, different) build
     of, filtered to the named packages, the security flag and the holds.
-    Returns ``(upgradable, held_excluded_names)``; an empty queue has already
-    said why. Refusals exit here, before anything is planned.
+    Returns ``(upgradable, held_excluded_names)``. The command decides
+    whether an empty queue means that all installs are finished.
     """
     from .version import is_upgradable, VersionParseError
     allow_downgrade = getattr(args, "allow_downgrade", False)
@@ -6748,7 +6808,8 @@ def _repository_upgrade_candidates(db, repo, args, *, remaining=None):
     # O-010: route (version, release) compare through pkm.version so that
     # 1.10 sorts above 1.9, release-suffix bumps are detected, and the
     # downgrade case requires explicit --allow-downgrade.
-    installed = db.list_installed()
+    if installed is None:
+        installed = db.list_installed()
     if not installed:
         _require_package_list(repo, remaining=remaining)
     upgradable = []
@@ -6839,16 +6900,12 @@ def _repository_upgrade_candidates(db, repo, args, *, remaining=None):
                 (i, r) for i, r in upgradable if i["name"] not in held_set
             ]
 
-    if not upgradable:
-        if held_excluded_names:
-            emit_info(
-                f"Nothing to upgrade — the only candidates "
-                f"({', '.join(held_excluded_names)}) are held. Run "
-                f"`pkm unhold <name>` to release, or pass --ignore-holds."
-            )
-        else:
-            emit_info("Everything is up to date.")
-        return [], []
+    if not upgradable and held_excluded_names:
+        emit_info(
+            f"Nothing to upgrade — the only candidates "
+            f"({', '.join(held_excluded_names)}) are held. Run "
+            f"`pkm unhold <name>` to release, or pass --ignore-holds."
+        )
     return upgradable, held_excluded_names
 
 
@@ -7244,12 +7301,6 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_package
         "Configuration files you changed are kept. Where the upgrade brings "
         "a new version, it is put beside yours and named at the end."
     )
-    # Last, so that it stands right above the question.
-    if sys.stdin.isatty() and any(
-            pkg["name"] == "linux-kernel" for pkg, _ in upgradable):
-        emit_info(
-            "Near the end you will be asked once for the signing key passphrase "
-            "you set at install. The question waits 15 minutes.")
 
 
 def _removal_order(db, names):
@@ -7326,6 +7377,9 @@ def _confirm_upgrade(args):
     if getattr(args, "upgrade_dry_run", False):
         emit_info("--dry-run: plan only; nothing modified.")
         return False
+    if getattr(args, "announce_signing", False) and sys.stdin.isatty():
+        emit("Near the end you will be asked for the signing key passphrase "
+             "you set at install. The question waits 15 minutes.")
     if getattr(args, "upgrade_yes", False):
         return True
     if not sys.stdin.isatty():
@@ -7796,7 +7850,7 @@ def available_updates_path():
     return rootpaths.available_updates_path(root)
 
 
-def _compute_available_updates(db, repo, warn=None):
+def _compute_available_updates(db, repo, warn=None, *, installed=None):
     """Compute (packages, skipped) for the update advisory from the installed
     DB against `repo`'s LOCAL cached index (offline — no network). `packages`
     are the upgradable entries in the stable consumer shape; `skipped` records
@@ -7808,7 +7862,9 @@ def _compute_available_updates(db, repo, warn=None):
     packages = []
     skipped = []  # PKM-A15: packages that could NOT be evaluated (name+reason)
     stopped = _stopped_install_record(db)
-    for pkg in db.list_installed():
+    if installed is None:
+        installed = db.list_installed()
+    for pkg in installed:
         if stopped and pkg["name"] == stopped["package"]:
             continue
         remote = repo.get_package(pkg["name"])
@@ -8126,7 +8182,8 @@ def cmd_check_updates(db, args, output_path=None):
         return 1
 
     try:
-        packages, skipped = _compute_available_updates(db, repo, warn=_warn)
+        installed = db.list_installed()
+        packages, skipped = _compute_available_updates(db, repo, warn=_warn, installed=installed)
     except OSError as e:
         # The same third answer, reached while the installed set is being
         # compared one package at a time: the read can fail here even when the
@@ -8156,8 +8213,8 @@ def cmd_check_updates(db, args, output_path=None):
 
     if not getattr(args, "quiet", False):
         if summary["count"] == 0:
-            print("  No upgrades found among the completed installs."
-                  if _stopped_install_record(db) else "  Everything is up to date.")
+            if not _report_unfinished_updates(db, installed):
+                print("  Everything is up to date.")
         else:
             print(f"  {summary['count']} package(s) have updates available:")
             for p in packages:

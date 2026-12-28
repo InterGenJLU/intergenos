@@ -25,6 +25,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -114,7 +115,11 @@ class TheQueueOffersTheSameBuildAgain(_CandidacyCase):
     def test_a_whole_install_at_the_repository_s_build_is_not(self):
         got, said = self._candidates()
         self.assertEqual(got, [], said)
-        self.assertIn("Everything is up to date.", said)
+        out = io.StringIO()
+        with patch.object(cli, "repo_manager", return_value=self.repo), \
+                patch.object(cli, "_INSTALL_ROOT", self.root), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.cmd_upgrade(self.db, _args(upgrade_all=True)), 0)
+        self.assertIn("Everything is up to date.", out.getvalue())
 
     def test_a_named_unfinished_install_is_queued(self):
         self._mark(UNFINISHED)

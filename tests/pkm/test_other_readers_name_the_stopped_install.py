@@ -296,6 +296,7 @@ def test_an_upgrade_failure_does_not_describe_a_stopped_build_as_installed(tmp_p
     assert done.returncode == 1, said
     assert (recovery.work / harness.RECORD).exists(), said
     assert 'payload write refused' in said
+    assert 'same upgrade command' not in said
     assert 'app is upgraded to' not in said
     assert 'app is back at' not in said
     assert 'reinstall app' not in said

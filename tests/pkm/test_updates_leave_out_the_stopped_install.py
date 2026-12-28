@@ -151,3 +151,61 @@ def test_restart_reading_does_not_present_a_stopped_package_as_upgraded(tmp_path
         assert 'REBOOT REQUIRED' not in done.stdout
         assert 'sudo reboot' not in done.stdout
     assert (recovery.work / readers.harness.RECORD).read_bytes() == before
+
+
+@pytest.mark.parametrize('failure', ['signing', 'boot', 'critical'])
+def test_the_next_check_names_the_installed_build_that_needs_work(tmp_path, failure):
+    from pkm.database import PackageDB
+
+    r = UpdateRecovery(tmp_path)
+    name = 'linux-kernel'
+    r.add_archive(name)
+    first = r.run(['--root', '/work/root', 'install', '--yes', name])
+    assert first.returncode == 0, first
+    r.add_archive(name, '2.0')
+    upgrade = ['upgrade', name, '--allow-kernel-replace']
+    if failure == 'critical':
+        driver = tmp_path / 'driver.py'
+        driver.write_text(driver.read_text().replace('    cli.main()', """
+    from pkm.hooks import HookResult
+    if sys.argv[1] == 'upgrade':
+        installer.run_canonical_hooks = lambda *a, **k: HookResult(['depmod'], [], [])
+    cli.main()"""))
+    else:
+        # The package step's real exit status, with no signing key involved.
+        hook = r.root / 'var/lib/pkm/hooks' / name / 'post-install'
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        status = 77 if failure == 'signing' else 78
+        hook.write_text(f'#!/bin/sh\nexit {status}\n')
+        hook.chmod(0o755)
+    first = r.root_command(upgrade)
+    assert first.returncode == 1, first
+    assert 'same upgrade command' not in first.stderr
+    db = PackageDB(r.root / 'var/lib/igos/pkm.db', root=str(r.root), read_only=True)
+    try:
+        row = db.get_installed(name)
+        assert row['version'] == '2.0' and row['degraded']
+        for command, expected in [(['list', 'upgradable'], 0), (['check-updates'], 0),
+                                  (upgrade, 1), (['upgrade', '--all'], 1)]:
+            result = r.root_command(command, answers=b'n\n')
+            said = ' '.join((result.stdout + result.stderr).split())
+            assert 'Everything is up to date' not in said, said
+            assert said.count('sudo pkm reinstall linux-kernel') == 1, said
+            assert ('passphrase in hand' in said) == (failure == 'signing')
+            assert 'Proceed with upgrade' not in said and 'BEGIN remove' not in said
+            assert result.returncode == expected, said
+            assert db.get_installed(name) == row
+    finally:
+        db.close()
+
+
+def test_a_quiet_kernel_upgrade_still_announces_the_question(tmp_path):
+    r = UpdateRecovery(tmp_path)
+    r.add_archive('linux-kernel')
+    assert r.run(['--root', '/work/root', 'install', 'linux-kernel']).returncode == 0
+    r.add_archive('linux-kernel', '2.0')
+    result = r.root_command(['-q', 'upgrade', 'linux-kernel', '--allow-kernel-replace'],
+                            answers=b'n\n')
+    said = ' '.join(result.stdout.split())
+    assert result.returncode == 0, result
+    assert 'The question waits 15 minutes. Proceed with upgrade?' in said
