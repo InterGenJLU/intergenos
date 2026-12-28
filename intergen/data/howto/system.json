@@ -379,8 +379,8 @@
       "is my hard drive ok",
       "is my ssd ok"
     ],
-    "answer": "A drive keeps a record of its own faults, and you can ask it for that record as administrator. Find the drive's name first, then ask it:\n\n```\nlsblk -d                          # the drives: nvme0n1, sda, ...\nsudo smartctl -H /dev/nvme0n1     # put your drive's name here\n```\n\n`PASSED` means that the drive reports no failure now. `FAILED` means: save your files at once and replace the drive. `sudo smartctl -a /dev/nvme0n1` shows the whole record.\n\nFor a SATA drive the **Disks** app shows the same: choose the drive at the left, open the menu at the top right and choose **SMART Data & Self-Tests…**. Many USB sticks keep no such record.\n\n`PASSED` is no promise: a drive can fail without a warning, so keep a backup.",
-    "doc_source": "smartctl(8); GNOME Disks 46",
+    "answer": "A drive keeps a record of its own faults if it supports SMART. For a SATA drive, open **Disks**, select the drive, open the menu at the top right and choose **SMART Data & Self-Tests…**. Many USB sticks have no such record.\n\nFor a check in **Terminal**, if `smartctl` isn’t installed, run `sudo pkm sync && sudo pkm install smartmontools`. Run `lsblk -d` to find your drive’s name. Replace `nvme0n1` in these commands with that name.\n\n```\nsudo smartctl -H /dev/nvme0n1\nsudo smartctl -a /dev/nvme0n1\n```\n\nThe first command checks health and the second shows more detail. `FAILED` means you should back up your files immediately and replace the drive. `PASSED` is no promise that the drive won’t fail, so keep a backup.",
+    "doc_source": "smartctl(8), GNOME Disks, installer/backend/packages.py, packages/extra/smartmontools/package.yml and docs/users/package-management.md",
     "requires": []
   },
   {

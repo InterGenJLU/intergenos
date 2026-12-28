@@ -349,8 +349,8 @@
       "how do I look at my photos",
       "how do I open a file in another program"
     ],
-    "answer": "Open **Files**, go to the folder and double-click it. A file opens in its current default app, and a folder opens in Files. Right-click a file and choose **Open With…** to try **Document Viewer** for PDFs, **Image Viewer** for pictures, **Text Editor** for text or **LibreOffice** for Word and Excel files. Downloads usually appear in **Downloads** unless you chose another location.\n\nIn a terminal, `less <file>` shows a text file.",
-    "doc_source": "GNOME Help files-open and files-lost, installed application desktop entries, Firefox download preferences and less(1)",
+    "answer": "Open **Files**, go to the folder and double-click it. A file opens in its current default app, and a folder opens in Files. Downloads usually appear in **Downloads** unless you chose another location.\n\nRight-click a file and choose **Open With…** to try **Document Viewer** for PDFs, **Image Viewer** for pictures or **Text Editor** for text. For Word and Excel files, try **LibreOffice Writer** and **Calc**. If LibreOffice isn’t installed, open **Terminal** and run `sudo pkm sync && sudo pkm install libreoffice`.\n\nIn **Terminal**, `less notes.txt` shows a text file in the current folder. Replace `notes.txt` with its name.",
+    "doc_source": "GNOME Help files-open and files-lost, Firefox download preferences, less(1), installer/backend/packages.py, packages/extra/libreoffice/package.yml, docs/users/package-management.md and LibreOffice desktop entries",
     "requires": []
   },
   {

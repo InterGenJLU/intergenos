@@ -8,8 +8,8 @@
       "is there an app like excel?",
       "is there an app like powerpoint?"
     ],
-    "answer": "Yes, and they are installed: **LibreOffice Writer** does what Word does, **Calc** is the one for Excel sheets and **Impress** for PowerPoint slides. All three open Microsoft's files and save in its formats too. **Thunderbird** takes the place of Outlook for mail, and **Calendar** for appointments.",
-    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "answer": "Try **LibreOffice Writer** for Word documents, **Calc** for Excel spreadsheets and **Impress** for PowerPoint slides. If LibreOffice isn’t installed, open **Terminal** and run `sudo pkm sync && sudo pkm install libreoffice`. Open a copy of your file and check the layout before making changes. For Outlook tasks, try **Thunderbird** for email and **Calendar** for appointments.",
+    "doc_source": "installer/backend/packages.py, packages/extra/libreoffice/package.yml, docs/users/package-management.md and LibreOffice desktop entries",
     "requires": []
   },
   {
@@ -21,8 +21,8 @@
       "what opens an Excel workbook here?",
       "how can I view a Microsoft spreadsheet?"
     ],
-    "answer": "Double-click it in **Files**: it opens in **LibreOffice Calc**, which reads and saves Excel files. If the layout of the sheet matters, save a copy before you change anything.",
-    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "answer": "You can open Excel spreadsheets in **LibreOffice Calc**. If LibreOffice isn’t installed, open **Terminal** and run `sudo pkm sync && sudo pkm install libreoffice`. Start **Calc**, choose **File → Open** and select the spreadsheet. Work on a copy and check the layout before saving changes.",
+    "doc_source": "installer/backend/packages.py, packages/extra/libreoffice/package.yml, docs/users/package-management.md and LibreOffice desktop entries, scalc/menubar/menubar.xml and main.xcd",
     "requires": []
   },
   {
@@ -34,8 +34,8 @@
       "what program edits a PDF here?",
       "can I modify a PDF on this computer?"
     ],
-    "answer": "Open it in **LibreOffice Draw**: start Draw, choose **File → Open** and pick the PDF, then click a piece of text to change it. Save it under a new name and look it over, because the layout can shift a little.",
-    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "answer": "For small changes, try **LibreOffice Draw**. If LibreOffice isn’t installed, open **Terminal** and run `sudo pkm sync && sudo pkm install libreoffice`. In Draw, choose **File → Open** and select the PDF. Double-click the text you want to change if it’s editable. Choose **File → Export As → Export Directly as PDF**, give the copy a new name and check its layout.",
+    "doc_source": "installer/backend/packages.py, packages/extra/libreoffice/package.yml, docs/users/package-management.md and LibreOffice desktop entries, sdraw/menubar/menubar.xml, main.xcd and pdfimport.xcd",
     "requires": []
   },
   {

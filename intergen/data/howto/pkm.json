@@ -140,8 +140,8 @@
       "what package manager does this use",
       "which package manager does InterGenOS use"
     ],
-    "answer": "InterGenOS manages software with **pkm**:\n\n```\nsudo pkm sync             # refresh the signed package index\nsudo pkm upgrade --all    # upgrade all installed packages with newer builds\nsudo pkm install <name>   # install a package\nsudo pkm remove <name>    # remove a package\npkm search <term>         # search the synced index\npkm list installed       # list installed packages\nsudo pkm verify --all    # check recorded filesystem state\n```\n\nTo upgrade a single package, use `sudo pkm upgrade <name>`. Sync only refreshes the index; it does not install updates. pkm verifies the InterGenOS index signature and each downloaded package archive's SHA-256 before extracting it. Verification of installed files has separate rules for ordinary files, configuration files and files generated during package setup.",
-    "doc_source": "docs/users/package-management.md",
+    "answer": "InterGenOS uses **pkm**. In **Terminal**, run these commands one at a time. The first refreshes the signed index without installing anything. If it succeeds, the second lets you review and apply available updates. It skips held packages.\n\n```\nsudo pkm sync\nsudo pkm upgrade --all\n```\n\nRun `pkm list installed` to list installed packages. Use `pkm search firefox` to search the index for Firefox. To update Firefox alone, use `sudo pkm upgrade firefox`. To install LibreOffice, run `sudo pkm install libreoffice`. Only if you want to remove it, run `sudo pkm remove libreoffice`.\n\nFor repository downloads, pkm checks each package archive’s SHA-256 against the signed index before extracting it. To compare installed files with local records, use `sudo pkm verify --all`. The checks vary for ordinary files, configuration files and files generated during installation.",
+    "doc_source": "docs/users/package-management.md and pkm/cli.py, cmd_upgrade and cmd_hold",
     "requires": [
       "pkm"
     ]
@@ -173,8 +173,8 @@
       "can I install debian packages",
       "can pkm install a deb file"
     ],
-    "answer": "InterGenOS uses its own `.igos.tar.gz` packages. You can’t install Debian `.deb` files with **pkm**. Open Terminal and run `pkm search <name>` to look for an InterGenOS package instead.",
-    "doc_source": "pkm/cli.py, install and docs/users/package-management.md",
+    "answer": "**pkm** installs InterGenOS packages in `.igos.tar.gz` format. It can’t install a Debian `.deb` file. To find the same program here, open **Terminal** and run `sudo pkm sync`, then `pkm search firefox`, replacing `firefox` with the program’s name.",
+    "doc_source": "docs/users/package-management.md, Searching for Packages, and pkm/installer.py",
     "requires": []
   },
   {
@@ -291,8 +291,8 @@
     "triggers": [
       "how do I install vlc"
     ],
-    "answer": "InterGenOS doesn't ship VLC. The included, from-source media player is **mpv** (plus the\nCelluloid GTK front-end and Rhythmbox for music):\n```\nsudo pkm install mpv          # command-line + desktop player\nsudo pkm install celluloid    # GNOME/GTK front-end for mpv\n```\nmpv plays essentially everything VLC does. If you specifically need VLC, it isn't packaged yet.",
-    "doc_source": "tools/intergen-coverage/drafts",
+    "answer": "VLC isn’t in the InterGenOS package collection. The standard desktop includes **Celluloid** and **mpv** for playing media. If you need to install mpv again, open **Terminal** and run `sudo pkm install mpv`.\n\nFor a music library, **Rhythmbox** is optional. If it isn’t installed, run `sudo pkm sync && sudo pkm install rhythmbox` in **Terminal**.",
+    "doc_source": "packages/desktop/intergenos-basic-set/package.yml, packages/extra/rhythmbox/package.yml, installer/backend/packages.py and docs/users/package-management.md",
     "action": {
       "command": "sudo pkm install mpv",
       "tool": "manage_packages",
@@ -316,8 +316,8 @@
       "does this distro have flatpak support",
       "do you ship snapd"
     ],
-    "answer": "**APT** manages native `.deb` packages on Debian and Ubuntu. **Snap** distributes application bundles through the `snapd` daemon and has an automatic-update model. **Flatpak** is another system for sandboxed application bundles, separate from a distribution's native package manager.\n\nInterGenOS uses none of those package systems: Snap and Flatpak are not packaged here, and APT is not its package manager. Use **pkm** for native `.igos.tar.gz` packages:\n```\npkm search <term>\nsudo pkm install <name>\n```\nThe InterGenOS index is signed, archive hashes are checked, and package upgrades happen when you explicitly request them.",
-    "doc_source": "docs/users/desktop-experience.md, Software and docs/users/package-management.md",
+    "answer": "**APT** manages `.deb` packages on Debian and Ubuntu. **Snap** and **Flatpak** distribute applications as bundles. Snap uses the `snapd` service.\n\nInterGenOS ships **pkm** for native `.igos.tar.gz` packages. Its package collection doesn’t include Flatpak or snapd. To look for a native package, open **Terminal**, run `sudo pkm sync` and then `pkm search firefox`, replacing `firefox` with the program’s name.",
+    "doc_source": "docs/users/package-management.md, Comparison to Other Package Managers and Under the Hood, and the package recipes under packages/",
     "requires": []
   },
   {
@@ -400,8 +400,8 @@
       "does pkm support rollback",
       "can pkm undo an update"
     ],
-    "answer": "There is no command that undoes a whole update. You can go back to the version before with **one package** at a time, if pkm kept a copy of it.\n\nAsk me to \"roll back the last update\", or to \"roll back firefox\", and I look for the copy and give you the exact command. By hand, the first line lists the copies pkm kept:\n\n```\nls /var/cache/pkm/rollback\nsudo pkm upgrade --archive /var/cache/pkm/rollback/<file> --allow-downgrade --archive-trust loose <name>\nsudo pkm hold <name>              # keeps the next update from bringing the newer version back\n```\n\n`--archive-trust loose` is needed because pkm's own check knows only the newest version. It skips that check, so use it only for a copy from this folder. After a new installation there are no copies yet: the first update of a package has none to keep.\n\n`sudo pkm unhold <name>` lets the package be updated again. Do that as soon as you can, because an old version misses the security fixes of the newer one.",
-    "doc_source": "docs/users/package-management.md; pkm/cli.py",
+    "answer": "There is no command that undoes a whole update. You can go back to an older version of **one package** at a time if you have its earlier archive and the dependencies it needs are installed. In **Terminal**, run `ls /var/cache/pkm/rollback` to look for saved copies. If you see no earlier archive, pkm has no saved copy there.\n\nFor Firefox, replace `FILE` with the exact name of its earlier archive and run `sudo pkm upgrade firefox --archive /var/cache/pkm/rollback/FILE --allow-downgrade`. By default, pkm checks the archive against the signed index. If that check fails, stop. Be wary of advice ending in `--allow-downgrade --archive-trust loose <name>`. That combination skips verification against the index. A file’s location alone doesn’t prove it is safe.\n\nAfter a successful downgrade, `sudo pkm hold firefox` keeps ordinary upgrades from replacing it. An older version can miss security fixes, so run `sudo pkm unhold firefox` as soon as you can update again.",
+    "doc_source": "pkm/cli.py, _save_rollback_archive, _explicit_archive_trust, cmd_hold and cmd_unhold, docs/users/package-management.md and intergen/package_questions.py",
     "requires": [
       "pkm"
     ]
@@ -681,8 +681,8 @@
       "can i use appimages with pkm",
       "does pkm handle appimages"
     ],
-    "answer": "Some **AppImage** files may run as standalone programs, but I haven’t tested yours. The package manager doesn’t install or update them. Look for a packaged version first with `pkm search <name>` in Terminal.",
-    "doc_source": "pkm/cli.py, install and packages/core/fuse3/package.yml",
+    "answer": "Some **AppImage** files run as standalone programs. Compatibility depends on the file, and pkm won’t install or update it for you. To check for a packaged version first, open **Terminal**, run `sudo pkm sync` and then `pkm search firefox`, replacing `firefox` with the program’s name.",
+    "doc_source": "pkm/cli.py, cmd_install, docs/users/package-management.md and packages/core/fuse3/package.yml",
     "requires": []
   },
   {
@@ -714,8 +714,8 @@
       "is there a graphical updater",
       "do package updates have a gui"
     ],
-    "answer": "**pkm** is a command-line package manager. The desktop update indicator can open a preview in Terminal. To update everything, run `sudo pkm sync` and then `sudo pkm upgrade --all` in Terminal and review the changes before confirming.",
-    "doc_source": "docs/users/desktop-experience.md and assets/intergen-pkm-notifier/pkm-notifier@intergenos.org/extension.js",
+    "answer": "**pkm** is a command-line package manager. When the desktop update indicator appears, click it and choose **Preview with pkm upgrade --all --dry-run**. This opens a preview in **Terminal** without installing anything. To check for the latest updates, run `sudo pkm sync`, then `sudo pkm upgrade --all` and review the proposed changes before confirming.",
+    "doc_source": "assets/intergen-pkm-notifier/pkm-notifier@intergenos.org/extension.js, docs/users/package-management.md and pkm/cli.py",
     "requires": []
   },
   {
@@ -745,8 +745,8 @@
       "how safe are pkm downloads",
       "does pkm check package signatures"
     ],
-    "answer": "**pkm** checks the package index’s signature against the InterGenOS release key. It then checks each downloaded archive’s SHA-256 checksum against that signed index. This tells you the package matches what the project published. It can’t guarantee the software has no bugs.",
-    "doc_source": "docs/users/package-management.md, The Trust Chain and pkm/repo.py",
+    "answer": "For InterGenOS repository downloads, **pkm** checks the index signature against the InterGenOS release key. It checks each package archive’s **SHA-256** checksum against that signed index. The signature covers the index. There is no separate signature check for each package. This verifies that you received the published archive. It can’t guarantee the software is free of bugs.",
+    "doc_source": "docs/users/package-management.md, The Trust Chain and Comparison to Other Package Managers, and pkm/repo.py",
     "requires": []
   },
   {
@@ -760,8 +760,8 @@
       "is it possible to downgrade with pkm",
       "does pkm keep rollback copies"
     ],
-    "answer": "Before an upgrade, pkm saves the old package archive if it’s available locally. You can downgrade one package if you have the right archive. An older version may lack security fixes, and a saved copy isn’t guaranteed.",
-    "doc_source": "pkm/cli.py, cmd_cache and docs/users/package-management.md, Upgrading Installed Software",
+    "answer": "Before upgrading a package, pkm tries to save a rollback copy if it can find the exact installed build in its download cache. You can downgrade one package using an earlier archive. By default, pkm requires that archive to match the signed index, which may no longer list it. Older versions may lack security fixes.",
+    "doc_source": "pkm/cli.py, _save_rollback_archive and _explicit_archive_trust, and docs/users/package-management.md",
     "requires": []
   },
   {
@@ -803,8 +803,8 @@
       "does pkm delete old packages",
       "can pkm clear cached packages"
     ],
-    "answer": "Cleaning old downloads and removing installed programs are separate jobs. `sudo pkm cache clean` removes old package archives according to the cache policy. To preview which installed dependencies are no longer needed, run `pkm autoremove --dry-run`.",
-    "doc_source": "pkm/cli.py, cmd_cache_clean and autoremove",
+    "answer": "The daily update check leaves downloaded packages in place. In **Terminal**, `sudo pkm cache clean` immediately deletes cached package archives according to pkm’s cleanup rules. When both are cached, it keeps the installed build and the most recent earlier release of that version. It removes all cached downloads for uninstalled packages. It doesn’t uninstall programs. To preview which installed dependencies are no longer needed, run `pkm autoremove --dry-run`.",
+    "doc_source": "pkm/cli.py, cmd_cache_clean, cmd_autoremove and cmd_check_updates, and packages/core/pkm/pkm-check-updates.service",
     "requires": []
   },
   {
@@ -847,8 +847,8 @@
       "how are video drivers updated",
       "how do i update my gpu driver"
     ],
-    "answer": "The desktop uses **Mesa** for Intel and AMD graphics. For newer versions of installed packages, open Terminal and run `sudo pkm sync` followed by `sudo pkm upgrade --all`. The proprietary NVIDIA driver is a separate, optional package. An ordinary update won’t select it for you.",
-    "doc_source": "docs/users/desktop-experience.md, Graphics and docs/users/package-management.md, Upgrading Installed Software",
+    "answer": "InterGenOS uses **Mesa** for Intel and AMD graphics. To update installed graphics packages along with other software, open **Terminal**, run `sudo pkm sync` and then `sudo pkm upgrade --all`. Review the changes before confirming. The upgrade skips held packages. The proprietary NVIDIA driver is a separate, optional package that you choose to install.",
+    "doc_source": "docs/users/desktop-experience.md, Graphics, docs/users/package-management.md and pkm/cli.py, cmd_upgrade",
     "requires": []
   }
 ]

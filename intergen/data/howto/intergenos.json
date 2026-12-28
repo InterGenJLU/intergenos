@@ -223,8 +223,8 @@
       "what license is it under",
       "what licence covers this distro"
     ],
-    "answer": "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code, change it and pass it on. The project's own code is under the **GPL-3.0-or-later** license: the assistant, the **pkm** package manager, the **Forge** installer and the build system. The source code is at https://github.com/InterGenJLU/intergenos.\n\nEvery other package keeps the license its authors gave it. `pkm info <name>` names it, and the license texts are in `/usr/share/licenses` on this machine. The models I offer are under Apache-2.0.\n\nNot everything is open source: the firmware that Wi-Fi cards, graphics cards and other devices need comes from their makers without its source. So do programs such as Google Chrome, Discord, Spotify and Steam, which are fetched only when you ask for them, under their makers' own terms.",
-    "doc_source": "README.md, Legal; docs/governance/license-policy.md",
+    "answer": "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code, change it and redistribute it under **GPL-3.0-or-later**. The [project source](https://github.com/InterGenJLU/intergenos) includes InterGen, **pkm**, the **Forge** installer and the build system.\n\nOther components have their own licenses. The local models in InterGen’s manifest use Apache-2.0. Some device firmware is proprietary. A download helper such as **steam** fetches a separate program only after you accept the vendor’s terms.",
+    "doc_source": "README.md, Legal, docs/governance/license-policy.md, intergen/data/models-manifest.json and packages/extra/steam/package.yml",
     "requires": []
   },
   {
@@ -258,8 +258,8 @@
       "is this debian based",
       "is this arch"
     ],
-    "answer": "InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**, the books that teach how to build a Linux system from its source code. It is no version of Debian, Ubuntu, Fedora or Arch, so their packages don't install here: InterGenOS has its own package manager, **pkm**, with its own package index.\n\nThe packages are built from source, apart from named exceptions such as the firmware that devices need and the programs that you choose to download from their makers. The system runs the Linux kernel, systemd and the GNOME desktop.",
-    "doc_source": "README.md; docs/users/security-defaults.md, The Build Chain",
+    "answer": "InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**. These books explain how to build a Linux system from source. InterGenOS builds its own packages and uses **pkm** to install them in `.igos.tar.gz` format. It isn’t a version of Debian, Ubuntu, Fedora or Arch.\n\nThe desktop runs GNOME on Linux with systemd. Some components, including device firmware, come from their makers as binaries.",
+    "doc_source": "README.md, Acknowledgments and Legal, docs/users/package-management.md and pkm/installer.py",
     "requires": []
   },
   {
@@ -275,8 +275,8 @@
       "who built and maintains InterGenOS",
       "who is behind this distro"
     ],
-    "answer": "InterGenOS is made by a small team led by a single developer, **InterGenJLU**, who has led it since its first builds in 2015 under the name InterGen Studios. AI models help to write it, and the project says so: each change they helped with names the model in the project's history.\n\nThe source code, that history and the file `AUTHORS`, which lists who took part, are at https://github.com/InterGenJLU/intergenos. InterGenOS stands on the work of Linux From Scratch and of the authors of every program in it.",
-    "doc_source": "AUTHORS; README.md",
+    "answer": "InterGenOS is made by a small team led by a single developer, **InterGenJLU**. InterGenJLU trades as InterGen Studios and led the original builds in 2015 and 2016 as well as the 2026 revival. The [project repository](https://github.com/InterGenJLU/intergenos) includes the source and an **AUTHORS** file that records contributors and explains how the team credits AI co-authorship.",
+    "doc_source": "AUTHORS, AI models and CONTRIBUTING.md, Code Contributions",
     "requires": []
   },
   {
@@ -292,8 +292,8 @@
       "is this distro safe to use",
       "how safe is this operating system to use"
     ],
-    "answer": "Judge it by what is on after the installation, and check each point yourself:\n\n- The firewall refuses new connections from other computers: `systemctl is-active nftables.service` says `active`.\n- The SSH server, which lets somebody log in over the network, is off unless it was turned on: `systemctl is-enabled sshd.service`. If it is on and no SSH key was added, whoever knows your password can log in over the network.\n- pkm installs only packages whose checksum is in the signed index, and `sudo pkm verify --all` compares what is installed with its records.\n- There is no telemetry: no usage or crash reports are sent.\n\nThree things are up to you. Updates install only when you start them: `sudo pkm sync`, then `sudo pkm upgrade --all`. Encryption of the disk is chosen during the installation. Secure Boot is off after the installation: this machine's key is enrolled first, and then it is turned on in the computer's firmware (ask me \"how do I enable secure boot\"); `mokutil --sb-state` shows whether it is on.\n\nAsk me \"is my system secure\" and I check this computer. No system protects you from a program that you start yourself.",
-    "doc_source": "docs/users/security-defaults.md",
+    "answer": "Judge it by what is on after the installation. The firewall drops incoming connections by default unless a rule allows them. The SSH server for remote login starts out disabled. If you enable it without adding an SSH key, whoever knows your password can log in over the network from a computer that can reach the service.\n\nOpen **Terminal** to check this computer. `sudo nft list ruleset` shows the active firewall rules. Look for `policy drop` in the input chain and check which exceptions it allows. `systemctl is-active sshd.service` checks whether the SSH service is active. `mokutil --sb-state` shows whether Secure Boot is on.\n\nYou choose whether to encrypt the root filesystem with LUKS2 in Forge. To use Secure Boot after installation, first enroll this machine’s key, then turn Secure Boot on in the computer’s firmware. Ask me “How do I enable Secure Boot?” for the steps.\n\nFor package updates, run `sudo pkm sync` to refresh the signed index, then `sudo pkm upgrade --all` to review and apply available upgrades. InterGenOS sends no automatic usage or crash reports.",
+    "doc_source": "docs/users/security-defaults.md, docs/users/full-disk-encryption.md, docs/users/secure-boot-and-mok.md, packages/core/intergenos-firewall-defaults/nftables.conf and docs/users/package-management.md",
     "requires": []
   },
   {
@@ -589,8 +589,8 @@
       "is the firewall on by default",
       "does intergenos include a firewall"
     ],
-    "answer": "A firewall decides which network connections may reach this computer. InterGenOS turns the **nftables** firewall on by default. It blocks unsolicited incoming connections but lets replies to your own connections through. To check this computer now, open Terminal and run `systemctl is-active nftables.service`.",
-    "doc_source": "packages/core/nftables/90-nftables.preset and packages/core/intergenos-firewall-defaults/nftables.conf",
+    "answer": "A firewall decides which network connections may reach this computer. The **nftables** firewall is on by default. It lets replies to your connections through and drops new incoming connections unless a rule allows them. The default rules also allow ping. Open access only to services you want other computers to reach. In **Terminal**, run `sudo nft list ruleset` and look for `policy drop` in the input chain and read the rules marked `accept` for exceptions.",
+    "doc_source": "packages/core/nftables/90-nftables.preset, packages/core/nftables/nftables.service and packages/core/intergenos-firewall-defaults/nftables.conf",
     "requires": []
   },
   {
@@ -634,8 +634,8 @@
       "how to submit an issue on InterGenOS",
       "where do i send bug reports"
     ],
-    "answer": "Check [GitHub Issues](https://github.com/InterGenJLU/intergenos/issues) for the problem first. For a new bug, include steps to reproduce it, what you expected and what happened. Keep security reports private and follow the project’s **SECURITY.md** instructions.",
-    "doc_source": "CONTRIBUTING.md, Reporting Issues and SECURITY.md",
+    "answer": "For a suspected security problem, email security@intergenstudios.com or open a [private security advisory](https://github.com/InterGenJLU/intergenos/security/advisories/new). Keep the details out of public issues.\n\nFor an ordinary bug, check [GitHub Issues](https://github.com/InterGenJLU/intergenos/issues) for an existing report. If you find none, open a new issue with steps to reproduce the problem, what you expected and what happened. For a build failure, include the package name, version and relevant build log, removing any private information.",
+    "doc_source": "CONTRIBUTING.md, Reporting Issues and SECURITY.md, Reporting a vulnerability",
     "requires": []
   },
   {
@@ -667,8 +667,8 @@
       "is the desktop running x11 or wayland",
       "which desktop environment comes with intergenos"
     ],
-    "answer": "The standard InterGenOS desktop is **GNOME 49**. It uses **Wayland** as the default display system.",
-    "doc_source": "docs/users/desktop-experience.md and installer/data/install-schema.yaml",
+    "answer": "InterGenOS uses **GNOME 49** with **Wayland** by default. To check the session you’re using, open **Terminal** on the desktop and run `echo \"$XDG_SESSION_TYPE\"`. Look for `wayland` or `x11`. A blank result doesn’t identify the session.",
+    "doc_source": "docs/users/desktop-experience.md, The Wayland Posture and systemd pam_systemd(8)",
     "requires": []
   },
   {
@@ -684,8 +684,8 @@
       "which filesystem does the installer create",
       "is root formatted as ext4"
     ],
-    "answer": "Forge formats the main Linux partition as **ext4**. If you choose disk encryption it creates ext4 inside a LUKS encrypted volume. The small EFI boot partition uses FAT32.",
-    "doc_source": "installer/backend/disks.py and installer/backend/config.py",
+    "answer": "Forge formats the main Linux filesystem as **ext4**. If you select **Encrypt the root filesystem with LUKS2** during installation, Forge puts ext4 inside the encrypted volume. The EFI boot partition uses FAT32 and stays unencrypted so the firmware can read it.",
+    "doc_source": "installer/backend/disks.py, installer/frontend/gui/screens/disk.py and docs/users/full-disk-encryption.md",
     "requires": []
   },
   {
@@ -701,8 +701,8 @@
       "what cpu and memory do i need",
       "what are the minimum system requirements for intergenos"
     ],
-    "answer": "An older laptop needs an **x86-64-v2** processor or newer and UEFI firmware with Secure Boot support. Allow at least **4 GB of RAM** and **32 GiB** of disk space (about 34.4 GB as sold). The guide recommends 8 GB of RAM or more for the desktop. Try the live USB to check your hardware before installing.",
-    "doc_source": "docs/getting-started.md, System Requirements and installer/backend/disks.py",
+    "answer": "You need an **x86-64-v2** or newer x86-64 processor, **4 GB of RAM** and at least **32 GiB** of disk space (about 34.4 GB as sold). The guide recommends 8 GB of RAM or more for the desktop. You also need UEFI firmware with Secure Boot support. To try the live USB, verify the image first and boot it with Secure Boot off.",
+    "doc_source": "docs/getting-started.md, Hardware Requirements and Booting and Installation, installer/backend/disks.py",
     "requires": []
   },
   {
@@ -717,8 +717,8 @@
       "is there a raspberry pi version",
       "will it run on a 32 bit computer"
     ],
-    "answer": "This release is for PCs with an **x86-64-v2** or newer x86-64 processor and UEFI firmware. The image won’t boot on 32-bit PCs or on ARM devices such as a Raspberry Pi.",
-    "doc_source": "docs/getting-started.md and README.md, x86_64 UEFI live ISO",
+    "answer": "This release is for PCs with an **x86-64-v2** or newer x86-64 processor and UEFI firmware with Secure Boot support. The image won’t boot on a 32-bit PC or an ARM device such as a Raspberry Pi.",
+    "doc_source": "README.md, x86_64 UEFI live ISO and docs/getting-started.md, Hardware Requirements",
     "requires": []
   },
   {
@@ -733,8 +733,8 @@
       "where can i find the support forum",
       "is there a community forum for this distribution"
     ],
-    "answer": "The desktop includes an offline manual in `/usr/share/doc/intergenos/wiki`. I can’t confirm an official support forum. For bugs and feature requests, use the project’s [GitHub Issues](https://github.com/InterGenJLU/intergenos/issues).",
-    "doc_source": "packages/desktop/intergenos-wiki/build.sh and CONTRIBUTING.md, Reporting Issues",
+    "answer": "For the offline manual, paste `file:///usr/share/doc/intergenos/wiki/index.html` into Firefox’s address bar and press Enter. The project’s contribution guide lists [GitHub Issues](https://github.com/InterGenJLU/intergenos/issues) for bugs and feature requests. It doesn’t list a support forum.",
+    "doc_source": "packages/desktop/intergenos-wiki/build.sh, packages/desktop/intergenos-wiki/pages-manifest.json and CONTRIBUTING.md, Reporting Issues",
     "requires": []
   },
   {
@@ -749,8 +749,8 @@
       "how do i submit a change to the distro",
       "how can i get involved in development"
     ],
-    "answer": "Start by opening an issue in the [InterGenOS project](https://github.com/InterGenJLU/intergenos) to discuss your idea. For a code change, make a branch in your own fork, test the change and submit a pull request. Check **CONTRIBUTING.md** for the sign-off requirements.",
-    "doc_source": "CONTRIBUTING.md, Code Contributions and License and Sign-Off",
+    "answer": "Open an [issue](https://github.com/InterGenJLU/intergenos/issues) to discuss your idea. For a code change, create a branch in your fork, follow the project’s style and test your changes. Read the sign-off terms in **CONTRIBUTING.md** and **DCO.md**. If you can certify them, use `git commit -s` for every commit, then submit a pull request describing the change.",
+    "doc_source": "CONTRIBUTING.md, Code Contributions and License and Sign-Off, and DCO.md",
     "requires": []
   },
   {
@@ -765,8 +765,8 @@
       "what makes this distro different from arch linux",
       "how does intergenos compare to ubuntu"
     ],
-    "answer": "InterGenOS builds its own system from Linux From Scratch with the **pkm** package manager and an optional local assistant, **InterGen**. If you rely on Ubuntu, Fedora or Arch packages, check for equivalent programs here with `pkm search <name>` before switching.",
-    "doc_source": "README.md, Features and Meet InterGen",
+    "answer": "InterGenOS is based on Linux From Scratch 13.0 and Beyond Linux From Scratch 13.0. It builds its own packages, uses **pkm** for software and offers **InterGen**, an optional local assistant. If you depend on a program from Ubuntu, Fedora or Arch, check whether it’s available here. In **Terminal**, run `sudo pkm sync` to refresh the index, then `pkm search firefox`, replacing `firefox` with the program’s name.",
+    "doc_source": "README.md, Features and Acknowledgments, installer/backend/packages.py and docs/users/package-management.md",
     "requires": []
   },
   {
@@ -779,8 +779,8 @@
       "can i get a server edition of this distro",
       "does this distribution come in a server edition"
     ],
-    "answer": "This release offers a desktop installation image. The installer offers no separate server edition. Forge lets you choose package groups, including the core system and command-line tools.",
-    "doc_source": "installer/data/install-schema.yaml and installer/iso/grub/grub.cfg",
+    "answer": "This release has a desktop image and no separate server edition. In Forge, **Core system** and **GNOME Desktop** are required. You can choose whether to include **Base CLI tools** and **Extras**.",
+    "doc_source": "installer/backend/packages.py, GROUPS, installer/frontend/gui/screens/packages.py and installer/iso/grub/grub.cfg",
     "requires": []
   },
   {
@@ -828,8 +828,8 @@
       "does it include a word processor",
       "what office suite is available by default"
     ],
-    "answer": "For office work you can use **LibreOffice**. It comes with the optional **Extras** group in Forge, outside the basic desktop set. To add it later, open Terminal and run `sudo pkm install libreoffice`. Check that it opens the files and supports the features your work requires.",
-    "doc_source": "installer/data/install-schema.yaml, installer/frontend/gui/screens/packages.py and packages/extra/libreoffice/package.yml",
+    "answer": "**LibreOffice** includes a word processor, spreadsheet and presentation program. In Forge, select **Extras** to include it during installation. Extras is off by default. To add LibreOffice later, open **Terminal**, run `sudo pkm sync` and then `sudo pkm install libreoffice`. Check that it opens the files and supports the features your work needs.",
+    "doc_source": "installer/backend/packages.py, installer/frontend/gui/screens/packages.py, packages/extra/libreoffice/package.yml and docs/getting-started.md, LibreOffice Writer, Calc and Impress desktop entries",
     "requires": []
   },
   {
@@ -844,8 +844,8 @@
       "does intergenos support gaming",
       "does this system support linux games"
     ],
-    "answer": "You can play Linux games here. The **Steam** package downloads Valve’s client separately after you accept its license. To get it, open Terminal and run `sudo pkm install steam`. Check each game’s system requirements before buying it.",
-    "doc_source": "packages/extra/steam/package.yml and docs/users/desktop-experience.md, Download-Helper Packages",
+    "answer": "You can play Linux games on InterGenOS. For **Steam**, open **Terminal**, run `sudo pkm sync` and then `sudo pkm install steam`. The helper downloads Valve’s client after you accept its license. Check each game’s Linux support and hardware requirements before buying it.",
+    "doc_source": "packages/extra/steam/package.yml and build.sh, pkm/cli.py, _proprietary_install and docs/getting-started.md",
     "requires": []
   },
   {
@@ -858,8 +858,8 @@
       "can i run this distro from a usb stick",
       "is there a live version of intergenos"
     ],
-    "answer": "Yes. Boot the InterGenOS USB stick from the computer’s UEFI boot menu and choose **Try InterGenOS**. That starts the live desktop without installing the system on your disk.",
-    "doc_source": "installer/iso/grub/grub.cfg and docs/getting-started.md",
+    "answer": "Yes. Use a verified InterGenOS USB stick. For this image, set **Secure Boot** to **off** in the computer’s UEFI settings before booting the stick. Select the stick in the firmware boot menu and choose **Try InterGenOS** to start the live desktop without installing. When you finish trying it, shut down, remove the USB stick and restore your previous firmware settings.",
+    "doc_source": "installer/iso/grub/grub.cfg and docs/getting-started.md, Booting and Installation",
     "requires": []
   },
   {
@@ -872,8 +872,8 @@
       "how do i make an installer usb",
       "how can i put intergenos on a usb drive"
     ],
-    "answer": "Writing an image **erases the entire USB stick**. Back up the stick first and verify the ISO against the signed checksum in the Getting Started guide. On Windows, open Rufus, select the ISO and a USB stick of at least 16 GB, double-check the target and write in DD image mode. Verify the written image as shown in the guide, then boot the stick and choose **Try InterGenOS**.",
-    "doc_source": "docs/getting-started.md, Verifying the ISO Image and installer/iso/grub/grub.cfg",
+    "answer": "Writing the image **erases the USB stick**. Back it up first and choose one of at least **16 GB**. Follow sections 2 and 3 of the project’s Getting Started guide (`docs/getting-started.md`) to verify the signature on the checksum file and check the downloaded ISO against it.\n\nOn Windows, select the ISO and the correct stick in Rufus, double-check the target and write in **DD Image** mode. To verify the stick, the guide shows how to read back exactly the ISO’s length on Linux and compare its SHA-256 with the verified checksum. Boot the verified stick from the UEFI boot menu with Secure Boot off and choose **Try InterGenOS**.",
+    "doc_source": "docs/getting-started.md, sections 2 to 4 and installer/iso/grub/grub.cfg",
     "requires": []
   },
   {
@@ -901,7 +901,7 @@
       "what language options does forge have",
       "can i choose my language in the installer"
     ],
-    "answer": "Forge lists language and region choices from the system’s locale files. Choose your language and keyboard layout during installation. Each application supplies its own translations, so some text may still appear in English.",
+    "answer": "In graphical Forge, open **Locale** under **Language** to see the available language and region combinations for the installed system. Under **Keyboard**, choose **Layout** and try it in **Type to test**. Applications supply their own translations, so some text may still appear in English.",
     "doc_source": "installer/frontend/gui/screens/keyboard_locale.py and installer/frontend/gui/locale_data.py",
     "requires": []
   },
@@ -930,8 +930,8 @@
       "can i restore my system from a snapshot",
       "does intergenos make system snapshots"
     ],
-    "answer": "Forge installs on **ext4**, so there are no Btrfs snapshots of the installed system. Open **Chronicle** to see its saved settings and package restore points. These don’t restore the whole disk. For personal files, set up a separate external backup drive in Chronicle.",
-    "doc_source": "installer/backend/disks.py and packages/desktop/intergenos-backup/package.yml",
+    "answer": "Forge installs on **ext4**, so the installed system has no Btrfs snapshots. In **Chronicle**, open **Timeline** to see saved settings and restore points. Each package restore point covers the package database and the files a package operation is about to change. It can’t restore a whole disk. For personal files, select an external backup drive in **Setup**.",
+    "doc_source": "installer/backend/disks.py, assets/intergenos-backup/man/chronicle.1 and assets/intergenos-backup/chronicle/gui.py",
     "requires": []
   },
   {
@@ -947,8 +947,8 @@
       "can the assistant run without a gpu",
       "can intergen work without a graphics card"
     ],
-    "answer": "InterGen can run **InternVL3.5-2B** without a dedicated GPU. The larger options are **Qwen3.5-9B** and **Qwen3.5-35B-A3B**. In Terminal, run `intergen status` to see the loaded model. To choose a different size, run `intergen setup` and review the download before accepting.",
-    "doc_source": "docs/users/intergen.md, intergen/data/models-manifest.json, intergen/setup.py and intergen/cli.py",
+    "answer": "InterGen can run **InternVL3.5-2B** without a dedicated GPU. Depending on your hardware, you may also have **Qwen3.5-9B** or **Qwen3.5-35B-A3B** as options. In **Terminal**, run `intergen status` to see which model is loaded. Run `intergen setup` to choose a size if your hardware offers more than one. Completing setup can download files, restart InterGen and set it to start at login.",
+    "doc_source": "intergen/data/models-manifest.json, intergen/cli.py, intergen/model_choice.py and intergen/setup.py",
     "requires": []
   },
   {
@@ -962,8 +962,8 @@
       "how much space does the ai assistant take up",
       "how large is the local model download"
     ],
-    "answer": "Setting up the assistant downloads about **2.1 GB**, **6.7 GB** or **23.1 GB** depending on the model size. That includes the files for images and text search. Those figures describe one download, and your disk usage can differ if you keep several models.",
-    "doc_source": "docs/users/intergen.md, What leaves your machine and intergen/data/models-manifest.json",
+    "answer": "For a fresh setup, allow about **2.1 GB for 2B**, **6.7 GB for 9B** or **23.1 GB for 35B**. Each figure includes the model, the files for image input and the small model used for text search. Keeping several models takes more space.",
+    "doc_source": "intergen/data/models-manifest.json and docs/users/intergen.md, What leaves your machine",
     "requires": []
   },
   {
