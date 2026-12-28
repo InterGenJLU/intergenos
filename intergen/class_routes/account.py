@@ -24,6 +24,7 @@ _USERS = asked.frames(
     _ACCOUNTS,
     r"who(?: else)? has (?:a |an )?(?:local )?(?:user )?(?:account|login){here}",
     r"who(?: else)? uses {machine}",
+    r"who(?: else)? (?:can|could|may) (?:log|sign) in{here}",
     r"(?:which|what) (?:local )?users have (?:accounts|a login|an account){here}",
     r"(?:list|show|which|what) (?:the |all )?{thing}(?: are| exist)?{here}",
     r"how many {thing}(?: are(?: there)?| exist| do (?:i|we) have| does {machine} have)?{here}")

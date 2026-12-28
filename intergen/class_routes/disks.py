@@ -40,7 +40,7 @@ from intergen.readings import attached, mounts
 _ROOT = Path("/")
 _ENCRYPTION = asked.frames(
     r"(?:disk|hard disk|drive|hard drive|ssd|storage|root filesystem|root partition|system drive|system disk)",
-    r"is (?:my|our|the|this) {thing} encrypted",
+    r"is (?:my|our|the|this) {thing} encrypted", r"is {machine} encrypted",
     r"is (?:full[- ]|my |the )?{thing} encryption (?:on|enabled|active)",
     r"(?:do i have|does {machine} (?:have|use)) (?:full[- ])?{thing} encryption")
 

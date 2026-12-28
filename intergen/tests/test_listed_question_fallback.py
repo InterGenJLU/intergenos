@@ -17,6 +17,7 @@ def manual():
     ("what is a mounted drive", "disk-mount-meaning"),
     ("is the microphone always on", "desktop-is-anything-listening"),
     ("what does home mean in files", "files-home-directory"),
+    ("what goes in the home folder", "files-home-directory"),
     ("how many packages are available", "pkm-catalog"),
     ("how do I check on the web server", "svc-status"),
     ("where can I see how much space a package takes", "pkm-package-size"),

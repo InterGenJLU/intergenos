@@ -985,9 +985,13 @@ _THE_DESKTOP_ITSELF = re.compile(
     r"|background|volume|brightness|trash can|search bar|weather|widgets?)\b).*\bon (?:the|my|this) desktop\b(?! folder)", re.I)
 
 
+# "What goes in the home folder" asks what the folder is for; it got a search for files named "goes".
+_WHAT_IT_IS_FOR = re.compile(r"(?:so )?what (?:goes|belongs|should go|should i put|do i put) (?:in|inside|into)\b", re.I)
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     text = " ".join(typed.split())
-    if _THE_DESKTOP_ITSELF.match(text):
+    if _THE_DESKTOP_ITSELF.match(text) or _WHAT_IT_IS_FOR.match(text):
         return None
     read = at_its_place(router, turn, typed)
     if read is not None:

@@ -23,7 +23,7 @@ def _mapping(block, number, name, uuid):
 
 
 @pytest.mark.parametrize("question", (
-    "is my disk encrypted", "is the root filesystem encrypted",
+    "is my disk encrypted", "is my laptop encrypted", "is this computer encrypted", "is the root filesystem encrypted",
     "is my hard drive encrypted", "is disk encryption on", "do i have disk encryption",
 ))
 @pytest.mark.parametrize("device", ("/dev/dm-1", "/dev/mapper/system"))

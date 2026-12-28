@@ -29,7 +29,7 @@ def local(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("question", (
-    "who uses this computer", "what accounts exist on this pc", "which users have a login here",
+    "who uses this computer", "who can log in to this pc", "who can sign in here", "what accounts exist on this pc", "which users have a login here",
     "who has a user account on my laptop", "list the users on this laptop",
 ))
 def test_local_logins(local, question):

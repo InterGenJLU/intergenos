@@ -15,6 +15,7 @@ from intergen.tests.test_requested_changes import machine
     ("Is the sound on?", "get-volume @DEFAULT_AUDIO_SINK@"),
     ("How loud is my computer?", "get-volume @DEFAULT_AUDIO_SINK@"),
     ("Which microphone am I using?", "Input Device"),
+    ("Which microphone is being used?", "Input Device"),
     ("What is my volume set to?", "get-volume @DEFAULT_AUDIO_SINK@"),
     ("Do I have speakers?", "Output Device"),
 ])

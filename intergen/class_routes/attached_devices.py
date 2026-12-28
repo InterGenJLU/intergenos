@@ -187,7 +187,7 @@ _LEVEL = re.compile(
     r"|how loud is (?:my|this|the) (?:laptop|computer|pc|sound|audio))")
 _DEVICE = re.compile(
     r"(?:(?:which|what) (?:speakers?|microphone|mic|(?:audio )?(?:input|output)(?: device)?) "
-    r"(?:am i using|are we using|is selected|is active|is in use)"
+    r"(?:am i using|are we using|is selected|is active|is in use|is being used|is used)"
     r"|what(?:'s| is) (?:my|the) (?:default )?(?:audio |sound )?(?:input|output)(?: device)?"
     r"|do (?:i|we) have (?:any )?speakers)")
 
