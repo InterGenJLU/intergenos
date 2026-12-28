@@ -80,9 +80,9 @@ The Prime Directive and the security-only alignment above are complementary: a m
 
 ![Meet InterGen — first-boot assistant setup in the Welcomer](images/screenshots/welcomer-intergen-setup.png)
 
-**Meet InterGen — your onboard AI assistant.** Fully offline, hardware-aware, and built to understand the specific machine it's running on. During `intergen setup`, InterGen checks your graphics hardware and driver and offers a choice when more than one model fits. **The automatic tier recommendation depends on discrete graphics and video memory.** Extra system RAM does not raise it. The model you run also depends on your choice and which models you have installed.
+**Meet InterGen — your onboard AI assistant.** Fully offline, hardware-aware, and built to understand the specific machine it's running on. During interactive setup, InterGen checks the graphics hardware and driver and offers a choice when several models are available. The hardware recommendation uses discrete graphics and video memory. Extra system RAM does not raise it. If setup detects an NVIDIA card without NVIDIA’s driver, it offers the 2B model or lets you install the driver first. What runs also depends on your choice and the models installed.
 
-| Detected hardware | Recommended tier |
+| Detected hardware | Hardware recommendation |
 |---|---|
 | No discrete GPU | Tier 1 — a 2-billion-parameter model, the CPU-friendly floor |
 | Discrete GPU, 7,168–21,999 MiB VRAM | Tier 2 — a 9-billion-parameter model |
