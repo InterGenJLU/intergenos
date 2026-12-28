@@ -8,6 +8,7 @@ from enum import Enum, auto
 from typing import Any, Iterator
 
 from intergen.interfaces.provenance import Provenance
+from intergen.file_review import FileReview
 
 
 class SafetyTier(Enum):
@@ -67,6 +68,8 @@ class ToolCall:
     # The filters a model put behind this reading, which were never run
     # (tool_registry.reading_alone); `arguments` is what runs.
     left_off: "tuple[str, ...]" = ()
+    # Local observations, never part of the arguments, display or audit text.
+    file_review: FileReview = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if self.source_of_request is None:

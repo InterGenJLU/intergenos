@@ -22703,7 +22703,8 @@ class ConversationRouter(RouterInterface):
                 return ("ask", command, "question")
             return ("run", command, _tool, _held(_args), _fields(
                 command=command, user_msg=user_input, dispatched=True,
-                own_words=True, tool=_tool, arguments=_held(_args)))
+                own_words=True, tool=_tool,
+                arguments=None if _tool == "run_command" and _args and "file_review" in _args else _held(_args)))
         if _is_the_staged_act_with_words_unread(user_input, command, _tool, _args):
             # "please run it asap", "ok run it pronto": the staged act in the
             # person's own words with a word the reader cannot take. Lapsed,
@@ -22901,20 +22902,30 @@ class ConversationRouter(RouterInterface):
         path = str(target)
         shown = quoted(path)
         if changes_file:
+            from intergen.file_review import version
+
             # The lookup can mark a result as coming from outside. Keep
             # that watermark for the offer check and for the confirmation.
             try:
-                owned = target.stat().st_uid == os.getuid()
-            except OSError:
-                owned = False
-            if not owned or target.name != name or not re.fullmatch(r"/[\w./ -]+", path):
+                original = version(target, owned=True)
+            except (OSError, RuntimeError, ValueError):
+                original = None
+            if original is None or target.name != name or not re.fullmatch(r"/[\w./ -]+", path):
                 if not transfer:
                     return answer(f"I found {shown}, but I couldn't offer its removal. Nothing was deleted.")
                 return answer(f"I couldn't verify the exact file {shown}. Nothing was deleted or changed.")
+            verb = {"rename": "renamed", "move": "moved", "copy": "copied",
+                    "remove": "moved to the Trash", "permanent": "deleted"}[tool]
+            review = ((path, verb, original),)
             if transfer:
                 destination = transfer.destination(target)
                 if isinstance(destination, str):
                     return answer(destination)
+                try:
+                    previous = version(destination, owned=True) if transfer.overwrite else None
+                except (OSError, RuntimeError, ValueError):
+                    return answer("I couldn't verify the destination. Nothing was changed.")
+                review += ((str(destination), verb, previous),)
                 # Treat the destination as one file even if it becomes a
                 # directory. Report a collision even after a delayed yes.
                 argv = ["cp", "-T", "-P"] if tool == "copy" else ["mv", "-T"]
@@ -22935,7 +22946,7 @@ class ConversationRouter(RouterInterface):
             if classify_command(command) is not SafetyTier.CONFIRM:
                 return answer(f"I couldn't offer that change to {shown}. Nothing was changed.")
             return self._offer_the_file_act({
-                "tool": "run_command", "args": None, "display": command,
+                "tool": "run_command", "args": {"file_review": review}, "display": command,
                 "label": label}, typed, t0)
 
         if tool == "open":
@@ -23238,7 +23249,7 @@ class ConversationRouter(RouterInterface):
         """Run a staged offer through the tool it was staged for: a tool with
         structured arguments (manage_packages, write_file, …) through
         _run_staged_action; a bare shell line through _run_staged_command."""
-        if args and tool and tool != "run_command":
+        if args and tool and (tool != "run_command" or "file_review" in args):
             return self._run_staged_action(command, tool, args)
         return self._run_staged_command(command)
 
@@ -23273,6 +23284,7 @@ class ConversationRouter(RouterInterface):
                              source_of_request=Provenance.USER_DIRECT),
                     str(args.get("query", command)))
         return (ToolCall(name="run_command", arguments={"command": command},
+                         file_review=(args or {}).get("file_review", ()),
                          source_of_request=Provenance.USER_DIRECT),
                 command)
 

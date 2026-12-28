@@ -924,6 +924,7 @@ def _read_whole_or_withheld(call: ToolCall, result: ToolResult) -> ToolResult:
 
 #: The outcome of an install of a package that is here already.
 ALREADY_HERE = "already_installed"
+FILE_CHANGED = "file_changed"
 
 
 def _already_here(call: ToolCall) -> "ActDescription | None":
@@ -1454,7 +1455,7 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
     words = sanitize_for_display(str(getattr(tool_result, "refusal", "") or "").strip())
     if words:
         if (getattr(tool_result, "executed", True)
-                or getattr(tool_result, "outcome", "") == ALREADY_HERE):
+                or getattr(tool_result, "outcome", "") in (ALREADY_HERE, FILE_CHANGED)):
             # Refused after its act ran (the image gate): the words say what
             # was refused, and nothing claims that nothing ran. Nor of an
             # install of what is here: its words answer the person whole.
@@ -3005,6 +3006,8 @@ class ToolRegistry:
         )
         if refused is not None:
             return refused
+        # Retain the original immutable observations across the review.
+        file_review = getattr(call, "file_review", ())
         tool = self._tools.get(tool_name)
         external_handler = self._external_handlers.get(tool_name)
 
@@ -3380,6 +3383,18 @@ class ToolRegistry:
                 exit_code=1, result_summary=stopped.refusal,
                 source_attribution=source_attribution, excerpt=excerpt)
             return stopped
+        if file_review:
+            from intergen.file_review import changed_file
+            reason = changed_file(file_review)
+            if reason:
+                self._audit_log_decision(
+                    call, decision, ingress_tracker, user_outcome=user_outcome,
+                    exit_code=1, result_summary=reason,
+                    source_attribution=source_attribution, excerpt=excerpt)
+                return ToolResult(
+                    call_id=call.call_id, name=tool_name, content=reason, refusal=reason,
+                    outcome=FILE_CHANGED, success=False, executed=False,
+                    effective_provenance=decision.effective_provenance.value)
         # Execute path — dispatch to tool or external handler.
         # When decision.needs_pkexec is True AND the tool is a built-in
         # (external handlers cannot route through pkexec — they live in
