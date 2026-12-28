@@ -4141,6 +4141,12 @@ class PackageInstaller:
         while the installed package still has all its files and its row.
         """
         self._approved_replacement.clear()
+        # The index can give the correct checksum for an archive of a
+        # different package. Check the same path and package name install()
+        # will use, while a refusal still leaves the old build intact.
+        _, refusal = archive_preflight(replacing, archive_path, root=self.root)
+        if refusal:
+            return refusal
         try:
             kinds, supersedes = _archive_kinds(archive_path, self.root, name)
         except _ArchiveRefused as refused:

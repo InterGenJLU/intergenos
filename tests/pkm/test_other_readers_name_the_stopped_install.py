@@ -473,6 +473,27 @@ def test_bad_download_keeps_a_partial_installs_files_and_record(stopped):
     assert {p.name: p.read_bytes() for p in files.iterdir()} == before
 
 
+@pytest.mark.parametrize('command', ['reinstall', 'upgrade'])
+def test_wrong_package_in_a_verified_archive_keeps_the_installed_one(tmp_path, command):
+    recovery = ReaderRecovery(tmp_path)
+    assert recovery.run(['--root', '/work/root', 'install', 'app']).returncode == 0
+    before = _saved_install(recovery)
+    version = '2.0' if command == 'upgrade' else '1.0'
+    # Both the index checksum and the filename match the offered artifact.
+    # Its own package declaration is what contradicts the transaction.
+    header = f'pkgname = other\npkgver = {version}\npkgrel = 1\n'.encode()
+    recovery.add_archive('app', version, extra_files={'.PKGINFO': header})
+    offered = tmp_path / f'app-{version}-1.igos.tar.gz'
+    assert hashlib.sha256(offered.read_bytes()).hexdigest() == recovery.spec['archives']['app'][1]
+    done = recovery.root_command([command, 'app'])
+    said = ' '.join((done.stdout + done.stderr).split())
+    assert done.returncode == 1, said
+    assert 'sealed header names other' in said
+    assert 'BEGIN remove' not in said and 'Nothing was removed' in said
+    assert not (tmp_path / harness.RECORD).exists()
+    assert _saved_install(recovery) == before
+
+
 def test_a_reinstall_failure_uses_the_record_created_in_its_own_run(tmp_path):
     recovery = ReaderRecovery(tmp_path)
     assert recovery.run(['--root', '/work/root', 'install', '--yes', 'app']).returncode == 0
