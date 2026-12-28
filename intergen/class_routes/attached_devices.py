@@ -8,10 +8,11 @@ device that is not connected, the answer says so and where to look.
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 
 from intergen.class_routes import asked
-from intergen.readings import attached, bluetooth
+from intergen.readings import attached, bluetooth, microphone
 from intergen.state_cache import read_display_adapters
 
 # What the reading answers of each of them: that it is there, which and how many.
@@ -169,6 +170,14 @@ def _headphones(rows: list[dict]) -> str:
             "not read here: Settings, Sound shows the output in use.")
 
 
+_ROOT = Path("/")
+_MIC = re.compile(
+    r"(?:(?:(?:do (?:i|we)|does (?:this|my|the) (?:computer|laptop|pc|machine|system)) have"
+    r"|is there|does (?:this (?:computer|laptop|pc)|the system) detect) "
+    r"(?:a |any )?mic(?:rophone)?(?: (?:plugged in|connected|detected|attached))?"
+    r"|is (?:a |the |my )?mic(?:rophone)? (?:plugged in|connected|detected|attached))"
+    r"(?: (?:here|right now|now))?")
+
 _AUDIO = r"(?:mic(?:rophone)?|speaker|audio|sound|volume|(?:audio )?(?:input|output))"
 _LEVEL = re.compile(
     rf"(?:is (?:the |my |our )?{_AUDIO} (?:on|off|muted|unmuted|turned (?:on|off))"
@@ -224,6 +233,11 @@ _ANSWERS = {
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    words = asked.in_short(typed)
+    if _MIC.fullmatch(words):
+        told = asked.ran_nothing(router, "the microphone inputs") or microphone.microphone(
+            _ROOT, plugged=bool(re.search(r"\b(?:plugged|connected|attached)\b", words)))
+        return asked.answered(router, turn, told, "attached_devices")
     about = asked.subject(typed, _SUBJECTS)
     if about is None:
         return None
