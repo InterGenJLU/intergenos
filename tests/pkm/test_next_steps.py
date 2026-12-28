@@ -77,12 +77,17 @@ class ClassifyBootArtifactRebootTests(unittest.TestCase):
         r = classify_restart_requirement("some-loader", ["boot/vmlinuz-6.6"])
         self.assertEqual(r["requirement"], "reboot")
 
-    def test_initramfs_artifact_infers_reboot(self):
+    def test_initramfs_named_tool_outside_boot_does_not_infer_reboot(self):
         r = classify_restart_requirement(
             "dracut-hook", ["usr/lib/dracut/initramfs-tools/hook"]
         )
-        # "initramfs" appears mid-path -> boot-artifact reboot.
-        self.assertEqual(r["requirement"], "reboot")
+        self.assertEqual(r["requirement"], "none")
+
+    def test_go_source_fixture_is_not_a_boot_artifact(self):
+        r = classify_restart_requirement(
+            "go", ["usr/lib/go/src/debug/pe/testdata/vmlinuz-4.15.0-47-generic"]
+        )
+        self.assertEqual(r["requirement"], "none")
 
     def test_declared_reboot_required_still_wins(self):
         r = classify_restart_requirement(
