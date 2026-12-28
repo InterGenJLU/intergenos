@@ -105,6 +105,23 @@ def test_other_account_questions_are_not_instructions_to_enable_automatic_login(
 
 
 @pytest.mark.parametrize("question", [
+    "can guest sign in without a password", "can the guest account sign in without a password",
+    "can guest log in without typing a password", "how can guest sign in without a password",
+    "how do i enable automatic login for guest", "how do i turn on automatic login for another account",
+    "can another user sign in without a password", "can anyone sign in without a password",
+    "can my child sign in without a password", "can my employee sign in without a password",
+    "can a stranger sign in without a password", "can my grandmother log in without a password",
+    "how do i let my tenant log in without a password",
+])
+def test_whether_somebody_else_gets_in_has_its_own_text(router, question):
+    # The three real models told of an empty password, of sudo without one and of files that do not exist.
+    entry, _ = router._howto.retrieve(question)
+    assert entry and entry.id == "users-others-sign-in"
+    text = reply(router, question)
+    assert "no guest account" in text and "nothing private" in text and "NOPASSWD" not in text
+
+
+@pytest.mark.parametrize("question", [
     "How do I make the text bigger and easier to read?",
     "How do I make desktop text larger?",
     "Where is Large Text in Settings?",

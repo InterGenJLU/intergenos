@@ -364,6 +364,12 @@ _BY_ITSELF = (r"automatic(?:ally)?|auto-?start\w*|boot\w*|start-?up|log(?:s|ging
               r"|by\s+(?:itself|themselves)|on\s+(?:its|their)\s+own")
 # Some words beside the thing ask for something else: "forget the wifi password I told you", "generate a strong password for me".
 _NOT = r"^(?!.*\b(?:{0})\b).*"
+# Who signs in: the asker, or whoever stands between the verb and the act ("can my employee sign in", "let a guest log in").
+_SOMEBODY_ELSE = (r"guests?|visitors?|strangers?|another|others?|(?:any|some|every)(?:one|body)|child(?:ren)?|kids?|"
+                  r"(?:can|could|may|will|would|should|does|let|allow|for) (?!(?:i|me|we|us|you|it|this|that|how|my (?:own )?(?:account|user|login))\b)"
+                  r"(?:\w+ ){1,4}?(?:to )?(?:log|sign)[ -]?in|"
+                  r"(?:login|sign-?in|account) (?:for|of) (?!(?:me|my (?:own )?(?:account|user|login)|myself)\b)\w+")
+_THE_ASKER = r"(?:(?:turn|switch) on|enable|activate|set up|how (?:to|(?:do|can|could|would|should) (?:i|we))|can i|could i|i (?:want|need|would like|don'?t want)|i'?d like|my (?:own )?(?:account|user|login))"
 HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGNORECASE | re.DOTALL) for entry, (thing, other) in {
     "users-docker-access": (r"docker(?=.*\b(?:without (?:typing |using )?sudo|(?:regular|non-root) user|needing sudo)\b)|without sudo.*\bdocker", r"install|remove|uninstall|update|delete|stop docker|start docker"),
     "users-passwordless-command": (r"passwordless sudo|sudo(?=.*\b(?:passwordless|without (?:typing |entering |using )?(?:(?:a|my|the) )?password|stop asking for (?:a |my )?password)\b)", r"docker|install|remove|ssh|forgot|reset|change|wrong|lost|recover|group"),
@@ -438,11 +444,13 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "everyday-sign-a-pdf": (r"sign(?=.*\b(?:pdfs?|documents?|forms?|contracts?|letters?)\b)|signature", r"verify|gpg|key|keys|package|signing|email|out"),
     "igos-assistant-mail": (r"e-?mails?|mails?|inbox", r"set\s?up|configure|server|address|thunderbird|write|draft|reply|password|spam|account|program|app|application"),
     "users-automatic-login": (
-        r"auto(?:matic)?[ -]?(?:log|sign)[ -]?in|(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password)",
-        # The steps are for the asker's own account; whether somebody else gets in is another question.
-        r"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|disable|stop|off|"
-        r"guests?|visitors?|another|others?|(?:any|some|every)(?:one|body)|child(?:ren)?|kids?|son|daughter|wife|husband|"
-        r"partner|parents?|mother|father|mom|dad|brother|sister|friends?|room-?mates?"),
+        rf"{_THE_ASKER}\b.*\b(?:auto(?:matic)?[ -]?(?:log|sign)[ -]?in|"
+        r"(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password))",
+        # The steps are for the asker's own account; whether somebody else gets in has a text of its own.
+        rf"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|disable|stop|off|{_SOMEBODY_ELSE}"),
+    "users-others-sign-in": (
+        rf"(?=.*\b(?:log|sign)[ -]?in\b).*\b(?:{_SOMEBODY_ELSE})",
+        r"sudo|ssh|remote(?:ly)?|server|websites?|browser|firefox|e-?mail|wi-?fi|router|shared?|screen|unlock|keyring|disable|stop|turn off|who"),
     "users-groups-password": (
         r"groups?|username|(?:chang(?:e|ing)|(?:re)?set(?:ting)?|update|replace)\b.*\bpasswords?|passwords? (?:change|reset)",
         r"root|wi-?fi|wireless|e-?mail|browser|generate|strong|router|network|website|saved|"

@@ -330,6 +330,27 @@
     "requires": []
   },
   {
+    "id": "users-others-sign-in",
+    "domain": "users",
+    "triggers": [
+      "can guest sign in without a password",
+      "can the guest account sign in without a password",
+      "can a visitor log in without a password",
+      "can another user sign in without a password",
+      "can anyone sign in without a password",
+      "can my child sign in without a password",
+      "how can guest sign in without a password",
+      "how do I enable automatic login for guest",
+      "how do I turn on automatic login for another account",
+      "how do I let a guest sign in automatically",
+      "can guest log in without typing a password",
+      "how do I let my tenant log in without a password"
+    ],
+    "answer": "As installed, InterGenOS has no guest account, and every account asks for its password at the login screen. For a visitor or a child, add an account of their own: open **Settings → System → Users**, click **Unlock** and enter an administrator's password if asked, then choose **Add User**. Leave **Administrator** off.\n\nOne account can open by itself when the computer starts: select it on the same page and turn on **Automatic Login**. Whoever starts the computer is then in that account and can open its files, so choose one that holds nothing private and isn't an administrator's.",
+    "doc_source": "GNOME Settings 49 cc-users-page.ui and cc-user-page.ui, GNOME Help user-autologin.page, installer/backend/users.py",
+    "requires": []
+  },
+  {
     "id": "users-admin-account",
     "domain": "users",
     "triggers": [
