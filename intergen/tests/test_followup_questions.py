@@ -70,3 +70,64 @@ def test_the_reader_or_manual_sees_the_whole_question(locked, first, second, exp
         assert expected in [c.args[0] for c in wiki.call_args_list]
     else:
         assert expected in result.text
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("questions, whole, answer", [
+    (("How do I turn on file sharing so my other computer can see this one?",
+      "How do I pick which single folder gets shared?"),
+     "how do i choose a single folder for file sharing?", "Samba"),
+    (("How do I turn on media sharing so my TV can play files from here?",
+      "How do I choose which folder gets shared to the TV?"),
+     "how do i share files from a folder with my tv?", "media server"),
+    (("How do I set up the firewall on a new install?",
+      "Which things should I actually allow through?",
+      "How do I check that it's actually turned on?"),
+     "how do i check if the firewall is on?", "is-active nftables.service"),
+])
+def test_a_question_about_part_of_a_setting(locked, questions, whole, answer):
+    router = router_without_a_model(locked=locked)
+    conv = router.new_conversation()
+    with this_machine(router, route=True), patch.object(
+            router, "_classify_query_type", wraps=router._classify_query_type) as classify, patch.object(
+            router._tools, "execute", side_effect=AssertionError("unexpected tool")) as execute, patch.object(
+            router, "_wiki_grounding", wraps=router._wiki_grounding) as wiki:
+        for text in questions:
+            classify.reset_mock()
+            the_model_drafts(router, "A test reply.", locked=locked)
+            result = router.route(text, conversation=conv)
+            router._append_history(text, result.text, state=conv)
+        assert classify.call_args_list[0].args[0] == whole
+        if len(questions) == 3:
+            assert "which things should i actually allow through the firewall?" in [
+                call.args[0] for call in wiki.call_args_list]
+        execute.assert_not_called()
+    assert answer in result.text
+    assert [m.content for m in conv.history[::2]] == list(questions)
+
+
+def test_a_part_belongs_only_to_its_own_subject():
+    for first, reply in [
+            ("what is bluetooth", "what if I forgot the password?"),
+            ("how do I turn on file sharing?", "how do I choose which folder gets shared to the TV?"),
+            ("what is the firewall?", "how do I check that my camera is on?"),
+            ("what is secure boot or bluetooth?", "is it on?"),
+            ("what is wifi?", "how do I turn it on without the internet?"),
+            ("which things should I allow through?", "how do I check that it's turned on?")]:
+        assert _request(first, reply) == reading_subject.Resolution()
+
+
+def test_an_omitted_exchange_breaks_the_chain():
+    router = router_without_a_model(locked=True)
+    router._append_history("How do I set up the firewall?", "First answer.")
+    router._append_history("Another question", "Another answer.")
+    router._append_history("What should I let through?", "Last answer.")
+    history = router._conv.history
+    filtered = history[:2] + history[-2:]
+    text = "How do I check if it's on?"
+    with this_machine(router, route=True), patch.object(
+            router, "_the_talk", return_value=filtered), patch.object(
+            router, "_classify_query_type", wraps=router._classify_query_type) as classify:
+        the_model_drafts(router, "A test reply.", locked=True)
+        router.route(text, decide_only=True)
+    assert classify.call_args_list[0].args[0] == text

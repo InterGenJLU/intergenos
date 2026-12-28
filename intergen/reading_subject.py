@@ -81,9 +81,31 @@ _STATE = re.compile(
 _HOW = re.compile(
     rf"(how (?:do i|can i|to) (?:open|use|change|enable|disable|install|configure|set up|turn|switch)) "
     rf"{_SINGLE}( on| off)?")
+_CHECK = re.compile(
+    rf"how (?:do|can) i (?:check|see|tell) (?:that |if |whether )?"
+    rf"{_SINGLE}(?: is|'s) (?:actually )?(?:turned |switched )?(on|off|enabled|disabled)")
+_SHARED_FOLDER = re.compile(
+    r"how (?:do|can) i (?:pick|choose|select) (?:which |a )(single )?folder "
+    r"(?:(?:gets|is) shared|to share)( (?:to|with) (?:the|my) tv)?")
+_THROUGH = re.compile(r"(?:which things|what) (?:should|can) i (?:actually )?(?:allow|let) through")
+_FIREWALL = ("firewall", "the firewall", "my firewall")
 
 
-def _question(asked: str, reply: str) -> str:
+def _topic(asked: str) -> str:
+    """Take a single noun from the person's question, excluding a purpose clause."""
+    if " sharing so " in asked:
+        subject, _, purpose = asked.partition(" so ")
+        if not re.fullmatch(r"(?:my|the) (?:other )?(?:computer|tv|laptop|pc) can (?:see|play|open|read) "
+                            r"(?:this one|files|videos|music)(?: from here)?", purpose):
+            return ""
+        asked = subject
+    topic = _TOPIC.fullmatch(asked.removesuffix(" on a new install"))
+    if not topic or re.search(r"\b(?:and|or|then|it|that|one|this|them|not|so)\b", topic["noun"]):
+        return ""
+    return topic["noun"]
+
+
+def _question(asked: str, reply: str, earlier: str) -> str:
     """Carry a subject from the person's words into a whole information request."""
     if re.fullmatch(r"how much (?:disk |storage )?space (?:do i have left|is left|is free)", asked):
         if re.fullmatch(r"what(?:'s| is) (?:taking|using) (?:up )?the most(?: space)?", reply):
@@ -91,22 +113,35 @@ def _question(asked: str, reply: str) -> str:
     if re.fullmatch(rf"what(?:'s| is) (?:{_MACHINE}'s name|the name of {_MACHINE}|my hostname)", asked):
         if re.fullmatch(rf"how (?:do|can) i change {_SINGLE}", reply):
             return "how do I change my hostname?"
-    topic = _TOPIC.fullmatch(asked)
-    if not topic or re.search(r"\b(?:and|or|then|it|that|one|this|them|not)\b", topic["noun"]):
+    noun = _topic(asked)
+    # An intervening question about what to let through still refers to the
+    # firewall. No other exchange can be skipped to find an older subject.
+    if _THROUGH.fullmatch(asked) and (prior := _topic(_plain(earlier))) in _FIREWALL:
+        noun = prior
+    if not noun:
         return ""
-    noun = topic["noun"]
+    if noun in _FIREWALL and _THROUGH.fullmatch(reply):
+        return f"{reply} {noun}?"
+    if folder := _SHARED_FOLDER.fullmatch(reply):
+        which = "a single folder" if folder[1] else "a folder"
+        if noun == "file sharing" and not folder[2]:
+            return f"how do i choose {which} for file sharing?"
+        if noun == "media sharing" and (folder[2] or " tv " in asked):
+            return f"how do i share files from {which} with my tv?"
     if re.fullmatch(r"(?:my |the )?(?:wi-?fi|wireless)(?: network)?", noun):
         if re.fullmatch(r"(?:what if i (?:forgot|forget)|i forgot) (?:the|my|its) password", reply):
             return "what is my wifi password?"
     if state := _STATE.fullmatch(reply):
         return f"is {noun} {state[1]}?"
+    if check := _CHECK.fullmatch(reply):
+        return f"how do i check if {noun} is {check[1]}?"
     if how := _HOW.fullmatch(reply):
         return f"{how[1]} {noun}{how[2] or ''}?"
     return ""
 
 
 def resolve(typed: str, previous: list[Message], services: tuple[str, ...], *,
-            questions_only: bool = False) -> Resolution:
+            questions_only: bool = False, earlier: str = "") -> Resolution:
     """Read only complete questions and replies, never part of a compound."""
     words = _plain(typed)
     if not questions_only and re.fullmatch(r"is (?:my|the) (?:disk|drive) (?:nearly|almost) full", words):
@@ -117,7 +152,7 @@ def resolve(typed: str, previous: list[Message], services: tuple[str, ...], *,
             or not previous[1].content):
         return Resolution()
     asked = _plain(previous[0].content)
-    if question := _question(asked, words):
+    if question := _question(asked, words, earlier):
         return Resolution(question)
     if questions_only:
         return Resolution()
