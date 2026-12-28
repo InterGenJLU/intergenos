@@ -8372,6 +8372,13 @@ _DA_PRIVACY_RE = re.compile(
     r"|\b(?:do|does)\s+(?:you|this\s+assistant|intergen|it)\s+(?:track|spy\s+on)"
     r"\s+me\b",
     re.IGNORECASE)
+# "Does Firefox send telemetry" asks after another program: what this assistant sends is no answer to it.
+_DA_ANOTHERS_PRIVACY_RE = re.compile(
+    r"\b(?:does|do|is|are|will|can|has|did)\s+(?!(?:you|it|this|that|these|my|your|our|we|i|inter\s?gen(?:\s?os)?|anything|any|there|anybody|someone)\b"
+    r"|the\s+(?:assistant|system|os|operating\s+system|distro|distribution|computer|machine|laptop|pc|model|ai)\b)"
+    r"[\w.+-]+(?:\s+[\w.+-]+){0,2}?\s+(?:ever\s+|also\s+|still\s+|really\s+)?"
+    r"(?:send|have|collect|use|contain|include|phone|report|share|track|spy|sending|collecting|phoning|sharing|tracking)\b"
+    r"|\btelemetry\s+(?:in|from|of|for|by|on)\s+(?!(?:this|the|my|your|you|here|inter\s?gen(?:\s?os)?|it)\b)[\w.+-]+", re.IGNORECASE)
 _DA_POSTURE_RE = re.compile(
     r"\bis\s+(?:this|my|the)\s+(?:machine|computer|system|laptop|pc|box|device|"
     r"install(?:ation)?|setup)\s+(?:secure|safe|protected|locked\s+down|hardened)\b"
@@ -19926,7 +19933,7 @@ class ConversationRouter(RouterInterface):
         listening ports" asks for no reading of them."""
         if _DA_POSTURE_INSTRUCTION_RE.search(text):
             return None
-        if _DA_PRIVACY_RE.search(_state_question(text, _DA_PRIVACY_RE)):
+        if _DA_PRIVACY_RE.search(_state_question(text, _DA_PRIVACY_RE)) and not _DA_ANOTHERS_PRIVACY_RE.search(text):
             return self._direct_answer_result(
                 text, self._privacy_answer(), "privacy", "local", t0,
                 # Composed in code from the live registry, the served model's

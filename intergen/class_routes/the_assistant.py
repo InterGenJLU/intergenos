@@ -115,8 +115,8 @@ _OF_THE_NEED = ("need", "require", "required", "without", "offline", "work", "wo
 _INTERNET = ("I work without the internet: the model that answers you runs here, on this machine, and what I read from "
              "this machine and from its manual needs no network. A web search, a network check, a software download and "
              "a Phone-A-Friend question do need one.")
-_HEARS = ("You talk to me by typing, and I answer in writing. I don't use the microphone or the camera: I hear nothing you say, "
-          "and I see nothing around this computer.")
+_HEARS = ("You talk to me by typing, and I answer in writing. I don't use the microphone: I hear nothing you say. The camera I use only "
+          "for a picture you ask me for, and only after you say yes to it.")
 _SCREEN = ("I can take a screenshot and look at it for you. Ask me for one, or press the camera button in my panel. "
            "Your desktop opens its own screenshot window, and nothing is taken until you press the button in it. I "
            "look at the picture here, on this machine, and I never watch your screen on my own.")
@@ -244,8 +244,8 @@ def told_to_the_model(router, typed: str) -> str | None:  # noqa: ANN001
         facts.append("You work without the internet: only a web search, a network check, a software download and a "
                      "Phone-A-Friend question need it.")
     if "hears" in of:
-        facts.append("The user talks to you by typing, and you answer in writing. You use neither the microphone nor the camera: you hear nothing "
-                     "and see nothing around this computer.")
+        facts.append("The user talks to you by typing, and you answer in writing. You do not use the microphone and hear nothing. The camera "
+                     "is used only for a picture the user asks for, after the user has said yes to it.")
     if "screen" in of:
         facts.append("You take a screenshot when the user asks for one, and look at it on this machine. You never watch the "
                      "screen, or the user, on your own.")

@@ -469,3 +469,21 @@ def test_mail_is_said_to_be_out_of_reach(machine, monkeypatch, said):  # noqa: F
     result = machine.router.route(said)
     assert "Thunderbird" in result.text and "no way into your mail" in result.text, (said, result.source, result.text[:200])
     assert not _calls(machine)
+
+
+@pytest.mark.parametrize("said, ours", [
+    ("does firefox send telemetry", False), ("does steam phone home", False), ("how do I turn off telemetry in vscode", False), ("does the browser have telemetry", False),
+    ("does google chrome send telemetry", False), ("does this system have telemetry", True), ("does InterGenOS phone home?", True), ("is there any telemetry", True),
+    ("do you have telemetry", True), ("does it phone home", True), ("does the assistant phone home", True), ("does this computer phone home", True)])
+def test_another_programs_telemetry_is_not_answered_with_this_ones(said, ours):
+    from intergen.router import _DA_ANOTHERS_PRIVACY_RE, _DA_PRIVACY_RE
+    assert _DA_PRIVACY_RE.search(said)
+    assert (not _DA_ANOTHERS_PRIVACY_RE.search(said)) == ours, said
+
+
+def test_the_camera_is_named_as_it_is_used():
+    """A picture from the camera is one of the assistant's tools, behind a yes."""
+    from types import SimpleNamespace
+    from intergen.class_routes import the_assistant
+    told = the_assistant.told(SimpleNamespace(), "do you use my camera")
+    assert "only after you say yes" in told and "don't use the microphone" in told
