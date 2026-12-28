@@ -17146,6 +17146,14 @@ class ConversationRouter(RouterInterface):
                          intent_id=claim.intent)
         return None
 
+    def _distribution_facts(self, question: str) -> str | None:
+        """Only an unambiguous question about the release can displace a reading."""
+        from intergen.class_routes import the_distribution
+        if _asks_how(question) or getattr(self, "_turn_is_of_the_assistant", False):
+            return None
+        earlier = getattr(self, "_turn_previous_ask", "") or getattr(self, "_compound_earlier_parts", ())
+        return the_distribution.told_to_the_model(question, behind_talk=bool(earlier))
+
     def _claim_system_map(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's system_map entry: a question about this machine's live
         state is this entry's while a state cache stands. With no state cache,
@@ -17182,6 +17190,9 @@ class ConversationRouter(RouterInterface):
         if asks_to_end_what_it_describes(turn.user_input) or turn.change_step:
             return Claim("system_map", why=("declined", _s, (
                 ("reason", "a request for a change, not a reading"),)))
+        if self._distribution_facts(turn.user_input):
+            return Claim("system_map", why=("declined", _s, (
+                ("reason", "a question about the distribution's defaults"),)))
         if not self._is_system_map_query(turn.user_input):
             if self._names_no_reading_in_a_using_frame(turn):
                 # The map's own plain line, by code: what it reads, and that
@@ -18234,6 +18245,8 @@ class ConversationRouter(RouterInterface):
             return Claim("subject_reading", why=("skipped", _s, (
                 ("reason", "the request asks for a change"),)))
         own = self._the_models_own_turn(turn)
+        if not own and self._distribution_facts(turn.user_input):
+            own = "a question about the distribution's defaults"
         if own:
             return Claim("subject_reading", why=("declined", _s, (
                 ("reason", own),)))
@@ -26254,11 +26267,7 @@ class ConversationRouter(RouterInterface):
             if told:
                 return told, "the_assistant", None, None
 
-        from intergen.class_routes import the_distribution
-        distribution = None
-        if not _asks_how(user_input):
-            earlier = self._turn_previous_ask or getattr(self, "_compound_earlier_parts", ())
-            distribution = the_distribution.told_to_the_model(user_input, behind_talk=bool(earlier))
+        distribution = self._distribution_facts(user_input)
         reference = getattr(self, "_reference", None)
         if page is None and (distribution or reference is None
                              or not reference.reads_this_machine(_state_question(user_input))):
