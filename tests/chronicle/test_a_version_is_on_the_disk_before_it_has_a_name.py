@@ -82,12 +82,18 @@ def seen(machine, monkeypatch):
         return any(os.path.samestat(os.stat(up), root)
                    for up in (above, os.path.dirname(above), os.path.dirname(os.path.dirname(above))))
 
+    def is_the_store(fd):
+        try:
+            return os.path.samestat(os.stat(f"/proc/self/fd/{fd}"), root)
+        except FileNotFoundError:   # the one that listed them
+            return False
+
     def replace(src, dst, **kw):
         real_replace(src, dst, **kw)
         if "/cas/" in str(dst) and in_the_store(str(dst)):
             events.append("file")
             if events == ["file"]:
-                held.update(os.path.basename(p) for p in os.listdir("/proc/self/fd"))
+                held.update(fd for fd in os.listdir("/proc/self/fd") if is_the_store(fd))
 
     def link(src, dst, **kw):
         real_link(src, dst, **kw)

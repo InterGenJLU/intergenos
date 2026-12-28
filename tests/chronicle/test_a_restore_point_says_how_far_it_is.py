@@ -137,6 +137,7 @@ def test_never_more_than_two_lines_in_a_second_and_never_a_step_back():
     for done in range(5001):
         waiting.at(done, 5000)
         now[0] += 0.0013
+    assert told[-1][1] == 5000, "the last one is said as soon as it is so"
     for _ in range(4000):   # the copy to a backup disk
         waiting.sign_of_life()
         now[0] += 0.0013
@@ -202,6 +203,9 @@ def test_the_client_hears_the_lines_and_returns_the_answer(machine, every_file, 
     answer = api.Client(where).call("capture", told=lambda done, total: told.append((done, total)),
                                     layer="restore-point", scope=machine.footprint)
     assert answer["ok"] and once_each(told) == [(done, FILES) for done in range(FILES + 1)]
+    at_socket(lambda conn: api._handle_conn(machine, conn))
+    answer = api.Client(where).call("capture", layer="restore-point", scope=machine.footprint)
+    assert answer["ok"], "one that does not listen does not ask"
 
 
 def test_a_new_client_and_an_engine_that_does_not_know_the_wish(at_socket):

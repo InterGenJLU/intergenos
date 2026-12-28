@@ -11,6 +11,7 @@ gone ends the restore point: nothing is named and nothing is left. The same goes
 for an engine that is stopped in the middle: the next one clears up behind it.
 """
 
+import errno
 import json
 import os
 import signal
@@ -107,6 +108,10 @@ def versions(eng, layer=paths.LAYER_RESTORE_POINT):
     return manifest.list_versions(eng.local_root, layer)
 
 
+def noted_unfinished(eng):
+    return json.loads(paths.state_path(eng.local_root).read_text())["unfinished"]
+
+
 def holds(eng, version):
     """The first word of every file of a version: BEFORE or AFTER."""
     kept = manifest.find_version(eng.local_root, paths.LAYER_RESTORE_POINT, version)
@@ -129,6 +134,7 @@ def test_a_caller_that_leaves_leaves_no_restore_point_and_no_file(machine, monke
         caller.wait()
     assert versions(machine) == []
     assert list(machine.local_store.iter_blobs()) == [], "what it brought is taken back"
+    assert noted_unfinished(machine) is False, "so nothing is left to look for"
     assert len(seen) == number, "it stops where it is"
     told = [r.getMessage() for r in caplog.records]
     assert told == [f"No restore point was saved: the program that asked for it stopped waiting "
@@ -177,6 +183,26 @@ def test_a_caller_that_left_before_its_turn_came_has_no_file_read(machine, monke
         caller.leave()
     caller.work.join(60)
     assert seen == [] and versions(machine) == []
+
+
+def test_a_take_back_that_fails_is_told_and_the_next_version_does_it(machine, monkeypatch, caplog):
+    """The caller hears why there is no restore point, not what came after."""
+    def failing(number):
+        def act(*_):
+            raise OSError(number, os.strerror(number))
+        return act
+
+    caller = Caller(machine, layer="restore-point", scope=footprint(machine.files), sync=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(paths, "sync_filesystem", failing(errno.ENOSPC))
+        patch.setattr(machine, "_discard_unreferenced_blobs", failing(errno.EROFS))
+        [answer] = caller.answer()
+    assert not answer["ok"] and "No space left" in answer["error"]
+    assert "could not all be removed: " in caplog.text and "Read-only" in caplog.text
+    assert versions(machine) == [] and noted_unfinished(machine) is True
+
+    machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.files[5:7])
+    assert len(list(machine.local_store.iter_blobs())) == 2 and noted_unfinished(machine) is False
 
 
 def test_what_older_versions_hold_is_not_taken_back(machine, monkeypatch):
@@ -340,7 +366,13 @@ def test_the_next_version_clears_up_behind_one_that_was_cut_off(machine, noted):
     machine.capture(paths.LAYER_CONFIG_STATE, scope=machine.files[5:7])
     assert not [path for path in left if path.exists()]
     assert machine.verify(paths.LAYER_RESTORE_POINT, kept)["ok"] and machine.scrub()["clean"]
-    assert json.loads(paths.state_path(machine.local_root).read_text())["unfinished"] is False
+    assert noted_unfinished(machine) is False
+
+
+def test_an_engine_that_cleared_up_as_it_started_has_nothing_left_to_look_for(machine):
+    left = left_behind(machine)
+    machine.remove_unfinished()
+    assert not [path for path in left if path.exists()] and noted_unfinished(machine) is False
 
 
 def test_nothing_is_looked_for_behind_a_version_that_was_finished(machine, monkeypatch):
