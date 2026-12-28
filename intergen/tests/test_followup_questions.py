@@ -92,15 +92,19 @@ def test_a_question_about_part_of_a_setting(locked, questions, whole, answer):
             router, "_classify_query_type", wraps=router._classify_query_type) as classify, patch.object(
             router._tools, "execute", side_effect=AssertionError("unexpected tool")) as execute, patch.object(
             router, "_wiki_grounding", wraps=router._wiki_grounding) as wiki:
-        for text in questions:
+        for index, text in enumerate(questions):
             classify.reset_mock()
+            wiki.reset_mock()
             the_model_drafts(router, "A test reply.", locked=locked)
             result = router.route(text, conversation=conv)
             router._append_history(text, result.text, state=conv)
+            if index == 1 and len(questions) == 3:
+                assert classify.call_args_list[0].args[0] == "which things should i actually allow through the firewall?"
+                guide = next(entry for entry in router._howto._entries if entry.id == "igos-firewall-purpose")
+                assert result.source == "explain" and guide.answer in result.text
+                assert not result.used_llm
+                wiki.assert_not_called()
         assert classify.call_args_list[0].args[0] == whole
-        if len(questions) == 3:
-            assert "which things should i actually allow through the firewall?" in [
-                call.args[0] for call in wiki.call_args_list]
         execute.assert_not_called()
     assert answer in result.text
     assert [m.content for m in conv.history[::2]] == list(questions)
