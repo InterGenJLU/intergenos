@@ -606,3 +606,68 @@ def test_an_actual_hook_walk_interrupt_reports_the_record_that_could_not_be_clea
     assert len(list((recovery.root / 'usr/share/app').glob('f*'))) == harness.FILES
     assert 'app 1.0-1 is installed' not in done.stderr
     assert_record_advice(recovery, done.stderr)
+
+
+@pytest.mark.parametrize('tools', [
+    ('pkm',), ('intergenos-backup',), ('pkm', 'intergenos-backup'),
+])
+@pytest.mark.parametrize('answer', ['decline', 'accept', 'typed'])
+def test_file_consent_after_restart(tmp_path, tools, answer):
+    _upgrade_past_tools(tmp_path, tools, answer)
+
+
+@pytest.mark.parametrize('tools', [(), ('intergenos-backup',)])
+@pytest.mark.parametrize('answer', ['decline', 'no-terminal'])
+def test_file_consent_after_older_pkm(tmp_path, tools, answer):
+    _upgrade_past_tools(tmp_path, tools, answer, older=True)
+
+
+def _upgrade_past_tools(tmp_path, tools, answer, older=False):
+    recovery = ReaderRecovery(tmp_path)
+    for name in tools:
+        recovery.add_archive(name)
+    done = recovery.run(['--root', '/work/root', 'install', '--yes', *tools, 'app'])
+    assert done.returncode == 0, done.stdout + done.stderr
+    for name in tools:
+        recovery.add_archive(name, '2.0')
+    foreign = 'usr/share/app/local'
+    (recovery.root / foreign).write_bytes(b'local')
+    recovery.add_archive('app', '2.0', extra_files={foreign: b'stock'})
+    before = _saved_install(recovery)
+
+    # Reopen the same private repository in the new interpreter, keeping
+    # pkm's actual command arguments, environment and terminal across exec.
+    driver = tmp_path / 'driver.py'
+    restart = """
+execve = os.execve
+def again(path, argv, env):
+    assert argv[:4] == [sys.executable, '-P', '-m', 'pkm']
+    execve(path, [path, '-I', '-B', __file__, *argv[4:]], env)
+os.execve = again
+if spec['older']:
+    os.environ.setdefault('PKM_CONTINUED_AFTER_SELF_UPGRADE', '1-1 -> 2-1')
+"""
+    driver.write_text(driver.read_text().replace('begin = journal.begin',
+                                                 restart + 'begin = journal.begin'))
+    recovery.spec['older'] = older
+    words = ['upgrade', '--all']
+    if older or answer == 'typed':
+        words.append('--yes')
+    replies = {'decline': b'y\nn\n', 'accept': b'y\ny\n',
+               'typed': b'n\n', 'no-terminal': None}
+    done = recovery.root_command(words, answers=replies[answer])
+    said = ' '.join((done.stdout + done.stderr).split())
+    assert said.count('Continuing the upgrade') == len(tools) + int(older), said
+    asks = answer in ('decline', 'accept')
+    assert said.count('Proceed with upgrade?') == int(asks), said
+    assert said.count('Replace them with') == int(asks), said
+    if answer == 'decline':
+        assert done.returncode == 1, said
+        assert 'BEGIN remove app' not in said and 'BEGIN install app' not in said
+        assert _saved_install(recovery) == before
+    else:
+        assert done.returncode == 0, said
+        if answer == 'accept':
+            assert said.index('Replace them with') < said.index('BEGIN remove app')
+        assert (recovery.root / foreign).read_bytes() == b'stock'
+        assert _saved_install(recovery)[0]['version'] == '2.0'

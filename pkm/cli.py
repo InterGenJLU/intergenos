@@ -1825,8 +1825,9 @@ def _main():
     # What was asked, as typed: a transaction's record carries it, so a later
     # command can say which command was stopped (pkm/journal.py).
     journal.set_command(sys.argv[1:], args.command)
-    set_unowned_files_question(
-        _unowned_files_question(args), assume_yes=getattr(args, "upgrade_yes", False))
+    # An upgrade first has to distinguish a restart from a typed --yes.
+    if args.command != "upgrade":
+        set_unowned_files_question(_unowned_files_question(args))
 
     # The install root is resolved BEFORE anything else looks at a path: the
     # root gate below, the database open, the lock, the repository cache and
@@ -3869,7 +3870,7 @@ _SELF_UPGRADE_CONTINUATION_ENV = "PKM_CONTINUED_AFTER_SELF_UPGRADE"
 # Beside it, what the person approved and is still to be done, as JSON: the
 # build each package goes to ("upgrade"), the builds of the packages they
 # bring in ("new"), and what was left out of the plan with its reason
-# ("refused"). A release older than this one hands none over.
+# ("refused"). Only an explicit --yes also covers files no package owns.
 _APPROVED_REST_ENV = "PKM_APPROVED_REST"
 
 
@@ -3971,7 +3972,9 @@ def _approved_rest():
         return None
     try:
         rest = json.loads(handed)
-        return {part: dict(rest[part]) for part in ("upgrade", "new", "refused")}
+        approved = {part: dict(rest[part]) for part in ("upgrade", "new", "refused")}
+        approved["typed_yes"] = rest.get("typed_yes") is True
+        return approved
     except (ValueError, KeyError, TypeError) as e:
         emit_error(
             f"the list you approved cannot be read after the restart "
@@ -4011,7 +4014,8 @@ def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
     env = dict(os.environ)
     env[_SELF_UPGRADE_CONTINUATION_ENV] = move if name == "pkm" else f"{name} {move}"
     if approved is not None:
-        env[_APPROVED_REST_ENV] = json.dumps(approved)
+        env[_APPROVED_REST_ENV] = json.dumps(
+            dict(approved, typed_yes=getattr(args, "upgrade_yes", False)))
     # A TERM held during pkm's own upgrade is carried into the new pkm, which
     # stops at its first point between packages (pkm/stop.py).
     stop.hand_on(env)
@@ -4140,6 +4144,16 @@ def cmd_upgrade(db, args):
                       "once more.")
             args = argparse.Namespace(**vars(args))
             args.upgrade_yes = False
+
+    # The restart adds --yes for the approved list. Keep that answer for
+    # the list alone. File replacement and any further restart both use
+    # the original choice, including after the older handoff above.
+    plan_args = args
+    if approved is not None and not approved["typed_yes"]:
+        args = argparse.Namespace(**vars(args))
+        args.upgrade_yes = False
+    set_unowned_files_question(
+        _unowned_files_question(args), assume_yes=getattr(args, "upgrade_yes", False))
 
     repo = repo_manager()
     installer = package_installer(db)
@@ -4304,7 +4318,7 @@ def cmd_upgrade(db, args):
     _print_upgrade_plan_summary(upgradable, held_excluded_names, db, new_packages)
 
     # Q3: confirmation gate.
-    if not _confirm_upgrade(args):
+    if not _confirm_upgrade(plan_args):
         return 0
 
     if any(p["name"] == "pkm" for p, _ in upgradable):
