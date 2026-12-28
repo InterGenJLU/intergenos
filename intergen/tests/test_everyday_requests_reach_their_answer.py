@@ -565,6 +565,19 @@ def test_a_window_put_to_one_side_is_no_picture(machine, said, a_picture):  # no
     assert any(call == "take_screenshot" or "take_screenshot" in str(call) for call in _calls(machine)) == a_picture, said
 
 
+@pytest.mark.parametrize("said, read", [
+    ("what does eject mean on a usb drive", False), ("what does mounting a drive mean", False), ("what is taking up space on my disk", True)])
+def test_the_meaning_of_a_word_is_no_reading_of_the_disk(monkeypatch, said, read):
+    from types import SimpleNamespace
+    from intergen.class_routes import disk_usage_probe
+    asked = []
+    router = SimpleNamespace(
+        _da_disk_usage=lambda typed: asked.append(typed) or "A READING", _try_explain=lambda typed, offer_action: (None, False),
+        _direct_answer_result=lambda *args, **kwargs: args[1])
+    told = disk_usage_probe.answer(router, SimpleNamespace(user_input=said, t0=0.0), said)
+    assert (told == "A READING") == read and bool(asked) == read
+
+
 def test_the_camera_is_named_as_it_is_used():
     """A picture from the camera is one of the assistant's tools, behind a yes."""
     from types import SimpleNamespace

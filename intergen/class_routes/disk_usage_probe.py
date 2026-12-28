@@ -25,6 +25,10 @@ def answer(router: walk.ConversationRouter, turn: walk._LadderTurn,
                 answer_linkage=walk.AnswerLinkage(kind="code", renderer="command_explanation"))
         taught, _prior = router._try_explain(typed, offer_action=False)
         return taught
+    # "What does eject mean on a USB drive" asks for the meaning of a word: no disk is read for it.
+    if walk._DA_TEACH_GUARD_RE.search(typed):
+        taught, _prior = router._try_explain(typed, offer_action=False)
+        return taught
     measured = router._da_disk_usage(typed)
     if measured is None:
         return None
