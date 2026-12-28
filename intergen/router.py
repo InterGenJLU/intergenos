@@ -19724,8 +19724,11 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, state, "security_posture", "local", t0,
                     AnswerLinkage(kind="code", renderer="security_posture"))
-        if (turn is not None and turn.at_risk is None and not turn.change_step
-                and not asks_how_this_machine_went_off(query)):
+        if turn is not None and turn.at_risk is None and not turn.change_step:
+            if asks_how_this_machine_went_off(query, self._said_before()):
+                whole = self._class_route("earlier_run", turn, query)
+                if whole is not None:
+                    return whole
             route = asked.local_route(query)
             if route:
                 reading = self._class_route(route, turn, query)
