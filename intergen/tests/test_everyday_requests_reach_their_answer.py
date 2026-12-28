@@ -542,6 +542,20 @@ def test_a_listed_question_that_only_looks_like_a_reading_gets_its_text(machine,
     assert result.source == "explain" and not _calls(machine), (said, result.source, result.text[:200])
 
 
+@pytest.mark.parametrize("said, made", [
+    ("make a folder named holiday snaps", "mkdir -p '{home}/holiday snaps'"), ("create a folder called Tax 2026 please", "mkdir -p '{home}/Tax 2026'"),
+    ("make a folder called 'my summer trip'", "mkdir -p '{home}/my summer trip'"), ("create a folder called projects", "mkdir -p {home}/projects"),
+    ("make folders called work, holiday snaps and bills", "mkdir -p {home}/work '{home}/holiday snaps' {home}/bills"),
+    ("make a folder called holiday snaps on my desktop", "mkdir -p '{home}/Desktop/holiday snaps'"),
+    ("make a folder called work and put my report into it", None), ("create a folder called photos with my pictures inside", None)])
+def test_a_folders_name_of_several_words_is_read_whole(monkeypatch, tmp_path, said, made):
+    from intergen.router import detect_file_lifecycle_intent
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "Desktop").mkdir()
+    offer = detect_file_lifecycle_intent(said)
+    assert (offer and offer["display"]) == (made and made.format(home=tmp_path)), offer
+
+
 def test_the_camera_is_named_as_it_is_used():
     """A picture from the camera is one of the assistant's tools, behind a yes."""
     from types import SimpleNamespace

@@ -6896,13 +6896,26 @@ _BARE_PROGRAM_CAP_GENERIC = frozenset({
     "programs", "software", "commands", "scripts", "things", "stuff"})
 
 
+_NAME_TAIL_RE = re.compile(r"(?:[\s,]+(?:please|thanks|thank\s+you|for\s+me|now|right\s+now))+\s*[.!?]*$", re.IGNORECASE)
+_QUOTED_NAME_RE = re.compile(r"[\"'\u201c\u2018](?P<name>[^\"'\u201c\u201d\u2018\u2019/\x00-\x1f]{1,80})[\"'\u201d\u2019]")
+_A_NAME_RE = re.compile(r"[\w.-]+(?: [\w.'&+-]+){0,3}")
+#: A word of the sentence, no part of a name of several words.
+_NO_NAME_WORDS = frozenset(
+    "then with inside under where that which so if when into from to in on at containing using put move copy add it called named folder directory file".split())
+
+
 def _expand_named_list(spec: str) -> list[str] | None:
     """Expand a 'named' clause into concrete directory names: a month/weekday
     RANGE ('january through december'), or a comma/and list ('foo, bar and baz').
     A listed name keeps the case it was typed in, and its 'and' is read in any
-    case. Returns None when it can't resolve a clean list (→ the belt declines,
-    the ask falls through to the model rather than staging a wrong mkdir)."""
-    spec = spec.strip().rstrip(".").strip()
+    case. A name may have up to four words ("holiday snaps"). Returns None when it
+    can't resolve a clean list (→ the belt declines, the ask falls through to
+    the model rather than staging a wrong mkdir): a part that is no name is
+    never left out of the list in silence."""
+    spec = _NAME_TAIL_RE.sub("", spec.strip()).rstrip(".!?").strip()
+    quoted = _QUOTED_NAME_RE.fullmatch(spec)
+    if quoted:
+        return [quoted["name"].strip()]
     m = re.match(r"(.+?)\s+(?:through|thru|to|-|–)\s+(.+)", spec, re.IGNORECASE)
     if m:
         a, b = m.group(1).strip().lower(), m.group(2).strip().lower()
@@ -6912,7 +6925,9 @@ def _expand_named_list(spec: str) -> list[str] | None:
         return None
     parts = [p.strip() for p in re.split(r"\s*,\s*|\s+and\s+", spec,
                                          flags=re.IGNORECASE)]
-    parts = [p for p in parts if p and re.fullmatch(r"[\w.-]+", p)]
+    parts = [p for p in parts if p]
+    if any(not _A_NAME_RE.fullmatch(p) or " " in p and _NO_NAME_WORDS & set(p.lower().split()) for p in parts):
+        return None
     return parts or None
 
 
