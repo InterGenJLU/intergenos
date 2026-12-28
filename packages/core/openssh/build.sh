@@ -271,4 +271,23 @@ post_install() {
     # `systemctl enable --now sshd` + adding a TCP/22 accept rule to
     # /etc/nftables.conf. The PermitRootLogin no drop-in + no-baked-
     # host-keys posture from D-007 stays in force regardless.
+
+    # A server that runs is started anew. Since OpenSSH 9.8 the listening sshd
+    # starts a program of its own, sshd-session, for every login, and the two
+    # understand each other only when they come from the same build. After an
+    # upgrade the old listener met the new sshd-session and refused every new
+    # login ("hostkeys confused") until somebody restarted it, which on a
+    # machine reached over the network is a lockout (measured 2026-12-28,
+    # 10.2p1 to 10.6p2). Open sessions stay: sshd.service has KillMode=process.
+    #
+    # The settings are checked first. sshd.service checks them too, but only
+    # once the old server is gone, and then no server would be left at all.
+    # In a chroot systemctl answers nothing, so nothing is restarted there.
+    if [ "$(systemctl show --property=ActiveState --value sshd.service 2>/dev/null)" = active ]; then
+        if ! /usr/sbin/sshd -t; then
+            echo "openssh: the running SSH server was NOT restarted: the new release does not take its settings, and the lines above say which. Until that is put right, this machine refuses new SSH logins; the open ones stay. Correct the settings, then run: sudo systemctl restart sshd" >&2
+            return 1
+        fi
+        systemctl try-restart sshd.service
+    fi
 }
