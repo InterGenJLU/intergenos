@@ -11499,6 +11499,8 @@ class _DispatchTurn:
     class that is dispatched on this turn (None: no class is) with the
     margin it was named at.
 
+    earlier_subject   whether the question depended on the preceding turn
+                 before its missing subject was supplied.
     kind_asked   whether the turn's kind has been asked.
     named        what the namer said, where its kind is followed.
     kind         the row of the kind that is followed on this turn, or None:
@@ -11510,11 +11512,12 @@ class _DispatchTurn:
                  Terms in its subject are not requests for readings."""
 
     __slots__ = ("rows", "text", "asked", "row", "margin", "kind_asked",
-                 "named", "kind", "routes_said", "over", "writing")
+                 "named", "kind", "routes_said", "over", "writing", "earlier_subject")
 
     def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
         self.text = text
+        self.earlier_subject = False
         self.asked = False
         self.row = None
         self.margin = 0
@@ -13661,7 +13664,7 @@ class ConversationRouter(RouterInterface):
                 return "the request asks for an act"
         if turn.decomposition.needs_decomposition:
             return "the request is split (needs_decomposition)"
-        if (self._carries_an_earlier_subject(turn)
+        if ((turn.dispatch.earlier_subject or self._carries_an_earlier_subject(turn))
                 and not (kind.name == "read" and names_this_talk(turn.dispatch.text))):
             return "the turn carries an earlier subject"
         if kind.name == "read":
@@ -14219,9 +14222,12 @@ class ConversationRouter(RouterInterface):
             # typed-argument check. It isn't a literal in this message.
             turn.reading_action = resolved.action
             if resolved.request:
-                turn.user_input = resolved.request
                 if turn.dispatch is not None:
+                    # Completing a question for a reader does not make it
+                    # an independent request for the kind classifier.
+                    turn.dispatch.earlier_subject = self._carries_an_earlier_subject(turn)
                     turn.dispatch.text = resolved.request
+                turn.user_input = resolved.request
         turn.user_input = strip_command_frame(turn.user_input)
         self._current_query_type = self._classify_query_type(turn.user_input)
         if talk and turn.at_risk is None and asks_to_be_told_again(turn.original_input):
