@@ -81,7 +81,7 @@ def local_route(typed: str) -> str | None:
         ("account", (account._USERS, account._GUEST, account._GROUPS)),
         ("attached_devices", (attached_devices._MIC,)),
         ("machine_state", (machine_state._RESTART,)),
-        ("packages", (packages._PRESENT,)),
+        ("packages", (packages._PRESENT, packages._EDITION)),
     ):
         if any(form.fullmatch(words) for form in forms):
             return route

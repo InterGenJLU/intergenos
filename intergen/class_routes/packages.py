@@ -564,9 +564,11 @@ _MAIL = r"(?:the |my )?(?:e-?mail|mail) (?:program|app|client)"
 _MAIL_VERSION = re.compile(
     rf"(?:(?:what(?:'s| is)? |which )?(?:the )?version of {_MAIL}{_HERE}"
     rf"|(?:what(?:'s| is)? |which )?{_MAIL} version{_HERE})" + _CLOSES)
+_PROGRAM = r"(?:firefox|thunderbird|libreoffice)"
+_GOT = asked.frames(rf"({_PROGRAM}|vlc)", r"when did i (?:last )?get {thing}{here}")
 _EDITION = re.compile(
-    rf"(?:which {_THE}(?P<program>firefox|thunderbird) (?:do i have|is installed|am i using)"
-    rf"|(?:what|which) version of {_THE}(?P<version>firefox|thunderbird) is on "
+    rf"(?:(?:which|what) {_THE}(?P<program>{_PROGRAM}) (?:do i have|is installed|is this|am i using)"
+    rf"|(?:what|which) version of {_THE}(?P<version>{_PROGRAM}) is on "
     r"(?:this|my|the) (?:computer|machine|system|laptop|pc|box))" + _CLOSES)
 _BOX = re.compile(
     rf"(?P<before>is |(?:if |whether )?|do i (?:already )?have ){_THE}{_NAME}"
@@ -594,6 +596,9 @@ _HISTORY = tuple(
 
 def dated_package(words: str) -> tuple[str, str] | None:
     """A question about a past operation, never a request to perform it."""
+    got = _GOT.fullmatch(words)
+    if got:
+        return "install", got[1]
     age = _AGE.fullmatch(words)
     if age:
         return "age", age[1]
@@ -659,7 +664,7 @@ def _local_release(record, name: str) -> str | None:  # noqa: ANN001
     except package_questions.RecordUnreadable:
         return f"I couldn't read the installed version of {name}, so check `pkm info {name}` in a terminal."
     if row is None:
-        if name not in ("firefox", "thunderbird", "vlc"):
+        if name not in ("firefox", "thunderbird", "libreoffice", "vlc"):
             return None
         return f"pkm has no installed package named {name} on record."
     release = row.get("payload_version") or _release(row)
