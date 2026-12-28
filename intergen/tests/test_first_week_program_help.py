@@ -235,3 +235,53 @@ DESKTOP_OTHERS = (
 ])
 def test_desktop_guidance(corpus, key, expected, questions):
     _check(corpus, key, expected, questions, DESKTOP_OTHERS)
+
+
+ORIENTATION_OTHERS = (
+    "do you have access to my email",
+    "what files are in my documents",
+    "can you help me write a poem",
+    "how do i connect my laptop to a monitor",
+    "does my computer need a restart",
+    "turn off secure boot",
+    "what is the difference between a folder and a file",
+    "what is the weather in montreal",
+    "why is firefox slow",
+    "show me my network connections",
+)
+
+
+@pytest.mark.parametrize("key, expected, questions", [
+    ("igos-forge-install", ("Forge", "installer",), (
+        "what is Forge used for here",
+        "what's the Forge installer for",
+        "what is Forge on this computer",
+    )),
+    ("igos-welcomer-purpose", ("Welcomer", "intergen-welcome --force",), (
+        "what's the Welcomer for",
+        "how can I get the welcome screen back",
+        "what is the InterGenOS welcome app for",
+    )),
+    ("igos-chronicle-purpose", ("Chronicle", "chronicle status", "external",), (
+        "what kinds of files can Chronicle bring back",
+        "what can Chronicle recover from a backup",
+        "what is Chronicle for on this computer",
+    )),
+    ("igos-help-getting-started", ("Settings", "InterGenOS Welcomer", "approval",), (
+        "what can you help me set up on my first day",
+        "what can I ask you after installation",
+        "what should I set up on my first day with this system",
+    )),
+    ("svc-remote-login-setup", ("Welcomer", "SSH", "root",), (
+        "how do I enable remote login on this computer",
+        "how can I turn on the SSH server for remote login",
+        "how do I enable remote access from my laptop",
+    )),
+    ("igos-firewall-purpose", ("firewall", "incoming",), (
+        "what is a firewall for at home",
+        "why do I need the firewall at home",
+        "what should I allow through my firewall",
+    )),
+])
+def test_orientation_guidance(corpus, key, expected, questions):
+    _check(corpus, key, expected, questions, ORIENTATION_OTHERS)

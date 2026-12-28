@@ -189,5 +189,19 @@
     "answer": "Programs that start when you log in are listed in the **Tweaks** app under **Startup Applications**. The trash can beside a program takes it off the list; the program itself stays installed.\n\nServices start with the computer, before anybody logs in. These two lines show the ones that are turned on, the system's and then your own:\n\n```\nsystemctl list-unit-files --type=service --state=enabled\nsystemctl --user list-unit-files --type=service --state=enabled\n```\n\n`sudo systemctl disable <name>` keeps a service from starting at the next boot, and `sudo systemctl enable <name>` takes that back. Turn off only what you know: the login screen, the network and the firewall are on that list too.",
     "doc_source": "GNOME Tweaks 49, Startup Applications; systemctl(1)",
     "requires": []
+  },
+  {
+    "id": "svc-remote-login-setup",
+    "domain": "services",
+    "triggers": [
+      "how do I enable remote access so I can log in from another machine",
+      "how do I turn on remote login here",
+      "how can I let my laptop log in to this computer over SSH",
+      "where do I enable the SSH server",
+      "how do I enable remote login on my computer"
+    ],
+    "answer": "In **InterGenOS Welcomer**, open **Enable Services** and turn on remote login (SSH) only if you need it. Check the sign-in method the switch shows. With an SSH key set up for your account, the server accepts keys only. Otherwise it allows your account password, so use a strong one. Root cannot log in over SSH.",
+    "doc_source": "docs/users/security-defaults.md, Remote Login Posture",
+    "requires": []
   }
 ]

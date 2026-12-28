@@ -37,7 +37,9 @@
       "how do I install the system to disk",
       "how to use Forge",
       "what's the installer called",
-      "how do I reinstall or recover"
+      "how do I reinstall or recover",
+      "what's Forge for on this system",
+      "what is the Forge installer used for"
     ],
     "answer": "InterGenOS is installed with **Forge**, the built-in installer. Boot the InterGenOS ISO (USB or DVD); from the boot menu you can run the **live** session to try it, or launch **Forge** to install. Forge walks you through disk selection, optional full-disk encryption, your user account, and (optionally) the password that enrolls this machine's key for Secure Boot — then writes and signs the boot chain for your machine.\n\nFor repair, boot the same ISO and use the live session's recovery tools (mount your install, `chroot` in, fix, reboot). Forge can also re-run an install over an existing one.",
     "doc_source": "wiki install/forge-guide.md; install/recovery.md",
@@ -519,6 +521,64 @@
     ],
     "answer": "No, I have no way into your mail: I can't read it, search it or send it. Your mail is in **Thunderbird**, or on your provider's website. Ask me to \"open thunderbird\", or press **Super** and type its name.\n\nI can write the text of a mail for you to paste: tell me who it is for and what it should say.",
     "doc_source": "intergen/tools: the assistant has no tool for mail",
+    "requires": []
+  },
+  {
+    "id": "igos-welcomer-purpose",
+    "domain": "intergenos",
+    "triggers": [
+      "what is the Welcomer supposed to do",
+      "how do I open the welcome screen again",
+      "what does the InterGenOS Welcomer do",
+      "how do I run the first login setup again",
+      "bring back the welcome screen",
+      "what is the InterGenOS Welcome app used for"
+    ],
+    "answer": "Open **InterGenOS Welcomer** from your applications to revisit the choices offered at first login. You can review the desktop layout and optional services there. From **Terminal**, `intergen-welcome --force` reopens the setup window.",
+    "doc_source": "intergen-welcome.desktop; docs/users/desktop-experience.md; docs/users/security-defaults.md",
+    "requires": []
+  },
+  {
+    "id": "igos-chronicle-purpose",
+    "domain": "intergenos",
+    "triggers": [
+      "what can Chronicle bring back",
+      "what is Chronicle used for",
+      "what does Chronicle restore",
+      "what does Chronicle do for my files",
+      "what is a Chronicle restore point",
+      "what can I recover from a Chronicle backup"
+    ],
+    "answer": "Open **Chronicle** to check your backups. It keeps system settings and restore points locally. For personal files, it saves versions of home folders hourly while the configured external backup drive is connected. Open **Terminal** and run `chronicle status` to check the target and when the last backups ran.",
+    "doc_source": "chronicle(1), chronicled(8) and org.intergenos.Chronicle.desktop",
+    "requires": []
+  },
+  {
+    "id": "igos-help-getting-started",
+    "domain": "intergenos",
+    "triggers": [
+      "what kinds of things can you help me set up right away",
+      "what can you help me set up on day one",
+      "what should I set up on my first day here",
+      "what can the assistant help with after installation",
+      "how can you help me get started on this computer"
+    ],
+    "answer": "Open **InterGenOS Welcomer** to review desktop choices and **Settings** for your accounts. You can ask me how to connect to Wi-Fi, find an app or check free space. Try asking “How much disk space is free?” or “How do I install Firefox?” You get a chance to review a software installation before giving approval.",
+    "doc_source": "docs/users/intergen.md; docs/users/desktop-experience.md; intergen-welcome.desktop",
+    "requires": []
+  },
+  {
+    "id": "igos-firewall-purpose",
+    "domain": "intergenos",
+    "triggers": [
+      "what do I need a firewall for at home",
+      "why do I need a firewall on this computer",
+      "what is the firewall for",
+      "what does my firewall protect me from",
+      "which incoming connections should I allow through the firewall"
+    ],
+    "answer": "The firewall limits which incoming connections can reach this computer. The default rules let replies to connections you started come back. Leave unsolicited connections blocked unless you want to share a specific service, and then allow only the access it needs.",
+    "doc_source": "packages/core/intergenos-firewall-defaults/nftables.conf",
     "requires": []
   }
 ]
