@@ -227,8 +227,8 @@
       "can I see your source code",
       "is this free software",
       "what license is it under",
-      "what licence covers this distro",
-      "what licence does this system use",
+      "what license covers this distro",
+      "what license does this system use",
       "is the code of InterGenOS proprietary"
     ],
     "answer": "InterGenOS is open source, and I, its assistant, am part of it: anyone may read the code, change it and redistribute it under **GPL-3.0-or-later**. The [project source](https://github.com/InterGenJLU/intergenos) includes InterGen, **pkm**, the **Forge** installer and the build system.\n\nOther components have their own licenses. The local models in InterGen’s manifest use Apache-2.0. Some device firmware is proprietary. A download helper such as **steam** fetches a separate program only after you accept the vendor’s terms.",

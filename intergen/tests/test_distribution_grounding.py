@@ -60,7 +60,7 @@ def test_other_subjects_and_instructions_keep_the_page_alone(router, question):
 
 
 @pytest.mark.parametrize("question", [
-    "Does it use GNOME?", "Is it Debian?", "Who makes it?", "What licence does it use?",
+    "Does it use GNOME?", "Is it Debian?", "Who makes it?", "What license does it use?",
     "Does this have a firewall?", "Is there a support forum?",
 ])
 def test_it_cannot_take_the_place_of_an_earlier_subject(router, monkeypatch, question):
