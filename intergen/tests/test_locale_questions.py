@@ -35,3 +35,11 @@ def test_read_the_configured_locale(tmp_path, monkeypatch, question):
 ))
 def test_only_the_language_of_this_system(question):
     assert _tell(this_system, question) is None
+
+
+@pytest.mark.parametrize("question", (
+    "what is language", "what is locale", "what is the language",
+    "what is a locale", "what language is this book in", "what is the locale on my phone",
+))
+def test_general_language_questions_have_no_local_subject(question):
+    assert _tell(this_system, question) is None

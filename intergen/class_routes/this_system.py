@@ -23,7 +23,7 @@ _ROOT = Path("/")
 
 _LANGUAGE = asked.frames(
     r"(?:language|locale)",
-    r"(?:what(?:'s| is)|which is) (?:my |the |this )?(?:(?:system|current|menu|display) )?{thing}",
+    r"(?:what(?:'s| is)|which is) (?:my |(?:my |the |this )?(?:system|current|menu|display) ){thing}",
     r"(?:which|what) {thing} (?:is {machine} (?:in|using|set to)|does {machine} use|am i using)",
     r"(?:which|what) language are (?:the|my) menus (?:in|set to)",
     r"is {machine} (?:set to|in) (?:english|french|spanish|german|chinese|japanese|italian|portuguese|korean|russian)")
@@ -61,7 +61,8 @@ _BACKUP = asked.frames(
     rf"(?:when|how long ago) did (?:i|we|chronicle|{{machine}}) (?:last )?back up(?: {_HOME})?",
     rf"when was the last time (?:i|we|chronicle|{{machine}}) backed up(?: {_HOME})?",
     rf"have (?:i|we) (?:backed up(?: {_HOME})?|made {{thing}})(?: {_RECENT})?",
-    rf"(?:is|are|was|were|has|have) (?:{_HOME}|{{machine}}) (?:last |been )?backed up(?: {_RECENT})?",
+    rf"(?:is|are|was|were|has|have) {_HOME} (?:last |been )?backed up(?: {_RECENT})?",
+    rf"(?:was|has) {{machine}} (?:been )?backed up {_RECENT}",
     rf"when (?:was|were) (?:{_HOME}|{{machine}}) (?:last )?backed up",
     rf"did (?:i|we|chronicle|{{machine}}) back up(?: {_HOME})?(?: {_RECENT})?",
     rf"did {{thing}} run(?: {_RECENT})?")

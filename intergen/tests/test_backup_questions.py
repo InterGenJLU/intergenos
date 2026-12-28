@@ -59,3 +59,8 @@ def test_restore_points_are_local_even_without_a_backup_drive(monkeypatch, quest
 ))
 def test_history_does_not_tell_other_stories(question):
     assert _tell(this_system, question) is None
+
+
+@pytest.mark.parametrize("machine", ("computer", "system", "desktop", "laptop", "pc", "machine", "notebook", "box"))
+def test_a_home_capture_does_not_establish_whole_machine_protection(machine):
+    assert _tell(this_system, f"is my {machine} backed up") is None
