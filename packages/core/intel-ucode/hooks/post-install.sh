@@ -51,6 +51,11 @@ MICROCODE_HELPER=/usr/lib/intergen/build-microcode-cpio.sh
 MOK_REFUSED_EXIT=77
 BOOT_PATH_STALE_EXIT=78
 
+if [ "${PKM_KERNEL_PENDING:-}" = "1" ]; then
+    log "linux-kernel is still to come; leaving the boot image for that step."
+    exit 0
+fi
+
 if [ -x "$KERNEL_HOOK" ]; then
     log "chaining to $KERNEL_HOOK (microcode cpio regeneration + UKI rebuild for the installed kernel)"
     "$KERNEL_HOOK"

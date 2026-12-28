@@ -2552,6 +2552,8 @@ class PackageInstaller:
     def __init__(self, db: PackageDB, root="/"):
         self.db = db
         self.root = Path(root)
+        # Set only by pkm's upgrade queue, never by the caller's environment.
+        self._kernel_pending = False
         # ONE INSTALL SESSION IS ONE LEDGER OF WHAT THE HOOKS HAVE ALREADY
         # SAID. A system install is this one object installing every package
         # in one process, and that is the only scope at which a hook's
@@ -3898,6 +3900,8 @@ class PackageInstaller:
         passphrase = os.environ.get(MOK_PASSPHRASE_VAR)
         if passphrase:
             env[MOK_PASSPHRASE_VAR] = passphrase
+        if self._kernel_pending:
+            env["PKM_KERNEL_PENDING"] = "1"
         env["PKM_PACKAGE_NAME"] = name
         env["PKM_PACKAGE_VERSION"] = version
 

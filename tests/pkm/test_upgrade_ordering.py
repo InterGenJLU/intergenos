@@ -167,6 +167,7 @@ class _CmdUpgradeHarness(unittest.TestCase):
         # name -> remote dict, populated per-test
         self.remotes = {}
         self.install_calls = []
+        self.install_context = []
 
     def tearDown(self):
         self._tmpdir.cleanup()
@@ -180,8 +181,9 @@ class _CmdUpgradeHarness(unittest.TestCase):
         }
 
     def _run(self, args):
-        def record_install(name, **kwargs):
+        def record_install(installer, name, **kwargs):
             self.install_calls.append(name)
+            self.install_context.append((name, installer._kernel_pending))
             return (True, "ok")
 
         remotes = self.remotes
@@ -205,7 +207,7 @@ class _CmdUpgradeHarness(unittest.TestCase):
              patch.object(cli, "refresh_available_updates_after_transaction",
                           lambda db, **k: None), \
              patch.object(cli.PackageInstaller, "install",
-                          side_effect=record_install, autospec=False), \
+                          side_effect=record_install, autospec=True), \
              patch.object(cli.PackageInstaller, "refusal_before_replacing",
                           return_value=None), \
              patch.object(pkm.repo, "REPO_PKG_CACHE", self.cache_dir), \
@@ -247,6 +249,21 @@ class KernelGateTests(_CmdUpgradeHarness):
         ))
         self.assertIn("linux-kernel", calls)
         self.assertEqual(calls[-1], "linux-kernel")
+
+    def test_boot_hooks_see_the_kernel_only_before_its_step(self):
+        for name in ("intel-ucode", "nvidia", "linux-kernel"):
+            self._install_pkg(name)
+        self._run(_upgrade_args(upgrade_allow_kernel_replace=True))
+        self.assertIn(("intel-ucode", True), self.install_context)
+        self.assertIn(("nvidia", True), self.install_context)
+        self.assertIn(("linux-kernel", False), self.install_context)
+
+    def test_no_kernel_in_queue_keeps_boot_hooks_unmarked(self):
+        self._install_pkg("intel-ucode")
+        self._install_pkg("nvidia")
+        self._run(_upgrade_args())
+        self.assertIn(("intel-ucode", False), self.install_context)
+        self.assertIn(("nvidia", False), self.install_context)
 
 
 class TopoIntegrationTests(_CmdUpgradeHarness):

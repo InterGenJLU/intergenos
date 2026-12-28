@@ -104,6 +104,11 @@ if [ -x "$NVIDIA_HOOK_DIR/check-hardware.sh" ]; then
     fi
 fi
 
+if [ "${PKM_KERNEL_PENDING:-}" = "1" ]; then
+    log "linux-kernel is still to come; leaving the NVIDIA modules and boot image for that step; the running kernel keeps its current modules until then."
+    exit 0
+fi
+
 # Step 2: kernel-version detection. uname -r gives the running kernel; in
 # the Forge-install chroot context this resolves to the host kernel which
 # is wrong. We probe /lib/modules/ for the InterGenOS kernel name pattern.

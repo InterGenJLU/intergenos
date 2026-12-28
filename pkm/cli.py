@@ -3365,6 +3365,17 @@ def _replace_installed(db, installer, remover, installed_pkg, archive_path, *,
     return ok, msg, True
 
 
+@contextlib.contextmanager
+def _queued_kernel_for_step(installer, pending):
+    """Tell only this package's hook whether a kernel follows in the queue."""
+    previous = installer._kernel_pending
+    installer._kernel_pending = pending
+    try:
+        yield
+    finally:
+        installer._kernel_pending = previous
+
+
 def cmd_reinstall(db, args):
     """Reinstall packages — ACQUIRE the verified replacement BEFORE removing.
 
@@ -4374,8 +4385,12 @@ def cmd_upgrade(db, args):
             name, f"{action} {name} to {txn.format_vr(package)} "
             f"({positions[name]} of {len(positions)})")
 
-    for installed_pkg, remote_pkg in stop.packages(
-            batch, verb="upgraded", name=lambda pair: pair[0]["name"]):
+    last_kernel_index = max(
+        (index for index, (pkg, _) in enumerate(batch)
+         if pkg["name"] == "linux-kernel"), default=-1)
+    for index, (installed_pkg, remote_pkg) in enumerate(stop.packages(
+            batch, verb="upgraded", name=lambda pair: pair[0]["name"])):
+        kernel_pending = index < last_kernel_index
         # O-005: install what the plan says this upgrade brings in, BEFORE
         # touching the upgrade target, at the build that was planned. A
         # failure to download or install one skips this upgrade (treated as
@@ -4393,7 +4408,8 @@ def cmd_upgrade(db, args):
                 emit_error(f"downloading new dep {new_dep}: {dl_result}")
                 dep_install_failed = True
                 break
-            with stop.writing(new_dep):
+            with stop.writing(new_dep), _queued_kernel_for_step(
+                    installer, kernel_pending):
                 dep_ok, dep_msg = installer.install(
                     new_dep, archive_path=dl_result,
                     expected_sha256=planned.get("sha256"),
@@ -4493,7 +4509,8 @@ def cmd_upgrade(db, args):
         # held until the next package (pkm/stop.py).
         stop.begin_write(installed_pkg["name"])
         pkg_sidecars = []
-        with journal.making_room_for(remote_pkg["name"]):
+        with journal.making_room_for(remote_pkg["name"]), \
+                _queued_kernel_for_step(installer, kernel_pending):
             ok, msg, removed = _replace_installed(
                 db, installer, remover, installed_pkg, dl_result,
                 # Thread the signed-index sha through to the install-time
