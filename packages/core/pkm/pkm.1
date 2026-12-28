@@ -94,15 +94,23 @@ not serve yet needs). The restore point, the rollback copy and the
 configuration-file protection of a repository upgrade apply to both, and the
 archive is read once into a private copy, as for
 .BR "install \-\-archive" .
+.B \-\-all
+leaves a new kernel out and says so, because a kernel update that is cut
+short can leave a machine that does not start;
+.B \-\-allow\-kernel\-replace
+beside it brings the kernel with everything else.
 When
 .B \-\-all
-finds the package manager itself among the upgradable packages, pkm upgrades
-FIRST and the command then re-executes itself under the new release for the
-rest of the queue (it says so before the confirmation prompt, which covers
-both halves), so the remaining packages are always installed by the code the
-new pkm ships, never by the code being replaced. Exactly the rest that was
-confirmed goes on; if it is no longer the same, because the index was
-refreshed in between, pkm says what changed and stops.
+finds the package manager or the backup tool (intergenos\-backup) among the
+upgradable packages, it upgrades that one FIRST, pkm before the backup tool,
+and the command then re-executes itself for the rest of the queue (it says so
+before the confirmation prompt, which covers the whole list), so the remaining
+packages are always installed by the code the new pkm ships, never by the code
+being replaced, and the restore point before them is made by the new backup
+tool. Exactly the rest that was confirmed goes on; if it is no longer the
+same, because the index was refreshed in between, pkm says what changed and
+stops. A yes to the list is not a yes to replacing a file that no package
+owns: at a terminal, pkm asks about such a file by itself.
 .TP
 .BR restart\-services " [\fB\-\-list\fR | \fB\-\-all\fR | \fIUNIT...\fR]"
 Restart services that are still running old code after an upgrade. With
