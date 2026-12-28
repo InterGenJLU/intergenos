@@ -292,7 +292,7 @@ Items actively in flight or planned post R001.4:
 
 - **Microsoft shim-review submission** — obtaining an InterGenOS-owned MS-signed shim via the `rhboot/shim-review` sponsor track, so Secure Boot works out of the box without the first-boot MOK-enrollment step.
 - **OneDrive and Google Drive integration** — built-in cloud-file access for users coming from Windows: connect a Microsoft or Google account through a guided graphical sign-in that is as easy as logging in on a phone, with files syncing to the local desktop — no command line, no config files.
-- **Switchable desktop environments** — v1 ships GNOME on Wayland; KDE Plasma, XFCE, and other Wayland-capable desktops are planned as additional options, with the per-tier architecture already supporting the split.
+- **Switchable desktop environments** — Forge currently requires GNOME on Wayland. KDE Plasma, XFCE and other Wayland-capable desktops are planned as additional options.
 - **Automated CVE advisories** — a pre-build scan now matches NVD, OSV, Debian security tracker and CISA KEV data against every shipped package at its pinned version before each build, and the per-package result is published with each release on the [Updates page](https://intergenos.org/news.html); a continuous advisory pipeline and prioritized package updates remain upcoming.
 - **Package-set expansion** — new from-source packages planned for upcoming releases, including Qt6 and the KDE frameworks that underpin the switchable-desktop work above.
 
@@ -311,7 +311,7 @@ Every major decision is documented. See [docs/research/](docs/research/INDEX.md)
 - Build system design (9 systems evaluated)
 - Package management history and design
 - Kernel config convergence analysis (5 distros)
-- GNOME desktop dependency chain (~370 packages)
+- GNOME desktop dependency chain (about 290 new packages beyond the base in the April study)
 - Application roadmap (Flathub/Snap/Arch data-driven)
 - Forge Secure Boot design, signing-key custody, MS shim sponsorship research
 - FLUX.2 branding pipeline
@@ -320,7 +320,7 @@ Every major decision is documented. See [docs/research/](docs/research/INDEX.md)
 
 InterGenOS is built on the foundation of [Linux From Scratch](https://www.linuxfromscratch.org/) (LFS 13.0) and [Beyond Linux From Scratch](https://www.linuxfromscratch.org/blfs/) (BLFS 13.0). The LFS project and its contributors have made from-source Linux building accessible and educational for over two decades. This project would not exist without their work.
 
-All included packages carry their own licenses as tracked in their package templates. See [CREDITS](CREDITS) for full attribution.
+All included packages carry their own licenses as tracked in their package templates. See [CREDITS](CREDITS) and the individual package notices for attribution.
 
 ## Legal
 
@@ -336,18 +336,17 @@ here is a substitute for those documents.
 | Brand assets (name, logo, color palette, shell-theme name) | Common-law trademark; **carved out of GPL-3** | [TRADEMARK.md](TRADEMARK.md) |
 | AGPL-licensed packages shipped (ghostscript, mupdf) | AGPL-3.0-or-later, with project posture not exposing as network service | [docs/governance/license-policy.md](docs/governance/license-policy.md) § 3 |
 | Patent-encumbered codecs (FDK-AAC, H.264/H.265) | Various; the default ISO ships the FDK-AAC library, which PipeWire and GStreamer's bad plugins link, and an FFmpeg built with H.264 and H.265 but not with FDK-AAC; the opt-in `ffmpeg-nonfree` builds one that has it | [docs/legal/PATENTS.md](docs/legal/PATENTS.md) |
-| Proprietary-fetched helpers (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, NVIDIA CUDA Toolkit, Spotify, Steam, VS Code, Zoom) | Each vendor's EULA, accepted at install time | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
+| Install helpers for vendor software (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, NVIDIA CUDA Toolkit, Spotify, Steam, VS Code, Zoom) | Product licenses and terms, accepted at install time | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
 | Fetched-at-runtime LLM weights (via InterGen) | As declared per model in the signed model manifest — currently Apache-2.0 for every shipped entry, which the acceptance gate treats as permissive and auto-accepts | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
 | Privacy posture | Local-first, no telemetry; GDPR / CCPA disclosures | [PRIVACY.md](PRIVACY.md) |
 | Export-control posture | ECCN 5D002 self-classified, TSU + ENC license exceptions | [EXPORT-NOTICE.md](EXPORT-NOTICE.md) |
 | Contributor sign-off | Developer Certificate of Origin 1.1; `Signed-off-by:` trailer required | [DCO.md](DCO.md) |
 | Vulnerability disclosure | Responsible-disclosure flow | [SECURITY.md](SECURITY.md) |
 | Contributing | Issue + PR workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Project contributor record | Real-person identity list | [AUTHORS](AUTHORS) |
+| Project contributor record | Contributors and co-authors | [AUTHORS](AUTHORS) |
 
-For redistributors: you inherit the project's source-availability,
-trademark, and export-control obligations in your own distribution
-channel. The respective documents explain what that means for you.
+If you redistribute InterGenOS, check the source-availability, trademark
+and export-control obligations that apply to your distribution. The respective documents explain what that means for you.
 
 ## Author
 
