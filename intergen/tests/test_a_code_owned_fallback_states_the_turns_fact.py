@@ -171,6 +171,9 @@ FORMS = (
      lambda: router_module.ConversationRouter.__new__(
          router_module.ConversationRouter)._screen_fallback(
              "request_fit", [], question="how do I install firefox?")),
+    ("router._screen_fallback/capability_screen", "guidance after an invented command",
+     lambda: _router()._screen_fallback(
+         "capability_screen", _turn(user="how do I set disk quotas per user"), "pkm edit")),
     ("safety.capability_unverified_fallback", "no marker",
      lambda: safety.capability_unverified_fallback(None)),
     ("safety.capability_unverified_fallback", "a pkm command",
