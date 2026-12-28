@@ -808,11 +808,21 @@ def _newest(router, place: str, said: str = "that folder") -> str:  # noqa: ANN0
     return f"The most recently modified file in {said} is {newest[0]}."
 
 
+# The date on a file is not the order in which it came: a download can carry the date it had at its source, and a moved file keeps its own.
+_BY_THE_DATE = (
+    (re.compile(r"\bdownload(?:ed)?\b", re.IGNORECASE),
+     " I go by the date on each file, and a downloaded file can carry an older one; your browser's list of downloads has the exact order."),
+    (re.compile(r"\bput\b", re.IGNORECASE), " I go by the date on each file, and a file that was moved there keeps its old one."))
+
+
 def _the_newest(router, found: re.Match) -> str:  # noqa: ANN001
     """The newest file of a folder, asked for outright; a download is looked for where downloads go."""
     known = (found.groupdict().get("known") or "downloads").lower()
     known = {"photos": "pictures"}.get(known, known if known.endswith("s") or known in ("home", "desktop", "music", "public") else known + "s")
-    return _newest(router, known, "your home folder" if known == "home" else f"your {known.capitalize()} folder")
+    told = _newest(router, known, "your home folder" if known == "home" else f"your {known.capitalize()} folder")
+    if not told.startswith(("The most recently ", "These files ")):
+        return told
+    return told + next((by for form, by in _BY_THE_DATE if form.search(found.string)), "")
 
 
 def _repeat(router, question: str, answer: str, reply: str) -> str | None:  # noqa: ANN001

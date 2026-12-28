@@ -284,6 +284,66 @@ def names_this_talk(text: str) -> bool:
     return _THIS_TALK.search(text) is not None
 
 
+# "Does Steam work offline" asks after another program. The namer takes a third of such questions for ones about the assistant.
+_NO_THING = frozenset(
+    "you u ya it i we they he she there not anything something everything nothing anyone anybody someone somebody everyone everybody nobody one".split())
+_POINTS = frozenset("this that these those the my your our any a an all some".split())
+_SHOWS = frozenset("this that these those a an".split())
+#: What is the assistant, this system, the talk, or the person's own things in it.
+_OWN_NOUNS = frozenset(
+    "assistant intergen intergenos inter ai bot chatbot model system os distro distribution linux computer machine laptop pc desktop device box install "
+    "installation pkm conversation conversations chat chats talk talks session sessions history question questions prompt prompts data information info "
+    "input answer answers reply replies telemetry privacy file files folder folders document documents photo photos picture pictures password passwords "
+    "voice name words typing keystrokes messages emails searches search screen microphone mic webcam camera thing stuff cloud internet web server servers "
+    "connection".split())
+_PROGRAM_NOUNS = frozenset(
+    "browser app apps application applications program programs game games client editor player software extension extensions addon addons plugin plugins "
+    "site sites website websites".split())
+#: "Can Google see my files" asks what leaves this machine; "does Google collect my data" asks after Google.
+_OUTSIDERS = frozenset(
+    "google microsoft apple anthropic openai mozilla meta facebook amazon nsa fbi government police hacker hackers isp provider developer developers creator "
+    "creators maker makers intergenjlu company companies employer boss wife husband kids stranger strangers people others outsiders".split())
+_DOING_WORDS = frozenset(
+    "send sends collect work read see hear need use have spy track phone share store keep save run support know require contain include listen watch access "
+    "leak sell report get make update record upload look open remember learn talk think connect sync ever also still really actually even always".split())
+_WHOSE_FRAME = re.compile(
+    r"^\W*(?:(?:hey|hi|hello|ok|okay|so|and|but|well|please|also)\W+)*(?:(?:do|would) you know|(?:can|could) you (?:please )?(?:tell me|check|say)|tell me|i wonder|"
+    r"i(?:'d| would)? (?:want|like) to know)\s+(?=(?:if|whether|what|why|how|does|do|is|are|can)\b)", re.I)
+_WHOSE = re.compile(
+    r"(?:^\W*(?:(?:hey|hi|hello|ok|okay|so|and|but|well|also|then|why|how)\W+)*|[,;:.!?]\s+(?:(?:and|or|but|so)\s+)?|\b(?:and|or|but|why)\s+)"
+    r"(?P<aux>do|does|did|is|are|was|can|could|will|would|has|have|if|whether)\s+(?P<who>[\w.+'-]+(?:\s+[\w.+'-]+){0,3})"
+    r"|\b(?:what|which|how much|how many)\s+[\w'-]+\s+(?P<aux2>do|does|did|can|will)\s+(?P<who2>[\w.+'-]+(?:\s+[\w.+'-]+){0,3})", re.I)
+_THE_TALK_ITSELF = re.compile(
+    r"\b(?:you|yourself|our (?:chats?|conversations?|talks?)|my (?:chats?|conversations?|questions?|prompts?)|what i (?:type|say|ask|write|tell))\b", re.I)
+
+
+def asks_of_another(text: str) -> bool:
+    """True where what ``text`` asks after is another program or party by name
+    or by kind ("does Steam work offline", "is this game watching me"), never
+    the assistant, this system, this talk or the person's own files in it."""
+    text = _WHOSE_FRAME.sub("", (text or "").replace("’", "'"))
+    if _THE_TALK_ITSELF.search(text) or names_this_talk(text):
+        return False
+    for found in _WHOSE.finditer(text):
+        aux, words = (found["aux"] or found["aux2"]).lower(), (found["who"] or found["who2"]).lower().split()
+        first = words[0].removesuffix("'s")
+        if first in _NO_THING or first in _OWN_NOUNS:
+            continue
+        if first in _POINTS:
+            named = [word.removesuffix("'s") for word in words[1:]]
+            if not named or named[0] in _DOING_WORDS:
+                continue
+            named = named[:next((at for at, word in enumerate(named) if word in _DOING_WORDS), len(named))]
+            # "Is this private" asks of the assistant or the system; "is this game private" does not.
+            if any(word in _PROGRAM_NOUNS for word in named) or first not in _SHOWS and not any(word in _OWN_NOUNS for word in named):
+                return True
+            continue
+        if aux in ("can", "could") and first in _OUTSIDERS:
+            continue
+        return True
+    return False
+
+
 _MEANS = frozenset("mean meaning means meant".split())
 _MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
 _DOING = frozenset(

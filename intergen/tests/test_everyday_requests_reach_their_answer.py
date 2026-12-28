@@ -471,14 +471,47 @@ def test_mail_is_said_to_be_out_of_reach(machine, monkeypatch, said):  # noqa: F
     assert not _calls(machine)
 
 
+_ANOTHERS = [
+    "does firefox send telemetry", "does steam phone home", "does the browser have telemetry", "does google chrome send telemetry", "does this browser send telemetry",
+    "does my email app phone home", "does this app phone home", "does this game send telemetry", "does your browser send telemetry", "does steam work offline",
+    "can thunderbird see my files", "is discord watching me", "is this game watching me", "does my browser read my messages", "does libreoffice use ai",
+    "do you know if firefox sends telemetry", "what data does chrome collect", "does google collect my data", "does the app on my computer spy on me"]
+_ITS_OWN = [
+    "do you have telemetry", "does it phone home", "does the assistant phone home", "does this computer phone home", "does this system have telemetry",
+    "does InterGenOS phone home?", "is there any telemetry", "does the operating system send telemetry", "is my data sent anywhere", "are my chats kept private",
+    "can google see my files", "does this send my data", "is this a cloud service", "does this distro spy on me", "can you tell me if my data is private", "is this private", "is my data shared with google",
+    "can anyone read what I type", "is telemetry on", "does the ai read my files", "are my files private", "why is my data here"]
+
+
+@pytest.mark.parametrize("said, another", [*((said, True) for said in _ANOTHERS), *((said, False) for said in _ITS_OWN)])
+def test_a_question_about_another_program_is_not_one_about_the_assistant(said, another):
+    from intergen.request_asked import asks_of_another
+    assert asks_of_another(said) is another, said
+
+
 @pytest.mark.parametrize("said, ours", [
-    ("does firefox send telemetry", False), ("does steam phone home", False), ("how do I turn off telemetry in vscode", False), ("does the browser have telemetry", False),
-    ("does google chrome send telemetry", False), ("does this system have telemetry", True), ("does InterGenOS phone home?", True), ("is there any telemetry", True),
-    ("do you have telemetry", True), ("does it phone home", True), ("does the assistant phone home", True), ("does this computer phone home", True)])
-def test_another_programs_telemetry_is_not_answered_with_this_ones(said, ours):
-    from intergen.router import _DA_ANOTHERS_PRIVACY_RE, _DA_PRIVACY_RE
-    assert _DA_PRIVACY_RE.search(said)
-    assert (not _DA_ANOTHERS_PRIVACY_RE.search(said)) == ours, said
+    ("does this browser send telemetry", False), ("is firefox telemetry on", False), ("does my email app phone home", False), ("is telemetry from chrome enabled", False),
+    ("is steam telemetry enabled", False), ("does this game phone home", False), ("is my data sent to google by chrome", False),
+    ("does this system have telemetry", True), ("does InterGenOS phone home?", True), ("is there any telemetry", True), ("is telemetry on", True), ("telemetry?", True),
+    ("do you have telemetry", True), ("does it phone home", True), ("does the assistant phone home", True), ("does this computer phone home", True),
+    ("is my data sent anywhere", True), ("what about my privacy", True), ("do you share my data with anthropic", True), ("is telemetry sent in the background", True),
+    ("is there any telemetry in intergenos", True), ("is there telemetry in this distro?", True), ("is there any telemetry in my browser", False)])
+def test_another_programs_telemetry_is_not_answered_with_this_ones(machine, said, ours):  # noqa: F811
+    machine._fresh("")
+    result = machine.router.route(said)
+    assert result.text.startswith("Nothing is sent in the background") == ours, (said, result.source, result.text[:200])
+
+
+@pytest.mark.parametrize("said, more", [
+    ("what did I download last?", "your browser's list of downloads has the exact order"), ("where is the last file I downloaded", "your browser's list of downloads"),
+    ("what's the last thing I put in my documents", "a file that was moved there keeps its old one"),
+    ("what's the newest file in my downloads", ""), ("which is the latest file in my documents", "")])
+def test_the_order_of_downloads_is_not_claimed_from_a_files_date(monkeypatch, tmp_path, said, more):
+    from intergen.class_routes import files
+    monkeypatch.setattr(files, "_newest", lambda router, known, said: f"The most recently modified file in {said} is `a`.")
+    form = next(form for form in files._THE_NEWEST if form.match(said))
+    told = files._the_newest(None, form.match(said))
+    assert told.startswith("The most recently modified file") and (more in told if more else told.endswith("`a`.")), told
 
 
 def test_the_camera_is_named_as_it_is_used():

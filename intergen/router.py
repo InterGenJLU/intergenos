@@ -83,7 +83,7 @@ from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache, polls_for
 from intergen.named_sources import asks_for_a_source, without_unheld_sources
 from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
-from intergen.request_asked import (TELL_IT_AGAIN, asks_how_this_machine_went_off, asks_to_be_told_again,
+from intergen.request_asked import (TELL_IT_AGAIN, asks_of_another, asks_how_this_machine_went_off, asks_to_be_told_again,
                                     asks_to_look_again)
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
@@ -8372,13 +8372,22 @@ _DA_PRIVACY_RE = re.compile(
     r"|\b(?:do|does)\s+(?:you|this\s+assistant|intergen|it)\s+(?:track|spy\s+on)"
     r"\s+me\b",
     re.IGNORECASE)
-# "Does Firefox send telemetry" asks after another program: what this assistant sends is no answer to it.
-_DA_ANOTHERS_PRIVACY_RE = re.compile(
-    r"\b(?:does|do|is|are|will|can|has|did)\s+(?!(?:you|it|this|that|these|my|your|our|we|i|inter\s?gen(?:\s?os)?|anything|any|there|anybody|someone)\b"
-    r"|the\s+(?:assistant|system|os|operating\s+system|distro|distribution|computer|machine|laptop|pc|model|ai)\b)"
-    r"[\w.+-]+(?:\s+[\w.+-]+){0,2}?\s+(?:ever\s+|also\s+|still\s+|really\s+)?"
-    r"(?:send|have|collect|use|contain|include|phone|report|share|track|spy|sending|collecting|phoning|sharing|tracking)\b"
-    r"|\btelemetry\s+(?:in|from|of|for|by|on)\s+(?!(?:this|the|my|your|you|here|inter\s?gen(?:\s?os)?|it)\b)[\w.+-]+", re.IGNORECASE)
+# "Is Firefox telemetry on" and "telemetry in Chrome" name whose telemetry it is: anything but this system's own is another's
+# (request_asked.asks_of_another reads the subject of a whole question, "does this browser send telemetry").
+_DA_ANOTHERS_TELEMETRY_RE = re.compile(
+    r"(?<![\w'’])(?!(?:any|no|the|this|that|my|your|our|its|some|there|send|sends|sending|sent|have|has|having|collect|collects|collecting|contain|contains|include|includes|"
+    r"use|uses|using|disable|enable|off|on|out|stop|block|remove|kill|about|of|is|are|was|what|what's|whats|which|much|system|usage|os|linux|intergen|"
+    r"intergenos|assistant|background|hidden|secret|and|or|for|without|with|not|report|reports|reporting|do|does|to|hey|ok|okay|so|please|hi|hello|a|an|all|"
+    r"local|built-in|active|enabled|disabled|like|kind|get|got|see|show|check|find|if|here)\b)[\w.+'’-]+\s+telemetry\b"
+    r"|\b(?:telemetry\b(?:\s+for|[^?.!]{0,30}?\b(?:in|from|of|by|inside|within))|(?:sent|shared|collected|uploaded)\b[^?.!]{0,30}?\b(?:from|by))\s+"
+    r"(?!(?:the\s+background|default|here|me|you|it|this|that|anyone|anybody|someone|any|general|boot|startup|start|now|sleep|mind)\b"
+    r"(?!\s+(?:browser|app|application|program|game|client|site|website))"
+    r"|(?:(?:the|my|your|our|this|that)\s+)?(?:operating\s+system|system|os|computer|machine|laptop|pc|distro|distribution|linux|inter\s?gen(?:\s?os)?|"
+    r"assistant|model|ai)\b)[\w.+-]+", re.IGNORECASE)
+_DA_TELEMETRY_HERE_RE = re.compile(
+    r"\btelemetry\b[^?.!]{0,30}?\b(?:in|on|from|inside|by)\s+(?:the\s+background|here|(?:(?:this|my|the|your)\s+)?(?:operating\s+system|system|os|computer|"
+    r"machine|laptop|pc|distro|distribution|linux|inter\s?gen(?:\s?os)?))\b(?!['’]s|\s+(?:browser|app|application|program|game|client|site|website))",
+    re.IGNORECASE)
 _DA_POSTURE_RE = re.compile(
     r"\bis\s+(?:this|my|the)\s+(?:machine|computer|system|laptop|pc|box|device|"
     r"install(?:ation)?|setup)\s+(?:secure|safe|protected|locked\s+down|hardened)\b"
@@ -13365,10 +13374,13 @@ class ConversationRouter(RouterInterface):
         margin between a reading of the machine and the assistant ("is this a
         cloud service"), no reading is asked and the model answers: that turn is
         of the assistant too. A request for an act, a split
-        request, and one that asks of what was spoken of before ("who can see
-        it?") are not of the assistant."""
+        request, one that asks of what was spoken of before ("who can see
+        it?") and one after another program ("does Steam work offline") are not
+        of the assistant."""
         from intergen.request_asked import asks_for_an_act, names_this_talk
         typed = turn.dispatch.text
+        if asks_of_another(typed):
+            return False
         sure = named.margin >= route_dispatch.kind_named("read").least_margin
         return bool(
             ((named.kind or named.runner_up) == "self" if sure
@@ -19631,6 +19643,12 @@ class ConversationRouter(RouterInterface):
         # remote question with its location removed (deliver=False).
         if _home_trash_question(text) or self._continues_trash_reading(text):
             return self._try_system_reading(text, t0) if deliver else None
+        # "In this distro" is where the telemetry asked after would be, no place
+        # to read from.
+        if _DA_TELEMETRY_HERE_RE.search(text):
+            told = self._try_direct_posture(text, t0, deliver=deliver)
+            if told is not None:
+                return told
         from intergen.intents import without_a_local_place
         local = without_a_local_place(text, preserve_scope=True)
         if local != text and (_DA_DISK_USAGE_RE.search(text)
@@ -19933,7 +19951,8 @@ class ConversationRouter(RouterInterface):
         listening ports" asks for no reading of them."""
         if _DA_POSTURE_INSTRUCTION_RE.search(text):
             return None
-        if _DA_PRIVACY_RE.search(_state_question(text, _DA_PRIVACY_RE)) and not _DA_ANOTHERS_PRIVACY_RE.search(text):
+        if (_DA_PRIVACY_RE.search(_state_question(text, _DA_PRIVACY_RE))
+                and not asks_of_another(text) and not _DA_ANOTHERS_TELEMETRY_RE.search(text)):
             return self._direct_answer_result(
                 text, self._privacy_answer(), "privacy", "local", t0,
                 # Composed in code from the live registry, the served model's
