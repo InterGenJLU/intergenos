@@ -504,7 +504,12 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "file-how-do-i-edit-a-file-in-the-terminal": (r"nano|vim?|editor|terminal|command\s+line|edit", r"sudoers|fstab|grub|hosts|lines?|config\w*|pdfs?|photos?|pictures?|videos?"),
     "desktop-language": (r"languages?|german|french|spanish|italian|portuguese|dutch|polish|russian|chinese|japanese|korean|english", r"keyboard|type|typing|write|layout|programming|coding|models?|translat\w+|learn|speak|python"),
     "desktop-print": (r"print(?:s|ed|ing)?|save.*\bpdf", r"printers?|screen|stuck|cancel|job|3d"),
-    "desktop-mute-microphone": (r"microphone|mic|mute", r"test|working|work|broken"),
+    "desktop-mute-microphone": (r"microphone|mic|mute", r"test|working|work|broken|always|listening|listens?|(?:using|uses) (?:my|the) mic(?:rophone)?|being used"),
+    "desktop-is-anything-listening": (
+        r"(?:microphone|mic)\b.*\b(?:always|used|listen(?:s|ing)?|record(?:s|ing)?|hears?)|(?:using|uses|listen(?:s|ing)?|record(?:s|ing)?|hears?)\b.*\b(?:microphone|mic)"
+        r"|(?:computer|laptop|machine|pc|system|anyone|anybody|someone|somebody|anything|something) (?:\w+ )?(?:hears?|listen(?:s|ing)?)(?: to)?(?: me| us| in)?",
+        r"music|radio|song|podcast|spotify|test|working|works?|broken|quiet|loud|zoom|teams|discord|call|meeting|how do i record|headset|headphones|"
+        r"can'?t|cannot|doesn'?t|won'?t|nobody|why"),
     "net-internet-not-working": (r"internet|online|web\s?sites?|network", r"terminal|speed|slow|share|block"),
     "files-open": (r"files?|folders?|pdfs?|pictures?|photos?|images?|documents?|docx?|downloaded", r"terminal|vim|nano|editor|zip|7z|deb|exe|iso|share|encrypt|password|delete|root|sudo|edit|create|new|make|usb|stick"),
     "disk-make-a-bootable-usb-stick": (r"iso|bootable|installation\s+(?:stick|usb|medium|media)|on\s+a\s+(?:usb|stick|flash)", r"encrypt|password|files?|photos?|backup|format"),

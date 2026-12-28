@@ -365,6 +365,25 @@
     "requires": []
   },
   {
+    "id": "desktop-is-anything-listening",
+    "domain": "desktop",
+    "triggers": [
+      "is the microphone always on",
+      "can this computer hear me",
+      "is my computer listening to me",
+      "is anyone listening to me through the microphone",
+      "is something using my microphone",
+      "is something using my mic",
+      "which program is using my microphone",
+      "how do I know when my microphone is being used",
+      "can someone listen in on my microphone",
+      "is my laptop always listening"
+    ],
+    "answer": "Nothing that comes with InterGenOS waits for your voice, and I don't use the microphone: I read what you type. While a program listens, a microphone stands in the bar at the top of the screen.\n\nTo shut it off, open **Settings → Sound** and press **Mute** beside **Input Volume**. In a terminal, `wpctl status` lists the programs that use sound right now, under **Streams**.",
+    "doc_source": "GNOME Shell 49, volume indicator of the top bar; GNOME Settings 49, Sound; wpctl(1)",
+    "requires": []
+  },
+  {
     "id": "desktop-full-screen",
     "domain": "desktop",
     "triggers": [
