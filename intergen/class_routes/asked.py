@@ -73,9 +73,11 @@ def local_route(typed: str) -> str | None:
     Keep the same frames here and in the routes. A broad subject match could
     mistake an instruction, another machine or another program for a local fact.
     """
-    from intergen.class_routes import account, attached_devices, machine_state, packages, this_system
+    from intergen.class_routes import account, attached_devices, crashes, machine_state, packages, this_system
 
     words = in_short(typed)
+    if crashes.question(words) is not None:
+        return "crashes"
     for route, forms in (
         ("this_system", (this_system._BACKUP, this_system._RESTORE, this_system._LANGUAGE)),
         ("account", (account._USERS, account._GUEST, account._GROUPS)),

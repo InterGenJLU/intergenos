@@ -260,7 +260,7 @@ _NAMES_NO_THING = frozenset(
     "previous past new first next ago late many much more number count few one two three four five ten "
     "what what's which who who's when where where's why how how's anything something everything things looking nothing else anyone someone "
     "right alright fine good great bad wrong off odd strange weird broken broke break failed failing fail fails failure failures error errors "
-    "problem problems issue issues trouble troubles bug bugs warning warnings crash crashes crashed crashing "
+    "problem problems issue issues trouble troubles bug bugs warning warnings crashing "
     "slow slower slowly slowed slowing sluggish lag lags laggy lagging crawling hot loud stuck frozen hanging busy "
     "freeze freezing froze hang hung restart restarted restarting shut turn turned switch switched "
     "running run runs happening happened happen happens occur occurs occurred going go went gone on up down working works work doing "
@@ -279,6 +279,10 @@ def names_nothing_of_its_own(text: str) -> bool:
     """True where no word of ``text`` names a thing: it asks for a state or an
     event of what was spoken of before ("any errors?", "is everything okay")."""
     words = _TOKEN.findall(text.lower().replace("’", "'"))
+    # A crash names an event in the local record. In "why did it crash?"
+    # the subject is still the one in the conversation.
+    if "it" in words:
+        words = [word for word in words if word not in ("crash", "crashes", "crashed")]
     if _AM_I_IN_RE.search(" ".join(words)):
         words = [word for word in words if word not in ("logged", "signed")]
     return bool(words) and all(word.isdigit() or word in _NAMES_NO_THING for word in words)
