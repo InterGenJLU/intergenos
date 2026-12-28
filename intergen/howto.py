@@ -408,7 +408,8 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "net-print-queue": (r"print(?:er|ing)?\b.*\b(?:queue|jobs?|waiting|stuck)|(?:jobs?|documents?)\b.*\b(?:print|printer|printing)", r"delete|cancel|remove|pause|resume|clear|web|package|save|pdf"),
     "hw-import-pictures": (r"(?:phones?|cameras?|android|iphone)\b.*\b(?:photos?|pictures?|images?)|(?:photos?|pictures?|images?)\b.*\b(?:phones?|cameras?|android|iphone)|bring (?:over (?:pictures|photos)|(?:pictures|photos) over)", r"webcam|call|meeting|bluetooth|pair|permission|disabled|missing|not showing|won.t show|delete|erase|backup|cloud|email|browser|server|drive"),
     "hw-sound-input": (r"input", r"keyboard|language|layout|hdmi|screen|video|terminal|file|mouse|password|text"),
-    "hw-eject-drive": (r"eject\w*|safely remov\w*", r"dvd|cd|tray|phone|camera|disc|drive bay|card reader|printer"),
+    # The existing USB guide covers how to eject. This one explains why and where.
+    "hw-eject-drive": (r"(?:what|why|where)\b.*\beject\w*|eject\w* (?:button|icon|mean\w*)", r"dvd|cd|tray|phone|camera|disc|drive bay|card reader|printer"),
     "disk-mount-meaning": (r"(?:what|mean\w*|explain)\b.*\b(?:mount(?:ed|ing)?|unmount(?:ing)?|mountpoints?)|(?:mount(?:ed|ing)?|unmount(?:ing)?|mountpoints?)\b.*\bmean\w*", r"nfs|smb|share|nas|image|iso|automatically|boot|password|encrypted|terminal|command|which|where"),
     "files-hidden-items": (r"hidden|dot|dotfiles?", r"network|wi-?fi|wireless|password|photos app|email|extension|delete|remove|connect|browser"),
     "files-home-directory": (r"home|personal folder", r"network|wi-?fi|browser|homepage|home page|back ?ups?|backed up|size|space|move|delete|server"),
