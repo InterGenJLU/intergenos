@@ -96,6 +96,8 @@ class StartupJournal(unittest.TestCase):
     resumed = "Wiki index finished embedding between turns — wiki answers are grounded again"
     warning = ("wiki-retrieval: embedding request for passages 0-31 returned nothing usable; "
                "0 of 200 embedded so far, keyword fallback serves until the rest are embedded")
+    absent = ("embedding model not present on disk yet (first-boot provisioning window?) — "
+              "the embed watchdog holds and brings Layer-2 up the moment the model lands")
 
     def read(self, *events):
         import json
@@ -163,3 +165,16 @@ class StartupJournal(unittest.TestCase):
     def test_the_first_start_cannot_complete_the_second_one(self):
         with self.assertRaises(AssertionError):
             self.read(self.indexed, self.loaded, self.ready, self.indexed, self.ready)
+
+    def test_a_start_before_the_models_are_there_is_not_held_against_the_next_one(self):
+        self.read(self.absent, self.indexed, self.warning, self.ready,
+                  *(("b", "5", text) for text in (self.indexed, self.loaded, self.ready)))
+
+    def test_a_machine_that_was_never_set_up_has_shown_nothing(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.absent, self.indexed, self.warning, self.ready)
+
+    def test_a_missing_model_excuses_its_own_start_alone(self):
+        with self.assertRaises(AssertionError):
+            self.read(self.absent, self.indexed, self.warning, self.ready,
+                      *(("b", "5", text) for text in (self.indexed, self.warning, self.ready)))

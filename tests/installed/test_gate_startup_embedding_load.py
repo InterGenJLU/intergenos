@@ -54,6 +54,7 @@ RESUMED = "Wiki index finished embedding between turns"
 FALLBACK = "returned nothing usable;"
 EMBED_FAILED = "embed() request failed"
 READY = "Web server listening on "
+NO_MODEL_YET = "embedding model not present on disk yet"
 
 
 def _journal() -> list[str]:
@@ -80,6 +81,7 @@ def startups() -> list[dict]:
     since = installed_release_install_date()
     starts = []
     current = {}
+    without_a_model = set()
     for line in _journal():
         row = json.loads(line)
         at = int(row["__REALTIME_TIMESTAMP"]) / 1_000_000
@@ -90,6 +92,9 @@ def startups() -> list[dict]:
             continue
         invocation, pid = row.get("_SYSTEMD_INVOCATION_ID"), row.get("_PID")
         key = (invocation, pid)
+        if NO_MODEL_YET in message:
+            without_a_model.add(key)
+            continue
         indexed = INDEXED.search(message)
         if indexed or (READY in message and key not in current):
             if not invocation or not pid:
@@ -101,7 +106,7 @@ def startups() -> list[dict]:
                 "passages": int(indexed[1]) if indexed else 0,
                 "pages": int(indexed[2]) if indexed else 0,
                 "complete": False, "fallback": None, "listening": READY in message,
-                "failures_after_ready": [],
+                "failures_after_ready": [], "before_setup": key in without_a_model,
             }
             current[key] = start
             starts.append(start)
@@ -136,13 +141,26 @@ def startups() -> list[dict]:
 
 def test_the_documentation_index_is_populated_after_every_start(startups):
     incomplete = []
+    complete = 0
     for start in startups:
         if start["complete"] and start["passages"] > 0 and start["pages"] > 0:
+            complete += 1
+            continue
+        # A fresh install starts the assistant before its models are there, and
+        # the daemon says so. That start has nothing to embed with; the first
+        # one after the set-up is judged.
+        if start["before_setup"]:
             continue
         reason = start["fallback"] or "no matching completion recorded"
         incomplete.append(
             f"pid {start['pid']} at {start['at']}, {start['passages']} passages: {reason}")
-    assert not incomplete, "No complete documentation index for:\n" + "\n".join(incomplete)
+    assert not incomplete, (
+        "No complete documentation index for:\n" + "\n".join(incomplete)
+        + f"\nWhere the index is still being made, wait for \"{RESUMED}\" in the "
+        "journal and run this again.")
+    assert complete, (
+        "Every start since the install was made before the assistant's models were "
+        "there. Set the assistant up, let its index finish and run this again.")
 
 
 def test_the_interface_does_not_accept_turns_while_an_embedding_backlog_drains(startups):
