@@ -356,6 +356,18 @@ class TheStartupIndexIsMeasuredAtTheEmbedder(unittest.TestCase):
         with self.assertRaises(shape.ShapeNotRecognised):
             shape.embedding_request_sizes(type("module", (), {"WikiRetrieval": Silent}))
 
+    def test_repeating_one_passage_does_not_cover_the_others(self):
+        from intergen import wiki_retrieval
+
+        class Repeated(wiki_retrieval.WikiRetrieval):
+            def _embed_pass(self, budget_s, *, at_startup):
+                for _ in range(10):
+                    self._embedder([self._chunks[0].text] * 20)
+
+        shape = _detectors()
+        with self.assertRaises(shape.ShapeNotRecognised):
+            shape.embedding_request_sizes(type("module", (), {"WikiRetrieval": Repeated}))
+
 
 if __name__ == "__main__":
     unittest.main()

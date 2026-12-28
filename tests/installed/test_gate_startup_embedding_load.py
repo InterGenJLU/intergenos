@@ -187,6 +187,8 @@ def test_the_startup_submission_is_not_one_request_for_the_whole_corpus():
     index a request, although both stay on this machine, and it would have missed a
     request put together a line earlier. Now the shipped index is built over 200
     passages with a counting embedder, and what arrives there is what is judged.
+    The client can split each call again, so these counts measure index
+    submissions at the client boundary, not the number of HTTP requests.
     """
     import importlib.util
     from pathlib import Path
@@ -201,14 +203,14 @@ def test_the_startup_submission_is_not_one_request_for_the_whole_corpus():
     sizes = shape.embedding_request_sizes(wiki_retrieval)
 
     assert max(sizes) < sum(sizes), (
-        f"\nThe start-up index submits every passage in a single embedding request: "
+        f"\nThe start-up index submits every passage in a single embedding call: "
         f"{sizes} for {sum(sizes)} passages.\n"
         "The server has one decode slot and the client deadline is thirty seconds. "
         "Corpus size is a property of the installed documentation, so this request "
         "grows with the product while the deadline does not."
     )
     assert max(sizes) <= 64, (
-        f"\nThe largest embedding request carries {max(sizes)} passages: {sizes}.\n"
+        f"\nThe largest embedding call carries {max(sizes)} passages: {sizes}.\n"
         "A request has to finish within the client's thirty seconds on the slowest "
         "machine this release supports; the shipped size is 32."
     )
