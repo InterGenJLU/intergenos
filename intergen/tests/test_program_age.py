@@ -96,3 +96,9 @@ def test_missing_history_is_not_a_request_to_act(monkeypatch, question):
     assert "no successful" in _tell(packages, question)
     monkeypatch.setattr(_Router, "_turn_forbids_tools", True, raising=False)
     assert "ran nothing" in _tell(packages, question)
+
+
+@pytest.mark.parametrize("question", ("how long have i had vlc", "how long have i had firefox installed here"))
+def test_the_alternate_age_frame_keeps_its_program(question):
+    answer = _tell(packages, question)
+    assert answer and "2025-12-18" in answer and ("vlc" if "vlc" in question else "firefox") in answer

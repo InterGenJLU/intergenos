@@ -575,10 +575,10 @@ _BOX = re.compile(
 
 _PRESENT = asked.frames(
     r"(?:my |the )?(vlc|firefox|thunderbird)",
-    r"is {thing} (?:on here|here|on {machine})", r"do i have {thing} (?:here|on here|on {machine})")
+    r"(?:is|do i have) {thing} (?:on here|here|on {machine})")
 _AGE = asked.frames(
     r"(?:my |this |the )?(firefox|thunderbird|vlc)(?: installation| version)?",
-    r"how old is {thing}{here}", r"how long have i had {thing}(?: installed)?{here}")
+    r"(?:how old is|how long have i had) {thing}(?: installed)?{here}")
 _HISTORY = tuple(
     (operation, asked.frames(_NAME, form))
     for operation, verb, past in (
