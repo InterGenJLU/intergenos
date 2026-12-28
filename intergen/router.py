@@ -26205,38 +26205,36 @@ class ConversationRouter(RouterInterface):
     def _grounding_of(self, user_input: str, *, for_tools: bool = False,
                       page: "tuple[str, str, str] | None" = None
                       ) -> "tuple[str | None, str | None, str | None, str | None]":
-        """What either route grounds a request on, as (block, kind, citation,
-        passage): a VERIFIED page of the installed wiki and its citation
-        (RC001), and, where the wiki has none, the installed-tool facts. The
-        two never compete. A ``page`` the caller has found (_wiki_grounding)
-        stands as it is, and nothing is asked here.
+        """Return the model's context, its source and any verified citation and passage.
 
-        The wiki is asked first. The facts are chosen by one matching word, and
-        in front of the wiki they kept its page from every question that held
-        one: "which guide gives the commands after the quick install checks" was
-        answered from the note on installing packages. What this machine has or
-        does now is no page's to say, so a question about it keeps the facts
-        that name the command that reads it: asked from the page on peripherals
-        which bluetooth devices are paired, a model named the kinds of device
-        the page lists.
-
-        A turn that asks of the assistant itself (_turn_is_of_the_assistant)
-        is grounded in what is true of it, before either: asked "do you hold
-        on to my messages", a model said that it stores nothing, and "do my
-        messages go to a server" was told yes."""
-        if page is not None:
-            return page[0], "wiki", page[1], page[2]
+        A question about the assistant takes its own facts first. A question
+        about the distribution gets release facts before the manual, retaining
+        the page and its citation. A how-to takes the page alone. A reading
+        of this machine needs the installed tools, not a page about defaults.
+        A page the caller already found is never looked up again.
+        """
         if getattr(self, "_turn_is_of_the_assistant", False):
             from intergen.class_routes import the_assistant
             told = the_assistant.told_to_the_model(self, user_input)
             if told:
                 return told, "the_assistant", None, None
+
+        from intergen.class_routes import the_distribution
+        distribution = None
+        if not _asks_how(user_input):
+            earlier = self._turn_previous_ask or getattr(self, "_compound_earlier_parts", ())
+            distribution = the_distribution.told_to_the_model(user_input, behind_talk=bool(earlier))
         reference = getattr(self, "_reference", None)
-        if (reference is None
-                or not reference.reads_this_machine(_state_question(user_input))):
-            block, citation, passage = self._wiki_grounding(user_input)
-            if block:
-                return block, "wiki", citation, passage
+        if page is None and (distribution or reference is None
+                             or not reference.reads_this_machine(_state_question(user_input))):
+            page = self._wiki_grounding(user_input)
+        if page and page[0]:
+            block, citation, passage = page
+            if distribution:
+                block = distribution + "\n\n" + block
+            return block, "wiki", citation, passage
+        if distribution:
+            return distribution, "the_distribution", None, None
         facts = self._grounding_context(user_input, for_tools=for_tools)
         return facts, None if facts is None else "reference", None, None
 

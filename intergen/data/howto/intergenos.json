@@ -258,8 +258,8 @@
       "is this debian based",
       "is this arch"
     ],
-    "answer": "InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**. These books explain how to build a Linux system from source. InterGenOS builds its own packages and uses **pkm** to install them in `.igos.tar.gz` format. It isn’t a version of Debian, Ubuntu, Fedora or Arch.\n\nThe desktop runs GNOME on Linux with systemd. Some components, including device firmware, come from their makers as binaries.",
-    "doc_source": "README.md, Acknowledgments and Legal, docs/users/package-management.md and pkm/installer.py",
+    "answer": "InterGenOS is based on **Linux From Scratch 13.0** and **Beyond Linux From Scratch 13.0**, the books that explain how to build a Linux system from its source code. It is not based on Debian, Ubuntu, Fedora or Arch, so their packages don't install here: InterGenOS builds its own and installs them with its own package manager, **pkm**.\n\nThe desktop runs GNOME on Linux with systemd. Some components, including device firmware, come from their makers as binaries.",
+    "doc_source": "README.md, Acknowledgments and Legal, docs/users/package-management.md, docs/users/security-defaults.md, The Build Chain",
     "requires": []
   },
   {
