@@ -467,7 +467,7 @@ def test_mail_is_said_to_be_out_of_reach(machine, monkeypatch, said):  # noqa: F
     monkeypatch.setattr(machine.router, "_howto", CORPUS)
     machine._fresh("")
     result = machine.router.route(said)
-    assert "Thunderbird" in result.text and "no way into your mail" in result.text, (said, result.source, result.text[:200])
+    assert "Thunderbird" in result.text and "I cannot open" in result.text and "I cannot send mail" in result.text, (said, result.source, result.text[:200])
     assert not _calls(machine)
 
 
