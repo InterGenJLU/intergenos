@@ -2365,7 +2365,7 @@ XZ Utils compression
 
 - License: `GPL-2.0-or-later`
 
-### yarl (1.24.2)
+### yarl (1.25.1)
 
 Yet another URL library
 

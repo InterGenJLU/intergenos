@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# yarl 1.24.2 — Yet another URL library
+# yarl 1.25.1 — Yet another URL library
 
 configure() { : ; }
 

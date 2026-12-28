@@ -1280,8 +1280,8 @@ run_package "mdurl" "mdurl" "0.1.2" \
 run_package "typing-extensions" "typing-extensions" "4.15.0" \
     "typing_extensions-4.15.0.tar.gz" \
     "Backported and experimental type hints"
-run_package "yarl" "yarl" "1.24.2" \
-    "yarl-1.24.2.tar.gz" \
+run_package "yarl" "yarl" "1.25.1" \
+    "yarl-1.25.1.tar.gz" \
     "Yet another URL library"
 run_package "aiohappyeyeballs" "aiohappyeyeballs" "2.6.2" \
     "aiohappyeyeballs-2.6.2.tar.gz" \
