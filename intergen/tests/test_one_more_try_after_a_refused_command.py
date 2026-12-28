@@ -241,7 +241,7 @@ def test_the_second_try_meets_the_gates_the_first_one_met(turn_of):
 @pytest.mark.parametrize("answer, ran", (("allow_once", 1), ("deny", 0)))
 def test_an_act_in_the_second_try_waits_for_its_card(turn_of, answer, ran):
     turn, reply = turn_of(
-        "Move resume.pdf from Downloads to Documents and replace the one that's already there",
+        "Move resume.pdf and letter.pdf from Downloads to Documents and replace the ones that are already there",
         [run("mv ~/Downloads/resume.pdf ~/Documents/ && rm ~/Documents/resume.pdf")],
         [run("mv ~/Downloads/resume.pdf ~/Documents/")], answer=answer)
     assert (len(turn.calls), len(turn.reviews), len(turn.asked)) == (ran, 1, 2)
@@ -251,7 +251,7 @@ def test_an_act_in_the_second_try_waits_for_its_card(turn_of, answer, ran):
 
 @surfaces
 def test_a_no_at_the_card_is_not_tried_again(turn_of):
-    turn, reply = turn_of("Delete my old backup.zip file, I don't need it anymore",
+    turn, reply = turn_of("Delete the files old.zip and backup.zip in my downloads, I don't need them anymore",
                           [run("rm /home/me/backup.zip")], [run("ls ~")], answer="deny")
     assert (turn.calls, len(turn.asked)) == ([], 1)
     assert "declined" in reply

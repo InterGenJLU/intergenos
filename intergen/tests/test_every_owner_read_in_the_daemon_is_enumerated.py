@@ -84,6 +84,10 @@ _COMPARISONS = {
         "root's id; under the privileged runner only, outside any user namespace",
     ("dispatch_token.py", "_walk_making", "st.st_uid", "Eq", "os.geteuid()"):
         "the process's own id; under the privileged runner only",
+    ("class_routes/files.py", "FileTransfer.destination", "info.st_uid", "NotEq", "os.getuid()"):
+        "the account's own; in the daemon, where another owner reads as nobody and is refused alike",
+    ("file_review.py", "version", "info.st_uid", "NotEq", "os.getuid()"):
+        "the account's own; in the daemon, where another owner reads as nobody and is refused alike",
     ("model_setup_dispatch.py", "_open_artifact.owned", "info.st_uid", "NotEq", "owner_uid"):
         "the calling account's; under the privileged runner only",
     ("privileged_request.py", "_ensure_request_dir", "info.st_uid", "NotEq", "os.getuid()"):

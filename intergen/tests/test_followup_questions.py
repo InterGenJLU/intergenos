@@ -46,7 +46,7 @@ def test_a_new_subject_an_answer_or_a_correction_keeps_its_words():
     ("what's my computer's name", "how do i change it", "hostnamectl"),
     ("how do i connect to wifi", "what if i forgot the password", "Share Network"),
     ("what is secure boot", "do i have it on", "Secure Boot is on"),
-    ("how do i install vlc", "and how do i open it", "how do i open vlc?"),
+    ("how do i install blender", "and how do i open it", "how do i open blender?"),
 ])
 def test_the_reader_or_manual_sees_the_whole_question(locked, first, second, expected):
     router = router_without_a_model(locked=locked)

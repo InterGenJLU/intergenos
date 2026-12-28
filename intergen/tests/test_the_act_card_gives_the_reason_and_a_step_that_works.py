@@ -58,12 +58,11 @@ def _said(made, typed):  # noqa: ANN001, ANN202
 
 
 @pytest.mark.parametrize("typed, command", (
-    ("Rename my file draft.txt to notes_draft.txt", "mv <src> <dst>"),
-    ("Delete my old backup.zip file, I don't need it anymore", "rm <file>"),
-    ("Rename draft_old.txt to draft.txt — if draft.txt already exists, overwrite it", "mv <src> <dst>"),
-    ("Move resume.pdf from Downloads to Documents and replace the one that's already there", "mv <src> <dst>"),
-    # two more wordings of each kind
-    ("please rename report.odt to report-2026.odt", "mv <src> <dst>"),
+    # One named file is renamed, moved or put into the Trash on a yes (test_file_replacement_card.py); several files at once are not.
+    ("rename the files in my downloads folder by date", "mv <src> <dst>"),
+    ("rename draft_old.txt and draft.txt to one name", "mv <src> <dst>"),
+    ("Move resume.pdf and letter.pdf from Downloads to Documents and replace the ones that are already there", "mv <src> <dst>"),
+    ("move my old files to the archive folder", "mv <src> <dst>"),
     # a file named by its whole bare name is looked up instead (test_named_home_file.py)
     ("could you delete my old notes.txt file, I have a newer one", "rm <file>"),
 ))
