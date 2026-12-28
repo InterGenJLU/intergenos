@@ -123,7 +123,7 @@ Subkeys rotate on a 2-year cadence; next rotation 2028-05-04.
 2. `keytocard` the new sub to the same physical NK that held the previous one.
 3. Publish the new subkey signed by the old one + by the master.
 4. Cross-publish the new fingerprint via every channel above.
-5. Continue signing releases with the old subkey for a 30-day overlap window so `pkm update` clients pick up the new keyring before the old subkey is revoked.
+5. Continue signing releases with the old subkey for 30 days so users have time to upgrade `intergenos-keyring` before you revoke the old subkey.
 6. Revoke the old subkey.
 
 Emergency rollover (compromise): see the trust-anchor compromise policy in [SECURITY.md](../SECURITY.md). its 12-hour revocation window applies; the orderly 30-day overlap does not.
@@ -156,7 +156,7 @@ Step-by-step (apply between steps 4 and 5 of the §Rollover procedure above, the
 4. Bump `intergenos-keyring` version again (e.g. `0.2.0` → `0.3.0`).
 5. Rebuild + publish.
 
-End-user effect: across the rotation window, `pkm update` clients fetch the dual-key `intergenos-keyring` package once, then quietly accept signatures from either the outgoing or the incoming subkey until the overlap ends. No client-side configuration change required. No `pkm` CLI surface for trust-anchor management — rotation flows through git commits + standard package upgrades, keeping the trust state inspectable and audit-friendly per the Prime Directive.
+During the overlap, `pkm update` refreshes the package index. Run `sudo pkm upgrade intergenos-keyring` to install the keyring containing both subkeys. To verify signatures from either subkey, the installed version of `pkm` must also list both fingerprints in `release-keys.json`.
 
 ## Contact
 
