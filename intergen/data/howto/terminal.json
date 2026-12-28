@@ -27,5 +27,18 @@
     "answer": "Select the text with the mouse, then press **Ctrl+Shift+C** to copy it and **Ctrl+Shift+V** to paste. A right click offers **Copy** and **Paste** as well. The Shift belongs there because **Ctrl+C** alone stops the program that is running.\n\nRead a command you paste before you press Enter, above all one that begins with `sudo`.",
     "doc_source": "GNOME Terminal 3.58, its shortcuts",
     "requires": []
+  },
+  {
+    "id": "terminal-sudo-no-update",
+    "domain": "terminal",
+    "triggers": [
+      "what does sudo --no-update do",
+      "what does sudo -N mean",
+      "how does the no-update option in sudo work",
+      "what is sudo --no-update for"
+    ],
+    "answer": "`sudo --no-update` (also `sudo -N`) leaves the time on your cached sign-in unchanged. It can still use a valid sign-in or ask for your password. The option is about how long sudo remembers you, and has no effect on software updates.",
+    "doc_source": "sudo(8), -N and --no-update",
+    "requires": []
   }
 ]

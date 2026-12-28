@@ -45,7 +45,9 @@
       "how do I add a user to a group",
       "how to check my username",
       "what's the command to change a password",
-      "how do I list groups"
+      "how do I list groups",
+      "how do I reset the password on my own account",
+      "how can I change the password I sign in with"
     ],
     "answer": "To change your password, open **Settings → System → Users** and click **Password**.\n\nIn a terminal, the everyday account tasks are:\n\n```\npasswd                    # change YOUR own password\nsudo passwd <name>        # change another user's (needs sudo)\ngroups                    # the groups you belong to\nid                        # your uid, gid, and groups\nsudo usermod -aG <group> <name>   # add a user to a group\n```\n\nGroup membership changes apply at the user's next login.",
     "doc_source": "wiki sysadmin/users-services.md",
@@ -59,7 +61,8 @@
     "triggers": [
       "how do I change the root password",
       "how do I set a root password",
-      "how do I reset the root password"
+      "how do I reset the root password",
+      "how can I change the local root account password"
     ],
     "answer": "Change the local root account's password with:\n```\nsudo passwd root\n```\nThat local credential is separate from SSH access. InterGenOS's SSH defaults prohibit root login; changing the root password does not enable it. Use your own account and `sudo` for routine administration.",
     "doc_source": "docs/users/security-defaults.md; packages/core/shadow/package.yml",
@@ -118,7 +121,10 @@
       "what does sudo mean",
       "what does sudo do",
       "what is sudo for",
-      "why do I need sudo"
+      "why do I need sudo",
+      "what does sudo mean when I install something",
+      "what is sudo for when installing programs",
+      "what is sudo when I install an app on this computer"
     ],
     "answer": "`sudo` runs a single command with administrator (root) privileges — the standard way to make\nsystem changes on InterGenOS without logging in as root. Prefix any admin command with it:\n```\nsudo pkm install <name>\nsudo systemctl restart <service>\n```\nIt'll ask for *your* password (not root's) the first time in a session. Only users in the admin\n(`wheel`) group can use it.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -299,10 +305,28 @@
       "which password manager should I use",
       "where can I keep my passwords safely",
       "is there a password manager",
-      "how do I save my passwords"
+      "how do I save my passwords",
+      "does my browser save passwords",
+      "where does Firefox keep my passwords",
+      "where are my saved passwords in Firefox"
     ],
     "answer": "**Firefox** has one, and it is ready to use. When you sign in to a site it asks whether to save the password, and it fills it in the next time. To see what is saved, open the menu at the top right and choose **Passwords**.\n\nProtect them with a password of their own: in Firefox, open **Settings → Privacy & Security** and turn on **Use a Primary Password**. Without it, anybody who sits at your open computer can read them.\n\nThe passwords of Wi-Fi networks and of your programs are kept for you by the system. The app **Passwords and Keys** shows them. There is no other password manager in this system's package index.",
     "doc_source": "Firefox, Passwords; Seahorse",
+    "requires": []
+  },
+  {
+    "id": "users-admin-account",
+    "domain": "users",
+    "triggers": [
+      "what is the difference between an admin and a standard user",
+      "what can an administrator do that a regular user can't",
+      "what does administrator mean in user settings",
+      "should I make a second account an administrator",
+      "what is a standard user account",
+      "how is an administrator different from a regular user"
+    ],
+    "answer": "In **Settings → System → Users**, a standard account is a good choice for someone who only needs their own files and apps. **Administrator** gives that person a way to make system-wide changes, including installing software. Administrators belong to the `wheel` group and can use `sudo` with their own password.",
+    "doc_source": "gnome-users-panel.desktop; GNOME Settings user panel; packages/core/sudo/build.sh; installer/backend/users.py",
     "requires": []
   }
 ]
