@@ -139,3 +139,38 @@ for n in range(9):
     time.sleep(.45)
     assert result.failures and not result.restore_points
     assert not late.exists()
+
+
+@pytest.mark.parametrize("body,reason", [
+    ("say('chronicle: restore point NOT captured: No space left on device'); sys.exit(1)",
+     "not enough space"),
+    ("say('chronicle: restore point NOT captured: Permission denied'); sys.exit(1)",
+     "permission"),
+    ("say('chronicle: restore point ? captured for upgrade')", "no confirmation"),
+    ("say('chronicle: restore point 7-abcd captured for install')", "no confirmation"),
+    ("time.sleep(2)", "stopped responding"),
+])
+def test_one_plain_failure_without_an_invented_cause(tmp_path, monkeypatch, capsys,
+                                                    body, reason):
+    monkeypatch.setattr(pretxn, "PRETXN_TIMEOUT", .3)
+    result = _capture(tmp_path, "json.load(sys.stdin)\n" + body)
+    out, err = capsys.readouterr()
+    assert not result.restore_points and not out
+    message = " ".join(err.split())
+    assert message.count("restore point") == 1
+    assert reason in message and "upgrade will continue without one" in message
+    assert "engine" not in message and "handler" not in message and "exit " not in message
+
+
+def test_two_helpers_cannot_contradict_a_confirmed_point(tmp_path, capsys):
+    handlers = tmp_path / "helpers"
+    handlers.mkdir()
+    for name, body in (("first", "exit 1"), ("second", f"echo '{SAVED}' >&2")):
+        path = handlers / name
+        path.write_text("#!/bin/sh\ncat >/dev/null\n" + body + "\n")
+        path.chmod(0o700)
+    result = pretxn.run_pre_transaction_hook(
+        SimpleNamespace(root=tmp_path), "upgrade", [], "test", handler_dir=handlers)
+    out, err = capsys.readouterr()
+    assert POINT in out and result.failures == ["first"]
+    assert "failed" in err and "without" not in err and "NOT captured" not in err

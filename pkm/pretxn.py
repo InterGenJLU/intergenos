@@ -33,9 +33,8 @@ Contract:
   - Failure semantics (PRIME DIRECTIVE + the design's "never blocked" rule): a
     handler failure is LOUD but NON-FATAL. A backup safety net that cannot run
     must not stop the user from installing a security update, and the engine
-    itself already degrades gracefully (it falls back to always-on local
-    capture when the external target is absent). pkm names the failing handler
-    loudly and proceeds. A hook that hard-blocks a transaction is not part of
+    itself can fall back to local capture. pkm summarizes the result once
+    and retains the names of failed handlers for diagnostics. A hook that hard-blocks a transaction is not part of
     v1 by design — the engine falls back rather than refusing.
 
 Only paths that currently EXIST have bytes to capture, so the footprint is the
@@ -54,7 +53,6 @@ import select
 import selectors
 import signal
 import subprocess
-import sys
 import time
 from collections import namedtuple
 from pathlib import Path
@@ -172,17 +170,18 @@ def list_handlers(handler_dir=None):
     ]
 
 
-def _emit(reporter, text, is_failure):
-    """Surface a hook status line loudly and consistently.
-
-    Uses the Reporter when the caller has one; falls back to stderr so a
-    failure is never swallowed on a code path (e.g. cmd_upgrade) that emits
-    through module-level helpers rather than a Reporter instance.
-    """
-    if reporter is not None:
-        (reporter.warn if is_failure else reporter.note)(text)
-    elif is_failure:
-        sys.stderr.write(text + "\n")
+def _failure_reason(result):
+    """Explain known failures without printing arbitrary helper diagnostics."""
+    text = result.stderr.lower()
+    if "no space left" in text or "disk full" in text:
+        return "there is not enough space"
+    if "permission denied" in text:
+        return "the backup tool was denied permission"
+    if "read-only file system" in text:
+        return "the backup disk is read-only"
+    if result.returncode < 0:
+        return "the backup tool was interrupted"
+    return "the backup tool reported an error"
 
 
 _PROGRESS = re.compile(rb"chronicle: progress ([0-9]{1,18}) ([0-9]{1,18})\r?")
@@ -295,12 +294,11 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
         verb: "install" | "upgrade" | "remove".
         package_names: package names the transaction will touch.
         reason: human reason embedded in the footprint + hook env.
-        reporter: optional pkm Reporter; failures surface via .warn, OK lines
-            via .note (verbose). Absent -> failures go loudly to stderr.
+        reporter: optional pkm Reporter for progress and the final outcome.
         handler_dir: override for the handler directory (tests).
 
     Returns:
-        PreTxnResult(ran, handlers, failures, messages). ran is False and the
+        PreTxnResult with confirmed restore point IDs. ran is False and the
         rest empty when no handler is registered (the no-op path) — pkm then
         proceeds exactly as it does without any backup engine present.
 
@@ -333,6 +331,7 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
     failures = []
     messages = []
     restore_points = []
+    reasons = []
     for h in handlers:
         try:
             result = _traced_capture(h, payload, env, display)
@@ -344,33 +343,35 @@ def run_pre_transaction_hook(db, verb, package_names, reason,
                     r"^chronicle: restore point ([0-9]+-[0-9a-f]+) captured for "
                     + re.escape(verb) + r"$", result.stderr or "", re.MULTILINE)
                 restore_points.extend(i for i in ids if i not in restore_points)
-                msg = f"  pre-transaction[{h.name}] OK — restore point captured"
                 if ids:
-                    msg += ": " + ", ".join(ids)
-                messages.append(msg)
-            else:
-                snip = (result.stderr or "").strip().replace("\n", " ")[:200]
-                msg = (
-                    f"  pre-transaction[{h.name}] WARNING: restore point NOT "
-                    f"captured (exit {result.returncode}); {snip}. Proceeding "
-                    f"with the transaction — this operation will not be "
-                    f"backed-up-first."
-                )
-                messages.append(msg)
-                failures.append(h.name)
-                _emit(reporter, msg, is_failure=True)
-        except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
-            msg = (
-                f"  pre-transaction[{h.name}] WARNING: restore point NOT "
-                f"captured (handler did not run: {e}). Proceeding with the "
-                f"transaction — this operation will not be backed-up-first."
-            )
-            messages.append(msg)
-            failures.append(h.name)
-            _emit(reporter, msg, is_failure=True)
+                    messages.append("Restore point saved: " + ", ".join(ids))
+                else:
+                    messages.append("No restore point confirmed.")
+                continue
+            problem = _failure_reason(result)
+        except subprocess.TimeoutExpired:
+            problem = "the backup tool stopped responding"
+        except OSError:
+            problem = "the backup tool could not run"
+        failures.append(h.name)
+        messages.append(f"WARNING: {h.name}: {problem}")
+        reasons.append(problem)
 
     display.close("Restore point saved: " + ", ".join(restore_points)
                   if restore_points else None)
+    if not restore_points or failures:
+        cause = reasons[0] if reasons else "the backup tool sent no confirmation"
+        if restore_points:
+            warning = f"Another backup attempt failed because {cause}."
+        else:
+            action = {"install": "installation", "remove": "removal"}.get(verb, verb)
+            warning = (f"No restore point was confirmed because {cause}, "
+                       f"so this {action} will continue without one.")
+        try:
+            display.reporter.warn(warning)
+        except (ValueError, OSError):
+            # The transaction can still proceed when the terminal has closed.
+            pass
     if _TRACE_AVAILABLE:
         try:
             _trace.trace_event(
