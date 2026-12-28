@@ -19,6 +19,29 @@ from intergen import router as walk
 from intergen.class_routes import asked, disks, services
 from intergen.readings import memory
 
+_ROOT = Path("/")
+_RESTART = asked.frames(
+    r"(?:restart|reboot|boot|start)(?: up)?",
+    r"(?:when|what time|how long ago) did (?:i|we|{machine}) (?:last )?{thing}(?: {machine})?",
+    r"(?:when|what time|how long ago) was (?:my|the|our) last {thing}",
+    r"(?:when|what time) was {machine} (?:last )?(?:restarted|rebooted|booted|started)(?: up)?",
+    r"when was the last time (?:i|we|{machine}) (?:restarted|rebooted|booted|started)(?: up)?(?: {machine})?")
+
+
+def _started() -> str:
+    """The kernel records the current boot, not who initiated it."""
+    try:
+        lines = (_ROOT / "proc/stat").read_text(encoding="ascii").splitlines()
+        entry, = (line for line in lines if line.startswith("btime "))
+        stamp = int(entry.split(" ", 1)[1])
+        when = datetime.fromtimestamp(stamp)
+        if stamp > 0 and when <= datetime.now():
+            return f"This computer last started on {when:%Y-%m-%d at %H:%M} local time."
+    except (OSError, ValueError, OverflowError):
+        pass
+    return "I couldn't read the boot time, so check it in a terminal with `uptime -s`."
+
+
 # Neither a part of the machine nor its security has a word here: no unit's
 # state tells how a disk is, or that nobody has been at the machine.
 _MACHINE = [f"{whose} {what}" for whose in ("my", "this", "the")
@@ -173,6 +196,9 @@ def errors_of(router, of_the_day: str, since: str) -> str | None:  # noqa: ANN00
 
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
+    if _RESTART.fullmatch(asked.in_short(typed)):
+        told = asked.ran_nothing(router, "the boot time") or _started()
+        return asked.answered(router, turn, told, "machine_state")
     about = asked.subject(typed, _SUBJECTS)
     if about is None or _OF_ANOTHER_THING.search(asked.said(typed)) or _A_REPORT.search(asked.said(typed)):
         return None
