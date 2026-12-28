@@ -259,8 +259,8 @@
       "my mouse pointer doesn't move",
       "some of my keys don't work"
     ],
-    "answer": "If it is wireless, switch it off and on and put in a fresh battery. If it has a cable, plug it into another port. A touchpad may only be switched off: see **Settings → Mouse & Touchpad**, under **Touchpad**.\n\nTo see whether the computer notices the device, run `sudo dmesg --follow` in a terminal, unplug it and plug it in again, and watch for new lines. **Ctrl+C** ends that. No new line at all points to the cable, the port or the device itself.",
-    "doc_source": "dmesg(1); GNOME Settings 49, Mouse & Touchpad",
+    "answer": "If it is wireless, switch it off and on and check or replace the battery. For a cable or USB receiver, try another USB port. If the touchpad is off, use a working mouse or keyboard to reach **Settings → Mouse & Touchpad → Touchpad** and turn it on. A Bluetooth device may not create a kernel message when you switch it on, so check **Settings → Bluetooth** instead.\n\nIf your keyboard still works and you have admin access, run `sudo dmesg --follow` in a terminal, reconnect the USB device, watch for new lines and press **Ctrl+C** to stop.",
+    "doc_source": "GNOME Help mouse-touchpad-click and bluetooth-connect-device, dmesg(1)",
     "requires": []
   },
   {

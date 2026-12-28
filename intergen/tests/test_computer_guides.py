@@ -207,3 +207,19 @@ def test_schedule_distinguishes_the_app_from_system_settings(corpus):
     for fact in ("every hour", "user_data_paths", "exclude_globs", "chronicle-userdata.timer"):
         assert fact in guide.answer
     assert "chronicle schedule" not in guide.answer
+
+
+@pytest.mark.parametrize("key, required, misleading", [
+    ("files-open", ("default app", "Open With…", "usually"), "a PDF in **Document Viewer**"),
+    ("hw-keyboard-or-mouse-not-working",
+     ("keyboard still works", "Bluetooth", "USB", "Ctrl+C"), "No new line at all points to"),
+    ("net-internet-not-working",
+     ("may be having trouble", "last known state"), "the trouble is the router"),
+])
+def test_guides_distinguish_possibilities_from_certainties(key, required, misleading):
+    from intergen.tests.howto_content_helpers import answer
+
+    text = answer(key)
+    assert misleading not in text
+    for phrase in required:
+        assert phrase in text

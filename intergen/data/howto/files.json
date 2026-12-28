@@ -349,8 +349,8 @@
       "how do I look at my photos",
       "how do I open a file in another program"
     ],
-    "answer": "Open **Files**, go to the folder and double-click it: a folder opens in the same window, a PDF in **Document Viewer**, a picture in **Image Viewer**, a text in **Text Editor**, and a Word or Excel file in **LibreOffice**. What you downloaded is in **Downloads**.\n\nTo use another program, right-click the file and choose **Open With…**. In a terminal, `less <file>` shows a text.",
-    "doc_source": "packages/core/intergenos-base-files/files/usr/share/applications/mimeapps.list",
+    "answer": "Open **Files**, go to the folder and double-click it. A file opens in its current default app, and a folder opens in Files. Right-click a file and choose **Open With…** to try **Document Viewer** for PDFs, **Image Viewer** for pictures, **Text Editor** for text or **LibreOffice** for Word and Excel files. Downloads usually appear in **Downloads** unless you chose another location.\n\nIn a terminal, `less <file>` shows a text file.",
+    "doc_source": "GNOME Help files-open and files-lost, installed application desktop entries, Firefox download preferences and less(1)",
     "requires": []
   },
   {

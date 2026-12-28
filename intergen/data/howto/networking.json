@@ -383,8 +383,8 @@
       "why is my internet not working",
       "my internet stopped working"
     ],
-    "answer": "First see whether another device gets online over the same network. If none does, the trouble is the router or the provider: switch the router off, wait half a minute and switch it on again.\n\nIf only this computer is offline, open the menu at the top right: Airplane Mode has to be off and the right network chosen. A cable has to sit firmly at both ends. Then switch the connection off and on there.\n\nIn a terminal, `nmcli networking connectivity` says `full` where the internet can be reached.",
-    "doc_source": "nmcli(1); GNOME Shell 49 system menu",
+    "answer": "First see whether another device gets online over the same network. If none gets online, the router or provider may be having trouble. Check their status before restarting the router.\n\nIf only this computer is offline, check the network name, Airplane Mode and any loose cable connections. In a terminal, `nmcli networking connectivity` shows the last known state, with `full` indicating internet access at the last check.",
+    "doc_source": "nmcli(1) networking connectivity and GNOME Help net-wireless-troubleshooting-initial-check",
     "requires": []
   },
   {
