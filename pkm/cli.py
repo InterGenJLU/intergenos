@@ -1821,7 +1821,8 @@ def _main():
     # What was asked, as typed: a transaction's record carries it, so a later
     # command can say which command was stopped (pkm/journal.py).
     journal.set_command(sys.argv[1:], args.command)
-    set_unowned_files_question(_unowned_files_question(args))
+    set_unowned_files_question(
+        _unowned_files_question(args), assume_yes=getattr(args, "upgrade_yes", False))
 
     # The install root is resolved BEFORE anything else looks at a path: the
     # root gate below, the database open, the lock, the repository cache and
@@ -3312,6 +3313,14 @@ def _replace_installed(db, installer, remover, installed_pkg, archive_path, *,
     Returns (ok, message, removed). removed is False when the removal
     refused before it changed anything, and message is the refusal."""
     name = installed_pkg["name"]
+    # The command handlers normally do this before starting the write.
+    # A caller entering here directly needs the same check before removal.
+    if not room_measured:
+        refusal = installer.refusal_before_replacing(
+            name, archive_path, replacing=name)
+        if refusal:
+            return False, refusal, False
+        room_measured = True
     ok, msg = remover.remove(name, force=True, reporter=reporter,
                              run_pre_remove_hook=False,
                              keep_helper_payload=keep_helper_payload,

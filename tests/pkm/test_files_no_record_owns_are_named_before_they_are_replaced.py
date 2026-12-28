@@ -264,6 +264,46 @@ class APersonCanSayNo(_Case):
                 self.assertEqual(question is not None, asks)
 
 
+class ReplacementFiles(_Case):
+
+    @patch("pkm.hooks.DEPMOD", "/usr/bin/true")
+    def test_the_kernel_module_tables_are_owned_during_replacement(self):
+        from pkm import cli
+        from pkm.hookrecord import DEPMOD_TABLES
+        from pkm.remover import PackageRemover
+        tables = {f"usr/lib/modules/test/{leaf}": b"index\n" for leaf in DEPMOD_TABLES}
+        archive = _make_archive(self.archive, NAME, {**self.MEMBERS, **tables})
+        ok, msg, _ = self._install()
+        self.assertTrue(ok, msg)
+        self.assertEqual({f["path"] for f in self.db.get_files(NAME)
+                          if f["is_generated"]}, set(tables))
+        installer_module.set_unowned_files_question(
+            lambda *args: self.fail(f"unexpected question: {args}"))
+        ok, msg, _ = cli._replace_installed(
+            self.db, self.installer, PackageRemover(self.db, self.root),
+            self.db.get_installed(NAME), archive)
+        self.assertTrue(ok, msg)
+        for path, data in tables.items():
+            self.assertEqual((self.root / path).read_bytes(), data)
+
+    def test_an_edited_config_that_will_get_a_sidecar_needs_no_permission(self):
+        from pkm import cli
+        from pkm.remover import PackageRemover
+        ok, msg, _ = self._install()
+        self.assertTrue(ok, msg)
+        self._put("etc/widget.conf", "local\n")
+        new = _make_archive(self.tmp / f"{NAME}-1.0-1.igos.tar.gz", NAME,
+                            {**self.MEMBERS, "etc/widget.conf": b"stock\n"})
+        installer_module.set_unowned_files_question(
+            lambda *args: self.fail(f"unexpected question: {args}"))
+        ok, msg, _ = cli._replace_installed(
+            self.db, self.installer, PackageRemover(self.db, self.root),
+            self.db.get_installed(NAME), new)
+        self.assertTrue(ok, msg)
+        self.assertEqual((self.root / "etc/widget.conf").read_text(), "local\n")
+        self.assertEqual((self.root / "etc/widget.conf.pkmnew").read_text(), "stock\n")
+
+
 class AStoppedInstallsOwnFilesAreNotSaidAgain(_Case):
 
     def test_finishing_a_stopped_install_names_none_of_what_it_had_placed(self):

@@ -139,7 +139,8 @@ class Recovery:
             self.spec['archives'][name] = [
                 '/work/' + archive.name, hashlib.sha256(data).hexdigest(), len(data)]
 
-    def run(self, args, *, stop_package=None, stop_operation=None, program='pkm'):
+    def run(self, args, *, stop_package=None, stop_operation=None, program='pkm',
+            answers=b'y\n' * 8):
         assert shutil.which('bwrap'), 'these real-stop cases require bwrap'
         (self.work / 'repo.json').write_text(json.dumps(self.spec))
         environment = {
@@ -173,14 +174,16 @@ class Recovery:
             command += ['/usr/bin/python3', '-I', '-B', '/work/driver.py', *args]
         master, terminal = pty.openpty()
         try:
-            os.write(master, b'y\n' * 8)
-            done = subprocess.run(command, stdin=terminal, capture_output=True,
+            if answers is not None:
+                os.write(master, answers)
+            done = subprocess.run(command, stdin=terminal if answers is not None else subprocess.DEVNULL,
+                                  capture_output=True,
                                   text=True, timeout=30)
         finally:
             os.close(terminal)
             os.close(master)
         print(json.dumps({'command': [program, *args], 'stop_package': stop_package,
-                          'private_terminal_answers': 'yes', 'rc': done.returncode,
+                          'private_terminal_answers': repr(answers), 'rc': done.returncode,
                           'stdout': done.stdout, 'stderr': done.stderr}), flush=True)
         return done
 

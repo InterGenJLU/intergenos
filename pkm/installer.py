@@ -724,16 +724,18 @@ def _member_target_path(name, remaps):
 # What the command line asks before files that no package's record owns are
 # replaced: a callable taking (package name, root-relative paths) and
 # returning True to go on. None, the default, is every caller with no person
-# to ask (a script, a build, the system installer): the files are named and
-# the install goes on.
+# to ask. A fresh install still names the files and goes on. A replacement
+# needs an answer before removal, or an explicit --yes.
 _UNOWNED_FILES_QUESTION = None
+_REPLACEMENT_ASSUME_YES = False
 
 
-def set_unowned_files_question(question):
+def set_unowned_files_question(question, *, assume_yes=False):
     """Set, or with None clear, what is asked before an install replaces
     files that no package's record owns."""
-    global _UNOWNED_FILES_QUESTION
+    global _UNOWNED_FILES_QUESTION, _REPLACEMENT_ASSUME_YES
     _UNOWNED_FILES_QUESTION = question
+    _REPLACEMENT_ASSUME_YES = assume_yes
 
 
 def files_no_record_owns(db, root, file_list, not_placed=(), besides=None):
@@ -2561,6 +2563,7 @@ class PackageInstaller:
         # folded, and the unfiltered stderr is in the install trace either
         # way.
         self.note_fold = NoteFold()
+        self._approved_replacement = {}
 
     def note_fold_summary(self):
         """What this install session folded, or "" when nothing repeated.
@@ -2627,6 +2630,8 @@ class PackageInstaller:
         Returns:
             (success: bool, message: str)
         """
+        approved = self._approved_replacement
+        self._approved_replacement = {}
         existing = self.db.get_installed(name)
         # This package's own stopped install (pkm/journal.py) left its row,
         # marked unfinished, beside the record that names what it placed:
@@ -2960,16 +2965,25 @@ class PackageInstaller:
             # one line that every caller prints, and where a person is at
             # the command line the count and the place stand above a
             # question, so that a no is possible.
-            # It runs before the row's commit below, as each check that can
-            # refuse does: a no leaves nothing written. The package's own rows
-            # (the old row of a replacement, a stopped install's marked row)
-            # are not counted as owners.
+            # The old row still owns the files removal kept, including
+            # generated files. A stopped new install's list, by contrast,
+            # names files it may never have placed.
+            old_row = is_replacement_mark((existing or {}).get("degraded"))
             unowned = files_no_record_owns(
                 self.db, self.root, file_list,
                 not_placed=(_ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
                             | set(config_plan["protect"])),
-                besides=name)
-            if unowned:
+                besides=None if old_row else name)
+            if replacing and old_row:
+                # Never ask after removal. A prior yes covers only the paths
+                # shown for this archive, not a new arrival during unpack.
+                allowed = approved.get((name, archive_path), ())
+                for path in unowned:
+                    if path not in allowed:
+                        return False, (
+                            f"Cannot install {name}: /{path} was not among "
+                            f"the files approved for replacement.")
+            elif unowned:
                 # One physical line, never wrapped: a build's or an
                 # installer's log is counted by it.
                 print(unowned_files_line(name, unowned),
@@ -4102,8 +4116,10 @@ class PackageInstaller:
         supersedes are not compared, as in install(). install() still runs
         its own check afterwards and stays the authority. An archive the
         extract refuses outright for a member beneath a link it ships is
-        refused here too, before the remove.
+        refused here too, before the remove. Ask about unowned files here,
+        while the installed package still has all its files and its row.
         """
+        self._approved_replacement.clear()
         try:
             kinds, supersedes = _archive_kinds(archive_path, self.root, name)
         except _ArchiveRefused as refused:
@@ -4118,18 +4134,54 @@ class PackageInstaller:
             return _kind_change_refusal(name, kind_changes)
         # The room, while the installed release still stands: an install that
         # cannot be unpacked must not cost the person the build they have.
-        return staging_space_refusal(
+        owned = self.db.get_files(replacing)
+        refusal = staging_space_refusal(
             name, archive_path, root=self.root,
-            freed=self._installed_bytes(replacing))
+            freed=self._installed_bytes(replacing, owned))
+        if refusal:
+            return refusal
+        # Skip the paths we just read without another disk and database
+        # lookup per file. Other packages' claims still count as usual.
+        known = {f["path"].strip("/") for f in owned}
+        unowned = files_no_record_owns(
+            self.db, self.root, (path for path in kinds if path not in known))
+        if any(path.startswith("etc/") for path in unowned):
+            # Only a collision under /etc needs the incoming bytes to
+            # distinguish a replacement from a protected configuration.
+            try:
+                with tempfile.TemporaryDirectory(
+                        prefix="pkm-preflight-", dir=staging_place(self.root)) as staging:
+                    ok, error = _safe_extract_tar(
+                        archive_path, staging, usrmerge_root=self.root)
+                    if not ok:
+                        return error
+                    plan = prepare_config_protection(staging, unowned, self.root, self.db)
+            except (StagingRefused, OSError) as error:
+                return f"Cannot check configuration files for {name}: {error}"
+            protected = set(plan["protect"])
+            unowned = [path for path in unowned if path not in protected]
+        if not unowned:
+            return None
+        if not _REPLACEMENT_ASSUME_YES:
+            if _UNOWNED_FILES_QUESTION is None:
+                return (f"Confirm at a terminal before replacing files no "
+                        f"package owns (first: /{unowned[0]}).")
+            if not _UNOWNED_FILES_QUESTION(name, unowned):
+                return f"The replacement of {name} was not confirmed."
+        print(unowned_files_line(name, unowned), file=sys.stderr, flush=True)
+        self._approved_replacement[name, Path(archive_path)] = frozenset(unowned)
+        return None
 
-    def _installed_bytes(self, name):
+    def _installed_bytes(self, name, files=None):
         """What removing NAME frees under the root: the blocks the filesystem
         gave the files recorded for it, each file's inode once (a file with
         hard links is one file), and only a file whose links are all NAME's
         own recorded paths (one a link outside the package keeps stays)."""
+        if files is None:
+            files = self.db.get_files(name)
         return bytes_a_removal_frees(
             os.path.join(str(self.root), row["path"].lstrip("/"))
-            for row in self.db.get_files(name))
+            for row in files)
 
     def _paths_other_packages_own(self, name, kinds, exempt=()):
         """Compare an archive's paths with what OTHER installed packages own,

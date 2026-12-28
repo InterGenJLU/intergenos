@@ -98,7 +98,7 @@ class ReaderRecovery(harness.Recovery):
         with patch.object(harness.subprocess, 'run', private_mounts):
             return self.run(args, **kwargs)
 
-    def add_archive(self, name, version='1.0', depends=(), hook=False):
+    def add_archive(self, name, version='1.0', depends=(), hook=False, extra_files=None):
         archive = self.work / f'{name}-{version}-1.igos.tar.gz'
         with tarfile.open(archive, 'w:gz') as stream:
             members = {'.PKGINFO': (
@@ -107,6 +107,7 @@ class ReaderRecovery(harness.Recovery):
                 + ''.join(f'depend = {d}\n' for d in depends)).encode()}
             members.update({f'usr/share/{name}/f{i}': f'{name} {i}\n'.encode()
                             for i in range(harness.FILES)})
+            members.update(extra_files or {})
             if hook:
                 members['.scripts/post_install.sh'] = b'#!/bin/sh\nexit 0\n'
             for path, data in members.items():
@@ -292,6 +293,77 @@ def test_an_upgrade_failure_does_not_describe_a_stopped_build_as_installed(tmp_p
     assert 'app is back at' not in said
     assert 'reinstall app' not in said
     assert 'not installed' in said
+
+
+@pytest.mark.parametrize('command', ['reinstall', 'upgrade'])
+@pytest.mark.parametrize('answer', ['own', 'no', 'enter', 'eof', 'no-terminal', 'yes'])
+def test_the_replacement_question_precedes_removal(tmp_path, command, answer):
+    from pkm.database import PackageDB
+
+    recovery = ReaderRecovery(tmp_path)
+    assert recovery.run(['--root', '/work/root', 'install', '--yes', 'app']).returncode == 0
+    # The remover keeps hook output on disk. It remains the package's own.
+    generated = 'usr/share/app/f1'
+    db = PackageDB(recovery.root / 'var/lib/igos/pkm.db', root=str(recovery.root))
+    try:
+        before = db.get_installed('app')
+        db.mark_files_generated(before['id'], [generated])
+        files = db.get_files('app')
+        assert any(f['is_generated'] and f['path'] == generated for f in files)
+    finally:
+        db.close()
+    (recovery.root / generated).write_bytes(b'hook output')
+    foreign = 'usr/share/app/local'
+    extra = {}
+    if answer != 'own':
+        (recovery.root / foreign).write_bytes(b'local')
+        extra[foreign] = b'stock'
+    version = '2.0' if command == 'upgrade' else '1.0'
+    recovery.add_archive('app', version, extra_files=extra)
+    # The upgrade plan has its own confirmation, separate from file consent.
+    replies = {'own': b'n\n', 'no': b'n\n', 'enter': b'\n', 'eof': b'\x04',
+               'no-terminal': None, 'yes': b'y\nn\n'}
+    answers = replies[answer]
+    if command == 'upgrade' and answers is not None:
+        answers = b'y\n' + answers
+    done = recovery.root_command([command, 'app'], answers=answers)
+    said = ' '.join((done.stdout + done.stderr).split())
+    if answer in ('own', 'yes'):
+        assert done.returncode == 0, said
+        recovery.installed(['app'])
+        if answer == 'own':
+            assert "no package's record owns" not in said
+        else:
+            assert said.count('Replace them with') == 1
+            assert "1 of the files app installs" in said
+            assert done.stdout.index('Replace them with') < done.stdout.index('BEGIN remove app')
+            assert (recovery.root / foreign).read_bytes() == b'stock'
+        return
+    assert done.returncode != 0, said
+    assert 'BEGIN remove' not in said and 'BEGIN install' not in said, said
+    assert not (recovery.work / harness.RECORD).exists()
+    assert (recovery.root / generated).read_bytes() == b'hook output'
+    assert (recovery.root / foreign).read_bytes() == b'local'
+    assert (recovery.root / 'usr/share/app/f0').read_bytes() == b'app 0\n'
+    assert ('Replace them with' in said) == (answers is not None)
+    db = PackageDB(recovery.root / 'var/lib/igos/pkm.db', root=str(recovery.root), read_only=True)
+    try:
+        assert db.get_installed('app') == before
+        assert db.get_files('app') == files
+    finally:
+        db.close()
+
+
+def test_an_explicit_yes_allows_a_noninteractive_upgrade(tmp_path):
+    recovery = ReaderRecovery(tmp_path)
+    assert recovery.run(['--root', '/work/root', 'install', '--yes', 'app']).returncode == 0
+    foreign = 'usr/share/app/local'
+    (recovery.root / foreign).write_bytes(b'local')
+    recovery.add_archive('app', '2.0', extra_files={foreign: b'stock'})
+    done = recovery.root_command(['upgrade', '--yes', 'app'], answers=None)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stderr.count('replaces 1 file already on the disk') == 1
+    assert (recovery.root / foreign).read_bytes() == b'stock'
 
 
 def test_a_reinstall_failure_uses_the_record_created_in_its_own_run(tmp_path):
