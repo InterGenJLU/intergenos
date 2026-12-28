@@ -504,6 +504,15 @@ def test_another_programs_telemetry_is_not_answered_with_this_ones(machine, said
     assert result.text.startswith(("Nothing is sent in the background", "InterGenOS collects no telemetry")) == ours, (said, result.source, result.text[:200])
 
 
+@pytest.mark.parametrize("said, a_folder", [
+    ("what is the shortcut to zoom out on the desktop", False), ("is there a clock on the desktop", False), ("what windows are open on my desktop", False),
+    ("what is on my desktop", True), ("what files are on my desktop", True), ("what is in my desktop folder", True)])
+def test_the_desktop_itself_is_not_the_folder_of_that_name(machine, said, a_folder):  # noqa: F811
+    machine._fresh("")
+    result = machine.router.route(said)
+    assert ("Desktop" in result.text and "folder" in result.text) == a_folder, (said, result.source, result.text[:200])
+
+
 @pytest.mark.parametrize("said, more", [
     ("what did I download last?", "your browser's list of downloads has the exact order"), ("where is the last file I downloaded", "your browser's list of downloads"),
     ("what's the last thing I put in my documents", "a file that was moved there keeps its old one"),

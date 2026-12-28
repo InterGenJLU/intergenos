@@ -979,8 +979,16 @@ def at_its_place(router, turn, typed):  # noqa: ANN001, ANN201
     return result if result.handled else None
 
 
+# "What is the shortcut to zoom out on the desktop" got "I couldn't find a visible Desktop folder".
+_THE_DESKTOP_ITSELF = re.compile(
+    r"(?=.*\b(?:shortcut|zoom\w*|magnif\w*|clock|calendar|dock|panel|top bar|menu|buttons?|windows?|workspaces?|keyboard|theme|dark mode|wallpaper"
+    r"|background|volume|brightness|trash can|search bar|weather|widgets?)\b).*\bon (?:the|my|this) desktop\b(?! folder)", re.I)
+
+
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     text = " ".join(typed.split())
+    if _THE_DESKTOP_ITSELF.match(text):
+        return None
     read = at_its_place(router, turn, typed)
     if read is not None:
         return read
