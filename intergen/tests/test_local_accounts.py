@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from intergen import intents, tool_process
 from intergen.class_routes import account
+from intergen.router import ConversationRouter
 
 
 class _Router:
@@ -66,10 +68,14 @@ def test_other_accounts_questions_stay_out(question):
     "does my login have admin access",
     "is this an admin account",
 ))
-def test_admin_questions(monkeypatch, tmp_path, question):
-    _files(tmp_path, monkeypatch)
-    answer = _tell(account, question)
-    assert answer and "wheel" in answer and "is in" in answer
+@pytest.mark.parametrize(("extra", "expected"), ((",10(wheel)", "Yes."), ("", "No.")))
+def test_admin_questions(question, extra, expected):
+    assert intents.own_account_arm(question) == ("admin", None)
+    record = "uid=1200(pat) gid=1200(staff) groups=1200(staff),4(adm)" + extra
+    summarize = ConversationRouter._summarize_own_account
+    assert summarize(question, record) is None
+    answer = summarize(question, tool_process.with_account_database_fact(record))
+    assert answer.startswith(expected) and "wheel" in answer
 
 
 @pytest.mark.parametrize("question", (
@@ -78,8 +84,14 @@ def test_admin_questions(monkeypatch, tmp_path, question):
     "am i an administrator on my server",
     "make me an admin",
     "is the administrator logged in",
+    "does this login have admin rights on my other computer",
+    "does this login have admin rights without a password",
+    "how do i check if this login has admin rights",
+    "does this login have admin rights in firefox",
+    "does this login have admin rights and can you add another user",
 ))
 def test_other_admin_questions_stay_out(question):
+    assert intents.own_account_arm(question) is None
     assert _tell(account, question) is None
 
 
@@ -114,16 +126,20 @@ def test_one_account_and_no_other(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("groups", "expected"), (
-    ("adm:x:1200:pat\nwheel:x:4:patrick\n", "is not in"),
-    ("wheel:x:1200:\n", "is in"),
-    ("staff:x:1200:\n", "is not in"),
+    ("adm:x:1200:pat\nwheel:x:4:patrick\n", "omitted"),
+    ("wheel:x:1200:\n", "listed"),
+    ("staff:x:1200:\n", "omitted"),
     ("adm:x:4:pat\n", "couldn't read"),
     ("staff:x:1200:\nbad\n", "couldn't read"),
     ("staff:x:1200:\nwheel:x:1:pat\nwheel:x:2:\n", "couldn't read"),
 ))
-def test_admin_membership_is_exact(tmp_path, monkeypatch, groups, expected):
+def test_group_membership_is_exact(tmp_path, monkeypatch, groups, expected):
     _files(tmp_path, monkeypatch, groups=groups)
-    assert expected in _tell(account, "does this login have admin rights")
+    answer = _tell(account, "which groups is this login in")
+    if expected == "couldn't read":
+        assert expected in answer
+    else:
+        assert ("wheel" in answer) == (expected == "listed") and "couldn't read" not in answer
 
 
 @pytest.mark.parametrize("missing", ("group", "passwd", "login.defs"))

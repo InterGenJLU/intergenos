@@ -123,6 +123,10 @@ OWN_ACCOUNT_ARMS = (
         r"(?!" + _NOT_A_GROUP_NAME + r")(?P<group_name>[\w.-]+)\s+group",
     )),
     ("admin", (
+        r"does\s+(?:this|my)\s+(?:login|account)\s+have\s+admin(?:istrator)?"
+        r"\s+(?:rights|access|privileges|permissions?)",
+        r"is\s+(?:this|my)\s+login\s+an\s+admin(?:istrator)?",
+        r"is\s+this\s+(?:account\s+an\s+admin(?:istrator)?|an\s+admin(?:istrator)?\s+account)",
         r"am\s+i\s+(?:an?\s+)?(?:admin|administrator|sudoer|superuser)",
         r"am\s+i\s+in\s+(?:the\s+)?sudoers(?:\s+(?:file|list))?",
         r"do\s+i\s+(?:currently\s+)?have\s+(?:admin|administrator|sudo|root|superuser)"

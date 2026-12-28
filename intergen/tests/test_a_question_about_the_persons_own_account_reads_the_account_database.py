@@ -87,6 +87,11 @@ TABLE = (
     ("do I have sudo access?", ID_READ), ("can I use sudo?", ID_READ),
     ("am I a sudoer?", ID_READ), ("am I in the sudoers file?", ID_READ),
     ("is my account an administrator?", ID_READ),
+    ("does this login have admin rights?", ID_READ),
+    ("does this account have administrator privileges?", ID_READ),
+    ("is this login an administrator?", ID_READ),
+    ("does my login have admin access?", ID_READ),
+    ("is this an admin account?", ID_READ),
     ("what shell do I use?", ENTRY_READ), ("what is my shell?", ENTRY_READ),
     ("what's my login shell", ENTRY_READ), ("which shell am I using?", ENTRY_READ),
     ("what is my default shell", ENTRY_READ),
@@ -257,7 +262,12 @@ class TheAnswerNamesWhatTheDatabaseHolds(_Case):
             self.assertRegex(text, rf"(?<![\w-]){re.escape(group)}(?![\w-])")
 
     def test_whether_the_person_is_an_administrator(self) -> None:
-        text = self._answer("am I an administrator on this machine?")
+        for question in ("does this login have admin rights?", "am I an administrator on this machine?"):
+            with self.subTest(question=question):
+                self._check_admin(question)
+
+    def _check_admin(self, question: str) -> None:
+        text = self._answer(question)
         self.assertTrue(text.startswith("Yes." if "wheel" in self.truth["groups"] else "No."),
                         text)
 

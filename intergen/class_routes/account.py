@@ -25,9 +25,6 @@ _USERS = re.compile(
     r"|(?:which|what) (?:local )?users have accounts"
     r"|(?:list|show|which|what) (?:the |all )?(?:local )?(?:user )?accounts(?: are)?)" + _HERE)
 _LOGIN = r"(?:this|my) (?:login|account)"
-_ADMIN = re.compile(
-    rf"(?:does {_LOGIN} have admin(?:istrator)? (?:rights|privileges|access|permissions)"
-    rf"|is {_LOGIN} an admin(?:istrator)?|is this an admin(?:istrator)? account)" + _HERE)
 _GROUPS = re.compile(
     rf"(?:(?:which|what) groups (?:is {_LOGIN} in|does {_LOGIN} belong to)"
     rf"|list (?:the )?groups for {_LOGIN})" + _HERE)
@@ -35,8 +32,7 @@ _GROUPS = re.compile(
 
 def _local_accounts(router, words: str) -> str | None:  # noqa: ANN001
     users = _USERS.fullmatch(words)
-    admin = _ADMIN.fullmatch(words)
-    if not users and not admin and not _GROUPS.fullmatch(words):
+    if not users and not _GROUPS.fullmatch(words):
         return None
     stopped = asked.ran_nothing(router, "the local account records")
     if stopped:
@@ -55,9 +51,6 @@ def _local_accounts(router, words: str) -> str | None:  # noqa: ANN001
         if users:
             return "I couldn't read the local account list, so check Settings → System → Users."
         return "I couldn't read your local group memberships, so run `id` in a terminal to check them."
-    if admin:
-        membership = "is in" if "wheel" in groups else "is not in"
-        return f"Your account {membership} wheel, the local administrators’ group on InterGenOS."
     listing = asked.listed([asked.quoted(name) for name in groups])
     return f"Your local group is {listing}." if len(groups) == 1 else f"Your local groups are {listing}."
 
