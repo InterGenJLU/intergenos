@@ -2630,8 +2630,6 @@ class PackageInstaller:
         Returns:
             (success: bool, message: str)
         """
-        approved = self._approved_replacement
-        self._approved_replacement = {}
         existing = self.db.get_installed(name)
         # This package's own stopped install (pkm/journal.py) left its row,
         # marked unfinished, beside the record that names what it placed:
@@ -2978,7 +2976,7 @@ class PackageInstaller:
             if replacing and old_row:
                 # Never ask after removal. A prior yes covers only the paths
                 # shown for this archive, not a new arrival during unpack.
-                allowed = approved.get((name, archive_path), ())
+                allowed = self._approved_replacement.pop((name, archive_path), ())
                 for path in unowned:
                     if path not in allowed:
                         return False, (
