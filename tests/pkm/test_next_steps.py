@@ -264,6 +264,7 @@ class FormatNextStepsTests(unittest.TestCase):
         self.assertIn("systemctl --user daemon-reload", out)
         self.assertNotIn("unit0.service", out)
         self.assertEqual(out.count("Your user manager could not be checked"), 1)
+        self.assertNotIn("Active now", out)
 
 
 class _FakeDB:
@@ -324,6 +325,19 @@ class PrintTransactionNextStepsTests(unittest.TestCase):
                 _print_transaction_next_steps(db, ["chronicled"],
                                               transaction_start_epoch=100)
         self.assertNotIn("RESTART SERVICES", buf.getvalue())
+
+    def test_unreadable_service_start_keeps_restart_advice(self):
+        db = _FakeDB({"sshd": ["usr/lib/systemd/system/sshd.service"]})
+        with patch.object(services_mod, "query_active_services",
+                          return_value=["sshd.service"]), \
+             patch.object(services_mod, "reload_owed", return_value=([], [])), \
+             patch.object(services_mod, "boot_time_epoch", return_value=0), \
+             patch.object(services_mod, "unit_active_since_epoch", return_value=None):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                _print_transaction_next_steps(db, ["sshd"],
+                                              transaction_start_epoch=100)
+        self.assertIn("RESTART SERVICES", buf.getvalue())
 
 
 class EstimateModeTests(unittest.TestCase):

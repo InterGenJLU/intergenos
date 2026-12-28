@@ -819,7 +819,8 @@ def _loud(text):
     return f"{_C_BOLD}{_C_YELLOW}{text}{_C_RESET}"
 
 
-def format_next_steps(classifications, estimate=False, color=False):
+def format_next_steps(classifications, estimate=False, color=False,
+                      after_unfinished=False):
     """Render ONE consolidated "Next steps" block.
 
     Aggregates every package touched into a single, strongest-first advisory
@@ -909,19 +910,27 @@ def format_next_steps(classifications, estimate=False, color=False):
         lines.append(paint(
             "  cannot activate on the running system until you reboot:"))
         lines.extend(f"    - {n}" for n in sorted(set(reboot_names)))
-        lines.append(paint("  Run: sudo reboot"))
+        lines.append(paint("  After that, run: sudo reboot" if after_unfinished
+                           else "  Run: sudo reboot"))
 
     for scope, owed, unknown in reload_sections:
         command = ("sudo systemctl daemon-reload" if scope == "system"
                    else "systemctl --user daemon-reload")
         manager = ("the system manager" if scope == "system"
                    else "your own user manager")
+        if scope == "user" and not owed:
+            lines.append("")
+            lines.append("  Your user manager could not be checked; after signing in, run: systemctl --user daemon-reload.")
+            continue
         lines.append("")
         lines.append(f"  RELOAD SYSTEMD — {manager} is running an older")
         lines.append("  definition of unit(s) this transaction replaced:")
         lines.extend(f"    - {u}" for u in owed)
-        for u in unknown:
-            lines.append(f"    - {u} (systemd did not answer; state unknown)")
+        if scope == "user" and unknown:
+            lines.append("  Your user manager could not be checked for other units; reload it after signing in.")
+        else:
+            for u in unknown:
+                lines.append(f"    - {u} (systemd did not answer; state unknown)")
         lines.append(f"  Run: {command}")
         if scope == "user":
             lines.append("  Each logged-in user reloads their own manager;")
@@ -945,7 +954,7 @@ def format_next_steps(classifications, estimate=False, color=False):
         lines.append("  session loads only at login:")
         lines.extend(f"    - {n}" for n in sorted(set(relogin_names)))
 
-    if none_count:
+    if none_count and not reload_sections:
         lines.append("")
         lines.append(f"  Active now (no action): {none_count} package(s)")
 

@@ -142,9 +142,9 @@ class UpgradeTruthTestBase(unittest.TestCase):
         self._td.cleanup()
 
     def run_upgrade(self, installer, level=output.NORMAL,
-                    remover_cls=None):
+                    remover_cls=None, packages=None):
         args = argparse.Namespace(
-            packages=["kern"], upgrade_all=False, allow_downgrade=False,
+            packages=packages or ["kern"], upgrade_all=False, allow_downgrade=False,
             ignore_holds=False, upgrade_security_only=False,
             upgrade_allow_kernel_replace=True, assume_yes=True,
             upgrade_dry_run=False, quiet=False, verbose=False,
@@ -216,6 +216,33 @@ class ExitCodeTruthTest(UpgradeTruthTestBase):
         self.assertIn("did not succeed", _flat(text))
         # And it did not go on to install over the package it failed to remove.
         self.assertEqual(installer.calls, [])
+
+
+class UpgradeEndingTruthTest(UpgradeTruthTestBase):
+    def test_unfinished_kernel_command_precedes_conditional_reboot(self):
+        for name in ("intel-ucode", "linux-kernel"):
+            self.db.add_installed(name, "1.0", tier="core")
+            self.remote[name] = {"name": name, "version": "2.0", "release": 1,
+                                 "sha256": "0" * 64, "size": 10, "depends": []}
+
+        class RefuseKernel(FakeInstaller):
+            def install(self, name, **kwargs):
+                self.result = ((False, "refused to sign") if name == "linux-kernel"
+                               else (True, "Installed"))
+                return super().install(name, **kwargs)
+
+        with patch.object(cli, "_unfinished_install",
+                          side_effect=lambda db, name, ok: (
+                              "refused to sign" if name == "linux-kernel" and not ok
+                              else None)):
+            rc, text = self.run_upgrade(
+                RefuseKernel(), packages=["intel-ucode", "linux-kernel"])
+        self.assertEqual(rc, 1)
+        flat = _flat(text)
+        self.assertEqual(flat.count("sudo pkm reinstall linux-kernel"), 1, text)
+        self.assertLess(flat.index("sudo pkm reinstall linux-kernel"),
+                        flat.rindex("REBOOT REQUIRED"))
+        self.assertIn("After that, run: sudo reboot", flat)
 
 
 class AdvisoryTruthTest(UpgradeTruthTestBase):

@@ -3368,12 +3368,16 @@ def _replace_installed(db, installer, remover, installed_pkg, archive_path, *,
 @contextlib.contextmanager
 def _queued_kernel_for_step(installer, pending):
     """Tell only this package's hook whether a kernel follows in the queue."""
-    previous = installer._kernel_pending
+    had_state = hasattr(installer, "_kernel_pending")
+    previous = getattr(installer, "_kernel_pending", False)
     installer._kernel_pending = pending
     try:
         yield
     finally:
-        installer._kernel_pending = previous
+        if had_state:
+            installer._kernel_pending = previous
+        else:
+            del installer._kernel_pending
 
 
 def cmd_reinstall(db, args):
@@ -4374,6 +4378,8 @@ def cmd_upgrade(db, args):
     # the end. Per-package reporting during a 44-package upgrade scrolls away
     # before the run is over.
     sidecars_this_txn = []
+    transaction_start_epoch = time.time()
+    unfinished_reasons = {}
     positions = {}
     for _, candidate in batch:
         for item in (*needed[candidate["name"]], candidate):
@@ -4706,9 +4712,9 @@ def cmd_upgrade(db, args):
             emit_error(
                 f"{remote_pkg['name']} is upgraded to "
                 f"{txn.format_vr(_installed_row)}, but its install did not "
-                f"finish ({unfinished}); nothing was rolled back. "
-                f"{_unfinished_advice(remote_pkg['name'], unfinished)}")
+                f"finish ({unfinished}); nothing was rolled back.")
             unfinished_this_txn.append(remote_pkg["name"])
+            unfinished_reasons[remote_pkg["name"]] = unfinished
         else:
             emit_error(f"upgrading {remote_pkg['name']}: {msg}")
             failed_this_txn.append((remote_pkg["name"], msg))
@@ -4729,11 +4735,33 @@ def cmd_upgrade(db, args):
         emit_error(f"{first} did not finish. The remaining {len(upgradable) - 1} "
                    "package(s) are still waiting.")
 
-    # Q5/Q3: ONE consolidated end-of-transaction "Next steps" block across every
-    # package actually upgraded — reboot / restart-services / log-out, strongest
-    # first. Classified from the POST-upgrade installed state (fresh file_list +
-    # reboot_required row), so the advice reflects what actually landed.
-    _print_transaction_next_steps(db, upgraded_this_txn)
+    # An unfinished install's recovery comes before any restart advice. The
+    # next-step block can then say when a reboot is safe instead of giving an
+    # unconditional command below a refusal to sign.
+    if absent_this_txn:
+        _before = {p["name"]: p for p, _ in upgradable}
+        _landed = set(upgraded_this_txn) | set(unfinished_this_txn)
+        _returned = [
+            f"{n} from {txn.format_vr(db.get_installed(n) or _before[n])} to "
+            f"{txn.format_vr(_before[n])}"
+            for n in (p["name"] for p, _ in upgradable) if n in _landed]
+        emit_error(_absent_after_upgrade(
+            absent_this_txn, _pretxn_result, _returned, installed_deps_this_txn))
+    if unfinished_this_txn:
+        emit_error(
+            f"{len(unfinished_this_txn)} of {len(upgradable)} package(s) "
+            f"upgraded but did not finish: {', '.join(unfinished_this_txn)}.")
+        for name in unfinished_this_txn:
+            emit_error(f"  {name}: {_unfinished_advice(name, unfinished_reasons[name])}")
+    failed_status = (
+        _did_not_upgrade([n for n, _ in failed_this_txn], asked)
+        if failed_this_txn else 0)
+
+    # What actually needs another action, in the order a person can do it.
+    _print_transaction_next_steps(
+        db, upgraded_this_txn, transaction_start_epoch=transaction_start_epoch,
+        after_unfinished=bool(absent_this_txn or unfinished_this_txn
+                              or failed_this_txn))
 
     # The config sidecars this transaction wrote, named once, here. They were
     # already on disk before this change and nothing in the upgrade path ever
@@ -4753,44 +4781,27 @@ def cmd_upgrade(db, args):
     if state_changed or upgraded_this_txn:
         refresh_available_updates_after_transaction(db)
 
-    # EXIT-CODE TRUTH. A transaction that reported a failure exits non-zero,
-    # so a script, a timer or another machine's automation can see it. The
-    # packages that DID upgrade are already installed and are not undone by
-    # this; the code describes the transaction, and a transaction with a
-    # failed member did not do what it was asked.
-    if absent_this_txn:
-        # Composed now, not at the failure: a package upgraded after it is
-        # reverted by the same restore point and must be named too.
-        _before = {p["name"]: p for p, _ in upgradable}
-        _landed = set(upgraded_this_txn) | set(unfinished_this_txn)
-        _returned = [
-            f"{n} from {txn.format_vr(db.get_installed(n) or _before[n])} to "
-            f"{txn.format_vr(_before[n])}"
-            for n in (p["name"] for p, _ in upgradable) if n in _landed]
-        emit_error(_absent_after_upgrade(
-            absent_this_txn, _pretxn_result, _returned, installed_deps_this_txn))
-    if unfinished_this_txn:
-        emit_error(
-            f"{len(unfinished_this_txn)} of {len(upgradable)} package(s) "
-            f"upgraded but did not finish: {', '.join(unfinished_this_txn)}. "
-            f"See the lines above for the command that finishes each."
-        )
-    if failed_this_txn:
-        return _did_not_upgrade([n for n, _ in failed_this_txn], asked)
+    # The exit code retains the transaction's outcome after its advice.
+    if failed_status:
+        return failed_status
     if unfinished_this_txn:
         return 1
     return 0
 
 
-def _print_transaction_next_steps(db, package_names):
+def _print_transaction_next_steps(db, package_names, *,
+                                  transaction_start_epoch=None,
+                                  after_unfinished=False):
     """Classify each just-installed/upgraded package and print the consolidated
     end-of-transaction "Next steps" block (reboot / restart / relogin / none).
 
     Shared by cmd_install and cmd_upgrade so both paths render an identical,
     strongest-first advisory from the post-transaction installed state.
     """
-    from .services import classify_restart_requirement, format_next_steps
+    from .services import (boot_time_epoch, classify_restart_requirement,
+                           format_next_steps, unit_active_since_epoch)
     classifications = []
+    boot = boot_time_epoch() if transaction_start_epoch is not None else None
     for name in package_names:
         files = db.get_files(name)
         file_list = [
@@ -4798,18 +4809,24 @@ def _print_transaction_next_steps(db, package_names):
         ]
         row = db.get_installed(name)
         declared = bool(row.get("reboot_required")) if row else False
-        classifications.append((
-            name,
-            classify_restart_requirement(
-                name, file_list, declared_reboot_required=declared
-            ),
-        ))
+        classified = classify_restart_requirement(
+            name, file_list, declared_reboot_required=declared)
+        if transaction_start_epoch is not None and classified["requirement"] == "restart":
+            stale = []
+            for unit in classified.get("services", []):
+                since = unit_active_since_epoch(unit, boot)
+                if since is None or since < transaction_start_epoch:
+                    stale.append(unit)
+            classified = {**classified, "services": stale,
+                          "requirement": "restart" if stale else "none"}
+        classifications.append((name, classified))
     # Coloured only on a real terminal, decided by the same helper the
     # severity prefixes use — so a piped or captured run cannot come out
     # coloured by one and plain by the other.
     from .output import _supports_color
     block = format_next_steps(classifications,
-                              color=_supports_color(sys.stdout))
+                              color=_supports_color(sys.stdout),
+                              after_unfinished=after_unfinished)
     if block:
         print(block)
 
