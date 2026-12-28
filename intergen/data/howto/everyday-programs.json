@@ -45,10 +45,14 @@
       "how do I set up my email?",
       "add my email account to this computer",
       "how do I configure mail in Thunderbird?",
-      "what app should I use for email setup?"
+      "what app should I use for email setup?",
+      "how do I add my email account if Thunderbird can't find it",
+      "what do I enter if it doesn't detect my provider automatically",
+      "how do I set up mail manually",
+      "what do I type if my email provider is not detected"
     ],
-    "answer": "Open **Thunderbird** and enter your name, your email address and your password: it finds the settings of most providers by itself. If it does not find yours, your provider's help page names the incoming and outgoing server to type in.",
-    "doc_source": "docs/users/desktop-experience.md; installed application desktop entries and program strings",
+    "answer": "Open **Thunderbird** and enter your name and email address. If Thunderbird cannot find your provider, choose **Configure manually**. Copy the server names, ports and security settings from your provider’s instructions. Use **IMAP** or **POP3** for incoming mail and **SMTP** for outgoing mail. Enter your password only in Thunderbird.",
+    "doc_source": "Thunderbird omni.ja, accountSetup.ftl, accountHub.ftl and accountSetup.js",
     "requires": []
   },
   {
@@ -217,6 +221,23 @@
     ],
     "answer": "Open the PDF in **Firefox**: right-click it in Files, choose **Open With** and pick Firefox. The tools at the top right have **Add signature**: type your name, draw it with the mouse, or use a picture of it. Put it where it belongs and click **Save**. The **Text** tool fills in the other fields.\n\nThat puts your name on the page as a picture. A digital signature with a certificate is another thing: LibreOffice has it under **File → Digital Signatures**.",
     "doc_source": "Firefox 140 ESR: preferences.ftl, places.ftl, viewer.ftl; LibreOffice",
+    "requires": []
+  },
+  {
+    "id": "everyday-mail-servers",
+    "domain": "everyday-programs",
+    "triggers": [
+      "which server do I put in for incoming mail",
+      "what do IMAP and SMTP mean in mail settings",
+      "is SMTP the one for sending or getting email",
+      "which mail server sends my messages",
+      "what is the outgoing email server",
+      "what's the difference between POP3 and IMAP",
+      "which is incoming and which is outgoing in Thunderbird",
+      "do I use SMTP to send or receive email"
+    ],
+    "answer": "In **Thunderbird**, use **IMAP** for incoming mail to keep messages and folders in sync with the server. **POP3** is another incoming option if your provider offers it. **SMTP** sends outgoing mail. Check your provider’s settings for the exact server names, ports and connection security.",
+    "doc_source": "Thunderbird omni.ja, accountSetup.js and accountcreation/accountHub.ftl",
     "requires": []
   }
 ]

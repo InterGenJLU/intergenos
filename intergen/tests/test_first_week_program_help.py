@@ -165,3 +165,33 @@ PACKAGES_OTHERS = (
 ])
 def test_packages_guidance(corpus, key, expected, questions):
     _check(corpus, key, expected, questions, PACKAGES_OTHERS)
+
+
+MAIL_OTHERS = (
+    "send an email to my brother",
+    "help me write a reply to the mail i got",
+    "can you look at my inbox",
+    "what is a proxy server",
+    "how do i reset a local user password",
+    "how do i change my internet provider",
+    "how do i set up my printer",
+    "can you set up my calendar",
+    "open thunderbird",
+    "how do i archive old messages",
+)
+
+
+@pytest.mark.parametrize("key, expected, questions", [
+    ("everyday-set-up-email", ("Thunderbird", "Configure manually", "IMAP", "SMTP",), (
+        "how do I enter my email provider manually in Thunderbird",
+        "what if Thunderbird can't detect my mail provider automatically",
+        "how can I set up my email account manually",
+    )),
+    ("everyday-mail-servers", ("IMAP", "POP3", "SMTP", "outgoing",), (
+        "what is the incoming mail server for Thunderbird",
+        "do I use SMTP to send or receive mail",
+        "what is IMAP used for in my email settings",
+    )),
+])
+def test_mail_guidance(corpus, key, expected, questions):
+    _check(corpus, key, expected, questions, MAIL_OTHERS)
