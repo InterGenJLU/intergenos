@@ -89,6 +89,15 @@ def test_automatic_login_explains_access_and_what_stays_locked(router, question)
     "How do I log in automatically with SSH?",
     "How do I turn off automatic login?",
     "How do I unlock my screen without a password?",
+    "can guest sign in without a password",
+    "can the guest account sign in without a password",
+    "can guest log in without typing a password",
+    "how can guest sign in without a password",
+    "how do i enable automatic login for guest",
+    "how do i turn on automatic login for another account",
+    "can another user sign in without a password",
+    "can anyone sign in without a password",
+    "can my child sign in without a password",
 ])
 def test_other_account_questions_are_not_instructions_to_enable_automatic_login(router, question):
     entry, _ = router._howto.retrieve(question)

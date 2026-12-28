@@ -439,7 +439,10 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "igos-assistant-mail": (r"e-?mails?|mails?|inbox", r"set\s?up|configure|server|address|thunderbird|write|draft|reply|password|spam|account|program|app|application"),
     "users-automatic-login": (
         r"auto(?:matic)?[ -]?(?:log|sign)[ -]?in|(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password)",
-        r"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|disable|stop|off"),
+        # The steps are for the asker's own account; whether somebody else gets in is another question.
+        r"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|disable|stop|off|"
+        r"guests?|visitors?|another|others?|(?:any|some|every)(?:one|body)|child(?:ren)?|kids?|son|daughter|wife|husband|"
+        r"partner|parents?|mother|father|mom|dad|brother|sister|friends?|room-?mates?"),
     "users-groups-password": (
         r"groups?|username|(?:chang(?:e|ing)|(?:re)?set(?:ting)?|update|replace)\b.*\bpasswords?|passwords? (?:change|reset)",
         r"root|wi-?fi|wireless|e-?mail|browser|generate|strong|router|network|website|saved|"
