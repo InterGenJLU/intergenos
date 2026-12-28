@@ -83,5 +83,19 @@
     "answer": "There's no single \"Device Manager\" window, but the same information is easy to reach. GNOME **Settings → System → About** shows your core hardware, and **Disks** (gnome-disk-utility) covers storage. For a full device list, the terminal gives you exactly what Device Manager shows: PCI devices (`lspci`) and USB devices (`lsusb`). Tell me what device you're checking on and I'll run the right one.",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
+  },
+  {
+    "id": "switch-steam-proton",
+    "domain": "switcher",
+    "triggers": [
+      "what is Proton for in Steam",
+      "how do I get started playing Windows games",
+      "how do I run Windows games on InterGenOS",
+      "does Steam run Windows games",
+      "what does Steam Play use Proton for"
+    ],
+    "answer": "In **Steam**, look for the game in your library. **Proton** helps games made for Windows run on Linux, and Steam manages its own Proton downloads. Compatibility varies by game. If you need Steam, the helper package is installed with `sudo pkm install steam` and you review the vendor license before continuing.",
+    "doc_source": "packages/extra/gaming/build.sh; packages/extra/steam/package.yml",
+    "requires": []
   }
 ]

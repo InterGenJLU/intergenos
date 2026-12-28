@@ -195,3 +195,43 @@ MAIL_OTHERS = (
 ])
 def test_mail_guidance(corpus, key, expected, questions):
     _check(corpus, key, expected, questions, MAIL_OTHERS)
+
+
+DESKTOP_OTHERS = (
+    "open my downloads folder",
+    "switch the keyboard to french",
+    "turn the display off now",
+    "show me my login name",
+    "how do i sign a pdf document",
+    "how do i close a frozen game",
+    "what is a tab in a terminal",
+    "how do i import bookmarks from chrome",
+    "change the desktop accent colour",
+    "what happens if i delete an account",
+)
+
+
+@pytest.mark.parametrize("key, expected, questions", [
+    ("everyday-reopen-tab", ("History", "Recently Closed Tabs",), (
+        "how do I get a closed browser tab back",
+        "how do I reopen the tab I just closed",
+        "where are my recently closed tabs in Firefox",
+    )),
+    ("desktop-switch-users", ("Switch User",), (
+        "how can I switch accounts without logging out",
+        "how do I swap between users without signing out",
+        "how do I change users without closing my apps",
+    )),
+    ("desktop-compose-accents", ("Compose Key", "é",), (
+        "how can I type French accents with my keyboard",
+        "how do I type accents with the compose key",
+        "how can I type an e with an acute accent",
+    )),
+    ("switch-steam-proton", ("Steam", "Proton",), (
+        "how do I play Windows games using Steam",
+        "what is Steam Proton for",
+        "how can I run Windows games on this computer",
+    )),
+])
+def test_desktop_guidance(corpus, key, expected, questions):
+    _check(corpus, key, expected, questions, DESKTOP_OTHERS)

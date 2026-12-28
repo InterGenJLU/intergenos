@@ -239,5 +239,19 @@
     "answer": "In **Thunderbird**, use **IMAP** for incoming mail to keep messages and folders in sync with the server. **POP3** is another incoming option if your provider offers it. **SMTP** sends outgoing mail. Check your provider’s settings for the exact server names, ports and connection security.",
     "doc_source": "Thunderbird omni.ja, accountSetup.js and accountcreation/accountHub.ftl",
     "requires": []
+  },
+  {
+    "id": "everyday-reopen-tab",
+    "domain": "everyday-programs",
+    "triggers": [
+      "how can I get back a tab I just closed",
+      "how do I reopen a closed tab in Firefox",
+      "where are recently closed tabs",
+      "how can I undo closing a browser tab",
+      "can I bring back a tab I closed"
+    ],
+    "answer": "In **Firefox**, open **History → Recently Closed Tabs** and choose the page you want. For the most recent one, right-click a tab and choose **Reopen Closed Tab**.",
+    "doc_source": "Firefox browser/omni.ja, menubar.ftl, tabContextMenu.ftl and browser.xhtml",
+    "requires": []
   }
 ]

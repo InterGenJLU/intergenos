@@ -130,7 +130,10 @@
       "how do I switch users",
       "how do I switch to another account",
       "how do I switch to a different user without signing out",
-      "how can I switch between user accounts"
+      "how can I switch between user accounts",
+      "how do I swap between accounts without logging out",
+      "how do I switch users without closing my apps",
+      "how can someone else sign in while I stay logged in"
     ],
     "answer": "Open the menu at the top right of the desktop, click the power button and choose **Switch User…**. Pick the other account and sign in, leaving your apps open in your own session. The option appears only when there are multiple users and switching is allowed.",
     "doc_source": "GNOME Shell 49, Power Off menu and Switch User",
@@ -393,6 +396,19 @@
     ],
     "answer": "Open **Settings → Sound**. **Alert Sound** is the short sound the desktop makes when something needs you: choose another one there, or **None** to have it quiet.\n\nA beep in the terminal has its own switch: in the terminal's menu open **Preferences**, choose your profile and turn off **Terminal bell**.",
     "doc_source": "GNOME Settings 49, Sound; GNOME Terminal preferences",
+    "requires": []
+  },
+  {
+    "id": "desktop-compose-accents",
+    "domain": "desktop",
+    "triggers": [
+      "how do I type French accents on this keyboard",
+      "how can I type a letter with an accent using the compose key",
+      "how do I type an acute accent on e",
+      "how do I use a compose key to type accents"
+    ],
+    "answer": "Open **Settings → Keyboard → Compose Key** and choose a key you can spare. To type **é**, press and release your Compose key, then type an apostrophe and the letter **e**.",
+    "doc_source": "GNOME Settings keyboard panel; X11 locale en_US.UTF-8 Compose table",
     "requires": []
   }
 ]
