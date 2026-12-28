@@ -1,6 +1,6 @@
 name: yarl
 version: "1.25.1"
-release: 2  # r2: pip install adds --ignore-installed — populated-chroot rebuild empty-archive class sweep (DFB-01/02, 2026-07-19).
+release: 3  # r3: yarl 1.25.1 supplies query_to_pairs for aiohttp 3.14.4 so the InterGen web server can start.  # r2: pip install adds --ignore-installed — populated-chroot rebuild empty-archive class sweep (DFB-01/02, 2026-07-19).
 description: Yet another URL library
 license: Apache-2.0
 homepage: https://github.com/aio-libs/yarl
