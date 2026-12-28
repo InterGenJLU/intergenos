@@ -43,7 +43,8 @@ from pkm.output import NORMAL, QUIET, Reporter  # noqa: E402
 
 NAME = "widget"
 FILES = 40
-ENTRIES = FILES + 1          # the payload files and the archive's .PKGINFO
+DIRECTORIES = ("usr", "usr/share", f"usr/share/{NAME}")
+ENTRIES = FILES + len(DIRECTORIES) + 1  # including .PKGINFO
 
 
 def _make_archive(path):
@@ -52,6 +53,13 @@ def _make_archive(path):
     for index in range(FILES):
         members[f"usr/share/{NAME}/f{index:03d}"] = b"x" * 64
     with tarfile.open(path, "w:gz") as tf:
+        # tarfile can filter a directory again to restore its attributes.
+        # Even two actual headers for one path would count separately.
+        for rel in DIRECTORIES:
+            directory = tarfile.TarInfo(rel)
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            tf.addfile(directory)
         for rel, data in members.items():
             info = tarfile.TarInfo(rel)
             info.size = len(data)

@@ -1229,9 +1229,15 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
         # os.path.relpath handles the ../ chain correctly.
         return os.path.relpath(target_stripped, member_dir or ".")
 
+    def counted_members(members):
+        # Count headers, not calls to the filter. tarfile can filter a
+        # directory again when restoring its attributes after extraction.
+        for member in members:
+            yield member
+            if writing is not None:
+                writing.advance(1)
+
     def member_filter(member, path):
-        if writing is not None:
-            writing.advance(1)
         # The path this member lands at, BEFORE anything else reads its name:
         # the exclusion test below, the rename, the link handling and the
         # data filter all see this one path (_member_target_path), and so do
@@ -1429,7 +1435,8 @@ def _safe_extract_tar(archive_path, dest, exclude_paths=None, usrmerge_root=None
                 for rel in sorted(modes, key=lambda path: path.count("/")):
                     _prepare_directory(root, rel, modes[rel], recorded_dirs)
             writing = _count(counted_as, total=len(members))
-            tf.extractall(path=str(dest), filter=member_filter)
+            tf.extractall(path=str(dest), members=counted_members(members),
+                          filter=member_filter)
             _restore_symlink_target_modes(members, dest)
             if writing is not None:
                 writing.close(writing.DONE)
