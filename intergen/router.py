@@ -86,6 +86,7 @@ from intergen.reference import WRONG_PKG_MANAGERS, ReferenceIndex
 from intergen.request_asked import (TELL_IT_AGAIN, asks_of_another, asks_how_this_machine_went_off, asks_to_be_told_again,
                                     asks_to_look_again)
 from intergen import disk_usage as _disk_usage
+from intergen import graphics_memory
 from intergen import tool_process
 from intergen import package_questions as _package_questions
 from intergen import package_wishes as _package_wishes
@@ -19712,6 +19713,12 @@ class ConversationRouter(RouterInterface):
         # CONVERSATION. It is not a machine probe; leave it to its own carriers.
         if _DA_CONVERSATION_MEMORY_RE.search(text):
             return None
+        # The graphics card's memory is not the machine's.
+        graphics = graphics_memory.answer(text)
+        if graphics is not None:
+            return self._direct_answer_result(
+                user_input, graphics, "graphics_memory", "local", t0,
+                linkage=AnswerLinkage(kind="code", renderer="sysfs_probe"), deliver=deliver)
         # A memory ask about one process/app is not a question about the
         # machine's memory; decline rather than answer it system-wide.
         if _DA_MEMORY_RE.search(text) and _DA_MEMORY_SCOPE_GUARD_RE.search(text):
