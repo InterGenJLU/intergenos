@@ -88,6 +88,25 @@ def test_a_successful_rebuild_succeeds(tmp_path):
     assert "boot-chain refresh complete" in r.stderr
 
 
+def test_a_queued_kernel_owns_the_boot_refresh(tmp_path):
+    marker = tmp_path / "kernel-ran"
+    hook = tmp_path / "kernel-hook"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\nexit 0\n")
+    hook.chmod(0o755)
+    env = {
+        "PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+        "KERNEL_HOOK": str(hook),
+        "INTEL_UCODE_HOOK_LOG": str(tmp_path / "hook.log"),
+        "PKM_PACKAGE_ROOT": "/", "PKM_KERNEL_PENDING": "1",
+    }
+    result = subprocess.run(["/bin/bash", str(POST_INSTALL)], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists(), "the kernel hook ran before its queued package"
+    assert len(result.stderr.splitlines()) == 1, result.stderr
+    assert "linux-kernel is still to come" in result.stderr
+
+
 def test_the_refusal_status_is_the_signing_helpers():
     helper = HELPER.read_text()
     assert "\nMOK_REFUSED_EXIT=77\n" in helper

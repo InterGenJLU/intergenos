@@ -99,6 +99,16 @@ class PackageHookEnvironmentTest(unittest.TestCase):
     def test_helpers_still_never_receive_it(self):
         self.assertNotIn(PASS_VAR, installer_mod.HELPER_ENV_ALLOWLIST)
 
+    def test_upgrade_metadata_reaches_only_the_package_hook(self):
+        rc, env = self._fire({"PKM_KERNEL_PENDING": "1",
+                              "MOK_ASK_TIMEOUT": "900",
+                              "PATH": "/usr/bin:/bin"})
+        self.assertEqual(rc, 0)
+        self.assertIn("PKM_KERNEL_PENDING=1", env.splitlines())
+        self.assertIn("MOK_ASK_TIMEOUT=900", env.splitlines())
+        self.assertNotIn("PKM_KERNEL_PENDING", installer_mod.HELPER_ENV_ALLOWLIST)
+        self.assertNotIn("MOK_ASK_TIMEOUT", installer_mod.HELPER_ENV_ALLOWLIST)
+
 
 def _build_archive(tmp, name, version, hook_body):
     staging = Path(tmp) / f"b-{name}"

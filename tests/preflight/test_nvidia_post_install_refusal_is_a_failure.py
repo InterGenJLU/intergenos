@@ -96,6 +96,35 @@ def fire(tmp_path, *, rebuild_rc=0, kernel_hook_rc=0, with_key=False,
     return proc, rebuild_ran, kernel_ran
 
 
+def test_a_queued_kernel_owns_modules_and_boot_image(tmp_path):
+    marker = tmp_path / "kernel-ran"
+    kernel_hook = stub(tmp_path / "kernel-hook",
+                       f"touch {marker}\nexit 0\n")
+    hooks = tmp_path / "hooks"
+    stub(hooks / "check-hardware.sh", "exit 0\n")
+    stub(hooks / "rebuild-modules",
+         f"touch {tmp_path / 'rebuild-ran'}\nexit 1\n")
+    mok = tmp_path / "mok-helper"
+    mok.write_text(f"MOK_KEY={tmp_path / 'absent-key'}\n"
+                   f"MOK_CERT={tmp_path / 'absent-cert'}\nMOK_REFUSED_EXIT=77\n")
+    env = {
+        "PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+        "NVIDIA_HOOK_LOG": str(tmp_path / "nvidia.log"),
+        "NVIDIA_HOOK_DIR": str(hooks),
+        "KERNEL_HOOK": str(kernel_hook),
+        "MOK_HELPER": str(mok),
+        "PKM_PACKAGE_ROOT": "/", "PKM_KERNEL_PENDING": "1",
+    }
+    result = subprocess.run(["/bin/bash", str(POST_INSTALL)], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists(), "the boot-image hook ran before the queued kernel"
+    assert not (tmp_path / "rebuild-ran").exists(), "modules rebuilt before the queued kernel"
+    assert sum("linux-kernel is still to come" in line
+               for line in result.stderr.splitlines()) == 1, result.stderr
+    assert "running kernel keeps its current modules" in result.stderr
+
+
 @needs_build_tree
 class TestTheDriverPostInstall:
 
