@@ -69,7 +69,7 @@ Mere claims route to the standard 48-hour triage and are likely closed without a
 | **Within 12 hours** | Revocation published + new keyring package available |
 | **Simultaneous with revocation** | Public disclosure — no embargo, no delay |
 
-**Target:** Within 24 hours of the incident, users who follow the advisory can install the new keyring and revoke trust in the compromised key. `pkm update` alone refreshes the package index.
+**Target:** Within 24 hours of the incident, users can replace the keyring and stop trusting the compromised key. Check the replacement fingerprint through an independent trusted source and follow the verified recovery advisory. Running `pkm update` alone refreshes the package index.
 
 ### Advisory content
 - Fingerprint of compromised key
