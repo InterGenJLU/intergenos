@@ -22884,13 +22884,15 @@ class ConversationRouter(RouterInterface):
             return answer("Which file do you mean? Please give its full name, including the extension.")
         if self._turn_forbids_tools:
             return answer("I didn't search your files, because this request rules that out.")
-        tool, name, place = action
-        # A folder listing or a file read earlier marks the conversation. The
-        # request itself names one file, so the lookup and the read still run,
-        # through the gates, which see the watermark. A removal is offered
-        # behind it only for a name the person typed in this request, never for
-        # one the turn took from an earlier answer.
-        if (tool == "remove" and self._own_ask_provenance() is not Provenance.USER_DIRECT
+        transfer = action if isinstance(action, files.FileTransfer) else None
+        if transfer:
+            tool, name, place = transfer.verb, transfer.name, transfer.place
+        else:
+            tool, name, place = action
+        changes_file = transfer is not None or tool in ("remove", "permanent")
+        # A listing or an earlier read marks the conversation. Any change
+        # still needs the file name in the person's own request.
+        if (changes_file and self._own_ask_provenance() is not Provenance.USER_DIRECT
                 and self._text_as_typed(user_input) is None):
             return answer("Which file do you mean? Please type its full name, including the extension.")
         target = files.file_named(self, name, place)
@@ -22898,16 +22900,43 @@ class ConversationRouter(RouterInterface):
             return answer(target)
         path = str(target)
         shown = quoted(path)
-        if tool == "remove":
-            command = shlex.join(["rm", "--", path])
+        if changes_file:
             # The lookup can mark a result as coming from outside. Keep
             # that watermark for the offer check and for the confirmation.
-            if (target.name != name or not re.fullmatch(r"/[\w./ -]+", path)
-                    or classify_command(command) is not SafetyTier.CONFIRM):
-                return answer(f"I found {shown}, but I couldn't offer its removal. Nothing was deleted.")
+            try:
+                owned = target.stat().st_uid == os.getuid()
+            except OSError:
+                owned = False
+            if not owned or target.name != name or not re.fullmatch(r"/[\w./ -]+", path):
+                if not transfer:
+                    return answer(f"I found {shown}, but I couldn't offer its removal. Nothing was deleted.")
+                return answer(f"I couldn't verify the exact file {shown}. Nothing was deleted or changed.")
+            if transfer:
+                destination = transfer.destination(target)
+                if isinstance(destination, str):
+                    return answer(destination)
+                # Treat the destination as one file even if it becomes a
+                # directory. Report a collision even after a delayed yes.
+                argv = ["cp", "-T", "-P"] if tool == "copy" else ["mv", "-T"]
+                if transfer.overwrite:
+                    argv.append("--remove-destination" if tool == "copy" else "--update=all")
+                else:
+                    argv.append("--update=none-fail")
+                command = shlex.join([*argv, "--", path, str(destination)])
+                label = f"{tool.capitalize()} {shown} to {quoted(str(destination))}"
+                if transfer.overwrite:
+                    label += " and replace the destination file if it exists"
+            elif tool == "permanent":
+                command = shlex.join(["rm", "--", path])
+                label = f"Permanently delete the file {shown}"
+            else:
+                command = shlex.join(["gio", "trash", "--", path])
+                label = f"Move the file {shown} to the Trash"
+            if classify_command(command) is not SafetyTier.CONFIRM:
+                return answer(f"I couldn't offer that change to {shown}. Nothing was changed.")
             return self._offer_the_file_act({
                 "tool": "run_command", "args": None, "display": command,
-                "label": f"Permanently delete the file {shown}"}, typed, t0)
+                "label": label}, typed, t0)
 
         if tool == "open":
             if target.suffix.lower() not in (".txt", ".md", ".csv", ".rst", ".py"):

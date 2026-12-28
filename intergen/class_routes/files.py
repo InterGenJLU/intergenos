@@ -24,7 +24,8 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from dataclasses import replace
+import stat
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -423,14 +424,79 @@ def _search_folder(place: str) -> Path | None:
 
 # A bare name carries no directory. Resolve it only when the whole request
 # supplies one file and an operation. An explicit path stays with its own tool.
+_FOLDER_NAME = r"downloads|documents|desktop|music|pictures|videos"
 _ACTION_PLACE = (r"(?:in|from|on) (?:my |the )?(?:home (?:folder|directory)|"
-                 r"computer|downloads|documents|desktop|music|pictures|videos)(?: folder| directory)?")
+                 rf"computer|{_FOLDER_NAME})(?: folder| directory)?")
+_VISIBLE_NAME = rf'(?:\w[\w.-]*\.(?:{_ENDINGS})|"\w[\w .-]*\.(?:{_ENDINGS})")'
 _BARE_ACTION = _form(
-    r"(?P<verb>open|read|show(?: me)?|summari[sz]e|delete|remove) "
-    rf"(?:(?:my|the) )?(?:file (?:(?P<before>{_ACTION_PLACE}) )?(?:called |named )?)?"
-    rf'(?P<name>[\w][\w.-]*\.(?:{_ENDINGS})|"[\w][\w .-]*\.(?:{_ENDINGS})"|notes)'
-    rf"(?: (?P<after>{_ACTION_PLACE}))?"
-    r"(?: (?P<reason>to free up (?:disk )?space|because my disk is full))?")
+    r"(?P<permanent>permanently )?(?P<verb>open|read|show(?: me)?|summari[sz]e|delete|remove) "
+    rf"(?:(?:my|the) )?(?P<old>old )?(?:file (?:(?P<before>{_ACTION_PLACE}) )?(?:called |named )?)?"
+    rf"(?P<name>{_VISIBLE_NAME}|notes)(?P<suffix> file)?"
+    rf"(?: (?P<after>{_ACTION_PLACE}))?(?P<last> permanently)?"
+    r"(?P<reason> (?:to free up (?:disk )?space|because my disk is full)"
+    r"|,? (?:because )?I (?:don['’]t|do not) need it (?:anymore|any more))?")
+
+_SOURCE_NAME = (rf"(?:(?:my|the) )?(?:file (?:called |named )?)?(?P<name>{_VISIBLE_NAME})"
+                rf"(?: file)?(?: (?:from|in|on) (?:my |the )?(?P<source>home|{_FOLDER_NAME})(?: folder| directory)?)?")
+_DEST_FOLDER = rf"(?:my |the )?(?P<folder>home|{_FOLDER_NAME})(?: folder| directory)?"
+_TRANSFER = _form(
+    rf"(?P<verb>rename|move|copy) {_SOURCE_NAME} (?:to|into|as) "
+    rf"(?:(?P<new>{_VISIBLE_NAME})|{_DEST_FOLDER}(?: as (?P<as_name>{_VISIBLE_NAME}))?)"
+    r"(?P<replace>(?:,? and |, | [—-] )(?:"
+    r"(?:replace|overwrite) (?:it|the (?:existing file|one (?:that['’]s )?already there))"
+    rf"|if (?P<existing>{_VISIBLE_NAME}) already exists,? (?:overwrite|replace) it))?")
+
+
+@dataclass(frozen=True)
+class FileTransfer:
+    verb: str
+    name: str
+    place: str
+    new_name: str
+    folder: str
+    overwrite: bool
+
+    def destination(self, source: Path) -> Path | str:
+        """Use the source's own directory for a new name, or the named desktop folder."""
+        try:
+            folder = _search_folder(self.folder) if self.folder else source.parent
+            if folder is None:
+                return f"I couldn't find a visible {self.folder.capitalize()} folder inside your home folder."
+            path = folder / self.new_name
+            if (not re.fullmatch(r"/[\w./ -]+", str(path)) or path.is_relative_to(_state_folder())
+                    or path.name.startswith(("tool-dispatch.jsonl", "glass.jsonl"))):
+                return "I couldn't verify that destination. Nothing was changed."
+            if path == source:
+                return "That is the same file. Please give a different name or folder."
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                return path
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.getuid() or path.resolve() != path):
+                return "I couldn't verify the destination as one regular file of yours. Nothing was changed."
+            if not self.overwrite:
+                return (f"{asked.quoted(str(path))} already exists. Please give another name "
+                        "or say explicitly that you want to replace it.")
+            return path
+        except (OSError, RuntimeError, ValueError):
+            return "I couldn't verify that destination. Nothing was changed."
+
+
+def _transfer(text: str) -> FileTransfer | None:
+    match = _TRANSFER.fullmatch(text)
+    if not match:
+        return None
+    verb = match["verb"].lower()
+    name = match["name"].strip('"')
+    folder = (match["folder"] or "").lower()
+    new = (match["new"] or match["as_name"] or name).strip('"')
+    if verb == "rename" and folder:
+        return None
+    if match["existing"] and match["existing"].strip('"') != new:
+        return None
+    return FileTransfer(verb, name, (match["source"] or "home").lower(), new, folder,
+                        bool(match["replace"]))
 
 
 _ABOUT_FILE = _form(
@@ -482,10 +548,11 @@ def file_follow_up(text: str) -> bool:
 
 def answered_file(question: str, response: str) -> bool:
     action = named_action(question)
-    return bool(action and action[0] != "remove" and response.startswith("`" + str(Path.home()) + "/"))
+    return bool(isinstance(action, tuple) and action[0] in ("read_file", "analyze_file", "open")
+                and response.startswith("`" + str(Path.home()) + "/"))
 
 
-def named_action(text: str) -> tuple[str, str, str] | None:
+def named_action(text: str) -> tuple[str, str, str] | FileTransfer | None:
     # Keep the complete request for a removal. A conversational opening
     # can introduce a new read, never an action on the previous file.
     lead = _NEXT.match(text)
@@ -493,6 +560,8 @@ def named_action(text: str) -> tuple[str, str, str] | None:
         text = text[lead.end():]
     if about := _ABOUT_FILE.fullmatch(text):
         return "analyze_file", about["name"], "home"
+    if transfer := _transfer(text):
+        return transfer
     match = _BARE_ACTION.fullmatch(text)
     if not match:
         return next(((step, found["name"].strip('"'), "home") for form, step in _OF_A_FILE if (found := form.fullmatch(text))), None)
@@ -502,14 +571,17 @@ def named_action(text: str) -> tuple[str, str, str] | None:
         return None
     place = "home"
     if location := match["before"] or match["after"]:
-        folder = re.search(r"\b(downloads|documents|desktop|music|pictures|videos)\b", location.lower())
+        folder = re.search(rf"\b({_FOLDER_NAME})\b", location.lower())
         if folder:
             place = folder[1]
-    if match["reason"] and verb not in ("remove", "delete"):
-        return None
+    permanent = match["permanent"] or match["last"]
     if verb in ("remove", "delete"):
         # Never supply a missing extension to an action that changes a file.
-        return ("remove", name, place) if "." in name else None
+        if "." not in name or (match["old"] and not (match["suffix"] or match["reason"])):
+            return None
+        return ("permanent" if permanent else "remove"), name, place
+    if permanent or match["reason"] or match["old"] or match["suffix"]:
+        return None
     if verb == "open" and "." in name:
         return "open", name, place
     if "." not in name and not re.search(r"\bmy notes\b", text, re.I):

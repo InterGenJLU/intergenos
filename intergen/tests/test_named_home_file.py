@@ -88,14 +88,16 @@ def test_read_and_summary_keep_the_file_and_its_path(home, monkeypatch, question
 
 @pytest.mark.parametrize("locked", (True, False))
 @pytest.mark.parametrize("reply", ("yes", "no"))
-def test_deletion_needs_the_exact_path_then_confirmation(home, monkeypatch, reply, locked):
+@pytest.mark.parametrize("permanent", (True, False))
+def test_deletion_needs_the_exact_path_then_confirmation(home, monkeypatch, reply, locked, permanent):
     router, reads, cards = _walk(locked, monkeypatch)
     target = home / "Downloads/holiday.zip"
-    answer = router.route("delete holiday.zip")
+    answer = router.route(("permanently " if permanent else "") + "delete holiday.zip")
     assert str(target) in answer.text and len(reads) == 1 and not cards
-    assert "permanent" in answer.text.lower()
+    assert ("permanent" if permanent else "trash") in answer.text.lower()
     offer = router._conv.pending_action_offer
-    assert offer and shlex.split(offer[0]) == ["rm", "--", str(target)]
+    command = ["rm"] if permanent else ["gio", "trash"]
+    assert offer and shlex.split(offer[0]) == [*command, "--", str(target)]
     router.route(reply, review_callback=lambda call, decision: cards.append(call) or "deny")
     assert not router._conv.pending_action_offer and len(reads) == 1
     assert [call.arguments for call in cards] == ([{"command": offer[0]}] if reply == "yes" else [])
@@ -187,8 +189,8 @@ def test_a_typed_name_behind_a_listing_is_offered_and_waits_for_the_card(home, m
     router.route(earlier)
     answer = router.route("delete holiday.zip")
     offer = router._conv.pending_action_offer
-    assert str(target) in answer.text and "permanent" in answer.text.lower() and not cards
-    assert offer and shlex.split(offer[0]) == ["rm", "--", str(target)]
+    assert str(target) in answer.text and "trash" in answer.text.lower() and not cards
+    assert offer and shlex.split(offer[0]) == ["gio", "trash", "--", str(target)]
     router.route(reply, review_callback=lambda call, decision: cards.append(call) or "deny")
     assert [call.arguments for call in cards] == ([{"command": offer[0]}] if reply == "yes" else [])
     assert target.read_bytes() == b"unchanged" and not router._conv.pending_action_offer
