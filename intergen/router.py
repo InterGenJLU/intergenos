@@ -13876,10 +13876,16 @@ class ConversationRouter(RouterInterface):
             return False
         # HOW TO MAKE ROOM IS NO QUESTION OF WHAT TAKES THE SPACE. "How do I free up disk space on my laptop" was named one by its
         # last words, and where the model has tools it answered in the text's place with an offer to read the free space.
-        from intergen.howto import MAKES_ROOM
-        if (claim.stage == "explain" and claim.act and claim.act[0] == "how_to_answer" and claim.act[4][0] == "entry"
-                and claim.act[4][1].id in MAKES_ROOM):
-            return False
+        from intergen.howto import MAKES_ROOM, lists_the_question
+        if (claim.stage == "explain" and claim.act and claim.act[0] == "how_to_answer"
+                and claim.act[4][0] == "entry"):
+            entry = claim.act[4][1]
+            if entry.id in MAKES_ROOM:
+                return False
+            # Free disk space cannot tell a person how large the model download is.
+            if (row.number == 3 and entry.id == "igos-model-space" and entry.action is None
+                    and lists_the_question(entry, turn.user_input)):
+                return False
         if (dispatch.margin < route_dispatch.LEAST_MARGIN
                 and claim.stage not in (THE_MODELS_OWN_WORDS,
                                         THE_SUBJECTS_READING, THE_ACT_CARD)):
@@ -16301,6 +16307,10 @@ class ConversationRouter(RouterInterface):
         assistant_actor = (getattr(self, "_turn_asks_what_the_assistant_does",
                                    False)
                            or _asks_what_the_assistant_does(turn.user_input))
+        # "What AI model do you run?" asks for the model guide. Only an
+        # exact description with no action can answer for the assistant here.
+        description = self._listed_description(turn.user_input) if assistant_actor else None
+        model_guide = description is not None and description.id == "igos-assistant-models"
         # In "it says some packages are held back", the pronoun names
         # the source of the message. The message supplies its own subject.
         carried = turn.carried_subject
@@ -16334,7 +16344,7 @@ class ConversationRouter(RouterInterface):
             (False, (), (), None) if (text_only or carried or told_again or turn.forget_in_compound
                                       or compound or turn.live_beside
                                       or turn.web_clauses or turn.change_step
-                                      or assistant_actor)
+                                      or (assistant_actor and not model_guide))
             else self._explain_reading(turn.user_input))
         # A request to look that up in the manual and a last setup
         # check each need the guide immediately before this turn.
@@ -20989,7 +20999,8 @@ class ConversationRouter(RouterInterface):
         if token in _CMD_Q_STOPWORDS:
             return None
         # "Does pkm have a window" asks what it does: the word behind its name is the verb of the question, no command.
-        if token in _VERBS_OF_A_QUESTION and _WHAT_PKM_DOES_RE.search(text):
+        if _WHAT_PKM_DOES_RE.search(text) and (
+                token in _VERBS_OF_A_QUESTION or self._listed_description(text) is not None):
             return None
         from intergen.howto import asks_package_sources
         if asks_package_sources(text):
@@ -24374,6 +24385,24 @@ class ConversationRouter(RouterInterface):
         return (self._explain_performed(user_input, answer, offer_action=offer_action),
                 prior)
 
+    def _listed_description(self, question: str):
+        """An exact question about package features, requirements or defaults.
+
+        A figure the installation needs is not a reading of current memory.
+        Never take an action or a nearby wording ahead of a real reading.
+        """
+        if not (_WHAT_PKM_DOES_RE.search(question)
+                or re.match(r"(?:how much|wh(?:at|ich))\b.*\b(?:ram|memory|space|model|preinstalled)\b",
+                            question, re.I)):
+            return None
+        lookup = getattr(getattr(self, "_howto", None), "own_question", None)
+        entry = lookup(question) if lookup else None
+        if entry and entry.action is None and (
+                entry.domain == "pkm" or entry.id in {
+                    "igos-requirements", "igos-applications", "igos-assistant-models", "igos-model-space"}):
+            return entry
+        return None
+
     def _explain_reading(self, user_input: str
                          ) -> "tuple[bool, tuple, tuple, tuple | None]":
         """What _try_explain knows before it writes anything: (prior, records,
@@ -24407,6 +24436,12 @@ class ConversationRouter(RouterInterface):
         if asked_after and _asks_how(asked_after):
             normalized = asked_after
         prior = bool(_asks_how(normalized))
+        listed = self._listed_description(normalized)
+        if listed is not None:
+            return prior, (("path_entry", ("retrieval",), (
+                ("store", "howto"), ("query", normalized), ("backend", "listed"),
+                ("admitted", True), ("entry", listed.id), ("score", 1.0), ("prior", prior))),), (), (
+                "entry", listed, 1.0, None)
         # A field requested for a report is a general question, but a
         # verified reference answer can give it without reading the machine.
         from intergen.howto import lists_the_question, named_outright
