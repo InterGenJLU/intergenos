@@ -447,6 +447,7 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "igos-open-source": (r"open source|source code|free software|licen[cs]e", r"firefox|windows|game|driver|video|music|image|photo|library|my code"),
     "igos-bug-report": (r"bugs?|submit an issue|report a problem", r"security|private|vulnerabilit\w*|firefox|thunderbird|browser|game|crash report|write"),
     "pkm-how-do-i-install-a-deb-file": (r"debs?|debian packages?|apt", r"history|ubuntu|debian system|repository|sources?"),
+    "pkm-why-administrator-rights": (r"why|root|sudo|passwords?|admin|administrators?|permissions?|rights|privileges?|authori[sz]ation", r"install \w+$"),
     "pkm-what-s-the-difference-between-snap-flatpak-and-a": (r"snap|snapd|flatpaks?|snaps", r"picture|photo|window|screen|screenshot|sound|camera|snap to|layout"),
     "igos-init-system": (r"init|systemd|service manager|starts the system services", r"restart|stop|disable|failed|timer|script|enable|start a|logs?|slow"),
     "igos-desktop-session": (r"desktop environment|gnome|wayland|x11|kde|desktop does intergenos use", r"switch|chang\w*|install|remove|themes?|wallpaper|version|crash\w*|extensions?|shortcut|screenshots?|remote|running now"),
