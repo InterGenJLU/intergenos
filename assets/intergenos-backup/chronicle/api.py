@@ -506,16 +506,28 @@ def _handle_conn(engine, conn):
     and a restore are not the same question. The request is parsed first and
     nothing is dispatched until the verb has been authorized, so reading the
     line grants nothing.
+
+    Whoever is not yet authorized is held to a size. Root is not: the package
+    manager hands over the name of every file an upgrade replaces, and those
+    of a whole system are fifty megabytes.
     """
-    buf = b""
+    try:
+        pid, uid = peer_credentials(conn)
+    except OSError as e:
+        # Credentials are the whole basis of the decision. If they cannot be
+        # read, there is no safe way to proceed — refuse.
+        _send(conn, {"ok": False, "error": f"peer credentials unavailable: {e}"})
+        return
+
+    buf, chunk = bytearray(), b""
     conn.settimeout(30)
     try:
-        while b"\n" not in buf:
+        while b"\n" not in chunk:
             chunk = conn.recv(65536)
             if not chunk:
                 return
             buf += chunk
-            if len(buf) > 8 * 1024 * 1024:
+            if uid != 0 and len(buf) > 8 * 1024 * 1024:
                 _send(conn, {"ok": False, "error": "request too large"})
                 return
         line, _, _ = buf.partition(b"\n")
@@ -528,14 +540,6 @@ def _handle_conn(engine, conn):
     except socket.timeout:
         return
     except OSError:
-        return
-
-    try:
-        pid, uid = peer_credentials(conn)
-    except OSError as e:
-        # Credentials are the whole basis of the decision. If they cannot be
-        # read, there is no safe way to proceed — refuse.
-        _send(conn, {"ok": False, "error": f"peer credentials unavailable: {e}"})
         return
 
     verb = request.get("verb")

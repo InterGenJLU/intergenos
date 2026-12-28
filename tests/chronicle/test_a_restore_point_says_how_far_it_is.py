@@ -8,6 +8,7 @@ ahead of the answer. A caller that does not ask gets the one line it always got,
 so the package manager and the engine can be of different releases.
 """
 
+import contextlib
 import json
 import os
 import socket
@@ -63,8 +64,6 @@ def once_each(numbers):
 def lines_for(eng, **request):
     """Every line the engine sends one caller for one request."""
     ours, theirs = socket.socketpair()
-    ours.sendall(json.dumps({"verb": "capture", "args": {
-        "layer": "restore-point", "scope": eng.footprint, "sync": True}, **request}).encode() + b"\n")
 
     def serve():
         with theirs:
@@ -72,8 +71,14 @@ def lines_for(eng, **request):
 
     work = threading.Thread(target=serve)
     work.start()
+    said = []
     with ours, ours.makefile("rb") as answer:
-        said = [json.loads(line) for line in answer]
+        with contextlib.suppress(BrokenPipeError):  # turned away in the middle of it
+            ours.sendall(json.dumps({"verb": "capture", "args": {
+                "layer": "restore-point", "scope": eng.footprint, "sync": True}, **request}).encode() + b"\n")
+        with contextlib.suppress(ConnectionResetError):  # behind the answer, for the rest of it
+            for line in answer:
+                said.append(json.loads(line))
     work.join(60)
     return said
 
@@ -171,6 +176,21 @@ def test_a_caller_that_reads_nothing_holds_nothing_up():
     with ours, ours.makefile("rb") as answer:
         said = [json.loads(line)["progress"]["done"] for line in answer]
     assert said == list(range(len(said))) and 0 < len(said) < 2000
+
+
+# -- the list of a large upgrade --------------------------------------------
+
+
+@pytest.mark.parametrize("uid, taken", [(0, True), (1000, False)])
+def test_a_long_list_is_taken_from_the_administrator_alone(machine, monkeypatch, uid, taken):
+    """The names of the kernel package's files alone are 7.9 million
+    characters, and an upgrade hands over those of all its packages at once.
+    Anybody else is held to a size, before it is known what they may do."""
+    monkeypatch.setattr(api, "peer_credentials", lambda conn: (os.getpid(), uid))
+    machine.footprint["reason"] = "x" * (24 << 20)
+    [answer] = lines_for(machine)
+    assert answer["ok"] is taken, answer.get("error")
+    assert len(machine.list_versions(paths.LAYER_RESTORE_POINT)) == taken
 
 
 # -- old and new, side by side ----------------------------------------------
