@@ -15,7 +15,9 @@
       "what are the commands to update this system",
       "show me the update commands in a code block with a comment on each",
       "I have updates waiting, how do I apply them",
-      "how do I install the waiting updates"
+      "how do I install the waiting updates",
+      "I've got updates waiting how do I put them on",
+      "how do I apply pending software updates"
     ],
     "answer": "Update installed packages in two explicit steps:\n\n```\nsudo pkm sync            # refresh the signed package index\nsudo pkm upgrade --all   # install available upgrades for installed packages\n```\n\nSync refreshes metadata; it does not install updates. The upgrade uses the synced index and installs newer package builds. To upgrade only selected packages, name them instead of using `--all`, for example `sudo pkm upgrade firefox`. A bare `pkm upgrade` without names or `--all` is refused.",
     "action": {
@@ -39,7 +41,9 @@
       "how to install an application",
       "what's the command to install something",
       "how do I add a program",
-      "how do I get a new app"
+      "how do I get a new app",
+      "what's the actual command for installing something with pkm",
+      "whats the pkm command to install an app"
     ],
     "answer": "Install software with **pkm**:\n\n```\nsudo pkm install <name>   # for example, sudo pkm install htop\n```\n\nSearch the synced index first with `pkm search <term>` if you do not know the package name. pkm installs the package's dependencies too.\n\nProprietary applications such as Chrome and VS Code use **download-helper packages** in the InterGenOS repository. The helper package is distinct from the vendor application it downloads. Follow the vendor license prompt; pkm does not accept the license on your behalf.",
     "doc_source": "docs/users/package-management.md",
@@ -79,10 +83,12 @@
       "how to look for software",
       "what's the command to search packages",
       "is there a package for something",
-      "how do I find out the package name"
+      "how do I find out the package name",
+      "how do I search for an app if I only know what it does",
+      "how do I search for a PDF editor I could install"
     ],
-    "answer": "Search the repositories with **pkm**:\n\n```\npkm search <term>\n```\n\nFor example `pkm search editor` lists matching packages with a short description. Once you know the name, `pkm info <name>` shows the full details.",
-    "doc_source": "wiki packages/package-manager.md",
+    "answer": "Open **Terminal** and search for a word that describes the job. For a PDF editor, try `pkm search pdf` and read the descriptions. Use `pkm info <name>` with a package name from the results to see its details. If you only want to edit a PDF, try **LibreOffice Draw** first.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py; docs/users/desktop-experience.md",
     "requires": [
       "pkm"
     ]
@@ -96,10 +102,12 @@
       "how do I check if a package is installed",
       "what packages do I have",
       "how do I get information about a package",
-      "show package details"
+      "show package details",
+      "what does pkm list actually tell me",
+      "tell me about pkm list and show the command in a code block"
     ],
-    "answer": "List and inspect installed packages with **pkm**:\n\n```\npkm list              # everything installed\npkm info <name>       # full details for one package (version, files, deps)\npkm files <name>      # the files a package owns\n```\n\nTo check whether something specific is installed, `pkm info <name>` succeeds if it's present and tells you it's not otherwise.",
-    "doc_source": "wiki packages/package-manager.md",
+    "answer": "Open **Terminal** and run this to list the packages installed on this machine.\n\n```\npkm list\n```\n\nUse `pkm info <name>` to check one package. Read the result carefully because it can describe a package that is available but not installed. Use `pkm files <name>` for the files an installed package owns.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py; pkm(1)",
     "requires": [
       "pkm"
     ]
@@ -314,7 +322,8 @@
       "where can I download apps",
       "where do I find apps to install",
       "where can I get more apps",
-      "is there something like an app store"
+      "is there something like an app store",
+      "whats the app for getting new software called"
     ],
     "answer": "InterGenOS has no graphical app store; software is managed with the **pkm** command line. To find and install things:\n```\npkm search <term>            # browse the index\npkm info <name>              # details\nsudo pkm install <name>      # install\n```\n`pkm list available` shows everything in the synced index.",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -361,7 +370,10 @@
       "why does pkm require sudo",
       "why does pkm need root privileges",
       "why does pkm need administrator rights",
-      "why are administrator rights needed for pkm"
+      "why are administrator rights needed for pkm",
+      "how do I install htop without sudo",
+      "how can I add an app without using sudo",
+      "why is sudo needed to install a new package"
     ],
     "answer": "Package installation, removal and upgrades change system files and the system package database, so those pkm operations need administrator (root) authorization. In your terminal, use sudo for those operations if your account is authorized. Read-only queries such as `pkm search <term>` and `pkm list installed` do not require sudo. Asking this question has not run a package command.",
     "doc_source": "docs/users/package-management.md; pkm/cli.py",
@@ -532,6 +544,87 @@
     ],
     "answer": "A package is one piece of software in one file, with a list of everything it puts on your computer. Programs come as packages, and so do the parts that programs share. **pkm** installs, updates and removes them, and it checks each one against the project's signed list before it installs it. `pkm list installed` shows what you have.",
     "doc_source": "pkm",
+    "requires": []
+  },
+  {
+    "id": "pkm-install-firefox",
+    "domain": "pkm",
+    "triggers": [
+      "how do I install Firefox on this thing",
+      "how can I get Firefox installed",
+      "how to install the Firefox browser",
+      "how do I install Firefox here"
+    ],
+    "answer": "Press **Super**, type **Firefox** and open it if it appears. Firefox comes with the standard desktop. If it is missing, open **Terminal**, run `sudo pkm sync`, then run `sudo pkm install firefox` and review the proposed installation.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py; docs/users/desktop-experience.md",
+    "requires": []
+  },
+  {
+    "id": "pkm-refresh-index",
+    "domain": "pkm",
+    "triggers": [
+      "do I need to sync the package index before I install something new",
+      "do I have to refresh the software list before installing",
+      "whats the difference between updating the list and updating a program",
+      "when should I refresh the package index",
+      "does pkm sync update my programs"
+    ],
+    "answer": "Open **Terminal** and run `sudo pkm sync` before installing if you have no package index or want the latest list. You can reuse a current index for several installations. Sync only refreshes the list. Use `sudo pkm install <name>` for a new package or `sudo pkm upgrade <name>` for a newer version of an installed one.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py",
+    "requires": []
+  },
+  {
+    "id": "pkm-cache-keep",
+    "domain": "pkm",
+    "triggers": [
+      "how do I clean the pkm cache but keep two versions",
+      "how do I clean the package cache and keep two copies",
+      "can I keep the last two downloads per package",
+      "how can I remove old cached packages but keep the latest two",
+      "what does pkm cache clean --keep 2 do"
+    ],
+    "answer": "Open **Terminal** and run `sudo pkm cache clean --keep 2` to remove older downloaded archives. This keeps up to two archives per package in total, chosen by file modification time. The installed version gets no extra slot. Installed programs stay in place.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py, cmd_cache_clean",
+    "requires": []
+  },
+  {
+    "id": "pkm-package-size",
+    "domain": "pkm",
+    "triggers": [
+      "how do I see how much disk my packages use with sudo",
+      "how much room are my installed programs taking up",
+      "how do I check the installed size of a package",
+      "where can I see how much space a package takes"
+    ],
+    "answer": "In **Terminal**, run `pkm list installed` to find a package name, then `pkm info <name>` to inspect it. Where recorded, `uncompressed_size` is the recorded unpacked size of that package. The list itself gives no disk usage total. These lookups work without `sudo`.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py, cmd_info and cmd_list",
+    "requires": []
+  },
+  {
+    "id": "pkm-update-then-clean",
+    "domain": "pkm",
+    "triggers": [
+      "give me a one-liner that updates my packages and then cleans the cache",
+      "how do I upgrade my packages and then clean the cache",
+      "how do I install updates and clear the package cache in one command",
+      "what command upgrades the system and cleans the pkm cache",
+      "how can I update this system and clean the package cache"
+    ],
+    "answer": "Open **Terminal** and run `sudo pkm sync && sudo pkm upgrade --all && sudo pkm cache clean`. Review each request before confirming. The commands refresh the list, install updates and then remove old cached archives. Each step starts only if the previous one succeeded.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py",
+    "requires": []
+  },
+  {
+    "id": "pkm-removal-options",
+    "domain": "pkm",
+    "triggers": [
+      "which pkm commands should I not use to remove things",
+      "how do I avoid removing too much with pkm",
+      "is pkm autoremove the same as removing one program",
+      "what should I check before I uninstall a package"
+    ],
+    "answer": "Open **Terminal** and use `sudo pkm remove <name>` for one package. Check the proposed changes before accepting, and stop if another program needs it. Avoid forcing removal. For unused dependencies, `pkm autoremove --dry-run` shows what a separate cleanup would remove.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py",
     "requires": []
   }
 ]

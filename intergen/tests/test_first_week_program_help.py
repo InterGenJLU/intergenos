@@ -85,3 +85,83 @@ def test_account_password_cannot_become_a_root_password(corpus):
         assert _entry(corpus, "reset the password on " + who) != "user-how-do-i-change-the-root-password"
     assert _entry(corpus, "how do I change my password") == "users-groups-password"
     assert _entry(corpus, "how do I change the root password") == "user-how-do-i-change-the-root-password"
+
+
+PACKAGES_OTHERS = (
+    "open the firefox browser",
+    "is gimp installed",
+    "uninstall firefox for me",
+    "can i install a new font in my profile",
+    "is my account a member of wheel",
+    "will my old photos be deleted",
+    "how do i clear my browser cache",
+    "how do i list my folders",
+    "how do i turn off the automatic update check",
+    "i need to recover a file from the trash",
+)
+
+
+@pytest.mark.parametrize("key, expected, questions", [
+    ("pkm-search", ("pkm search", "pkm info",), (
+        "how can I search for an app by what it does",
+        "how do I search for a PDF editor to install",
+        "how do I find the package name for an app",
+    )),
+    ("pkm-info-list", ("pkm list", "pkm files", "pkm info",), (
+        "what does pkm list do",
+        "what is the pkm list command for",
+        "how can I list installed packages",
+    )),
+    ("pkm-install", ("sudo pkm install", "helper packages",), (
+        "how can I install an application with pkm",
+        "how do I install a package with pkm",
+        "what's the command to install a package here",
+    )),
+    ("pkm-why-administrator-rights", ("sudo", "administrator",), (
+        "can I install an app without sudo",
+        "how can I install htop without using sudo",
+        "why is sudo needed to install a package",
+    )),
+    ("pkm-where-s-the-app-store", ("pkm", "app store",), (
+        "where do I get new apps",
+        "is there an app store on this computer",
+        "where can I download more apps",
+    )),
+    ("pkm-install-firefox", ("Firefox", "sudo pkm install firefox",), (
+        "how do I install the Firefox browser on this machine",
+        "how do I get Firefox installed here",
+        "how can I install Firefox on this thing",
+    )),
+    ("pkm-refresh-index", ("sudo pkm sync", "sudo pkm upgrade",), (
+        "should I sync the package index before installing",
+        "do I need to refresh my package list before installing software",
+        "what's the difference between updating a program and refreshing the list",
+    )),
+    ("pkm-update-system", ("sudo pkm sync", "sudo pkm upgrade --all",), (
+        "how do I put on the updates that are waiting",
+        "how can I apply pending updates here",
+        "how do I install the updates waiting for me",
+    )),
+    ("pkm-cache-keep", ("sudo pkm cache clean --keep 2", "modification",), (
+        "how do I clear the pkm cache but keep two copies",
+        "how can I clean the package cache and keep two versions",
+        "how do I keep the last two packages in the cache",
+    )),
+    ("pkm-package-size", ("pkm info", "uncompressed_size",), (
+        "how much disk space do my installed programs take up",
+        "how can I check the size of an installed package",
+        "how do I see how much room my packages use",
+    )),
+    ("pkm-update-then-clean", ("sudo pkm sync && sudo pkm upgrade --all && sudo pkm cache clean",), (
+        "how can I upgrade packages and clean the cache afterwards",
+        "how do I update the system and clean the package cache",
+        "what one-liner updates all my packages and cleans the cache",
+    )),
+    ("pkm-removal-options", ("sudo pkm remove", "pkm autoremove --dry-run",), (
+        "what pkm commands should I avoid when removing programs",
+        "which pkm command should I use to avoid removing other packages",
+        "how do I avoid uninstalling too much with pkm",
+    )),
+])
+def test_packages_guidance(corpus, key, expected, questions):
+    _check(corpus, key, expected, questions, PACKAGES_OTHERS)
