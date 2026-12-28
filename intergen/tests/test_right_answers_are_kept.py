@@ -73,6 +73,10 @@ MEANINGS = (
     ("service", "A service is a program that is enabled to start with the system."),
     ("socket", "A socket is one end of a link that is open between two programs."),
     ("zombie process", "A zombie process is a process that has stopped but is still listed."),
+    ("process", "A process is a program that is currently running, and it has its own memory."),
+    ("daemon", "A daemon is a program that is running in the background, waiting for work."),
+    ("firewall", "A firewall is a program that decides which connections are allowed and which are blocked."),
+    ("byte", "A byte is a unit of 8 bits, and it holds one character."),
 )
 ASKED = ("What is a {}?", "what is a {} in an operating system?", "What's a {}", "can you tell me what is a {} in linux?",
          "so what is a {} in computing?", "What does {} mean?")
@@ -100,6 +104,13 @@ def test_what_is_usual_is_no_reading(question, draft):
     ("What is a firewall?", "A firewall is a program that filters traffic. Your firewall is enabled."),
     ("What is a firewall?", "A firewall is a filter, and here it is currently enabled."),
     ("what is a service?", "The cups service is running."),
+    # Behind the meaning, in the same sentence.
+    ("What is a processor?", "A processor is the part that runs programs, and the processor is running at 100%."),
+    ("What is a processor?", "A processor is the part that runs programs and the processor is running at 100%."),
+    ("What is a firewall?", "A firewall is a program that filters traffic, and the firewall is disabled."),
+    ("What is a firewall?", "A firewall is a program that filters traffic; it is currently disabled."),
+    ("What is a battery?", "A battery is a store of energy, and the battery is at 5%."),
+    ("What is a service?", "A service is a program in the background, but the cups service is stopped."),
     # A question about this machine is no question for a meaning.
     ("What is running?", "The cups service is running."),
     ("what is my load?", "The load average is 0.42, 0.37 and 0.30."),

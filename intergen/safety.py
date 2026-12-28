@@ -10031,19 +10031,34 @@ _ANYBODYS_RE = re.compile(
     r"|\byou\s+(?:can|could|may|use|type|run|open|see|want|need|write|start|give)\b", re.IGNORECASE)
 
 
+# Behind the meaning of a word a sentence can go on about this machine: "a processor runs programs, and the processor is at 100%".
+_BEHIND_A_MEANING_RE = re.compile(
+    r"[,;:(]|\s[-–—]+\s|\s(?=(?:since|because|but|which|though|although|while|whereas)\s)"
+    r"|\s(?=(?:and|or|so|yet)\s+(?:(?:right\s+)?now|currently|today|the|it|its|they|their|these|those|this|that|all|no|both|at)\b)", re.IGNORECASE)
+
+
 def _says_what_was_asked_for(sentence: str, request: str) -> bool:
     """A sentence that says what the thing is whose meaning the whole question asks for."""
+    return bool(_meaning_ends(sentence, request))
+
+
+def _meaning_ends(sentence: str, request: str) -> int:
+    """Where the words end that say what the asked thing is, or 0. What the
+    same sentence says behind them is read like any other."""
     asked = _ASKS_WHAT_ONE_IS_RE.fullmatch(request or "")
     if asked is None or _THE_PERSONS_OWN_RE.search(asked.group("word")):
-        return False
-    sentence = _ANYBODYS_RE.sub(" ", sentence)
+        return 0
+    sentence = _ANYBODYS_RE.sub(lambda found: " " * len(found.group(0)), sentence)
     word = re.escape(asked.group("word").lower().removesuffix("es").removesuffix("s"))
     said = re.match(rf"\W*(?:in\s+[\w\s-]{{1,40}},\s+)?(?:an?\s+)?\W*{word}\w{{0,2}}\W*\s+(?:is|are|means?|refers?\s+to)\s+"
                     r"(?:an?|the|any|one|what|when|short\s+for|basically)\b", sentence, re.IGNORECASE)
     if said is None:   # the sentence behind it, "It's the active instance of a program": a figure would be a reading
         said = re.match(r"\W*(?:it(?:['’]s|\s+is)|they(?:['’]re|\s+are))\s+(?:an?|the|basically|simply|like|what)\b(?!.*\d)", sentence, re.IGNORECASE)
-    return said is not None and not re.search(
-        r"\b(?:your|you|here|intergenos|this\s+(?:machine|computer|system|laptop|pc))\b", sentence, re.IGNORECASE)
+    if said is None or re.search(
+            r"\b(?:your|you|here|intergenos|this\s+(?:machine|computer|system|laptop|pc))\b", sentence, re.IGNORECASE):
+        return 0
+    behind = _BEHIND_A_MEANING_RE.search(sentence, said.end())
+    return behind.start() if behind else len(sentence)
 
 
 def _usual_figure(sentence: str, request: str) -> bool:
@@ -10079,14 +10094,16 @@ def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
     _UNREAD_PERSON_OUTPUT_RE)."""
     from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
     if (sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence)
-            or _says_what_was_asked_for(sentence, request) or _usual_figure(sentence, request)):
+            or _usual_figure(sentence, request)):
         return []
+    meaning = _meaning_ends(sentence, request)
     found = []
     hedged_spans = []
     # An aside in brackets ("(e.g., R001.1 or R002)") is an example the
     # sentence gives, read with the clause around it, not split from it; it
     # is blanked to its length, so each offset is the sentence's own.
     plain = re.sub(r"\([^()]*\)", lambda m: " " * len(m.group(0)), sentence)
+    plain = " " * meaning + plain[meaning:]
     cuts = [m.span() for m in _UNREAD_CLAUSE_SPLIT_RE.finditer(plain)]
     for start, end in zip([0] + [e for _, e in cuts], [s for s, _ in cuts] + [len(plain)]):
         clause = plain[start:end]
@@ -10121,12 +10138,13 @@ def _unread_claims(sentence: str, *, explained: bool = False, request: str = ""
                 continue
             if hit:
                 found.append((part, clause, start + hit.start()))
-    load = _UNREAD_LOAD_RE.search(sentence)
+    behind = " " * meaning + sentence[meaning:]
+    load = _UNREAD_LOAD_RE.search(behind)
     if load:
         found.append(("figure", sentence, load.start()))
-    if _UNREAD_READING_NOUN_RE.search(sentence) and not _fictional_weather_field(sentence, request):
+    if _UNREAD_READING_NOUN_RE.search(behind) and not _fictional_weather_field(sentence, request):
         found.extend(("figure", f.group(0), f.start())
-                     for f in _UNREAD_FIGURE_RE.finditer(sentence)
+                     for f in _UNREAD_FIGURE_RE.finditer(behind)
                      if not any(s <= f.start() < e for s, e in hedged_spans))
     return found
 
