@@ -171,12 +171,13 @@ def _headphones(rows: list[dict]) -> str:
 
 
 _ROOT = Path("/")
-_MIC = re.compile(
-    r"(?:(?:(?:do (?:i|we)|does (?:this|my|the) (?:computer|laptop|pc|machine|system)) have"
-    r"|is there|does (?:this (?:computer|laptop|pc)|the system) detect) "
-    r"(?:a |any )?mic(?:rophone)?(?: (?:plugged in|connected|detected|attached))?"
-    r"|is (?:a |the |my )?mic(?:rophone)? (?:plugged in|connected|detected|attached))"
-    r"(?: (?:here|right now|now))?")
+_MIC = asked.frames(
+    r"(?:a |an |any )?(?:built[- ]in |internal )?mic(?:rophone)?",
+    *asked.HAVE,
+    r"(?:(?:do (?:i|we)|does {machine}) have|is there|does {machine} detect) "
+    r"{thing}(?: (?:plugged in|connected|detected|attached))?{here}",
+    r"is (?:the |my )?{thing} (?:plugged in|connected|detected|attached){here}",
+    r"can {machine} hear (?:me|us)")
 
 _AUDIO = r"(?:mic(?:rophone)?|speaker|audio|sound|volume|(?:audio )?(?:input|output))"
 _LEVEL = re.compile(
@@ -235,8 +236,14 @@ _ANSWERS = {
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     words = asked.in_short(typed)
     if _MIC.fullmatch(words):
-        told = asked.ran_nothing(router, "the microphone inputs") or microphone.microphone(
-            _ROOT, plugged=bool(re.search(r"\b(?:plugged|connected|attached)\b", words)))
+        told = asked.ran_nothing(router, "the microphone inputs")
+        if not told:
+            told = microphone.microphone(
+                _ROOT, plugged=bool(re.search(r"\b(?:plugged|connected|attached)\b", words)),
+                internal=bool(re.search(r"\b(?:internal|built[- ]in)\b", words)))
+            if words.startswith("can ") and "Sound" not in told:
+                told = (told.rstrip(".") + ", but I can't test what it picks up here, "
+                        "so check the input level in Settings → Sound.")
         return asked.answered(router, turn, told, "attached_devices")
     about = asked.subject(typed, _SUBJECTS)
     if about is None:

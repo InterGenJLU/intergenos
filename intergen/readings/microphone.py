@@ -8,7 +8,7 @@ _MIC = re.compile(r"\b(?:d?mic(?:rophone)?s?)\b", re.I)
 _CHECK = "check Settings → Sound → Input Device"
 
 
-def microphone(root: Path, *, plugged: bool) -> str:
+def microphone(root: Path, *, plugged: bool, internal: bool = False) -> str:
     """A capture channel alone could also be a line input or a loopback."""
     directory = root / "proc/asound"
     try:
@@ -26,7 +26,7 @@ def microphone(root: Path, *, plugged: bool) -> str:
         for card, devices in inputs.items():
             row = re.search(rf"^\s*{card} \[.*?\]: (.+)$", cards, re.MULTILINE)
             mic = any(_MIC.search(device) for device in devices)
-            if row and row[1].startswith("USB-Audio ") and (mic or _MIC.search(row[1])):
+            if not internal and row and row[1].startswith("USB-Audio ") and (mic or _MIC.search(row[1])):
                 return "The sound driver lists a connected USB microphone input."
             named |= mic
             if not plugged:
@@ -39,6 +39,8 @@ def microphone(root: Path, *, plugged: bool) -> str:
     if not plugged:
         if built_in:
             return "The sound driver reports a built-in microphone."
+        if internal:
+            return f"I can't tell whether a microphone is built in, so {_CHECK}."
         if named:
             return "The sound driver lists a microphone input."
     return f"I see a recording input but can't tell whether a microphone is plugged in, so {_CHECK}."
