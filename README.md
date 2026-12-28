@@ -280,7 +280,7 @@ R001.x is the first public release line; the project is in active development. T
 
 **Clean installs at scale.** Multiple bare-metal installs validated with every package deploying, zero build failures, and zero failed systemd units — across current and legacy hardware, from recent laptops back to a ~2012 2nd/3rd-generation Intel Core i5, each deploying the full signed boot chain through the end-to-end ISO-installer path.
 
-**Local assistant.** InterGen downloads a model during setup. It recommends the entry tier when it finds no discrete GPU or cannot read the card's video memory. The built-in tools declare their safety tiers in code. InterGen checks permission before dispatch and tries to log each call.
+**Local assistant.** InterGen setup downloads the selected model if needed. It recommends the entry tier when it finds no discrete GPU or cannot read the card's video memory. The built-in tools declare their safety tiers in code. InterGen checks permission before dispatch and tries to log each call.
 
 **Mirror and signing.** The public binary mirror is live at `repo.intergenos.org`, serving package archives whose SHA-256 values are covered by a signed `InterGenOS.db` index; the archives are not individually signed. `pkm` checks mirror downloads against the hashes in the signed index. Local archive installs have separate trust settings. The installation image carries its own signed archive manifest. The signing-key ceremony is complete (RSA-4096 master with hardware-token signing subkeys).
 
