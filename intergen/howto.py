@@ -369,6 +369,7 @@ _SOMEBODY_ELSE = (r"guests?|visitors?|strangers?|another|others?|(?:any|some|eve
                   r"(?:can|could|may|will|would|should|does|let|allow|for) (?!(?:i|me|we|us|you|it|this|that|how|my (?:own )?(?:account|user|login))\b)"
                   r"(?:\w+ ){1,4}?(?:to )?(?:log|sign)[ -]?in|"
                   r"(?:login|sign-?in|account) (?:for|of) (?!(?:me|my (?:own )?(?:account|user|login)|myself)\b)\w+")
+_NO_MORE = r"(?:stop|disable|turn(?:ing|ed)? off|switch(?:ing|ed)? off|get rid of|remove|undo)"
 _THE_ASKER = r"(?:(?:turn|switch) on|enable|activate|set up|how (?:to|(?:do|can|could|would|should) (?:i|we))|can i|could i|i (?:want|need|would like|don'?t want)|i'?d like|my (?:own )?(?:account|user|login))"
 HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGNORECASE | re.DOTALL) for entry, (thing, other) in {
     "users-docker-access": (r"docker(?=.*\b(?:without (?:typing |using )?sudo|(?:regular|non-root) user|needing sudo)\b)|without sudo.*\bdocker", r"install|remove|uninstall|update|delete|stop docker|start docker"),
@@ -445,9 +446,15 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "igos-assistant-mail": (r"e-?mails?|mails?|inbox", r"set\s?up|configure|server|address|thunderbird|write|draft|reply|password|spam|account|program|app|application"),
     "users-automatic-login": (
         rf"{_THE_ASKER}\b.*\b(?:auto(?:matic)?[ -]?(?:log|sign)[ -]?in|"
-        r"(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password))",
+        r"(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password))|"
+        rf"(?:{_NO_MORE}|why)\b.*\bpassword\b.*\b(?:at|when|on|every time) .*\b(?:start\w*|boot\w*|log ?in|turn it on)",
         # The steps are for the asker's own account; whether somebody else gets in has a text of its own.
-        rf"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|disable|stop|off|{_SOMEBODY_ELSE}"),
+        rf"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|{_NO_MORE} (?:the |my )?auto\w*|(?:log|sign)[ -]?in off|{_SOMEBODY_ELSE}"),
+    # "Turn off automatic login" and "turn off the password at startup" are opposite wishes.
+    "users-automatic-login-off": (
+        rf"{_NO_MORE}\b.*\bauto(?:matic(?:ally)?)?\b|auto(?:matic)?[ -]?(?:log|sign)[ -]?in\b.*\boff|"
+        r"(?:make|get|have|want|force)\b.*\bask(?:s|ing)? (?:me )?for (?:a|my|the) password|(?:logs?|signs?) me in (?:automatically|without)",
+        r"why|how can i (?:log|sign)|sudo|ssh|remote|server|websites?|browser|firefox|email|wi-?fi|keyring|save|saving|saved|install|updates?|screen lock|lock screen|unlock|wake|suspend"),
     "users-others-sign-in": (
         rf"(?=.*\b(?:log|sign)[ -]?in\b).*\b(?:{_SOMEBODY_ELSE})",
         r"sudo|ssh|remote(?:ly)?|server|websites?|browser|firefox|e-?mail|wi-?fi|router|shared?|screen|unlock|keyring|disable|stop|turn off|who"),

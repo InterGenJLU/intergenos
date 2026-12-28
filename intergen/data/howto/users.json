@@ -323,10 +323,28 @@
       "how do I turn on automatic login",
       "how can I sign in automatically when my computer starts",
       "how do I log in automatically at startup",
-      "how do I enable automatic login for my account"
+      "how do I enable automatic login for my account",
+      "how do I turn off the password at startup",
+      "how do I stop my computer from asking for a password at startup",
+      "why does my computer ask for a password at startup"
     ],
     "answer": "Open **Settings → System → Users**, click **Unlock** and enter an administrator's password if asked. Turn on **Automatic Login** for your account. This signs you in at startup without asking for your login password, so anyone who starts the computer can access your files. An encrypted system disk still asks for its passphrase first. If your saved passwords are locked, the first app that needs one may ask for your keyring password, usually your login password.",
     "doc_source": "GNOME Settings 49 cc-system-panel.ui, cc-users-page.ui and cc-user-page.ui, GNOME Help user-autologin.page, docs/users/full-disk-encryption.md, GNOME Keyring login prompt",
+    "requires": []
+  },
+  {
+    "id": "users-automatic-login-off",
+    "domain": "users",
+    "triggers": [
+      "how do I turn off automatic login",
+      "how do I stop automatic login",
+      "how do I disable automatic login",
+      "how do I make my computer ask for a password at startup",
+      "my computer signs me in without asking for my password",
+      "how do I get the login screen to ask for my password again"
+    ],
+    "answer": "Open **Settings → System → Users**, select the account, click **Unlock** and enter an administrator's password if asked. Turn off **Automatic Login**. From the next start on, the login screen asks for the password again.",
+    "doc_source": "GNOME Settings 49 cc-users-page.ui and cc-user-page.ui, GNOME Help user-autologin.page",
     "requires": []
   },
   {

@@ -70,6 +70,8 @@ def test_other_password_questions_get_no_sudoers_rule(router, question):
     "How can I log in without a password?",
     "How do I sign in automatically?",
     "How do I enable automatic login?",
+    "how do I turn off the password at startup", "why does my computer ask for a password at startup",
+    "how do I stop my computer from asking for a password at startup",
 ])
 def test_automatic_login_explains_access_and_what_stays_locked(router, question):
     entry, _ = router._howto.retrieve(question)
@@ -102,6 +104,18 @@ def test_automatic_login_explains_access_and_what_stays_locked(router, question)
 def test_other_account_questions_are_not_instructions_to_enable_automatic_login(router, question):
     entry, _ = router._howto.retrieve(question)
     assert not entry or entry.id != "users-automatic-login"
+
+
+@pytest.mark.parametrize("question", [
+    "how do i stop automatic login", "how do I turn off automatic login?", "how do I disable automatic login",
+    "how do I make my computer ask for a password at startup", "my computer signs me in without asking for my password",
+])
+def test_automatic_login_is_turned_off_where_it_was_turned_on(router, question):
+    # The three real models named pkm uninstall, loginctl and a display manager that is not here.
+    entry, _ = router._howto.retrieve(question)
+    assert entry and entry.id == "users-automatic-login-off"
+    text = reply(router, question)
+    assert "Turn off **Automatic Login**" in text and "Settings → System → Users" in text
 
 
 @pytest.mark.parametrize("question", [
