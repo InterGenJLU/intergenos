@@ -3900,6 +3900,10 @@ class PackageInstaller:
         passphrase = os.environ.get(MOK_PASSPHRASE_VAR)
         if passphrase:
             env[MOK_PASSPHRASE_VAR] = passphrase
+        # A person at the terminal has time to return with the signing key.
+        # Do not inherit a caller's arbitrary timeout or send it to helpers.
+        if sys.stdin.isatty():
+            env["MOK_ASK_TIMEOUT"] = "900"
         if self._kernel_pending:
             env["PKM_KERNEL_PENDING"] = "1"
         env["PKM_PACKAGE_NAME"] = name
