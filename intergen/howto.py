@@ -419,7 +419,10 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "everyday-import-bookmarks": (r"bookmarks?|favou?rites|import(?=.*\b(?:chrome|edge|browser)\b)", r"delete|remove|toolbar|bar|add|make|create"),
     "everyday-sign-a-pdf": (r"sign(?=.*\b(?:pdfs?|documents?|forms?|contracts?|letters?)\b)|signature", r"verify|gpg|key|keys|package|signing|email|out"),
     "igos-assistant-mail": (r"e-?mails?|mails?|inbox", r"set\s?up|configure|server|address|thunderbird|write|draft|reply|password|spam|account|program|app|application"),
-    "users-groups-password": (r"(?:passwords?|groups?|username)", r"root|wi-?fi|wireless|e-?mail|browser|generate|strong|router|network|website|saved|reset (?:a |the )?password(?=[?.! ]*$)"),
+    "users-groups-password": (
+        r"groups?|username|(?:chang(?:e|ing)|(?:re)?set(?:ting)?|update|replace)\b.*\bpasswords?|passwords? (?:change|reset)",
+        r"root|wi-?fi|wireless|e-?mail|browser|generate|strong|router|network|website|saved|"
+        r"without\b.*\bpasswords?|reset (?:a |the )?password(?=[?.! ]*$)"),
     "user-how-do-i-change-the-root-password": (r"root\b.*\bpassword|password\b.*\broot", r"ssh|wi-?fi|browser|e-?mail"),
     "users-admin-account": (r"(?:admin(?:istrator)?s?|standard)\b.*\b(?:account|user|login|settings)|(?:users?|accounts?|login)\b.*\badmin(?:istrator)?", r"reset|delete|forgot|remove|install|passwordless"),
     "terminal-sudo-no-update": (r"sudo\b.*(?:--no-update|no-update| (?-i:-N))|no-update\b.*\bsudo", r"install|pkm|upgrade"),
