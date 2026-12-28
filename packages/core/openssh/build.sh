@@ -10,6 +10,11 @@
 
 configure() {
     set -e
+    # The checked memory and string calls. Upstream's configure asked for them by
+    # itself until October 2026 and then stopped, because copies hung on NetBSD;
+    # with them its own copy tests pass on this system. A daemon that listens on
+    # the network does not lose a protection in a version move, so the recipe asks.
+    export CPPFLAGS="${CPPFLAGS:+${CPPFLAGS} }-D_FORTIFY_SOURCE=2"
     ./configure --prefix=/usr                            \
                 --sysconfdir=/etc/ssh                    \
                 --with-privsep-path=/var/lib/sshd        \
@@ -38,9 +43,22 @@ check() {
     :
 }
 
+# A flag that goes missing changes no answer of configure and fails no test, so
+# the finished programs are read: without checked calls nothing is packaged.
+refuse_programs_without_checked_calls() {
+    local program
+    for program in usr/sbin/sshd usr/libexec/sshd-session usr/libexec/sshd-auth usr/bin/ssh; do
+        if [ "$(readelf -W --dyn-syms "$1/${program}" | grep -c '_chk@')" -eq 0 ]; then
+            echo "FATAL: /${program} carries no checked calls (_FORTIFY_SOURCE)" >&2
+            return 1
+        fi
+    done
+}
+
 do_install() {
     set -e
     make DESTDIR="$DESTDIR" install
+    refuse_programs_without_checked_calls "$DESTDIR"
 
     # GBC002.4 (2026-06-08): make the sshd_config.d/ drop-ins actually take
     # effect. Upstream OpenSSH's sshd_config ships with NO `Include` directive,
