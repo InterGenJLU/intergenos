@@ -18,9 +18,11 @@ The kernel-gate + topo-integration cases drive cmd_upgrade with a recording
 installer, modeled on test_upgrade_rehash_threading.py.
 """
 
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -264,6 +266,21 @@ class KernelGateTests(_CmdUpgradeHarness):
         self._run(_upgrade_args())
         self.assertIn(("intel-ucode", False), self.install_context)
         self.assertIn(("nvidia", False), self.install_context)
+
+    def test_plan_announces_one_fifteen_minute_signing_question(self):
+        self._install_pkg("linux-kernel")
+        shown = io.StringIO()
+        with redirect_stdout(shown):
+            self._run(_upgrade_args(upgrade_allow_kernel_replace=True))
+        self.assertEqual(shown.getvalue().lower().count("signing key passphrase"), 1)
+        self.assertIn("15 minutes", shown.getvalue())
+
+    def test_plan_without_kernel_has_no_signing_question_notice(self):
+        self._install_pkg("acl")
+        shown = io.StringIO()
+        with redirect_stdout(shown):
+            self._run(_upgrade_args())
+        self.assertNotIn("signing key passphrase", shown.getvalue().lower())
 
 
 class TopoIntegrationTests(_CmdUpgradeHarness):
