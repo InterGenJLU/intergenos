@@ -548,7 +548,9 @@
       "what does Chronicle restore",
       "what does Chronicle do for my files",
       "what is a Chronicle restore point",
-      "what can I recover from a Chronicle backup"
+      "what can I recover from a Chronicle backup",
+      "what is Chronicle for",
+      "what does Chronicle do here"
     ],
     "answer": "Open **Chronicle** to check your backups. It keeps system settings and restore points locally. For personal files, it saves versions of home folders hourly while the configured external backup drive is connected. Open **Terminal** and run `chronicle status` to check the target and when the last backups ran.",
     "doc_source": "chronicle(1), chronicled(8) and org.intergenos.Chronicle.desktop",
