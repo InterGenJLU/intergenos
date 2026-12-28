@@ -390,7 +390,8 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "files-empty-trash": (r"(?:empty|clear)\b.*\btrash", r"restore|recover|undo|automatically|without|script"),
     "desktop-read-screenshot": (r"(?:screenshot|screen capture|capture my screen)\b.*\b(?:text|says|describe|read)|(?:read|describe|text)\b.*\b(?:screenshot|screen capture)", r"save|folder|delete|upload|email"),
     "media-play-a-dvd": (r"dvds?", r"burn|rip|copy"),
-    "net-wifi-password": (r"pass(?:word|phrase|code)s?|key", r"forget|told|remember|change|reset|set"),
+    "net-wifi-password": (r"pass(?:word|phrase|code)s?|key",
+                          r"forget|told|remember|change|reset|set|(?:forgot|forgotten|lost)(?!.*\b(?:wi-?fi|wireless|network|router|internet)\b)"),
     # "Is my printer working" is a reading of the printer, and "my printer isn't working" the same words but one.
     "net-why-won-t-my-printer-print": (r"(?:is|does|wo|ca|did|are|do)n'?t|cannot|not|never|nothing|stuck|jam\w*|why|fix|trouble\w*|problems?|errors?|refus\w+|stopped|offline|paused",
                                        r"scan\w*|3d|buy|recommend|install|add|connect|share"),
@@ -447,9 +448,15 @@ HAS_TO_NAME = {entry: re.compile(rf"{_NOT.format(other)}\b(?:{thing})\b", re.IGN
     "users-automatic-login": (
         rf"{_THE_ASKER}\b.*\b(?:auto(?:matic)?[ -]?(?:log|sign)[ -]?in|"
         r"(?:sign|log)[ -]?in (?:automatically|without (?:typing |entering |using )?(?:(?:a|my|the) )?password))|"
-        rf"(?:{_NO_MORE}|why)\b.*\bpassword\b.*\b(?:at|when|on|every time) .*\b(?:start\w*|boot\w*|log ?in|turn it on)",
+        rf"{_NO_MORE}\b.*\bpassword\b.*\b(?:at|when|on|every time) .*\b(?:start\w*|boot\w*|log ?in|turn it on)",
         # The steps are for the asker's own account; whether somebody else gets in has a text of its own.
-        rf"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|{_NO_MORE} (?:the |my )?auto\w*|(?:log|sign)[ -]?in off|{_SOMEBODY_ELSE}"),
+        rf"sudo|ssh|remote|server|websites?|browser|firefox|email|screen|unlock|keyring|change|reset|why|{_NO_MORE} (?:the |my )?auto\w*|(?:log|sign)[ -]?in off|{_SOMEBODY_ELSE}"),
+    "users-forgot-password": (
+        r"(?:forg[eo]t\w*|lost|remember|recall|know)\b.*\bpasswords?|passwords?\b.*\b(?:forg[eo]t\w*|lost)|forgotten passwords?",
+        r"wi-?fi|wireless|network|router|internet|browser|firefox|websites?|e-?mail|online|google|sudo|zip|pdf|encrypt\w*|luks|mok|enrol\w*|save|saved|manager|keyring|app"),
+    "users-why-a-password": (
+        r"why\b.*\b(?:passwords?|(?:log|sign)[ -]?in)",
+        r"sudo|ssh|remote|server|websites?|browser|firefox|e-?mail|wi-?fi|keyring|apps?|install\w*|updates?|package|pkm|wrong|fail\w*|not work\w*|can'?t|cannot|won'?t|accept\w*|reject\w*|change|forgot\w*"),
     # "Turn off automatic login" and "turn off the password at startup" are opposite wishes.
     "users-automatic-login-off": (
         rf"{_NO_MORE}\b.*\bauto(?:matic(?:ally)?)?\b|auto(?:matic)?[ -]?(?:log|sign)[ -]?in\b.*\boff|"

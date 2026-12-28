@@ -70,7 +70,7 @@ def test_other_password_questions_get_no_sudoers_rule(router, question):
     "How can I log in without a password?",
     "How do I sign in automatically?",
     "How do I enable automatic login?",
-    "how do I turn off the password at startup", "why does my computer ask for a password at startup",
+    "how do I turn off the password at startup",
     "how do I stop my computer from asking for a password at startup",
 ])
 def test_automatic_login_explains_access_and_what_stays_locked(router, question):
@@ -104,6 +104,33 @@ def test_automatic_login_explains_access_and_what_stays_locked(router, question)
 def test_other_account_questions_are_not_instructions_to_enable_automatic_login(router, question):
     entry, _ = router._howto.retrieve(question)
     assert not entry or entry.id != "users-automatic-login"
+
+
+@pytest.mark.parametrize("question", [
+    "I forgot my password", "i forgot my login password", "I can't remember my password", "forgot password",
+])
+def test_a_forgotten_password_gets_the_way_that_does_not_ask_for_it(router, question):
+    # It got the steps that show the Wi-Fi password.
+    entry, _ = router._howto.retrieve(question)
+    assert entry and entry.id == "users-forgot-password"
+    text = reply(router, question)
+    assert "sudo passwd --root" in text and "Wi-Fi" not in text
+
+
+def test_a_forgotten_wifi_password_still_gets_the_network(router):
+    entry, _ = router._howto.retrieve("I forgot my wifi password")
+    assert entry and entry.id == "net-wifi-password"
+
+
+@pytest.mark.parametrize("question", [
+    "why does my computer ask for a password at startup", "why do I need a password to log in",
+    "why does the login screen ask for my password", "why is there a password on my computer",
+])
+def test_why_a_password_is_asked_for_gets_the_reason_and_no_way_around_it(router, question):
+    entry, _ = router._howto.retrieve(question)
+    assert entry and entry.id == "users-why-a-password"
+    text = reply(router, question)
+    assert "anyone who starts the computer" in text and "Automatic Login" not in text
 
 
 @pytest.mark.parametrize("question", [

@@ -325,11 +325,41 @@
       "how do I log in automatically at startup",
       "how do I enable automatic login for my account",
       "how do I turn off the password at startup",
-      "how do I stop my computer from asking for a password at startup",
-      "why does my computer ask for a password at startup"
+      "how do I stop my computer from asking for a password at startup"
     ],
     "answer": "Open **Settings → System → Users**, click **Unlock** and enter an administrator's password if asked. Turn on **Automatic Login** for your account. This signs you in at startup without asking for your login password, so anyone who starts the computer can access your files. An encrypted system disk still asks for its passphrase first. If your saved passwords are locked, the first app that needs one may ask for your keyring password, usually your login password.",
     "doc_source": "GNOME Settings 49 cc-system-panel.ui, cc-users-page.ui and cc-user-page.ui, GNOME Help user-autologin.page, docs/users/full-disk-encryption.md, GNOME Keyring login prompt",
+    "requires": []
+  },
+  {
+    "id": "users-forgot-password",
+    "domain": "users",
+    "triggers": [
+      "I forgot my password",
+      "I forgot my login password",
+      "I can't remember my password",
+      "what do I do if I forgot my password",
+      "how do I reset a forgotten password",
+      "I lost my password and can't log in",
+      "forgot password"
+    ],
+    "answer": "Settings and the `passwd` command ask for the old password, so they don't help here. If another account on this computer has administrator rights, sign in there and set a new one: `sudo passwd <your account name>`.\n\nIf yours is the only one, start the computer from the InterGenOS USB stick, open this computer's disk there, and type `sudo passwd --root <the folder the disk is open in> <your account name>`.\n\nThe passphrase of an encrypted disk is something else. If that one is lost, only the recovery key or another passphrase you set opens the disk.",
+    "doc_source": "passwd(1), passwd(1) --root, docs/users/full-disk-encryption.md",
+    "requires": []
+  },
+  {
+    "id": "users-why-a-password",
+    "domain": "users",
+    "triggers": [
+      "why does my computer ask for a password at startup",
+      "why do I have to type a password when I turn on my computer",
+      "why do I need a password to log in",
+      "why does the login screen ask for my password",
+      "why is there a password on my computer",
+      "why do I have to sign in every time"
+    ],
+    "answer": "The password shows that it's you. Without it, anyone who starts the computer could open your files, read your mail and use the accounts your browser is signed in to.\n\nOn an encrypted disk, the question that comes before the login screen is for the disk's passphrase and not for your account. If you share the computer with nobody and still want to do without the password at the login screen, ask me how to sign in without a password.",
+    "doc_source": "GNOME Help user-autologin.page, docs/users/full-disk-encryption.md",
     "requires": []
   },
   {
