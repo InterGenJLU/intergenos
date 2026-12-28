@@ -2,7 +2,7 @@
 
 InterGenOS takes security seriously. This document describes how to report vulnerabilities and how we respond.
 
-> **Project status:** R001.x is the first public release line; the project is in active development. The current release is always stated at https://intergenos.org/news.html. InterGenOS keeps a single supported line — the latest release is the supported release, and fixes reach users by advancing that line rather than through maintenance branches or backports, so every user runs the package set the project evaluates. The full policy is in [docs/release-policy.md](docs/release-policy.md). This policy applies to all InterGenOS code and infrastructure from the date below onward. We are a small team; if we cannot meet a target, we will communicate openly and directly with the reporter. For each release, its Updates entry lists shipped packages named at their shipped versions in published advisories, with each advisory's severity, and the project patches the fixable part in the following cycle.
+> **Project status:** R001.x is the first public release line; the project is in active development. The current release is always stated at https://intergenos.org/news.html. InterGenOS keeps a single supported line — the latest release is the supported release, and fixes reach users by advancing that line rather than through maintenance branches or backports. The full policy is in [docs/release-policy.md](docs/release-policy.md). This policy applies to all InterGenOS code and infrastructure from the date below onward. We are a small team; if we cannot meet a target, we will communicate openly and directly with the reporter. For each release, its Updates entry lists shipped packages named at their shipped versions in published advisories, with each advisory's severity, and the project patches the fixable part in the following cycle.
 
 ## Reporting a vulnerability
 
@@ -35,10 +35,10 @@ Encrypted submissions are fully supported and encouraged. The canonical PGP fing
 At fix release **or** 90 days from acknowledgment, **whichever comes first**. This is a deliberate safety net: we will not sit on unresolved vulnerabilities indefinitely.
 
 ### Upstream coordination
-If the vulnerability is in upstream code (kernel, systemd, glibc, etc.), we coordinate with their embargo. Our users receive the fix on the same timeline as upstream users — never later.
+If the vulnerability is in upstream code (kernel, systemd, glibc, etc.), we coordinate with their embargo. Fixes reach our users through the supported release and may follow the upstream fix.
 
 ### Advisory content
-Published advisories include:
+We include the following details where available.
 - CVE number (assigned via MITRE)
 - CVSS score
 - Affected versions
@@ -161,7 +161,7 @@ is treated as a potential trust-anchor incident, not a download problem.
 
 ## Advisories
 
-Known vulnerabilities and our response. InterGenOS ships with mitigations pre-applied.
+Known vulnerabilities and our response. See each advisory for the affected versions and mitigations.
 
 | Advisory | CVE | Severity | Mitigated |
 |----------|-----|----------|-----------|
