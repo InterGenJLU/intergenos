@@ -13239,6 +13239,9 @@ class ConversationRouter(RouterInterface):
             return turn.at_risk(turn, "written behind it")
         if self._turn_looks_again and kind not in ACTS_THAT_LOOK:
             raise NoLook(kind)
+        listed = self._listed_before_generation(turn, kind)
+        if listed is not None:
+            return listed
         result = getattr(self, ("_act_" if kind in LADDER_ACTS
                                 else "_dispatch_act_") + kind)(turn, claim)
         if result is None and claim.outcome != "conditional":
@@ -16448,6 +16451,39 @@ class ConversationRouter(RouterInterface):
                 ("turn:" + name, value) for name, value in readings) + tuple(
                 ("note:" + name, value) for name, value in notes))
 
+    def _listed_before_generation(self, turn: "_LadderTurn", kind: str) -> "RouteResult | None":
+        """A last exact lookup after the earlier routes have had their turn.
+
+        The ordinary explain entry handles nearby wordings and offers. Here
+        only the text itself is owed, with no new action or offer. Keep live
+        readings and only displace a keyword probe on a known subject mismatch.
+        """
+        if kind not in ("llm_freeform_answer", "llm_freeform_decision", "llm_tools_route",
+                        "llm_tools_decision", "model_explanation", "keyword_route"):
+            return None
+        if (turn.at_risk is not None or self._turn_looks_again or turn.carried_subject
+                or turn.has_safety_trigger or turn.offer_stood or turn.refused_offer
+                or turn.change_step or turn.forget_in_compound or turn.live_beside
+                or turn.web_clauses or turn.decomposition.needs_decomposition):
+            return None
+        from intergen.howto import HowtoCorpus
+        corpus = getattr(self, "_howto", None)
+        if not isinstance(corpus, HowtoCorpus):
+            return None
+        since = time.monotonic()
+        entry = corpus.own_question(turn.original_input, include_requests=True)
+        if entry is None or entry.id in {
+                "hw-what-cpu-do-i-have", "hw-what-graphics-card", "system-what-disks-are-there"}:
+            return None
+        if kind == "keyword_route" and entry.id not in {
+                "igos-model-space", "pkm-package-size", "files-home-directory",
+                "self-is-my-gpu-being-used", "self-why-recommendation-differs"}:
+            return None
+        glass.path_entry("retrieval", store="howto", query=turn.original_input,
+                         backend="listed", admitted=True, entry=entry.id, score=1.0)
+        return self._tell_how_to(turn, ("entry", entry, 1.0, None), since,
+                                 bool(_asks_how(turn.original_input)), offer_action=False)
+
     def _act_how_to_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
         """The explain entry's own answer: the entry's shared readings are set
         on the turn first, then the working notes its reading's keyword
@@ -16456,7 +16492,11 @@ class ConversationRouter(RouterInterface):
         _kind, since, prior, notes, answer, readings = claim.act
         self._set_readings(turn, readings)
         self._set_notes(notes)
-        result = self._explain_performed(turn.user_input, answer)
+        return self._tell_how_to(turn, answer, since, prior, offer_action=True)
+
+    def _tell_how_to(self, turn: "_LadderTurn", answer: tuple, since: float,
+                     prior: bool, *, offer_action: bool) -> "RouteResult":
+        result = self._explain_performed(turn.user_input, answer, offer_action=offer_action)
         turn.span.set_attribute("explain_prior", prior)
         cited = bool("Source:" in (result.text or ""))
         self._won("explain", prior=prior, cited=cited)

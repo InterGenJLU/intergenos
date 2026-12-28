@@ -816,9 +816,14 @@ def everyday_program(query: str) -> str:
 _A_QUESTION = re.compile(r"(?:what|which|how|where|when|why|who|is|are|can|could|do|does|should|show me the|walk me through|find out (?:if|whether)|check (?:if|whether))\b")
 
 
+def _whole_text(text: str) -> str:
+    """Keep every word, including names, places and additional requests."""
+    return " ".join(text.casefold().replace("’", "'").split()).rstrip("?.! ")
+
+
 def _listed_form(text: str) -> str:
     """A question in the form two of them are compared by, or "" where it is none."""
-    said = " ".join(text.casefold().replace("’", "'").split()).rstrip("?.! ")
+    said = _whole_text(text)
     said = re.sub(r"^(?:please )?(?:(?:can|could|would) you )?(?:please )?(?=\w+ me\b)", "", said)
     return said if _A_QUESTION.match(said) else ""
 
@@ -1004,6 +1009,7 @@ class HowtoCorpus:
             self._load(Path(data_dir) if data_dir is not None else _default_data_dir())
         else:
             self._entries.extend(entries)
+        self._whole_entries = {_whole_text(t): entry for entry in self._entries for t in entry.triggers}
         self._build_index()
 
     # ── loading ──────────────────────────────────────────────────────────────
@@ -1217,10 +1223,13 @@ class HowtoCorpus:
             glass.path_note("retrieval", store="howto", query=query, **explain)
         return entry, score
 
-    def own_question(self, query: str) -> "HowtoEntry | None":
-        """The entry that lists this very question, word for word. Its likeness was
-        weighed like any other's, and 26 of the 965 questions written for a text
-        went to the model. A request to act ("open a spreadsheet") is not read here."""
+    def own_question(self, query: str, *, include_requests: bool = False) -> "HowtoEntry | None":
+        """Return the eligible guide that lists this question. Only the last
+        lookup before generation may include an unhandled request to act.
+        That lookup keeps the entire request, even an introductory phrase."""
+        if include_requests:
+            entry = self._whole_entries.get(_whole_text(query or ""))
+            return entry if entry is not None and self._eligible(entry) else None
         asked = _listed_form(query or "")
         return next((entry for entry in self._entries if self._eligible(entry)
                      and any(_listed_form(trigger) == asked for trigger in entry.triggers)), None) if asked else None
