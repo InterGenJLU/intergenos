@@ -16475,9 +16475,9 @@ class ConversationRouter(RouterInterface):
         if entry is None or entry.id in {
                 "hw-what-cpu-do-i-have", "hw-what-graphics-card", "system-what-disks-are-there"}:
             return None
-        if kind == "keyword_route" and entry.id not in {
+        if kind == "keyword_route" and (own_account_arm(turn.original_input) or entry.id not in {
                 "igos-model-space", "pkm-package-size", "files-home-directory",
-                "self-is-my-gpu-being-used", "self-why-recommendation-differs"}:
+                "self-is-my-gpu-being-used", "self-why-recommendation-differs"}):
             return None
         glass.path_entry("retrieval", store="howto", query=turn.original_input,
                          backend="listed", admitted=True, entry=entry.id, score=1.0)

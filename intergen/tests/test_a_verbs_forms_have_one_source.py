@@ -66,6 +66,10 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "the words that ask which program holds the memory (hog beside "
         "hogging): a set of words, no mapping of a form to its verb"),
+    ("class_routes/packages.py", "noun", "_package_day"): (
+        "D", "stays",
+        "the operations of pkm's own history with the noun each is told by: "
+        "upgrade maps to update, not to a form of the same verb"),
     ("class_routes/services.py", "_CALLED_TO_RESTART", "-"): (
         "M", "stays",
         "names a person has for the network's service: network beside "
