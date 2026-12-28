@@ -49,6 +49,23 @@ _WHAT_IT_IS = re.compile(r" what's(?: an?)? (.+) $")
 _WHAT_IT_DOES = re.compile(r" what (?:does|do(?! (?:i|we) )) ")
 
 
+
+# Only a local machine can fill the place in a reading. An extra clause,
+# another device or a question about how to do something must stay outside.
+_MACHINE = r"(?:this|my|the|our) (?:computer|pc|laptop|machine|system|desktop|notebook|box)"
+_HERE = rf"(?: (?:on |in |to )?(?:here|{_MACHINE}))?"
+HAVE = (r"(?:do (?:i|we)|does {machine}) have {thing}{here}",
+        r"(?:have (?:i|we)|has {machine}) got {thing}{here}",
+        r"is there {thing}{here}")
+
+
+def frames(thing: str, *questions: str) -> re.Pattern:
+    """Compile the ways to ask about one subject, for fullmatch on in_short."""
+    patterns = [q.replace("{thing}", f"(?:{thing})").replace("{machine}", _MACHINE)
+                .replace("{here}", _HERE) for q in questions]
+    return re.compile("(?:" + "|".join(patterns) + r")(?: please)?")
+
+
 def said(typed: str) -> str:
     """The words of a request in lower case, a space at each side."""
     text = typed.lower().replace("’", "'")

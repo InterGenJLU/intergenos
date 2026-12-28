@@ -19,28 +19,50 @@ from intergen.intents import own_account_arm
 from intergen.request_asked import asks_after_the_own_sudo
 
 _ROOT = Path("/")
-_HERE = r"(?: here| on (?:this|my|the) (?:computer|machine|laptop|pc|system|box))?"
-_USERS = re.compile(
-    r"(?:who(?P<other> else)? has (?:an |a local )?account"
-    r"|(?:which|what) (?:local )?users have accounts"
-    r"|(?:list|show|which|what) (?:the |all )?(?:local )?(?:user )?accounts(?: are)?)" + _HERE)
-_LOGIN = r"(?:this|my) (?:login|account)"
-_GROUPS = re.compile(
-    rf"(?:(?:which|what) groups (?:is {_LOGIN} in|does {_LOGIN} belong to)"
-    rf"|list (?:the )?groups for {_LOGIN})" + _HERE)
+_ACCOUNTS = r"(?:local )?(?:user )?(?:accounts|logins|users)"
+_USERS = asked.frames(
+    _ACCOUNTS,
+    r"who(?: else)? has (?:a |an )?(?:local )?(?:user )?(?:account|login){here}",
+    r"who(?: else)? uses {machine}",
+    r"(?:which|what) (?:local )?users have (?:accounts|a login|an account){here}",
+    r"(?:list|show|which|what) (?:the |all )?{thing}(?: are| exist)?{here}",
+    r"how many {thing}(?: are(?: there)?| exist| do (?:i|we) have| does {machine} have)?{here}")
+_GUEST = asked.frames(
+    r"(?:a |any )?guest (?:user|login|account)", *asked.HAVE,
+    r"are there (?:any )?guest (?:users|accounts|logins){here}")
+_GROUPS = asked.frames(
+    r"(?:this|my) (?:user|account|login)",
+    r"(?:which|what) groups (?:is {thing} (?:in|a member of|part of)|does {thing} belong to){here}",
+    r"list (?:the )?groups (?:for|of) {thing}{here}")
+
+
+def _guest() -> str:
+    result = accounts.read(_ROOT)
+    if result["status"] != "ok":
+        raise ValueError("unreadable accounts")
+    if any(row["name"] == "guest" for row in result["readings"]):
+        return ("This computer lists a local account named guest, but that alone doesn't show "
+                "whether guests can sign in.")
+    return "I found no local account named guest on this computer."
 
 
 def _local_accounts(router, words: str) -> str | None:  # noqa: ANN001
-    users = _USERS.fullmatch(words)
+    guest = _GUEST.fullmatch(words)
+    users = guest or _USERS.fullmatch(words)
     if not users and not _GROUPS.fullmatch(words):
         return None
     stopped = asked.ran_nothing(router, "the local account records")
     if stopped:
         return stopped
     try:
+        if guest:
+            return _guest()
         if users:
-            other = users["other"]
+            other = words.startswith("who else ")
             names = accounts.local_users(_ROOT, excluding=getuid() if other else None)
+            if words.startswith("how many "):
+                noun = "account" if len(names) == 1 else "accounts"
+                return f"This computer has {len(names)} regular local user {noun}."
             if not names:
                 return f"I found no {'other ' if other else ''}regular local user accounts."
             people = asked.listed([asked.quoted(name) for name in names])
@@ -51,7 +73,7 @@ def _local_accounts(router, words: str) -> str | None:  # noqa: ANN001
         if users:
             return "I couldn't read the local account list, so check Settings → System → Users."
         return "I couldn't read your local group memberships, so run `id` in a terminal to check them."
-    listing = asked.listed([asked.quoted(name) for name in groups])
+    listing = ", ".join(asked.quoted(name) for name in groups)
     return f"Your local group is {listing}." if len(groups) == 1 else f"Your local groups are {listing}."
 
 
