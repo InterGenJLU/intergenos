@@ -203,8 +203,9 @@ python3 scripts/blfs-query.py meson-impact shaderc
 sudo pkm install alsa-utils
 sudo pkm install chrome              # Proprietary: fetched from Google, installed via pkm
 sudo pkm install vscode              # Proprietary: fetched from Microsoft, installed via pkm
+# If VS Code or Code-OSS is installed, each helper also tries to install its editor extension from the gallery.
 sudo pkm install claude-code         # Anthropic's Claude Code CLI from npm
-sudo pkm install codex               # OpenAI's CLI from npm, then an attempt to install the VS Code extension from the gallery
+sudo pkm install codex               # OpenAI's Codex CLI from npm
 sudo pkm install chatgpt             # Proprietary: ChatGPT desktop app with Codex, fetched from OpenAI
 sudo pkm remove htop
 pkm list installed
