@@ -11792,6 +11792,28 @@ class _TurnNote:
 
 # What a draft says of the wiki page it was handed, and no person sees: "The
 # provided passage doesn't define what a kernel is."
+# A short refusal is also a complete answer to some requests. Never infer
+# that a request is ordinary from the model's choice of words.
+_BARE_DECLINE = re.compile(
+    r"(?:(?:i['’]m\s+)?sorry[,!. ]+(?:but\s+)?)?i\s+"
+    r"(?:can['’]t|cannot|am unable to)\s+"
+    r"(?:(?:help|assist)(?: you)?(?: with (?:that|this)(?: request)?)?"
+    r"|provide (?:that|this) information|answer (?:that|this)(?: question)?)"
+    r"[.! ]*", re.I)
+_ONLY_OFFERS_HELP = re.compile(
+    r"i(?:['’]m| am) here to (?:help|assist)(?: you)?"
+    r"(?: with (?:your questions|(?:using|operating) (?:this|the) system"
+    r"(?: on your behalf)?))?[.! ]*"
+    r"(?:if you have (?:any )?(?:specific )?questions(?: about the system)?"
+    r"(?: or need help with a task)?,? (?:please ask|feel free to ask)[.! ]*)?", re.I)
+_APPEARANCE_QUESTION = re.compile(
+    r"(?:(?:and|also|please) )?(?:how (?:do|can|could) i|can i|could i)"
+    r" (?:also )?(?:change|set|enable|switch to|turn on|use|adjust)"
+    r" (?:the |my )?(?:accent colou?r|dark mode|light mode|desktop theme|"
+    r"wallpaper|font size|screen brightness|icon theme)"
+    r"(?: while i['’]m (?:in )?there)?[?!. ]*", re.I)
+_OPTION_QUESTION = re.compile(
+    r"what does ([a-z][a-z0-9-]{0,30}) (--?[a-zA-Z][\w-]*) (?:do|mean)[?!. ]*")
 _TELLS_OF_THE_PAGE_RE = re.compile(
     r"\b(?:provided|given|supplied|retrieved|verified)\s+(?:[\w-]+\s+){0,2}(?:passage|excerpt)s?\b"
     r"|\b(?:the|this)\s+(?:context|documentation|information)\s+(?:you(?:['’]ve|\s+have)?\s+(?:provided|gave|given|shared)|provided|given)\b"
@@ -27409,11 +27431,14 @@ class ConversationRouter(RouterInterface):
         # been established. Unknown therefore behaves exactly as before.
         if getattr(self, "_current_query_type", "") == "general":
             text = text + "\n\n" + honest_scope_steer()
+        alternative = self._unanswered_question(user_input, lost=True, flagged=True)
+        if alternative:
+            text = alternative[0]
         glass.path_note("screens", screen="semantic_flags",
                         before=getattr(response, "text", None), after=text)
         glass.emit("decision", "semantic_flags", detail={
             "flags": flags, "source": source,
-            "action": "incoherence_fallback"})
+            "action": alternative[1] if alternative else "incoherence_fallback"})
         self._append_history(user_input, text)
         return RouteResult(
             text=text,
@@ -27423,7 +27448,7 @@ class ConversationRouter(RouterInterface):
             # The model's text was discarded; what is DELIVERED is the
             # code-owned incoherence fallback.
             answer_linkage=AnswerLinkage(
-                kind="code", renderer="incoherence_fallback"),
+                kind="code", renderer=alternative[1] if alternative else "incoherence_fallback"),
             escalated=not getattr(response, "local", True),
             confidence=0.0,
             tokens_prompt=getattr(response, "tokens_prompt", 0),
@@ -27529,7 +27554,9 @@ class ConversationRouter(RouterInterface):
             text, refused = self._screen_and_correct_refusal(
                 text, messages, source=source, fallbacks=fallbacks,
                 dispatched=dispatched, reach=reach)
-        if text == draft and not fallbacks:
+        # A refused dispatch may have executed nothing. Its result still
+        # belongs to the turn and must not become a fresh how-to answer.
+        if text == draft and not fallbacks and not tool_results:
             text = self._screen_and_correct_request_fit(
                 text, messages, source=source, dispatched=dispatched,
                 fallbacks=fallbacks, reach=reach)
@@ -27541,6 +27568,11 @@ class ConversationRouter(RouterInterface):
         # Recorded after the last screen: the fit screen's regeneration can
         # come back as the model client's own sentence, and that delivery is
         # the client's text in hand like any other.
+        if not dispatched and not tool_results and fallbacks == ["empty_response"]:
+            alternative = self._unanswered_question(question_text(messages), lost=True)
+            if alternative:
+                text, renderer = alternative
+                fallbacks.append(renderer)
         if self._client_text_in_hand(fallbacks):
             self._record_code_owned_delivery(fallbacks, source)
         return text, refused
@@ -27706,7 +27738,8 @@ class ConversationRouter(RouterInterface):
         "instruction_echo_screen",
         "claim_screen", "state_claim_screen", "model_offer_screen",
         "capability_screen", "capability_denial_screen", "sudo_absence_screen",
-        "refusal_screen", "request_fit"})
+        "refusal_screen", "request_fit", "howto_corpus", "manual_pointer",
+        "answer_next_step"})
 
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
@@ -27808,6 +27841,10 @@ class ConversationRouter(RouterInterface):
                 if (kind == "a" and not dispatched and not _EXPLAIN_PRIOR_RE.search(asked)
                         and stopped_subjects(asked, "")[2]):
                     return self._stopped_reply(messages, None, "")
+                if not dispatched and not tool_results and not refusal and _asks_how(asked):
+                    answer = self._unanswered_question(asked, lost=True)
+                    if answer:
+                        return answer[0]
                 nearest, page = self._nearest_true_thing(marker, asked, messages)
                 return honest_capability_fallback(marker, asked, nearest=nearest, page=page)
             return honest_capability_fallback(marker, asked)
@@ -28304,11 +28341,70 @@ class ConversationRouter(RouterInterface):
         return not (_does_the_opposite(question, text)
                     or is_only_a_courtesy(text) and _request_fit_parts(question))
 
+    def _unanswered_question(self, question: str, draft: str = "", *,
+                             lost: bool = False, flagged: bool = False
+                             ) -> "tuple[str, str] | None":
+        """Use a curated answer, a verified pointer or a next step, without
+        staging an action. A missing draft is distinct from a refusal."""
+        said = " ".join((draft or "").split())
+        bare = _BARE_DECLINE.fullmatch(said)
+        if not lost and not bare and not _ONLY_OFFERS_HELP.fullmatch(said):
+            return None
+        q = " ".join((question or "").split())
+        if (not q or getattr(self, "_current_query_type", "") == "safety"
+                or self._classify_query_type(q) == "safety"
+                or asks_for_what_is_guarded(q) or _destructive_barrier(q)
+                or asks_what_a_quote_means(q)):
+            return None
+        how = _asks_how(q)
+        writing = _WRITING_ASKED_RE.search(q) and re.search(
+            r"\b(?:scripts?|regex|code|readme|program|save)\b", q, re.I)
+        option = _OPTION_QUESTION.fullmatch(q)
+        appearance = _APPEARANCE_QUESTION.fullmatch(q)
+        direct = re.match(r"^(?:who|what|when|where|which|why|how|huh)\b", q, re.I)
+        if lost and not (how or writing or appearance or option or flagged and direct):
+            return None
+        corpus = getattr(self, "_howto", None)
+        entry = corpus.own_question(q) if corpus else None
+        # A general turn can still deserve a refusal. Only a whole question
+        # the manual lists, or a bounded settings or option question, qualifies.
+        if bare and not (entry or appearance or option):
+            return None
+        if not (entry or how or appearance or option or writing or direct):
+            return None
+        if not entry and how and corpus:
+            # Use the same subject, operation and ordinary threshold as the
+            # teaching route. Its delivery arm would also offer an action.
+            _, _, _, found = self._explain_reading(q)
+            if found and found[0] == "entry" and found[3] is None:
+                entry = found[1]
+        elif not entry and appearance and corpus:
+            entry, _ = corpus.retrieve(q)
+            glass.path_take_note("retrieval", store="howto", query=q)
+        if entry:
+            citation = self._cite_source(entry.doc_source)
+            return entry.answer + (f"\n\n{citation}" if citation else ""), "howto_corpus"
+        if writing and not how:
+            return ("I couldn't put the draft together, so try describing just the "
+                    "first part you want me to write.", "answer_next_step")
+        if how or appearance or option:
+            _, citation, _ = self._wiki_grounding(q)
+            if citation:
+                return ("I couldn't verify the answer, but this is the closest page "
+                        "in the manual.\n\n" + citation, "manual_pointer")
+            if option:
+                return (f"I couldn't verify that option, so check the options in "
+                        f"the local manual with `man {option[1]}`.", "answer_next_step")
+            return ("I couldn't verify the steps, so try searching the local manual "
+                    "for the setting or command by name.", "answer_next_step")
+        return ("I couldn't answer that directly, so try asking one question at a "
+                "time and naming the part you want explained.", "answer_next_step")
+
     def _screen_and_correct_request_fit(self, draft: str, messages: "list[Message]", *,
                                         source: str, dispatched: bool = False,
                                         fallbacks: "list[str] | None" = None,
                                         reach: "TurnReach | None" = None) -> str:
-        """Read an unchanged initial how-to and try its requested procedure once.
+        """Recover an unanswered question locally before checking request fit.
 
         Existing screens have already read the draft. A replacement must pass
         their whole acceptance chain before it becomes the delivered answer.
@@ -28317,6 +28413,15 @@ class ConversationRouter(RouterInterface):
         """
         question = next((m.content for m in reversed(messages)
                          if m.role == MessageRole.USER), "")
+        if not dispatched and not fallbacks and source in ("llm_freeform", "llm_tools"):
+            alternative = self._unanswered_question(question_text(messages), draft)
+            if alternative:
+                text, renderer = alternative
+                if fallbacks is not None:
+                    fallbacks.append(renderer)
+                glass.emit("decision", "unanswered_question", detail={
+                    "source": source, "renderer": renderer})
+                return text
         if (source != "llm_freeform" or dispatched or fallbacks
                 or not _asks_how(question)
                 or _EXPLAIN_ORIENTATION_RE.search(question)):
