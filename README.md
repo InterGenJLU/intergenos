@@ -15,9 +15,9 @@ The default install ships the Microsoft-signed shim, vendor firmware and CPU mic
 
 InterGenOS puts the user in control of their own machine. With the exceptions listed above, we build from source so you can see what goes into the system. Fedora's shim package supplies the Microsoft-signed shim and MokManager for Secure Boot on the installed system. Every design decision serves one purpose: giving people a system they understand, can modify, and can trust.
 
-**InterGen**, the local AI assistant, doesn't just help you use your system — it helps you understand and secure it. It runs on everything from a laptop with no discrete graphics to a GPU workstation, fully offline, choosing its model tier from the graphics hardware it finds. Every tier is multimodal. **InterGen Sentinel** — its security-scanner layer — scans the web search results, files and screenshots that enter a conversation before the model acts on them: a deterministic rules scanner that is always on, and a local model-backed classifier (`Local-Qwen`, which uses InternVL3.5-2B by default) that attaches when its configured model is present and verified.
+**InterGen**, the local AI assistant, doesn't just help you use your system — it helps you understand and secure it. After setup it can answer offline on a laptop without discrete graphics or on a GPU workstation. InterGen recommends a model for the graphics hardware it finds. Every tier is multimodal. **InterGen Sentinel** checks text from web results, files and locally transcribed screenshots before it enters a conversation. Its rules scanner is always on. Its local classifier (`Local-Qwen`, InternVL3.5-2B by default) attaches when the configured model is present and verified.
 
-"Fully offline" means the local model: model setup when you start it, web searches and page retrieval you request, network commands you ask for, and Phone-A-Friend requests you approve are the only paths that touch the network, and each is your choice.
+"Fully offline" means the local model can answer without a network connection after setup. Model downloads use the network, as do web searches and network commands you request and Phone-A-Friend requests you approve. A search also tries to fetch the first result's page.
 
 ![InterGenOS desktop — GNOME 49.4 on Wayland](images/screenshots/gnome-desktop.png)
 
@@ -73,51 +73,51 @@ The Prime Directive and the security-only alignment above are complementary: a m
 - **Forge Secure Boot chain** — signed shim → MOK-signed GRUB → MOK-signed kernel → `MODULE_SIG_FORCE=y` modules. The user's own MOK key is the trust anchor; the installer generates it per machine. See [Secure Boot and MOK on InterGenOS](docs/users/secure-boot-and-mok.md).
 - **Test harness** — over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification; Phase A scaffold for GRUB `check_signatures=enforce` empirical validation. A further over 7,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more), and over 11,500 for the assistant under `intergen/`.
 - **Extra tier** — 190+ packages spanning install-helpers for software its vendors build (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, Signal, Spotify, Steam, VS Code, Zoom, and GE-Proton for Windows games) plus open-source applications (Firefox, LibreOffice, Audacity, GIMP, Inkscape, Thunderbird, MPV, Rhythmbox, Transmission), the Rust CLI suite (eza, hyperfine, just, starship, zoxide, and more; ripgrep, bat and fd are among the base CLI utilities), and container runtimes (podman, crun, conmon, netavark). Each of these helpers fetches its vendor's own build through pkm when you install it. Every installation carries Firefox, Thunderbird, Celluloid, MPV and command-line tools such as bottom, dust, eza, lazygit, starship, tealdeer and zoxide; the rest comes with the installer's Extras group or from the mirror.
-- **InterGen** — tiered local AI assistant with permission-gated tool calling, D-Bus activation, and a local LLM stack (llama.cpp). Hardware-detected, fully offline, and **multimodal on every tier** — each pinned model ships a paired vision projector, and a tier whose projector is not pinned in the signed manifest is refused fail-closed rather than served without vision.
+- **InterGen** — tiered local AI assistant with permission-gated tool calling, D-Bus activation, and a local LLM stack (llama.cpp). Hardware-detected, fully offline, and **multimodal on every tier** — each chat model has a paired vision projector. InterGen refuses the model if the signed manifest lacks the projector's pin.
 - **InterGen Sentinel** — Security-scanner layer. `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (a local classifier, InternVL3.5-2B by default, reviewing what comes in) attaches when its configured model is present and verified — fully offline. Audit logging and sandbox enforcement are local plumbing — they apply regardless of which scanner is active.
 
 ## Meet InterGen
 
 ![Meet InterGen — first-boot assistant setup in the Welcomer](images/screenshots/welcomer-intergen-setup.png)
 
-**Meet InterGen — your onboard AI assistant.** Fully offline, hardware-aware, and built to understand the specific machine it's running on. At `intergen setup` time, InterGen inspects the machine's graphics hardware and picks a model and quantization it can actually serve responsively. **Tier selection is decided by discrete-GPU presence and VRAM alone — system RAM is never an input**, because a large model held in system memory is slow enough to be the wrong answer no matter how much of it there is:
+**Meet InterGen — your onboard AI assistant.** Fully offline, hardware-aware, and built to understand the specific machine it's running on. During `intergen setup`, InterGen checks your graphics hardware and driver and offers a choice when more than one model fits. **The automatic tier recommendation depends on discrete graphics and video memory.** Extra system RAM does not raise it. The model you run also depends on your choice and which models you have installed.
 
-| Detected hardware | Tier served |
+| Detected hardware | Recommended tier |
 |---|---|
 | No discrete GPU | Tier 1 — a 2-billion-parameter model, the CPU-friendly floor |
-| Discrete GPU, VRAM ≥ ~7 GB | Tier 2 — a 9-billion-parameter model |
-| Discrete GPU, VRAM ≥ ~22 GB | Tier 3 — a 35-billion-parameter mixture-of-experts model |
+| Discrete GPU, 7,168–21,999 MiB VRAM | Tier 2 — a 9-billion-parameter model |
+| Discrete GPU, at least 22,000 MiB VRAM | Tier 3 — a 35-billion-parameter mixture-of-experts model |
 | Discrete GPU, smaller or unreadable VRAM | Tier 1 — detection fails **down**, never up |
 
 The tier chooses the model; it does not decide whether the graphics card is
 used. With the shipped `auto` setting, InterGen separately compares the chosen
 model, its vision projector and serving headroom with the detected video
-memory. When those inputs are readable, it offloads every layer when the model
-fits, as many layers as fit when it does not, and reports a processor-only
-result when no layer fits. An explicit
+memory. With those figures it requests all layers if the model fits.
+Otherwise it estimates how many layers will fit and reports processor-only
+use if none fit. An explicit
 `llama_server.gpu_layers` setting remains the user's override.
 
 The local model needs no cloud account or API key. Web searches and page
 retrieval you request, and Phone-A-Friend requests you approve, use the network
 only when you choose those features.
 
-What separates InterGen from a generic local-LLM wrapper is the permission model. Every tool call is classified before dispatch: read-only operations may run automatically, state-changing operations require confirmation, and blocked operations are refused. Confirmed privileged operations cross PolicyKit through a short-lived runner rather than inheriting the assistant daemon's `NoNewPrivileges` setting. The built-in tools declare their safety tiers in the shipped code. A separate audit log captures every tool invocation for after-the-fact review. The AI is a system component, not a hole in it.
+What separates InterGen from a generic local-LLM wrapper is the permission model. Every tool call is classified before dispatch: read-only operations may run automatically, state-changing operations require confirmation, and blocked operations are refused. Confirmed privileged operations cross PolicyKit through a short-lived runner rather than inheriting the assistant daemon's `NoNewPrivileges` setting. The built-in tools declare their safety tiers in the shipped code. InterGen tries to log each tool call separately for review and warns if it cannot write the record. The AI is a system component, not a hole in it.
 
-**InterGen Sentinel** scans web search results, files and screenshots as they enter a conversation, before the model acts on them: `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (a local classifier, InternVL3.5-2B by default, reviewing what comes in) attaches when its configured model is present and verified; everything stays on the box.
+**InterGen Sentinel** checks text from web results, files and screenshots on your machine. `Local-Rules` runs first. A block is final. Flagged text and text selected for deep scanning can also go to `Local-Qwen` when its local model (InternVL3.5-2B by default) is present and verified.
 
 ```mermaid
 flowchart TD
     U["You"] --> IG["InterGen<br/>local LLM assistant"]
-    IG --> T1["&nbsp;every tool call&nbsp;"] --> SEN{"InterGen Sentinel<br/>scan + permission gate"}
-    SEN --> LR["Local-Rules<br/>(deterministic)"]
-    SEN --> LQ["Local-Qwen<br/>(local model review)"]
-    LR --> RUN["approved → tool dispatches<br/>(outcome logged to the dispatch audit)"]
-    LQ --> RUN
+    IG --> T1["&nbsp;tool call&nbsp;"] --> CHECK{"Permission check"}
+    CHECK -->|Allowed| RUN["Run tool"]
+    RUN -->|"Web, file or screenshot text"| SEN["InterGen Sentinel<br/>Local-Rules"]
+    SEN -->|When needed and available| LQ["Local-Qwen"]
+    RUN -.-> LOG["Try to log the outcome"]
     classDef lab fill:#4b4b4b,color:#ffffff,stroke:none;
     class T1 lab;
 ```
 
-See `intergen(1)` for the full command surface and `/etc/intergen/config.yml` for the default configuration.
+See `intergen(1)` for an overview, `intergen --help` for commands and `/etc/intergen/config.yml` for the default configuration.
 
 ## Tools
 
@@ -227,7 +227,7 @@ A virtual machine is the fastest way to evaluate InterGenOS without dedicated ha
 | Network | NAT | NAT |
 | Guest integration | none — do not install Guest Additions | `open-vm-tools` (not bundled VMware Tools) |
 
-These resources give a responsive GNOME desktop and usable InterGen latency. InterGenOS will boot with as little as 4 GB and 2 cores, but at that floor the desktop and the local assistant feel noticeably slow and it is not a representative evaluation — allocate the recommended 8 GB and 4 cores. In a virtual machine InterGen runs its CPU-friendly 2-billion-parameter assistant model; the larger 9B and 35B tiers require a discrete GPU (passthrough), which most VM setups do not provide, so a VM exercises the entry tier regardless of additional RAM.
+These resources give a responsive GNOME desktop and usable InterGen latency. InterGenOS will boot with as little as 4 GB and 2 cores, but at that floor the desktop and the local assistant feel noticeably slow and it is not a representative evaluation — allocate the recommended 8 GB and 4 cores. Without a suitable discrete GPU visible to the VM, InterGen recommends the 2-billion-parameter model regardless of how much system RAM you allocate.
 
 - **VirtualBox:** set the resolution in Settings → Displays after first boot (e.g. 1920×1080) on high-DPI hosts. Do not install Guest Additions — the locked-down kernel rejects unsigned out-of-tree modules by design.
 - **VMware:** scales correctly out of the box using the in-tree `vmwgfx` driver with EDID support.
@@ -278,7 +278,7 @@ R001.x is the first public release line; the project is in active development. T
 
 **Clean installs at scale.** Multiple bare-metal installs validated with every package deploying, zero build failures, and zero failed systemd units — across current and legacy hardware, from recent laptops back to a ~2012 2nd/3rd-generation Intel Core i5, each deploying the full signed boot chain through the end-to-end ISO-installer path.
 
-**Local assistant.** InterGen ships with hardware-tiered local models — selected from discrete-GPU presence and VRAM, failing down to the entry tier when a card is absent or its VRAM cannot be read — and code-owned, permission-gated tool dispatch as the default posture: every tool call is gated, tool safety tiers are declared in the shipped code, and every invocation is logged.
+**Local assistant.** InterGen downloads a model during setup. It recommends the entry tier when it finds no discrete GPU or cannot read the card's video memory. The built-in tools declare their safety tiers in code. InterGen checks permission before dispatch and tries to log each call.
 
 **Mirror and signing.** The public binary mirror is live at `repo.intergenos.org`, serving package archives whose SHA-256 values are covered by a signed `InterGenOS.db` index; the archives are not individually signed. `pkm` checks mirror downloads against the hashes in the signed index. Local archive installs have separate trust settings. The installation image carries its own signed archive manifest. The signing-key ceremony is complete (RSA-4096 master with hardware-token signing subkeys).
 
