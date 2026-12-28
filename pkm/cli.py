@@ -1760,7 +1760,8 @@ def main():
     traceback. The interrupt then ends the process as before: a plain
     KeyboardInterrupt reaches the interpreter, which runs its exit handlers
     and ends by SIGINT, so a shell or script running pkm sees the interrupt it
-    sent. Every other interrupt is untouched."""
+    sent. A Ctrl-C at any other moment, at a question for example, ends with
+    one line and no traceback."""
     try:
         _main()
     except WalkInterrupted as stop:
@@ -1772,8 +1773,10 @@ def main():
             sys.excepthook = _interrupt_already_reported
         raise KeyboardInterrupt from None
     except KeyboardInterrupt:
-        if _say_what_the_interrupt_left():
-            sys.excepthook = _interrupt_already_reported
+        if not _say_what_the_interrupt_left():
+            print("\npkm: stopped. What it had finished before stays as it is.",
+                  file=sys.stderr, flush=True)
+        sys.excepthook = _interrupt_already_reported
         raise
 
 
