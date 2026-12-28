@@ -573,7 +573,74 @@ _BOX = re.compile(
     r"(?P<after> (?:is )?(?:already )?installed)? on (?:this|my|the) box")
 
 
+_PRESENT = asked.frames(
+    r"(?:my |the )?(vlc|firefox|thunderbird)",
+    r"is {thing} (?:on here|here|on {machine})", r"do i have {thing} (?:here|on here|on {machine})")
+_AGE = asked.frames(
+    r"(?:my |this |the )?(firefox|thunderbird|vlc)(?: installation| version)?",
+    r"how old is {thing}{here}", r"how long have i had {thing}(?: installed)?{here}")
+_HISTORY = tuple(
+    (operation, asked.frames(_NAME, form))
+    for operation, verb, past in (
+        ("install", "install", "installed|put on"),
+        ("remove", "remove|uninstall", "removed|uninstalled"),
+        ("upgrade", "update|upgrade", "updated|upgraded"),
+    )
+    for form in (
+        rf"(?:when|what day) did (?:i|we) (?:last )?(?:{verb}) {{thing}}{{here}}",
+        rf"(?:when|what day) was {{thing}} (?:last )?(?:{past}){{here}}",
+    ))
+
+
+def dated_package(words: str) -> tuple[str, str] | None:
+    """A question about a past operation, never a request to perform it."""
+    age = _AGE.fullmatch(words)
+    if age:
+        return "age", age[1]
+    for action, form in _HISTORY:
+        match = form.fullmatch(words)
+        if match:
+            name = match["name"]
+            if (name not in _NO_NAME | _NAMES_NO_THING and name not in
+                    ("it", "one", "files", "everything", "anything", "password", "account", "user", "system")):
+                return action, _ALSO_CALLED.get(name, name)
+    return None
+
+
+def _local_day(value: str) -> str:
+    when = datetime.fromisoformat(value)
+    if when.tzinfo is None or when > datetime.now().astimezone():
+        raise ValueError("missing zone or future timestamp")
+    return when.astimezone().date().isoformat()
+
+
+def _package_day(record, operation: str, name: str) -> str:  # noqa: ANN001
+    """The current build's install time can differ from a package's first installation."""
+    release = ""
+    try:
+        if operation in ("install", "age"):
+            row = record.installed(name)
+            if row:
+                version = row.get("payload_version") or _release(row)
+                release = f"{name} {asked.plain(str(version))} is installed, but "
+                day = _local_day(row["install_date"])
+                return f"pkm recorded the installation of {name} {asked.plain(str(version))} on {day}."
+            if operation == "age":
+                return f"pkm has no installed package named {name} on record."
+        noun = {"install": "installation", "upgrade": "update", "remove": "removal"}[operation]
+        for event in record.history(name):
+            if event["package_name"] == name and event["operation"] == operation and event["success"]:
+                return f"pkm last recorded a successful {noun} of {name} on {_local_day(event['timestamp'])}."
+        return f"pkm has no successful {noun} of {name} in its local history."
+    except (package_questions.RecordUnreadable, ValueError, KeyError, TypeError, OverflowError, OSError):
+        command = f"pkm info {name}" if operation in ("age", "install") else "pkm history"
+        return f"{release}I couldn't read the date for {name}, so check `{command}` in a terminal."
+
+
 def _installed_here(text: str) -> str | None:
+    present = _PRESENT.fullmatch(text)
+    if present:
+        return present[1]
     if _MAIL_VERSION.fullmatch(text):
         return "thunderbird"
     edition = _EDITION.fullmatch(text)
@@ -601,7 +668,13 @@ def _local_release(record, name: str) -> str | None:  # noqa: ANN001
 
 def answer(router, turn, typed):  # noqa: ANN001, ANN201
     record, told, names = router._pkm_record, asked.ran_nothing(router, "this machine's packages"), []
-    name = _installed_here(asked.in_short(typed))
+    words = asked.in_short(typed)
+    dated = dated_package(words)
+    if dated:
+        operation, name = dated
+        said = told or _package_day(record, operation, name)
+        return asked.answered(router, turn, said, "packages", ("package", name))
+    name = _installed_here(words)
     if name:
         said = told or _local_release(record, name)
         if said:
