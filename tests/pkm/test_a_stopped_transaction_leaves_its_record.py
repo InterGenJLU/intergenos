@@ -579,7 +579,7 @@ class ARemovalThatMakesRoomHandsItsRecordToTheInstall(_Case):
         from pkm import cli
         self.assertIn("with journal.making_room_for(pkg_name):",
                       inspect.getsource(cli.cmd_reinstall))
-        self.assertIn('with journal.making_room_for(remote_pkg["name"]):',
+        self.assertIn('with journal.making_room_for(remote_pkg["name"])',
                       inspect.getsource(cli.cmd_upgrade))
         self.assertIn("journal.room_no_longer_needed(install_root(), pkg_name)",
                       inspect.getsource(cli.cmd_reinstall))

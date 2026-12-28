@@ -21,8 +21,7 @@ root = Path(sys.argv[1])
 installer._TRACE_AVAILABLE = sys.argv[2] == "trace"
 installer._trace.module._open_sink(root / "trace.jsonl")
 installer._post_install_hook_cmd = lambda root, hook: ["/bin/sh", str(hook)]
-instance = installer.PackageInstaller.__new__(installer.PackageInstaller)
-instance.root = root
+instance = installer.PackageInstaller(None, root=root)
 rc = instance._run_post_install_hook("probe", "1")
 (root / "result.json").write_text(json.dumps({"rc": rc}))
 '''
