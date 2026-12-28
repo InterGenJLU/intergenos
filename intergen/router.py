@@ -13664,8 +13664,11 @@ class ConversationRouter(RouterInterface):
                 return "the request asks for an act"
         if turn.decomposition.needs_decomposition:
             return "the request is split (needs_decomposition)"
-        if ((turn.dispatch.earlier_subject or self._carries_an_earlier_subject(turn))
-                and not (kind.name == "read" and names_this_talk(turn.dispatch.text))):
+        # The reader can use a completed question. Other kinds must still
+        # respect the dependency in the words the person actually typed.
+        if ((kind.name != "read" and turn.dispatch.earlier_subject)
+                or (self._carries_an_earlier_subject(turn)
+                    and not (kind.name == "read" and names_this_talk(turn.dispatch.text)))):
             return "the turn carries an earlier subject"
         if kind.name == "read":
             # "I just installed this OS, what now?" names the system but
