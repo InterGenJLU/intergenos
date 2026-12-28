@@ -234,7 +234,7 @@ These resources give a responsive GNOME desktop and usable InterGen latency. Int
 - **VirtualBox:** set the resolution in Settings → Displays after first boot (e.g. 1920×1080) on high-DPI hosts. Do not install Guest Additions — the locked-down kernel rejects unsigned out-of-tree modules by design.
 - **VMware:** scales correctly out of the box using the in-tree `vmwgfx` driver with EDID support.
 - Both hypervisors may log a cosmetic `failed to create vmw_framebuffer: -22` message in the live session; the display works normally.
-- Start either VM with Secure Boot off. Forge installs the signed boot chain (shim → GRUB → UKI). To use Secure Boot, request enrollment in Forge, turn Secure Boot on in the VM's firmware at first reboot and enroll your key in MokManager.
+- Start either VM with Secure Boot off. Forge installs the signed boot files. To use Secure Boot, request key enrollment in Forge and check the final screen. If preparation failed, keep Secure Boot off and follow the recovery instructions there. Otherwise, turn it on in the VM’s firmware at the first restart and press a key within ten seconds on the blue MokManager screen to enroll your key.
 
 **Install:** boot the ISO, choose **Install InterGenOS (Graphical)** from the GRUB menu, and follow Forge screen by screen. Forge waits for you to confirm on the review screen before partitioning the target disk.
 

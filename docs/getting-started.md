@@ -11,7 +11,7 @@ InterGenOS is built for modern 64-bit hardware with the following minimum requir
 *   **CPU:** x86-64-v2 (Intel Nehalem / AMD Jaguar or newer)
 *   **RAM:** 4GB minimum (the floor InterGen's entry AI tier is built for); 8GB+ recommended for a comfortable desktop; the larger local-AI tiers are chosen by graphics memory, not system RAM
 *   **Storage:** 32 GiB minimum, about 34.4 GB as sold (the installer refuses smaller targets); more gives headroom for kernel updates and packages
-*   **Boot:** UEFI, with Secure Boot supported by the firmware. Turn Secure Boot **off** for the install itself and back **on** at the first reboot — see the MOK Enrollment step in section 4.
+*   **Boot:** UEFI, with Secure Boot supported by the firmware. Turn Secure Boot off to start the installer. Check the enrollment instructions on the final screen before turning it back on.
 
 ## 2. Verifying the ISO Image
 
@@ -88,10 +88,10 @@ The value it prints must equal the checksum you verified in section 2.
 
 1.  Insert the USB drive and boot your machine.
 2.  Enter your UEFI/BIOS boot menu (often F12, F11, or F8) and select the USB drive.
-3.  Turn Secure Boot **off** in UEFI firmware setup before you install. A Microsoft-signed shim anchors the trust chain, and it does not know the key our install medium is signed with: with Secure Boot on, the medium stops at "Verification failed". On the installed system, GRUB and the kernel's Unified Kernel Image are signed with a Machine Owner Key (MOK) that Forge generates for your machine; you enroll it at the first start and turn Secure Boot back on. See the MOK Enrollment step below.
+3.  Turn Secure Boot **off** in UEFI firmware setup before you install. A Microsoft-signed shim anchors the trust chain, and it does not know the key our install medium is signed with: with Secure Boot on, the medium stops at "Verification failed". On the installed system, GRUB and the kernel's Unified Kernel Image are signed with a Machine Owner Key (MOK) that Forge generates for your machine; follow the enrollment instructions on Forge’s final screen. See the MOK Enrollment step below.
 4.  The boot menu offers **Install InterGenOS (Graphical)** and **Install InterGenOS (Text)** — Forge ships both a graphical installer and a text (TUI) installer; choose either.
 5.  Follow the prompts to partition your disk, set your hostname, and create your user account.
-6.  **MOK Enrollment:** In the installer's **Secure Boot enrollment** section, set a one-time MOK enrollment password. You choose it; Forge never generates, displays, or logs one, and leaving the field empty skips enrollment. Then, on the first reboot after Forge finishes, **turn Secure Boot back on** in UEFI firmware setup. At the first start after the install a blue screen, MokManager, asks for the enrollment password, with Secure Boot on or off. Press a key within ten seconds; if it passes, the request is gone, and the walkthrough below shows how to enroll the key from the disk. This is what lets the shim (currently Fedora's pre-signed shim; an InterGenOS submission is in preparation but has not been filed) trust the MOK-signed GRUB and kernel. It also covers any out-of-tree kernel modules (for example the NVIDIA driver's) you install later. The full walkthrough is in [docs/mok-enrollment.md](mok-enrollment.md).
+6.  **MOK Enrollment:** In the installer's **Secure Boot enrollment** section, set a one-time MOK enrollment password. You choose it; Forge never generates, displays, or logs one, and leaving the field empty skips enrollment. If Forge prepared enrollment, turn Secure Boot back on in firmware at the first restart. If you skipped enrollment or preparation failed, leave it off and follow Forge’s instructions. With enrollment pending, the blue MokManager screen asks for the enrollment password at the first start, whether Secure Boot is on or off. Press a key within ten seconds; if it passes, the request is gone, and the walkthrough below shows how to enroll the key from the disk. This is what lets the shim (currently Fedora's pre-signed shim; an InterGenOS submission is in preparation but has not been filed) trust the MOK-signed GRUB and kernel. It also covers any out-of-tree kernel modules (for example the NVIDIA driver's) you install later. The full walkthrough is in [docs/mok-enrollment.md](mok-enrollment.md).
 
 *(For details on Forge's installer architecture, see the [Forge component reference](components/forge.md)).*
 
@@ -99,7 +99,7 @@ The value it prints must equal the checksum you verified in section 2.
 
 After the installation completes, reboot first, then remove the USB drive as the system restarts.
 
-If you set a MOK enrollment password, re-enter UEFI firmware setup on this reboot and turn Secure Boot back **on**. MokManager, a blue screen, asks for that password at this first start, with Secure Boot on or off, and waits ten seconds for a key press; enter the password, choose Reboot, and enrollment is done — once only.
+If Forge prepared enrollment successfully, re-enter UEFI firmware setup on this reboot and turn Secure Boot back **on**. MokManager, a blue screen, asks for that password at this first start, with Secure Boot on or off, and waits ten seconds for a key press; enter the password, choose Reboot, and enrollment is done — once only.
 
 On your very first boot, log in with the user credentials you chose during the
 Forge install. Forge sets both your user password and the root (administrator)
