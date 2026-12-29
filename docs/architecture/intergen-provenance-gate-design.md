@@ -256,7 +256,7 @@ Composes with D-007 Option A's pkexec gate (tracked as separate v1.0 work; the p
 
 Adds (narrowed by the D-008 amendment; spotlighting and per-conversation trust state already landed in v1.0):
 
-- §5.2 explicit-pattern detection **elevated from advisory to gating** (after the false-positive rate is calibrated against real telemetry; this depends on the v1.0 advisory mode shipping first to gather that data)
+- §5.2 explicit-pattern detection **elevated from advisory to gating** (after the false-positive rate is calibrated on our own test corpus and test machines; this depends on the v1.0 advisory mode shipping first)
 - **Cross-conversation policy** — user-set allowlists / denylists ("never ask me about read-only access to my own home directory")
 - **Output-side scanning** — refuse to even surface an action whose source content matches known-bad injection patterns above a confidence threshold
 
@@ -309,7 +309,7 @@ Question: should the read-only `query` action be in the ingress set?
 
 Question: timeout for held actions when session is locked?
 
-**Resolution:** One-hour fixed expiry with implicit Deny. Configurability is v1.x backlog if telemetry shows the fixed default is wrong; v1.0 ships the fixed value to gather data.
+**Resolution:** One-hour fixed expiry with implicit Deny. Configurability is v1.x backlog if our own testing or users' reports show the fixed default is wrong.
 
 ### 14.3 — Audit log rotation policy + user-data-deletion path — RESOLVED
 

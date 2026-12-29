@@ -2,11 +2,11 @@
 
 **Effective date:** 2026-05-18 (initial publication); revised 2026-12-29
 
-InterGenOS is designed to be a **local-first operating system**. The
-default posture is that nothing leaves your machine without you knowing
-about it. This document tells you what that means in concrete terms,
-what the named exceptions are, what your rights are under applicable
-laws, and how to exercise them.
+InterGenOS is a **local-first operating system**. What you do on it
+stays on it, except in the cases section 5 lists one by one. Each says
+what is sent, to whom, and what starts it. This document tells you what
+that means in concrete terms, what the named exceptions are, what your
+rights are under applicable laws, and how to exercise them.
 
 If you only read one section, read [§3 — In one paragraph](#3-in-one-paragraph).
 
@@ -56,10 +56,10 @@ trading as InterGen Studios
 contact: privacy@intergenos.org
 ```
 
-In practice, the controller's processing of your data is limited to
-the narrow channels described in §5 below — primarily the operation
-of the project's binary distribution mirror. Most of what you do on
-InterGenOS happens entirely on your own machine and never reaches us.
+In practice we process your data mainly in two ways: the records our web
+server keeps of requests to our websites and mirrors (§5.1), and the
+mail you send us (§7). Most of what you do on InterGenOS happens
+entirely on your own machine and never reaches us.
 
 ---
 
@@ -87,15 +87,16 @@ feature, which sends conversation content to a cloud AI provider
 that you configure, and only after you consent. The **desktop services**
 in §5.8 also make requests. These include Location Services, Weather,
 updates to extensions you install and Network Discovery. Even with
-Location Services off, your computer looks up `api.beacondb.net` at
+Location Services off, your computer can look up `api.beacondb.net` at
 sign-in and when the network changes.
 There is **no telemetry**, no analytics ping, no usage reporting and no
 crash reporting transmitted off your machine. The system also makes
 mechanical exchanges to join a network, keep the clock right and look
 up names (§5.6). These exchanges can include the computer's name,
 its network address, the adapter's hardware address, IPv6 multicast
-group membership and the name and type of record requested. We do not
-sell, share, or transfer any data we do not have.
+group membership and the name and type of record requested.
+What we keep of the requests that reach our own servers, and who can
+read it, stands in §5.1.
 
 The rest of this document is the detail behind that paragraph.
 
@@ -109,10 +110,11 @@ To establish the baseline before discussing the narrow exceptions:
   scheduled job whose purpose is to report usage, configuration,
   errors, or any other data to InterGenJLU, InterGen Studios, or any
   third party. We did not write one, and where an upstream program
-  carries a telemetry feature it ships switched off: Firefox's and
-  Thunderbird's are compiled out, the GitHub CLI's (`gh`) is off by
-  default, and the Go toolchain's keeps its counts on your machine
-  unless you run `go telemetry on`.
+  carries a telemetry feature, it sends nothing as shipped: our builds
+  of Firefox and Thunderbird cannot send theirs, because sending is
+  switched off in the build, and their crash reporters are compiled out;
+  the GitHub CLI's (`gh`) is off by default; and the Go toolchain's
+  keeps its counts on your machine unless you run `go telemetry on`.
 
 - **No analytics.** No application installed by default sends
   usage statistics, page-view counts, click-tracking, or
@@ -149,9 +151,8 @@ To establish the baseline before discussing the narrow exceptions:
   provider you chose receives that content under its own terms, which
   may differ; that is a choice you make and control.)
 
-- **No data sales.** InterGenJLU does not sell, share, lease, rent,
-  exchange, or otherwise transfer personal data, because we do not
-  possess personal data outside the narrow channels in §5.
+- **No data sales.** We do not sell, lease, rent or trade personal data.
+  The only personal data we hold is listed in §7.
 
 This baseline applies to the system as InterGenOS ships it. Third-
 party software you install later operates under its own privacy
@@ -198,15 +199,30 @@ transport-only (see [docs/mirror/design.md](docs/mirror/design.md)).
 operated under InterGenJLU's name; the operator is **KnownHost
 Inc.**, the cPanel container is on `origin.intergenstudios.com`,
 and the underlying VPS is physically located in the United States.
-Access logs are retained per the mirror operator's default web-server
-configuration (rotated and discarded after a short period).
+The server deletes its own access logs: they are archived monthly, and
+each archive is deleted after 60 days. We copy each record, with the
+address in it, to a computer of our own. Nothing deletes those copies
+yet.
 
-**What we do with it.** Nothing beyond what is needed to operate
-the mirror. We do not analyze access logs to build user profiles.
-We do not export logs to third parties for analytics. We do not
-attempt to correlate package downloads to identify users. We do
-not have a per-user "InterGenOS use history" because we do not
-construct one.
+**What we do with it, and who can read it.** We keep the records of our
+websites in the same way. We use them to run the mirror and the
+websites, to find faults and attacks, and to count how much the project
+is used. To our copies we add which network and country the address
+belongs to, and whether the request looks like a robot's or an attack.
+The person who runs this project can read them, and so can the AI models
+that help run it. Those models run at Anthropic and OpenAI, so a record
+that one of them looks into is sent to that company. KnownHost can reach
+what is on the server. We give the records to nobody else, and we sell
+none of them. We do not build profiles of users, and we do not try to
+find out who downloaded what.
+
+**What we are changing.** An ordinary request will carry a code in place
+of the address. The code is made from the address in a way that cannot
+be reversed, and it changes every day. Only a request that looks like an
+attack will keep its address. We will delete the records of attacks
+after 90 days and all others after 13 months, and we will remove the
+addresses we now hold on ordinary requests. This is not in place yet.
+When it is, this notice will say so.
 
 **Your control.** You can:
 - Run `pkm sync` only when you want to (the default does not
@@ -277,15 +293,10 @@ so no separate license-acceptance step appears for the current set.
 If a future model ships under restrictive terms, that step returns.
 See [`docs/governance/license-policy.md`](docs/governance/license-policy.md).
 
-**What we do with it.** When the InterGenOS model mirror serves the
-file, the same handling as §5.1 applies: the mirror's access log
-records your IP, User-Agent, time, and the path requested, and we do
-nothing with it beyond operating the mirror. When the HuggingFace
-fallback serves the file, InterGenJLU is not in the path at all — the
-download is between your machine and HuggingFace. Either way, we do
-not build a download profile and we do not correlate model fetches
-to identify users. You can verify this by inspecting the network
-calls or reading the [InterGen source](intergen/).
+**What we do with it.** When our model mirror serves the file, §5.1
+applies: the same record, kept in the same way. When Hugging Face serves
+it, we are not in the path. You can verify this by inspecting the
+network calls or reading the [InterGen source](intergen/).
 
 **Your control.**
 - Decline at the set-up prompt (nothing is downloaded).
@@ -441,10 +452,10 @@ naming those sites. The resolver also followed aliases including
 `d156sk07toobyl.cloudfront.net` and `d1aj75xh157otc.cloudfront.net`.
 Cloudflare was also the name server we had chosen for this computer.
 
-**What is off.** The telemetry and the crash reporter of both programs are
-compiled out. Firefox's studies and the changes Mozilla can send between
-two updates, and Thunderbird's data and error reports, are off and
-locked.
+**What is off.** The crash reporter of both programs is compiled out,
+and our builds of them cannot send telemetry. Firefox's studies and the
+changes Mozilla can send between two updates, and Thunderbird's data
+and error reports, are off and locked.
 
 **Your control.** We read these settings in the Firefox code. We did
 not try them in this test.
@@ -467,15 +478,16 @@ also stops sending and receiving mail. We checked this in the code only.
 
 ### 5.8 What the desktop asks for
 
-**Location Services** is off by default. At each sign-in and when the
-network changes, your computer asks your name server for the address of
-`api.beacondb.net`. While Location Services is off, that lookup is all
-the service sends. If you turn it on and an app asks where you are,
+**Location Services** is off by default. At sign-in and when the network
+changes, your computer can look up `api.beacondb.net` even with Location
+Services off. A cached answer can stay on your computer. If the question
+goes to your name server, it sees the name. This lookup alone does not
+contact BeaconDB. If you turn it on and an app asks where you are,
 BeaconDB can receive the hardware addresses and signal strengths of
 nearby Wi-Fi access points. If you configure the service to use
 `reallyfreegeoip.org` for IP lookup instead, that site estimates your
 location from your network address. Turn off Location Services in
-Settings to stop location requests. The name lookup still happens.
+Settings to stop location requests. The name lookup can still happen.
 
 **Weather.** When you add a place, Weather sends its coordinates to
 the Norwegian Meteorological Institute for a forecast. For current
@@ -535,13 +547,12 @@ must tell you what personal data we have. Here is the complete
 list of personal data that InterGenJLU as a controller may hold
 about you:
 
-- **If you have made a `pkm sync`/`pkm install`/`pkm upgrade`
-  request, or downloaded InterGen's models, from our mirror within
-  the access-log retention window:** an entry in our mirror server's
-  access log containing your IP address, the User-Agent, the time,
-  and the path requested. We do not link this to a
-  named individual unless you have separately identified yourself
-  to us.
+- **If you have visited our websites, or used our package or model
+  mirror:** a record of each request, with your IP address, the time,
+  the path, the User-Agent and the server's answer (§5.1). The server's
+  own log of it is gone within about three months. Our copy has no end
+  date yet. We do not link it to a named individual unless you have
+  separately identified yourself to us.
 
 - **If you have contacted us at `privacy@intergenos.org`,
   `legal@intergenos.org`, `trademark@intergenos.org`, or any other
@@ -578,19 +589,17 @@ bases for our processing are:
   — for processing your source-code request, your trademark
   permission request, your legal correspondence.
 
-- **Legitimate interests** (Art. 6(1)(f)) — for the minimal access
-  logging needed to operate the binary mirror securely; our
-  legitimate interest is in detecting abuse and ensuring service
-  availability, and your fundamental rights are not overridden by
-  this minimal logging.
+- **Legitimate interests** (Art. 6(1)(f)) — for the records of requests
+  to our servers (§5.1). Our interest is in running the mirror and the
+  websites, finding faults and attacks, and counting how much the
+  project is used.
 
 - **Compliance with a legal obligation** (Art. 6(1)(c)) — where
   applicable to retention of correspondence required by law.
 
-We do **not** rely on consent (Art. 6(1)(a)) for the mirror access
-logging, because we are not collecting it for any purpose beyond
-operating the service. We do not rely on the "necessary for a task
-carried out in the public interest" basis (Art. 6(1)(e)).
+We do **not** rely on consent (Art. 6(1)(a)) for these records, and we
+do not rely on the "necessary for a task carried out in the public
+interest" basis (Art. 6(1)(e)).
 
 ---
 
@@ -604,10 +613,8 @@ transmitted to a server located in the United States. We rely on:
   performance of a request initiated by you (you requested the
   package).
 
-- **Standard Contractual Clauses** are not applicable because we
-  are not exporting personal data to a third-party processor;
-  the United States is the location of the mirror operator we
-  directly contract with.
+- Our own copies are kept in the United States. KnownHost, Anthropic and
+  OpenAI (§5.1) are companies based in the United States.
 
 If you want to avoid this international transfer, you can:
 - Use a regional mirror operated by a third party (none currently

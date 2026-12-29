@@ -19,7 +19,7 @@ Every choice — package, default, API — answers two questions. If it fails ei
 
 Users should be able to understand, modify, and control their own machine. That means no opaque components, no hidden complexity, no defaults that exist for the project's convenience instead of the user's. If a feature doesn't serve the person running the OS — or hides how the system actually works — we don't include it.
 
-This applies to UI choices, default packages, telemetry (we ship none), error messages, and how much friction we accept in the installer or package manager.
+This applies to UI choices, default packages, telemetry (nothing we ship sends any unless you turn it on), error messages, and how much friction we accept in the installer or package manager.
 
 **2. Does it hold up against capable adversaries?**
 
