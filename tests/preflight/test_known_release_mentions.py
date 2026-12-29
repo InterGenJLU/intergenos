@@ -247,7 +247,8 @@ def test_a_neighbour_that_is_listed_on_another_page_or_differs_by_a_word_still_c
 
 
 @pytest.mark.parametrize("claim", ["R001.2 is the current release line.", "The latest release of the release line is R001.2.",
-                                   "Project status: the release line is at R001.2."])
+                                   "Project status: the release line is at R001.2.",
+                                   "The release line is currently at R001.2.", "The release line now stands at R001.2."])
 def test_a_sentence_that_also_says_what_is_current_cannot_be_listed(site, claim):
     site.pages(news=f"<p>{claim}</p>")
     done = site.run((site.url("news.html"), "R001.2", claim, "a reason"))

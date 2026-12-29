@@ -116,10 +116,9 @@ STATUS_MARKER_RE = re.compile(
     r"(?:current release|latest release|newest release|project status|release line)",
     re.I,
 )
-# The same without "release line", which can also name the series: a sentence that holds only
-# that one passes where every other release in it is a listed place.
-CURRENT_MARKER_RE = re.compile(
-    r"(?:current release|latest release|newest release|project status)", re.I)
+# "The release line" can also name the series. A sentence with that marker and no word of
+# TODAY_RE beside it passes where every other release in it is a listed place.
+SERIES_RE = re.compile(r"release line", re.I)
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 # Tags whose CONTENT is not page text. Their bytes are blanked rather than removed, so
@@ -541,7 +540,7 @@ def check_page(url: str, page: str, declared: str, findings: list,
         stale = [m.group(0) for m in points if m.group(0) != declared]
         if not stale:
             continue
-        if not CURRENT_MARKER_RE.search(sentence) and all(
+        if not TODAY_RE.search(SERIES_RE.sub(" ", sentence)) and all(
                 offset + m.start() in reviewed for m in points if m.group(0) != declared):
             continue                                   # it speaks of the series, each release in it reviewed
         if line_form in sentence and "news" in sentence.lower():

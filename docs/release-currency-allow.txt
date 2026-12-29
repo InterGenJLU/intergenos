@@ -44,7 +44,7 @@ site:news.html | If something in R001\.4 does not work for you, please report it
 site:news.html | <a class="btn btn-ghost" href="#r001-4-security-update">R001\.4 security update</a> | the entry of 2026-11-19 on what R001.5 would bring: a link with the title of the entry it opens
 site:news.html | of its 155 reference questions were answered wrongly because of the assistant’s routing, and R001\.4’s | the entry of 2026-10-25 on how the project works: cites the changelog of a named release
 site:news.html | <a href="#r001-4-security-update">R001\.4</a> shows the response side\. | the entry of 2026-10-25 on how the project works: cites a named release as its example
-site:news.html | an R001\.3 machine and published R001\.4 on 25 October as a fix-only point release, ahead of the planned | the entry of 2026-10-25 on how the project works: the day a named release came out
+site:news.html | published R001\.4 on 25 October as a fix-only point release, ahead of the planned | the entry of 2026-10-25 on how the project works: the day a named release came out
 site:news.html | its own\. With R001\.4 we published the release notes, the provenance record, the software bill of materials | the entry of 2026-10-25 on how the project works: what came out with a named release
 site:news.html | the release carries it, as R001\.4’s two upgrade notes do\. | the entry of 2026-10-25 on how the project works: cites the notes of a named release
 site:news.html | aria-label="Link to this entry: InterGenOS R001\.4 security update">#</a> | the entry of 2026-10-25 on R001.4 itself: its title
