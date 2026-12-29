@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""The crawled-surface check passes a reviewed mention of another release, and only that one.
+
+Served pages name other releases for good reasons without a date beside them: a planned
+release in the news, the title of an older advisories page, an example in the manual.
+config/known-release-mentions.tsv lists such places one by one, each with its page, the
+release, the whole piece of text it stands in and the reason. Every place that is not
+listed still stops the check, and so does a listed one whose text says anything more or
+whose neighbour turns it into a claim about today.
+"""
+
+import functools
+import http.server
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GATE = REPO_ROOT / "scripts/check-crawled-surfaces.py"
+SHIPPED_LIST = REPO_ROOT / "config/known-release-mentions.tsv"
+
+CLEAN, FINDINGS, UNMEASURABLE = 0, 1, 2
+DECLARED = "R001.3"
+SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{}\n</urlset>\n')
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def site(tmp_path):
+    """A local web surface with its own list of known mentions."""
+    root = tmp_path / "www"
+    root.mkdir()
+    (tmp_path / "igos-release").write_text(DECLARED + "\n")
+    httpd = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    class Site:
+        url = staticmethod(lambda name: f"{base}/{name}")
+
+        def pages(self, **bodies):
+            for name, body in bodies.items():
+                (root / f"{name}.html").write_text(
+                    f"<html><head><title>InterGenOS</title></head><body>\n{body}\n</body></html>")
+            (root / "sitemap.xml").write_text(SITEMAP.format("\n".join(
+                f"<url><loc>{base}/{name}.html</loc></url>" for name in bodies)))
+
+        def run(self, *rows, reviewed=DECLARED, raw=None):
+            listed = tmp_path / "known.tsv"
+            listed.write_text(raw if raw is not None else
+                              f"# reviewed for: {reviewed}\n" + "".join("\t".join(row) + "\n" for row in rows))
+            return subprocess.run(
+                [sys.executable, str(GATE), "--surface", f"fixture={base}/sitemap.xml",
+                 "--release-file", str(tmp_path / "igos-release"), "--known", str(listed),
+                 "--delay", "0", "--timeout", "10"], capture_output=True, text=True)
+
+    try:
+        yield Site()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+PLANNED = "<p>Planned for R002: fuzzing across our own parsers.</p>"
+
+
+def planned(site, page="news.html", words="Planned for R002: fuzzing across our own parsers."):
+    return (site.url(page), "R002", words, "The news names the release after this one as planned work.")
+
+
+def test_a_listed_mention_passes_and_is_counted(site):
+    site.pages(news=PLANNED)
+    done = site.run(planned(site))
+    assert done.returncode == CLEAN, done.stdout + done.stderr
+    assert "CLEAN" in done.stdout and "DISAGREEMENTS" not in done.stdout
+    assert "known mentions: 1 listed, 1 found" in done.stdout
+
+
+def test_an_unlisted_mention_on_the_same_page_still_stops_the_check(site):
+    site.pages(news=PLANNED + "\n<p>Download InterGenOS R002 here.</p>")
+    done = site.run(planned(site))
+    assert done.returncode == FINDINGS
+    assert "DISAGREEMENTS — 1 found" in done.stdout
+
+
+def test_an_unlisted_mention_on_the_same_line_still_stops_the_check(site):
+    site.pages(news=PLANNED + "<p>Download InterGenOS R002 here.</p>")
+    done = site.run(planned(site))
+    assert done.returncode == FINDINGS
+    assert "DISAGREEMENTS — 1 found" in done.stdout
+
+
+def test_the_same_words_on_another_page_still_stop_the_check(site):
+    site.pages(news="<p>InterGenOS R001.3 is out.</p>", index=PLANNED)
+    done = site.run(planned(site))
+    assert done.returncode == FINDINGS
+    assert "index.html" in done.stdout.split("DISAGREEMENTS")[1]
+    assert "NO LONGER THERE" in done.stdout
+
+
+def test_a_row_with_a_part_of_the_text_covers_nothing(site):
+    """The listed words are history by their own date; the undated mention beside them is not."""
+    site.pages(news="<p>On 2026-09-20 R001.1 came out for testers. Download InterGenOS R001.1 today.</p>")
+    done = site.run((site.url("news.html"), "R001.1", "R001.1 came out for testers.", "History."))
+    assert done.returncode == FINDINGS
+    assert "DISAGREEMENTS — 1 found" in done.stdout
+
+
+def test_one_row_covers_one_place(site):
+    site.pages(news=PLANNED + "\n" + PLANNED)
+    assert site.run(planned(site)).returncode == FINDINGS
+    assert site.run(planned(site), planned(site)).returncode == CLEAN
+
+
+def test_a_row_covers_its_own_release_and_no_other_in_the_same_text(site):
+    words = "Missing since R001.1 and planned for R002: fuzzing across our own parsers."
+    site.pages(news=f"<p>{words}</p>")
+    done = site.run(planned(site, words=words))
+    assert done.returncode == FINDINGS
+    assert "served   : R001.1" in done.stdout and "served   : R002" not in done.stdout
+
+
+OLDER = "InterGenOS R001.2 — published advisories at shipped versions"
+
+
+@pytest.mark.parametrize("body", [
+    f"<h1>The current release is\n{OLDER}</h1>",
+    f"<h1>Current version: {OLDER}</h1>",
+    f"<h1>We ship<br>{OLDER}</h1>",
+    f"<h1>We ship <!-- <p> --> {OLDER}</h1>",
+    f"<h1>We ship <b>{OLDER}</b></h1>",
+    f"<h1>{OLDER} and this is what we ship</h1>",
+], ids=["line above", "same line", "line break", "comment", "bold", "behind it"])
+def test_one_word_more_in_the_same_text_stops_the_check(site, body):
+    site.pages(older=body)
+    done = site.run((site.url("older.html"), "R001.2", OLDER, "The heading of the page kept for that release."))
+    assert done.returncode == FINDINGS, done.stdout
+    assert "served   : R001.2" in done.stdout
+    assert "known mentions: 1 listed, 0 found" in done.stdout
+
+
+@pytest.mark.parametrize("body, said", [
+    (f"<p>The current release is</p>\n<h1>{OLDER}</h1>", "right above it: The current release is"),
+    (f"<div>We keep every page. Current version:</div><div> : </div><h1>{OLDER}</h1>", "right above it: Current version:"),
+    (f"<h1>{OLDER}</h1>\n<p>is the current release. It is ready.</p>", "right below it: is the current release."),
+    (f"<table><tr><td>Latest</td><td>{OLDER}</td></tr></table>", "right above it: Latest"),
+    (f"<p>The current public InterGenOS release:</p><h1>{OLDER}</h1>", "right above it: The current public InterGenOS release:"),
+    (f"<h1>{OLDER}</h1><p>Current</p>", "right below it: Current"),
+    (f"<h2>Download:</h2><h1>{OLDER}</h1>", "right above it: Download:"),
+], ids=["above", "above with a mark between", "below", "cell beside it", "words between", "one word", "download"])
+def test_a_neighbour_that_speaks_of_today_stops_the_check(site, body, said):
+    site.pages(older=body)
+    done = site.run((site.url("older.html"), "R001.2", OLDER, "The heading of the page kept for that release."))
+    assert done.returncode == FINDINGS, done.stdout
+    assert said in done.stdout
+
+
+def test_a_neighbour_that_speaks_of_something_else_changes_nothing(site):
+    site.pages(older="<p>The current release is on the news page. Every download can be checked against its signature.</p>"
+                     f"<h1>{OLDER}</h1><p>Four sources were read with the current Linux kernel. Only the latest release is supported.</p>")
+    done = site.run((site.url("older.html"), "R001.2", OLDER, "The heading of the page kept for that release."))
+    assert done.returncode == CLEAN, done.stdout + done.stderr
+
+
+def test_the_same_text_with_other_line_breaks_and_marks_is_the_same_text(site):
+    site.pages(news="<p>Planned for <strong>R002</strong>:\n     fuzzing &amp; review across&nbsp;our own parsers.</p>")
+    done = site.run(planned(site, words="Planned for R002: fuzzing & review across our own parsers."))
+    assert done.returncode == CLEAN, done.stdout + done.stderr
+
+
+def test_a_listed_place_that_is_gone_is_named(site):
+    site.pages(news="<p>InterGenOS R001.3 is out.</p>")
+    done = site.run(planned(site))
+    assert done.returncode == CLEAN, done.stdout + done.stderr
+    assert "NO LONGER THERE" in done.stdout and "Planned for R002" in done.stdout
+    assert "known mentions: 1 listed, 0 found" in done.stdout
+
+
+def test_a_statement_of_the_current_release_cannot_be_listed(site):
+    words = "The current release is R001.2 and it is ready."
+    site.pages(index=f"<p>{words}</p>")
+    done = site.run((site.url("index.html"), "R001.2", words, "It should never pass."))
+    assert done.returncode == FINDINGS
+    assert "[status sentence]" in done.stdout
+
+
+def test_a_list_reviewed_for_another_release_is_not_used(site):
+    site.pages(news=PLANNED)
+    done = site.run(planned(site), reviewed="R001.2")
+    assert done.returncode == FINDINGS
+    assert "reviewed for R001.2" in done.stdout
+
+
+@pytest.mark.parametrize("row, why", [
+    ("{news}\tR002\tPlanned for R002: fuzzing across our own parsers.", "four filled columns"),
+    ("{news}\tR002\tPlanned for R002: fuzzing across our own parsers.\t ", "four filled columns"),
+    ("{news}\tsoon\tPlanned for R002: fuzzing across our own parsers.\tReason", "is not a release"),
+    ("{news}\tR002\tPlanned work across all of our own parsers.\tReason", "must name R002"),
+    ("{news}\tR002\tfor R002:\tReason", "too few words"),
+])
+def test_a_row_that_says_too_little_is_refused(site, row, why):
+    site.pages(news=PLANNED)
+    done = site.run(raw="# reviewed for: R001.3\n" + row.format(news=site.url("news.html")) + "\n")
+    assert done.returncode == UNMEASURABLE, done.stdout + done.stderr
+    assert why in done.stderr
+
+
+def test_a_list_that_does_not_say_what_it_was_reviewed_for_is_refused(site):
+    site.pages(news=PLANNED)
+    done = site.run(raw="\t".join(planned(site)) + "\n")
+    assert done.returncode == UNMEASURABLE
+    assert "reviewed for" in done.stderr
+
+
+def test_the_shipped_list_is_whole_and_only_names_our_own_pages():
+    rows = [row.split("\t") for row in SHIPPED_LIST.read_text(encoding="utf-8").splitlines()
+            if row.strip() and not row.startswith("#")]
+    assert rows and all(len(row) == 4 and all(cell.strip() for cell in row) for row in rows)
+    assert all(row[0].startswith(("https://intergenos.org/", "https://wiki.intergenos.org/")) for row in rows)
+    assert len({tuple(row) for row in rows}) == len(rows)

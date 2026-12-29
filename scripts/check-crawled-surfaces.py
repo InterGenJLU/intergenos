@@ -31,6 +31,15 @@ WHAT IT CHECKS. For every page listed in each surface's OWN sitemap:
                     delegated to the news page. A status sentence naming a point release
                     that is not the declared one is a stale claim about today.
 
+KNOWN MENTIONS. Some places name another release, carry no date and are right as they
+stand: planned work in the news, the title of an older advisories page, an example in the
+manual. config/known-release-mentions.tsv lists them one by one, reviewed for one declared
+release: page, release, the whole paragraph, heading or cell it stands in, reason. Only the
+listed place passes, and only while that text is the reviewed one from its first word to its
+last and the sentence right above or below it does not speak of today; every other place
+stays a disagreement, a status sentence cannot be listed, and a listed place that is gone is
+named in the output.
+
 FAIL-CLOSED, AND NEVER ON AN EMPTY READ. The page list comes from the sitemap each
 surface serves, never from a list typed here — a hand-kept list silently stops
 covering pages that are added later. A sitemap that cannot be fetched, cannot be
@@ -44,15 +53,16 @@ POLITENESS. Each surface's robots.txt is read and its Crawl-delay honoured (defa
 against their local fixture server.
 
 Exit codes:
-  0  every crawled page agrees with the declared release
+  0  every crawled page agrees with the declared release, or is a listed place
   1  disagreements, each named by URL and line
   2  the gate could not measure (unreadable declaration, unfetchable or empty sitemap,
-     a surface that served nothing)
+     a surface that served nothing, a list of known mentions that cannot be read)
 """
 
 from __future__ import annotations
 
 import argparse
+import html
 import html.parser
 import re
 import sys
@@ -71,6 +81,7 @@ DEFAULT_SURFACES = (
     ("wiki", "https://wiki.intergenos.org/sitemap.xml"),
 )
 DEFAULT_RELEASE_FILE = "packages/core/intergenos-base-files/files/etc/igos-release"
+DEFAULT_KNOWN_FILE = "config/known-release-mentions.tsv"
 DEFAULT_CRAWL_DELAY = 1.0
 USER_AGENT = "InterGenOS-release-tail-gate/1 (+https://intergenos.org/)"
 
@@ -115,6 +126,30 @@ TAG_RE = re.compile(r"<[^>]*>", re.S)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 
 
+# The list of known mentions says which declared release it was reviewed for.
+REVIEWED_FOR_RE = re.compile(r"^#\s*reviewed for:\s*(R\d{3}(?:\.\d+)?)\s*$")
+# The words of a listed place, without the release itself: fewer would fit anywhere.
+KNOWN_WORDS_MINIMUM = 12
+# The tags a piece of text starts or ends at: what stands between two of them is read in
+# one go, however its lines are broken in the source. A tag that is not named here ends
+# nothing, so an unknown one makes a piece longer and never cuts one short.
+TEXT_EDGE_RE = re.compile(
+    r"</?(?:title|h[1-6]|p|li|ul|ol|dl|dt|dd|td|th|tr|table|thead|tbody|tfoot|caption|div"
+    r"|section|article|header|footer|main|nav|aside|figure|figcaption|blockquote|pre"
+    r"|details|summary|head|body|html|form|hr)\b[^>]*>", re.I)
+# Words that say what holds today. In the sentence right above or right below a listed
+# place they can make it a claim about the current release, so there it does not count.
+# "current" counts alone or where it speaks of a release, not in "the current kernel".
+TODAY_RE = re.compile(
+    r"\b(?:currently|latest|newest|most recent|now|today|up[- ]to[- ]date|status|release line"
+    r"|current(?=\s*(?:[^\w\s]|$)|(?:\W+\w+){0,4}?\W+"
+    r"(?:releases?|versions?|images?|editions?|builds?|one|line|InterGenOS)\b))\b", re.I)
+# A short label beside the place says the same with a wider word: "Download:", "Stable release".
+LABEL_RE = re.compile(
+    r"\W*(?:\w+\W+){0,3}(?:stable|recommended|supported|available|downloads?)"
+    r"(?:\W+\w+){0,2}\W*", re.I)
+
+
 class Unmeasurable(Exception):
     """The gate cannot see. Refuse; never report a clean crawl."""
 
@@ -126,6 +161,79 @@ class Finding:
     kind: str
     claim: str
     expected: str
+
+
+@dataclass(frozen=True)
+class KnownMention:
+    page: str
+    release: str
+    words: str
+    reason: str
+
+
+class KnownMentions:
+    """The reviewed places that name another release and may stay as they are.
+
+    A place is one mention: the page, the release and the WHOLE piece of text it stands in
+    (a paragraph, a heading, a cell), compared literally. One word more in that text and
+    the place is not the reviewed one; so is a place whose neighbour speaks of today. One
+    row covers one mention. A place that is not listed stays a disagreement, a status
+    sentence can never be listed, and a listed place that is gone is named at the end, so
+    the list cannot outlive its pages."""
+
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.open = list(rows)
+        self.beside: dict = {}
+
+    def covers(self, url: str, release: str, pieces: list, offset: int) -> bool:
+        at = next((i for i, piece in enumerate(pieces) if piece[0] <= offset < piece[1]), None)
+        if at is None:
+            return False
+        for row in self.open:
+            if (row.page, row.release, row.words) != (url, release, pieces[at][2]):
+                continue
+            above = SENTENCE_SPLIT_RE.split(pieces[at - 1][2])[-1] if at else ""
+            below = SENTENCE_SPLIT_RE.split(pieces[at + 1][2])[0] if at + 1 < len(pieces) else ""
+            for side, sentence in (("above", above), ("below", below)):
+                if TODAY_RE.search(sentence) or LABEL_RE.fullmatch(sentence):
+                    self.beside[row] = f"right {side} it: {sentence}"
+                    return False
+            self.open.remove(row)
+            return True
+        return False
+
+
+def known_mentions(path: Path, declared: str) -> KnownMentions:
+    """Reads the list; refuses one that is unreadable or says too little to be checked."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise Unmeasurable(f"the list of known mentions cannot be read: {path}: {exc}") from exc
+    reviewed = [m.group(1) for m in map(REVIEWED_FOR_RE.match, lines) if m]
+    if len(reviewed) != 1:
+        raise Unmeasurable(f"{path} must say once which release it was 'reviewed for'")
+    rows = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        cells = [shown(cell) for cell in line.split("\t")]
+        problem = None
+        if len(cells) != 4 or not all(cells):
+            problem = "needs four filled columns: page, release, words, reason"
+        elif not DECLARATION_RE.match(cells[1]):
+            problem = f"{cells[1]!r} is not a release"
+        elif cells[1] not in [m.group(0) for m in RELEASE_RE.finditer(cells[2])]:
+            problem = f"its words must name {cells[1]}"
+        elif len(cells[2]) - len(cells[1]) < KNOWN_WORDS_MINIMUM:
+            problem = "too few words to tell the place from others"
+        if problem:
+            raise Unmeasurable(f"{path}:{number}: {problem}")
+        rows.append(KnownMention(*cells))
+    if reviewed[0] != declared:
+        print(f"known mentions   : not used, the list was reviewed for {reviewed[0]}")
+        return KnownMentions()
+    return KnownMentions(rows)
 
 
 def _blank(match: re.Match) -> str:
@@ -141,6 +249,22 @@ def page_text(html: str) -> str:
     text = COMMENT_RE.sub(_blank, html)
     text = NON_TEXT_BLOCK_RE.sub(_blank, text)
     return TAG_RE.sub(_blank, text)
+
+
+def shown(words: str) -> str:
+    """The words as a reader sees them: one space between two, none beside a mark that a
+    blanked tag left there."""
+    return re.sub(r"(?<=[(\[]) | (?=[,.;:!?)\]])", "", " ".join(words.split()))
+
+
+def text_pieces(page: str, text: str) -> list:
+    """(start, end, words) of every piece of text on the page, in order: what stands
+    between two block tags, its line breaks and entities resolved as a reader sees them."""
+    tags = NON_TEXT_BLOCK_RE.sub(_blank, COMMENT_RE.sub(_blank, page))
+    edges = [0] + [m.start() for m in TEXT_EDGE_RE.finditer(tags)] + [len(text)]
+    pieces = [(start, end, shown(html.unescape(text[start:end])))
+              for start, end in zip(edges, edges[1:])]
+    return [piece for piece in pieces if re.search(r"\w", piece[2])]
 
 
 def line_of(text: str, offset: int) -> int:
@@ -365,10 +489,12 @@ def dated_sentence(text: str, offset: int) -> bool:
     return bool(DATE_RE.search(text[start:end]))
 
 
-def check_page(url: str, html: str, declared: str, findings: list) -> int:
+def check_page(url: str, page: str, declared: str, findings: list,
+               known: KnownMentions | None = None) -> int:
     """Appends findings; returns the number of release strings examined."""
-    text = page_text(html)
-    spans = dated_spans(text, html)
+    text = page_text(page)
+    spans = dated_spans(text, page)
+    pieces = text_pieces(page, text) if known is not None and known.open else []
     declared_key = release_sort_key(*RELEASE_RE.match(declared).groups())
     line_form = declared.split(".")[0] + ".x"
     examined = 0
@@ -388,6 +514,8 @@ def check_page(url: str, html: str, declared: str, findings: list) -> int:
         if key < declared_key and (in_dated_entry(match.start(), spans)
                                    or dated_sentence(text, match.start())):
             continue                                   # history, correctly dated
+        if known is not None and known.covers(url, found, pieces, match.start()):
+            continue                                   # a reviewed place, listed with its reason
         line = line_of(text, match.start())
         if in_dated_entry(match.start(), spans):
             expected = (f"{declared}, or an OLDER release inside this dated entry "
@@ -436,6 +564,9 @@ def main() -> int:
                         help="repeatable; defaults to the project's site and wiki")
     parser.add_argument("--release-file", type=Path,
                         default=REPO_ROOT / DEFAULT_RELEASE_FILE)
+    parser.add_argument("--known", type=Path, default=REPO_ROOT / DEFAULT_KNOWN_FILE,
+                        help="the reviewed mentions of other releases (default: "
+                             f"{DEFAULT_KNOWN_FILE})")
     parser.add_argument("--delay", type=float,
                         help="seconds between page fetches, overriding robots.txt")
     parser.add_argument("--timeout", type=float, default=30.0)
@@ -460,6 +591,7 @@ def main() -> int:
     try:
         declared = declared_release(args.release_file)
         print(f"declared release : {declared}  ({args.release_file})")
+        known = known_mentions(args.known, declared)
         for name, sitemap in surfaces:
             delay = args.delay if args.delay is not None else crawl_delay_for(sitemap, args.timeout)
             pages = sitemap_pages(sitemap, args.timeout)
@@ -478,7 +610,7 @@ def main() -> int:
                     continue
                 fetched += 1
                 moved = "" if final_url == page else f"  (served from {final_url})"
-                count = check_page(final_url, body, declared, findings)
+                count = check_page(final_url, body, declared, findings, known)
                 examined += count
                 print(f"  {final_url}{moved}  [{count} release strings]")
     except Unmeasurable as exc:
@@ -494,6 +626,14 @@ def main() -> int:
         print("  REFUSING — no page was fetched at all; an empty crawl is not a clean "
               "one.", file=sys.stderr)
         return 2
+
+    crawled = {urllib.parse.urlsplit(sitemap).netloc for _, sitemap in surfaces}
+    gone = [row for row in known.open if urllib.parse.urlsplit(row.page).netloc in crawled]
+    listed = [row for row in known.rows if urllib.parse.urlsplit(row.page).netloc in crawled]
+    print(f"known mentions: {len(listed)} listed, {len(listed) - len(gone)} found")
+    for row in gone:
+        why = f"NOT COUNTED, {known.beside[row]}" if row in known.beside else "NO LONGER THERE"
+        print(f"  {why}  {row.page}: {row.words}")
 
     if findings:
         print()
