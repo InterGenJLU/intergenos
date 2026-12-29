@@ -559,6 +559,10 @@ about you:
   project email address:** the email itself and our reply, retained
   for the period needed to handle the inquiry and any follow-up
   obligations.
+  Our mail server also records each mail: your address, its subject
+  line, the time and the server it came from. We copy these records too,
+  and nothing deletes those copies yet. Who can read them is the same as
+  in §5.1.
 
 - **If you have filed an issue, opened a pull request, or commented
   on GitHub at `github.com/InterGenJLU/intergenos`:** the
