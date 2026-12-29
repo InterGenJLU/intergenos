@@ -17,13 +17,15 @@ InterGen had to be led to write such a command. A text on a web page that InterG
 
 ### What you can do
 
-**Upgrade to R001.5.** The three commands are in the changelog under "Upgrading from R001.4". Restart afterwards.
+**Upgrade to R001.5.** The three commands are in the changelog under "Upgrading from R001.4". Restart afterwards. We tested this upgrade from R001.4.
 
 **Until then, turn InterGen off:**
 
 ```
 systemctl --user mask --now intergen.service
 ```
+
+Each account that uses InterGen does this for itself. Until you have upgraded, don't start InterGen by hand either.
 
 To turn it on again after the upgrade:
 
