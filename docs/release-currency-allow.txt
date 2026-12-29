@@ -23,6 +23,48 @@ docs/shim-review-submission.md | from 6\.18\.51 on \d{4}-\d{2}-\d{2} | names the
 docs/shim-review-submission.md | revised 2026-09-11 for the move to Linux 6\.18\.51 | a dated revision note: the answer was revised on that date for that kernel, which stays true
 docs/shim-review-submission.md | which the 6\.18\.51 recipes carried as a declared patch | the dated history of the declared set: the patch the 6.18.51 recipes declared stays a fact of that kernel
 docs/users/desktop-experience.md | in R001\.4 it started without the dock | says what changed between two named releases, which stays true
+site:advisories/igos-sa-2026-004.html | InterGenOS versions affected:</strong> R001, R001\.1, R001\.2, R001\.3 and R001\.4, where InterGen is turned on\. It is off unless you turn it on\. | the affected releases named in the dated advisory
+site:advisories/igos-sa-2026-004.html | under &quot;Upgrading from R001\.4&quot;\. Restart afterwards\. We tested this upgrade from R001\.4\. | the changelog heading and the starting release of the tested upgrade
+site:advisories/igos-sa-2026-004.html | We asked the check of every published release: R001 to R001\.4 let the unusual forms through, R001\.5 asks for each of them\. | the versions compared when the repair was published
+site:advisories/r001-3.html | .* | a dated record: the versions R001.3 shipped with, as scanned on 2026-10-11
+site:advisories/r001-4.html | .* | a dated record: the versions R001.4 shipped with, as scanned on 2026-10-24
+site:advisories/r001-5.html | The R001\.4 review found the fix in the same versions of nghttp2 \(1\.68\.1\), caddy \(2\.11\.3\) and etcd \(3\.6\.11\)\. | cites the review made for a named release, which stays true
+site:advisories/r001-5.html | The R001\.4 review covered libvpx 1\.16\.0, still shipped here\. | cites the review made for a named release, which stays true
+site:advisories/r001-5.html | The earlier review covered pillow 12\.3\.0\. This release ships 13\.0\.0\. | names the version the earlier review covered beside the one shipped now
+site:advisories/r001-5.html | The R001\.4 review found that version newer than the fix\. | cites the review made for a named release, which stays true
+site:advisories/r001-5.html | CVE-2023-44487</strong></span><span class="meta">Fix · Repository 10\.5\.3</span><span class="meta">Debian urgency · end-of-life, unimportant</span><span>InterGenOS · Same version cleared in R001\.4</span> | cites the review made for a named release, which stays true (caddy, etcd and nghttp2)
+site:advisories/r001-5.html | CVE-2023-5217</strong></span><span class="meta">Fix · Repository 22\.3\.25</span><span class="meta">Debian urgency · unimportant</span><span>InterGenOS · Same version cleared in R001\.4</span> | cites the review made for a named release, which stays true (libvpx)
+site:news.html | InterGenOS R001\.5 replaces R001\.4 as the recommended download\. | names the release that R001.5 replaces, which stays true
+site:news.html | <p><strong>Upgrading from R001\.4\.</strong> Run each command after the previous one succeeds\.</p> | an upgrade note names the release it upgrades from
+site:news.html | <h3>If you use InterGen on R001\.4 or earlier</h3> | names the releases the notice concerns, which stays true
+site:news.html | In the releases up to R001\.4, a command written in certain unusual ways ran without that question\. | names the releases the notice concerns, which stays true
+site:news.html | kernel in R001\.4 predates it\. Upstream security fixes also arrive across the system, among them | the entry of 2026-11-19 on what R001.5 would bring: compares two named releases
+site:news.html | in the first part of December\. Until then, R001\.4 is the current release\. Once R001\.5 is | the entry of 2026-11-19 on what R001.5 would bring: what was current until that release came
+site:news.html | If something in R001\.4 does not work for you, please report it\. It may already be fixed for | the entry of 2026-11-19 on what R001.5 would bring: asks about the release of that day
+site:news.html | <a class="btn btn-ghost" href="#r001-4-security-update">R001\.4 security update</a> | the entry of 2026-11-19 on what R001.5 would bring: a link with the title of the entry it opens
+site:news.html | of its 155 reference questions were answered wrongly because of the assistant’s routing, and R001\.4’s | the entry of 2026-10-25 on how the project works: cites the changelog of a named release
+site:news.html | <a href="#r001-4-security-update">R001\.4</a> shows the response side\. | the entry of 2026-10-25 on how the project works: cites a named release as its example
+site:news.html | an R001\.3 machine and published R001\.4 on 25 October as a fix-only point release, ahead of the planned | the entry of 2026-10-25 on how the project works: the day a named release came out
+site:news.html | its own\. With R001\.4 we published the release notes, the provenance record, the software bill of materials | the entry of 2026-10-25 on how the project works: what came out with a named release
+site:news.html | the release carries it, as R001\.4’s two upgrade notes do\. | the entry of 2026-10-25 on how the project works: cites the notes of a named release
+site:news.html | aria-label="Link to this entry: InterGenOS R001\.4 security update">#</a> | the entry of 2026-10-25 on R001.4 itself: its title
+site:news.html | <h2><a href="#r001-4-security-update">InterGenOS R001\.4 security update</a></h2> | the entry of 2026-10-25 on R001.4 itself: its title
+site:news.html | R001\.4 is a <a href="https://github\.com/InterGenJLU/intergenos/blob/master/docs/release-policy\.md">fix-only | the entry of 2026-10-25 on R001.4 itself: what kind of release it was
+site:news.html | R001\.4 moves the system bundle to Mozilla’s snapshot dated 20 October 2026, which drops | the entry of 2026-10-25 on R001.4 itself: what it changed
+site:news.html | R001\.3\. On a fresh R001\.4 installation, the os-release example on the wiki’s | the entry of 2026-10-25 on R001.4 itself: its note on two example lines in the manual
+site:news.html | <code>PRETTY_NAME="InterGenOS R001\.4 \(Revival\)"</code> and <code>VERSION_ID=r001\.4</code>, and the image’s | the entry of 2026-10-25 on R001.4 itself: its note on two example lines in the manual
+site:news.html | <code>https://repo\.intergenos\.org/iso/intergenos-r001\.4\.sbom\.spdx\.json</code> for R001\.4\. The wiki ships | the entry of 2026-10-25 on R001.4 itself: its note on two example lines in the manual
+site:news.html | <span class="mk">iso</span><code>intergenos-r001\.4\.iso — x86_64 UEFI live ISO; 9\.77 GiB \(10,489,925,632 bytes\)</code> | the entry of 2026-10-25 on R001.4 itself: the image it published
+site:news.html | <span class="mk">sha256</span><code class="hash">4608b40b9d8854a36489a435776e9bb08e20c7dd03cadf02929632b2cfe5b7d0</code> | the entry of 2026-10-25 on R001.4 itself: the image it published
+site:news.html | <span class="mk">signature</span><code>intergenos-r001\.4\.iso\.sha256\.asc — signature over the checksum file</code> | the entry of 2026-10-25 on R001.4 itself: the image it published
+site:news.html | <a class="btn btn-primary" href="https://repo\.intergenos\.org/iso/intergenos-r001\.4\.iso">Download the ISO</a> | the entry of 2026-10-25 on R001.4 itself: the image it published
+site:news.html | <a class="btn btn-ghost" href="https://repo\.intergenos\.org/iso/intergenos-r001\.4\.iso\.sha256">Checksum file</a> | the entry of 2026-10-25 on R001.4 itself: the image it published
+site:news.html | <a class="btn btn-ghost" href="https://repo\.intergenos\.org/iso/intergenos-r001\.4\.iso\.sha256\.asc">Signature</a> | the entry of 2026-10-25 on R001.4 itself: the image it published
+site:news.html | Beyond those: the kernel moves to Linux 6\.18\.51, the current 6\.18 long-term | the entry of 2026-10-18 on R001.3: the kernel that release moved to
+site:news.html | <span class="mk">iso</span><code>intergenos-r001\.3\.iso — x86_64 UEFI live ISO, 9\.8 GiB</code> | the entry of 2026-10-18 on R001.3: the size of the image it published
+site:news.html | A new package, <code>gst-plugin-gtk4 1\.28\.1</code>, ships the missing element, | the entry of 2026-08-21 on the camera: the version that came out that day
+site:privacy.html | on in R001\.4 until you run <code>gh config set telemetry disabled</code>, and off from R001\.5 unless you turn it on\. | says what changed between two named releases, which stays true
+site:privacy.html | In R001\.4 two things differ: when the Welcomer opens, | says what differs in a named release, which stays true
 wiki:desktop/README.md | In R001\.4 the default install provides .*from R001\.5 on | says what changed between two named releases, which stays true
 wiki:desktop/graphical-session.md | R001\.4 starts with the top bar alone | says what changed between two named releases, which stays true
 wiki:desktop/multimedia-audio.md | in R001\.4 a Wayland-native image viewer .*from R001\.5 on | says what changed between two named releases, which stays true
@@ -39,4 +81,5 @@ wiki:release-notes/security-advisories.md | carry the fix with the kernel itself
 wiki:start-here/README.md | In R001\.4 the desktop started without the dock | says what changed between two named releases, which stays true
 wiki:start-here/README.md | In R001\.4 the switch says | says what changed between two named releases, which stays true
 wiki:sysadmin/maintenance.md | In R001\.4 it was refused unless .*from R001\.5 on | says what changed between two named releases, which stays true
+wiki:sysadmin/maintenance.md | From R001\.4, run `sudo pkm upgrade pkm intergenos-backup` first, right after `sudo pkm sync`\. That brings the backup tool that makes such a large restore point quickly; the one in R001\.4 can need more than ten minutes for it and shows nothing meanwhile\. | an upgrade note names the release it upgrades from, and says what that release lacks
 wiki:troubleshooting/package-build.md | In R001\.4 a command stopped in between leaves files that no record names | says what changed between two named releases, which stays true
