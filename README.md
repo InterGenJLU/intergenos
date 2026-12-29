@@ -15,7 +15,7 @@ The default install ships the Microsoft-signed shim, vendor firmware and CPU mic
 >
 > **Verify before you write it:** check the signature on the checksum file, then check the image against the checksum — [the steps are here](docs/getting-started.md#2-verifying-the-iso-image).
 >
-> [SIGNED_RECORD]
+> **Tests on a fresh installation of R001.5.** The project signed the record of 116 tests on 2026-12-28 at 23:54:48 CST (113 passed, 3 declared skips, none failed).
 >
 > [Release key](https://repo.intergenos.org/keys/intergenos-release-key.asc), fingerprint `5597 A3E0 587B 2530 06D0 DD7B 8C50 8261 8208 3050`.
 
