@@ -195,6 +195,74 @@ def test_a_statement_of_the_current_release_cannot_be_listed(site):
     assert "[status sentence]" in done.stdout
 
 
+SERIES = ("Up to R001.1 two patches fixed it. Since R001.2 the fix comes with the kernel itself: "
+          "the release line follows the long-term series.")
+
+
+def series(site, *releases):
+    return [(site.url("news.html"), release, SERIES, "it says since when the kernel carries the fix")
+            for release in releases]
+
+
+def test_a_sentence_on_the_release_line_passes_where_its_releases_are_listed(site):
+    site.pages(news=f"<p>{SERIES}</p>")
+    done = site.run(*series(site, "R001.1", "R001.2"))
+    assert done.returncode == CLEAN, done.stdout
+
+
+def test_a_sentence_on_the_release_line_stops_the_check_where_its_release_is_not_listed(site):
+    site.pages(news=f"<p>{SERIES}</p>")
+    done = site.run(*series(site, "R001.1"))
+    assert done.returncode == FINDINGS
+    assert "status sentence" in done.stdout and "Since R001.2" in done.stdout
+
+
+def test_every_release_in_a_sentence_on_the_release_line_has_to_be_listed(site):
+    both = "The release line carries one half since R001.1 and the other since R001.2."
+    site.pages(news=f"<p>{both}</p>")
+    done = site.run((site.url("news.html"), "R001.1", both, "a reason"))
+    assert done.returncode == FINDINGS
+    assert "status sentence" in done.stdout
+
+
+BESIDE = "R001 and R001.1 are affected."
+
+
+def beside(site):
+    return [(site.url("news.html"), release, BESIDE, "the advisory names the releases it concerns") for release in ("R001", "R001.1")]
+
+
+def test_a_listed_neighbour_that_names_the_release_line_changes_nothing(site):
+    site.pages(news=f"<p>{SERIES}</p><p>{BESIDE}</p>")
+    done = site.run(*series(site, "R001.1", "R001.2"), *beside(site))
+    assert done.returncode == CLEAN, done.stdout
+
+
+def test_a_neighbour_that_is_listed_on_another_page_or_differs_by_a_word_still_counts(site):
+    site.pages(news=f"<p>{SERIES} Today too.</p><p>{BESIDE}</p>", other=f"<p>{SERIES} Today too.</p>")
+    rows = [(site.url("other.html"), release, f"{SERIES} Today too.", "a reason") for release in ("R001.1", "R001.2")]
+    done = site.run(*rows, *series(site, "R001.1", "R001.2"), *beside(site))
+    assert done.returncode == FINDINGS
+    assert "right above it: Today too." in done.stdout
+
+
+@pytest.mark.parametrize("claim", ["R001.2 is the current release line.", "The latest release of the release line is R001.2.",
+                                   "Project status: the release line is at R001.2."])
+def test_a_sentence_that_also_says_what_is_current_cannot_be_listed(site, claim):
+    site.pages(news=f"<p>{claim}</p>")
+    done = site.run((site.url("news.html"), "R001.2", claim, "a reason"))
+    assert done.returncode == FINDINGS
+    assert "status sentence" in done.stdout
+
+
+def test_a_later_sentence_of_a_paragraph_is_named_at_its_own_line(site):
+    body = "<p>" + "One sentence before it. " * 9 + "The current release is R001.2.</p>" + "\n<p>More.</p>" * 30
+    site.pages(news=body)
+    done = site.run()
+    assert done.returncode == FINDINGS
+    assert "news.html:2  [status sentence]" in done.stdout, done.stdout
+
+
 def test_a_list_reviewed_for_another_release_is_not_used(site):
     site.pages(news=PLANNED)
     done = site.run(planned(site), reviewed="R001.2")

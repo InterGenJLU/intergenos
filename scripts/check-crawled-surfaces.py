@@ -37,8 +37,8 @@ manual. config/known-release-mentions.tsv lists them one by one, reviewed for on
 release: page, release, the whole paragraph, heading or cell it stands in, reason. Only the
 listed place passes, and only while that text is the reviewed one from its first word to its
 last and the sentence right above or below it does not speak of today; every other place
-stays a disagreement, a status sentence cannot be listed, and a listed place that is gone is
-named in the output.
+stays a disagreement, a sentence that says which release is current cannot be listed, and a
+listed place that is gone is named in the output.
 
 FAIL-CLOSED, AND NEVER ON AN EMPTY READ. The page list comes from the sitemap each
 surface serves, never from a list typed here — a hand-kept list silently stops
@@ -116,6 +116,10 @@ STATUS_MARKER_RE = re.compile(
     r"(?:current release|latest release|newest release|project status|release line)",
     re.I,
 )
+# The same without "release line", which can also name the series: a sentence that holds only
+# that one passes where every other release in it is a listed place.
+CURRENT_MARKER_RE = re.compile(
+    r"(?:current release|latest release|newest release|project status)", re.I)
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 # Tags whose CONTENT is not page text. Their bytes are blanked rather than removed, so
@@ -177,9 +181,9 @@ class KnownMentions:
     A place is one mention: the page, the release and the WHOLE piece of text it stands in
     (a paragraph, a heading, a cell), compared literally. One word more in that text and
     the place is not the reviewed one; so is a place whose neighbour speaks of today. One
-    row covers one mention. A place that is not listed stays a disagreement, a status
-    sentence can never be listed, and a listed place that is gone is named at the end, so
-    the list cannot outlive its pages."""
+    row covers one mention. A place that is not listed stays a disagreement, a sentence that
+    says which release is current can never be listed, and a listed place that is gone is
+    named at the end, so the list cannot outlive its pages."""
 
     def __init__(self, rows=()):
         self.rows = list(rows)
@@ -193,9 +197,12 @@ class KnownMentions:
         for row in self.open:
             if (row.page, row.release, row.words) != (url, release, pieces[at][2]):
                 continue
-            above = SENTENCE_SPLIT_RE.split(pieces[at - 1][2])[-1] if at else ""
-            below = SENTENCE_SPLIT_RE.split(pieces[at + 1][2])[0] if at + 1 < len(pieces) else ""
-            for side, sentence in (("above", above), ("below", below)):
+            above = pieces[at - 1][2] if at else ""
+            below = pieces[at + 1][2] if at + 1 < len(pieces) else ""
+            for side, text, sentence in (("above", above, SENTENCE_SPLIT_RE.split(above)[-1]),
+                                         ("below", below, SENTENCE_SPLIT_RE.split(below)[0])):
+                if any((other.page, other.words) == (url, text) for other in self.rows):
+                    continue                           # the neighbour is a listed text, reviewed word by word
                 if TODAY_RE.search(sentence) or LABEL_RE.fullmatch(sentence):
                     self.beside[row] = f"right {side} it: {sentence}"
                     return False
@@ -498,6 +505,7 @@ def check_page(url: str, page: str, declared: str, findings: list,
     declared_key = release_sort_key(*RELEASE_RE.match(declared).groups())
     line_form = declared.split(".")[0] + ".x"
     examined = 0
+    reviewed = set()                                   # where the listed places on this page stand
 
     example_spans = [(m.start(), m.end()) for m in EXAMPLE_ENUM_RE.finditer(text)]
 
@@ -515,6 +523,7 @@ def check_page(url: str, page: str, declared: str, findings: list,
                                    or dated_sentence(text, match.start())):
             continue                                   # history, correctly dated
         if known is not None and known.covers(url, found, pieces, match.start()):
+            reviewed.add(match.start())
             continue                                   # a reviewed place, listed with its reason
         line = line_of(text, match.start())
         if in_dated_entry(match.start(), spans):
@@ -527,11 +536,14 @@ def check_page(url: str, page: str, declared: str, findings: list,
     for sentence, offset in sentences(text):
         if not STATUS_MARKER_RE.search(sentence):
             continue
-        points = [m.group(0) for m in RELEASE_RE.finditer(sentence)
+        points = [m for m in RELEASE_RE.finditer(sentence)
                   if not LINE_FORM_RE.match(sentence, m.start())]
-        stale = [p for p in points if p != declared]
+        stale = [m.group(0) for m in points if m.group(0) != declared]
         if not stale:
             continue
+        if not CURRENT_MARKER_RE.search(sentence) and all(
+                offset + m.start() in reviewed for m in points if m.group(0) != declared):
+            continue                                   # it speaks of the series, each release in it reviewed
         if line_form in sentence and "news" in sentence.lower():
             continue                                   # the release-invariant form
         if in_dated_entry(offset, spans):
@@ -554,7 +566,7 @@ def sentences(text: str):
         cursor = block.start()
         for part in SENTENCE_SPLIT_RE.split(block.group(0)):
             if part.strip():
-                yield part, cursor + block.group(0).index(part, cursor - block.start())
+                yield part, block.start() + block.group(0).index(part, cursor - block.start())
             cursor += len(part) + 1
 
 
