@@ -163,6 +163,8 @@ is treated as a potential trust-anchor incident, not a download problem.
 
 Known vulnerabilities and our response. See each advisory for the affected versions and mitigations.
 
+See [known CVEs for the package versions shipped in R001.5](https://intergenos.org/advisories/r001-5.html).
+
 | Advisory | CVE | Severity | Mitigated |
 |----------|-----|----------|-----------|
 | [Updates — canonical advisory list](https://intergenos.org/news.html) | See each release's entry | See each advisory | See each release's entry |
