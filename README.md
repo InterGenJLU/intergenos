@@ -11,7 +11,7 @@ The default install ships the Microsoft-signed shim, vendor firmware and CPU mic
 > ### 📀 [Download InterGenOS R001.5](https://repo.intergenos.org/iso/intergenos-r001.5.iso) · 2026-12-29
 > x86_64 UEFI live ISO · 10,587,398,144 bytes (about 9.86 GiB) · sha256 `b5d1c57d3ea1c572f8604c40bde1a17f69d263fc45423540cb63fa03a210798a`
 >
-> [Checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256) · [Signature over the checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256.asc) · [ISO_SIGNATURE]
+> [Checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256) · [Signature over the checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256.asc) · Use `gpgv` with the InterGenOS Project Signing Key to check the signature.
 >
 > **Verify before you write it:** check the signature on the checksum file, then check the image against the checksum — [the steps are here](docs/getting-started.md#2-verifying-the-iso-image).
 >

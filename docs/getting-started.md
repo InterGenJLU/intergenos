@@ -57,7 +57,7 @@ gpgv --keyring ./release-key.gpg \
 sha256sum -c intergenos-r001.5.iso.sha256
 ```
 
-Check that `gpgv` reports a good signature from the InterGenOS Project Signing Key [ISO_SIGNATURE] and that `sha256sum` prints `intergenos-r001.5.iso: OK`. Stop if either check fails.
+Check that `gpgv` reports a good signature from the InterGenOS Project Signing Key whose primary fingerprint you checked in step 1 and that `sha256sum` prints `intergenos-r001.5.iso: OK`. Stop if either check fails.
 
 The SHA-256 in the signed checksum file should match `b5d1c57d3ea1c572f8604c40bde1a17f69d263fc45423540cb63fa03a210798a`.
 
