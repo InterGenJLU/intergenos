@@ -92,8 +92,9 @@ sign-in and when the network changes.
 There is **no telemetry**, no analytics ping, no usage reporting and no
 crash reporting transmitted off your machine. The system also makes
 mechanical exchanges to join a network, keep the clock right and look
-up names (§5.6). These carry only your machine's network address,
-its name when it joins a network and the name being looked up. We do not
+up names (§5.6). These exchanges can include the computer's name,
+its network address, the adapter's hardware address, IPv6 multicast
+group membership and the name and type of record requested. We do not
 sell, share, or transfer any data we do not have.
 
 The rest of this document is the detail behind that paragraph.
@@ -373,22 +374,24 @@ provider. We do not see, log, or proxy the request.
 
 ### 5.6 Mechanical exchanges the system makes on its own
 
-These carry nothing of yours beyond your machine's network address,
-the machine's name when it joins a network and, in a name lookup, the
-name: no content.
+These exchanges carry no content of yours.
 
-- **The network address.** Your machine asks the network it joins for
-  an address and tells it the machine's name (`nmcli connection modify
-  <connection> ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no`
-  takes the name out).
+- **The network address.** NetworkManager asks for an address using
+  DHCP. On our test network the request included the computer's name
+  and the adapter's hardware address as a client identifier.
+  `nmcli connection modify <connection> ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no`
+  takes the name out. The kernel also exchanges local addresses and
+  announces IPv6 multicast group membership. Disconnect to stop these
+  exchanges.
 - **Time synchronization.** `systemd-timesyncd` keeps the clock right
   by asking the NTP Pool's public time servers (`0.pool.ntp.org` to
   `3.pool.ntp.org`) at boot and from time to time after that. It is
   on by default; `timedatectl set-ntp false` turns it off, and
   `/etc/systemd/timesyncd.conf` names other servers.
-- **Name lookups.** Every lookup of a name, including those for the
-  exchanges in this section and in §5.1-§5.5, goes to the name server
-  your network hands out, or to the one you choose on the Welcomer's
+- **Name lookups.** The system can answer locally or from its cache.
+  When `systemd-resolved` forwards a question, the name server can see
+  your network address, the name and the type of record requested.
+  You can change the network's choice of name server on the Welcomer's
   Finding Websites page. If the network names none, `systemd-resolved`
   falls back to its built-in public servers (Cloudflare, Google and
   Quad9).
@@ -408,7 +411,7 @@ The tables also note requests that come later or depend on your settings.
 | `aus5.mozilla.org` | which video plug-ins are current | Firefox's build, your language, and the versions of your kernel, GTK and PulseAudio; the kernel's version shows that this is InterGenOS |
 | `ciscobinary.openh264.org` | the OpenH264 video plug-in, from Cisco | |
 | `location.services.mozilla.com` | which country you are in | |
-| `detectportal.firefox.com` | whether a sign-in page, such as a hotel's, blocks the network | |
+| `detectportal.firefox.com` | whether a sign-in page, such as a hotel's, blocks the network | Firefox version, operating system and preferred languages, sent over unencrypted HTTP |
 | `push.services.mozilla.com` | the line for notifications from websites | a random identifier this server gave your Firefox profile |
 | `edgedl.me.gvt1.com`, or `www.google.com` if that one fails, both Google's | the plug-in for protected video, only once you turn on "Play DRM-controlled content" in the settings | |
 
@@ -431,8 +434,12 @@ about shortcuts and links on its new tab. We saw lookups for
 `www.wikipedia.org`, `www.youtube.com`, `www.reddit.com`,
 `addons.mozilla.org` and `support.mozilla.org`. Its connection checks
 also looked up `example.org`, `ipv4only.arpa` and `cloudflare-dns.com`.
-We saw no connection from Firefox to those sites. Cloudflare was also
-the name server we had chosen for this computer.
+We saw those questions locally. We could not tell which reached the
+resolver over the encrypted connection. We saw no new web connection
+naming those sites. The resolver also followed aliases including
+`mozilla.map.fastly.net`, `reddit.map.fastly.net`, `dyna.wikimedia.org`,
+`d156sk07toobyl.cloudfront.net` and `d1aj75xh157otc.cloudfront.net`.
+Cloudflare was also the name server we had chosen for this computer.
 
 **What is off.** The telemetry and the crash reporter of both programs are
 compiled out. Firefox's studies and the changes Mozilla can send between
@@ -450,6 +457,13 @@ not try them in this test.
   the connection checks. For the separate sign-in page check at
   `detectportal.firefox.com`, set `network.captive-portal-service.enabled`
   to `false` too.
+
+To prevent either program from connecting at startup, disconnect before
+opening it and stay offline. For later starts in Thunderbird, open
+**Settings** → **General** → **Offline Settings**. Clear **Automatically
+follow detected online state** and choose **Offline** under **Manual
+state when starting up**. Staying offline stops the settings check and
+also stops sending and receiving mail. We checked this in the code only.
 
 ### 5.8 What the desktop asks for
 
