@@ -139,6 +139,12 @@ do_install() {
     # Direct install — overwrites pass 1 systemd with PAM-enabled version
     ninja install
 
+    # No polkit grant for the empower group, and no empower group. The line above
+    # has just installed both again, over what packages/core/systemd/build.sh took
+    # out, and this build is the one a newly installed system runs (see
+    # drop_empower_grant below). Direct install (to /), so there is no DESTDIR.
+    drop_empower_grant ""
+
     # TPM-absent boot-stall strip — MUST be repeated here. pass2 ninja-installs
     # the full vendor unit set and OVERWRITES the core-systemd tpm2.target that
     # packages/core/systemd/build.sh strips. Without this the pass2 (unstripped)
@@ -168,6 +174,30 @@ do_install() {
 [Unit]
 After=systemd-remount-fs.service
 EOF
+}
+
+# The same function as in packages/core/systemd/build.sh, which gives the
+# reasons. A removal made in that recipe alone reaches no new installation:
+# this build puts the rule and the group's declaration down a second time.
+# tests/test_systemd_ships_no_empower_grant.py holds the two copies equal.
+drop_empower_grant() {
+    local root="$1"
+    local rules="${root}/usr/share/polkit-1/rules.d"
+    local basic="${root}/usr/lib/sysusers.d/basic.conf"
+    rm -f "${rules}/empower.rules"
+    if [ ! -f "$basic" ]; then
+        echo "ERROR: ${basic} is missing; upstream moved the group declarations, so the empower line cannot be removed. Update drop_empower_grant." >&2
+        return 1
+    fi
+    sed -i '/^g[[:space:]]\+empower[[:space:]]/d' "$basic"
+    if grep -qE '^g[[:space:]]+empower([[:space:]]|$)' "$basic"; then
+        echo "ERROR: ${basic} still declares the empower group after the strip; upstream reworded the line. Update drop_empower_grant." >&2
+        return 1
+    fi
+    if [ -d "$rules" ] && grep -rlqwi empower "$rules"; then
+        echo "ERROR: a polkit rule under ${rules} still names the empower group: $(grep -rlwi empower "$rules" | tr '\n' ' '). Update drop_empower_grant." >&2
+        return 1
+    fi
 }
 
 post_install() {
