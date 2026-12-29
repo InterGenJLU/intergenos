@@ -1,6 +1,6 @@
 # InterGenOS — Privacy Notice
 
-**Effective date:** 2026-05-18 (initial publication); revised [DATE]
+**Effective date:** 2026-05-18 (initial publication); revised 2026-12-29
 
 InterGenOS is designed to be a **local-first operating system**. The
 default posture is that nothing leaves your machine without you knowing
@@ -787,7 +787,7 @@ for the first public release line, R001, and revised 2026-11-03 to
 name the mechanical exchanges and correct the local data paths, and
 2026-12-22 to name the addresses Firefox and Thunderbird ask when
 they start, 2026-12-24 to describe how the network learns the
-machine's name, and [DATE] to describe Firefox's name lookups,
+machine's name, and 2026-12-29 to describe Firefox's name lookups,
 Thunderbird's settings check and the desktop services in §5.8.
 
 **License of this document.** This `PRIVACY.md` is licensed
