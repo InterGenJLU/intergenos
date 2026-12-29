@@ -69,8 +69,7 @@ project itself writes, the assistant among them, and makes ten applications that
 were already offered part of every installation, a web browser and an email
 program among them. It adds no new third-party package. GCC, the C library and
 build-wide settings stay the same. Its Updates entry says this and lists every package changed,
-each with its reason. The release after it is a major release, built completely
-from source.
+each with its reason. A full rebuild from source remains due.
 
 ## Support model: one supported line
 
