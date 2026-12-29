@@ -212,9 +212,11 @@ belongs to, and whether the request looks like a robot's or an attack.
 The person who runs this project can read them, and so can the AI models
 that help run it. Those models run at Anthropic and OpenAI, so a record
 that one of them looks into is sent to that company. KnownHost can reach
-what is on the server. We give the records to nobody else, and we sell
-none of them. We do not build profiles of users, and we do not try to
-find out who downloaded what.
+what is on the server. Beyond that, the one thing we pass on is the
+address of a suspected attack, and only to the party we report it to:
+the network it came from, or the authorities. We sell none of the
+records. We do not build profiles of users, and we do not try to find
+out who downloaded what.
 
 **What we are changing.** An ordinary request will carry a code in place
 of the address. The code is made from the address in a way that cannot
