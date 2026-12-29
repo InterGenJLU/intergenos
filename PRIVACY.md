@@ -391,11 +391,11 @@ name: no content.
 
 ### 5.7 What Firefox and Thunderbird ask when you start them
 
-**What.** Both programs are made by Mozilla. Each time you start one, and
-from time to time while it runs, it asks a few servers for things of
-its own, before you open any page or mailbox. We started the versions we
-ship with a new profile and no account, and wrote down every address
-they asked in the first minutes. These are all of them.
+**What.** Firefox and Thunderbird contact servers before you open a
+page or a mailbox. On December 28, 2026, we recorded the connections
+each program made in its first ten minutes on one R001.5 installation.
+We used a new profile and no account for each. We clicked no links.
+The tables also note requests that come later or depend on your settings.
 
 | Firefox asks | For what | What it is told |
 |---|---|---|
@@ -411,23 +411,41 @@ they asked in the first minutes. These are all of them.
 | Thunderbird asks | For what | What it is told |
 |---|---|---|
 | `live.thunderbird.net`, `start.thunderbird.net` | the start page | Thunderbird's build, and your language |
+| `thunderbird-settings.thunderbird.net` | whether the lists Thunderbird uses have changed | Your network address. Thunderbird's code asks for changes using the version it expects (zero if unknown) and, when available, the last version it saw. |
 | `services.addons.thunderbird.net` | newer versions of your add-ons | the names of your add-ons, and your language |
 | `location.services.mozilla.com` | which country you are in | |
 | `notifications.thunderbird.net` | Thunderbird's own messages, not in the first minutes | |
 
-**Who sees what.** Like any web server, each of these sees your network
-address, the program's name and version, and that it runs on Linux. None
-of it reaches us.
+**Who sees what.** Each server you contact sees your network address.
+It can also learn the program's name and version and that it runs on
+Linux. We saw Thunderbird connect to its settings server before anyone
+entered an email address. The request was encrypted, so we could not
+read what it sent. None of it reaches us.
+
+**Name lookups.** Before you click, Firefox can ask your name server
+about shortcuts and links on its new tab. We saw lookups for
+`www.wikipedia.org`, `www.youtube.com`, `www.reddit.com`,
+`addons.mozilla.org` and `support.mozilla.org`. Its connection checks
+also looked up `example.org`, `ipv4only.arpa` and `cloudflare-dns.com`.
+We saw no connection from Firefox to those sites. Cloudflare was also
+the name server we had chosen for this computer.
 
 **What is off.** The telemetry and the crash reporter of both programs are
 compiled out. Firefox's studies and the changes Mozilla can send between
 two updates, and Thunderbird's data and error reports, are off and
 locked.
 
-**Your control.** In Firefox's `about:config`,
-`network.captive-portal-service.enabled` and
-`network.connectivity-service.enabled` together turn off the check at
-`detectportal.firefox.com`.
+**Your control.** We read these settings in the Firefox code. We did
+not try them in this test.
+
+- In **Settings**, open **Home** and turn off **Shortcuts** to hide
+  them on new tabs.
+- In `about:config`, set `network.dns.disablePrefetch` to `true`
+  to turn off lookups ahead of a click.
+- Set `network.connectivity-service.enabled` to `false` to turn off
+  the connection checks. For the separate sign-in page check at
+  `detectportal.firefox.com`, set `network.captive-portal-service.enabled`
+  to `false` too.
 
 ### 5.8 What the desktop asks for
 
@@ -765,7 +783,8 @@ for the first public release line, R001, and revised 2026-11-03 to
 name the mechanical exchanges and correct the local data paths, and
 2026-12-22 to name the addresses Firefox and Thunderbird ask when
 they start, 2026-12-24 to describe how the network learns the
-machine's name, and [DATE] to describe the desktop services in §5.8.
+machine's name, and [DATE] to describe Firefox's name lookups,
+Thunderbird's settings check and the desktop services in §5.8.
 
 **License of this document.** This `PRIVACY.md` is licensed
 **CC0-1.0** (public domain dedication) so other projects may adapt
