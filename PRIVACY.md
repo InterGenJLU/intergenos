@@ -312,9 +312,11 @@ network calls or reading the [InterGen source](intergen/).
 ### 5.3 Explicit user-invoked network actions
 
 **What.** When you ask InterGen for something that needs the
-network — a web search (`web_search`, which sends your search words
-to the search service and fetches the first result's page) or a
-network command such as `ping` or `dig` — or when you browse in your
+network — a web search (`web_search`, which sends your search words to
+DuckDuckGo, or to Serper first if you have set a key for it, and then
+fetches the first result's page from that page's own site), a network
+command such as `ping` or `dig`, or your public address (one name lookup
+to Cloudflare's resolver) — or when you browse in your
 web browser, send mail from your mail program, or use any package
 that itself makes network calls, that action makes network requests
 to the relevant third party. **Your action is the trigger.**
