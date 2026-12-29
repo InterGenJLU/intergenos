@@ -22,6 +22,11 @@
 # systemd-sysusers.service boot-time unit are required for the
 # mechanism to function on the installed system.
 
+# `ntp-servers` is stated here as in packages/core/systemd/build.sh: this build
+# replaces that one on a newly installed system, so a time source named there
+# alone reaches only a system that was upgraded, and meson's compiled-in fallback
+# serves on the others.
+
 # `elfutils=enabled` (added 2026-08-19). meson.build resolves libdw and
 # libelf with `required : get_option('elfutils')` and sets HAVE_ELFUTILS only
 # when both are found; at the `auto` default the lookup fails quietly and
@@ -81,6 +86,7 @@ configure() {
         -Dvmspawn=disabled \
         -Dxenctrl=disabled \
         -D default-dnssec=allow-downgrade   \
+        -D ntp-servers='0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org 3.pool.ntp.org' \
         -D firstboot=false                  \
         -D install-tests=false              \
         -D ldconfig=false                   \
