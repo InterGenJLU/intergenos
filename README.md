@@ -8,8 +8,11 @@ The default install ships the Microsoft-signed shim, vendor firmware and CPU mic
 
 **[Website](https://intergenos.org)** · **[Updates](https://intergenos.org/news.html)** · **[Documentation](https://wiki.intergenos.org)** · **[InterGen Studios](https://intergenstudios.com)**
 
-> ### 📀 [Download InterGenOS R001.4](https://repo.intergenos.org/iso/intergenos-r001.4.iso)
-> x86_64 UEFI live ISO · 9.8 GiB · sha256 `4608b40b9d8854a36489a435776e9bb08e20c7dd03cadf02929632b2cfe5b7d0` — [checksum file](https://repo.intergenos.org/iso/intergenos-r001.4.iso.sha256) and the [signature over it](https://repo.intergenos.org/iso/intergenos-r001.4.iso.sha256.asc)
+> ### 📀 [Download InterGenOS R001.5](https://repo.intergenos.org/iso/intergenos-r001.5.iso) · [DATE]
+> x86_64 UEFI live ISO · 10,587,451,392 bytes (about 9.86 GiB) · sha256 `5e7d5ea5585c35f0a032b9b712109e0c3c4f8716e25e767c6d8fd6da47e2c07b`
+>
+> [Checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256) · [Signature over the checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256.asc)
+>
 > **Verify before you write it:** check the signature on the checksum file, then check the image against the checksum — [the steps are here](docs/getting-started.md#2-verifying-the-iso-image).
 > Signed on-hardware with the [release key](https://repo.intergenos.org/keys/intergenos-release-key.asc), fingerprint `5597 A3E0 587B 2530 06D0 DD7B 8C50 8261 8208 3050` — the same key signs the image checksum, the release tag and the package mirror index.
 
@@ -270,33 +273,34 @@ intergenos/
 
 R001.x is the first public release line; the project is in active development. The current release is always stated at [https://intergenos.org/news.html](https://intergenos.org/news.html). Originally built 2015-2016 (build_001 through build_003 on GitHub). Revived March 2026.
 
-**Now:** 1,100+ package templates across seven tiers (toolchain, core, base, desktop, extra, compute, ai). First successful GNOME 49.4 desktop boot on Wayland achieved April 7, 2026 — kernel 6.18.10 with config converged from 5-distro analysis. The installer (`forge`) handles partition → package installation → signed boot chain → post-install hooks, and `pkm` ships as a system tool (`/usr/bin/pkm`) so package management works out of the box on an installed target.
+**R001.5.** A fresh install starts with a GNOME top bar and a dock for your apps. In the Welcomer, open **Layout** to keep that arrangement, use the top bar alone or switch to a Windows-style taskbar. Firefox and Thunderbird are part of every installation.
 
-**Secure Boot validated on bare metal (first hardware, July 2026).** The full signed chain — Microsoft-signed shim → MOK-signed GRUB → MOK-signed Unified Kernel Image → `MODULE_SIG_FORCE=y` modules — runs end-to-end under enforced Secure Boot, with per-machine Machine Owner Key enrollment through MokManager, after earlier end-to-end validation in a virtual machine. From R001.3, new installs encrypt the owner's kernel-signing key. Kernel updates ask for the owner's passphrase and refuse unattended signing, leaving the previous signed image in place. With Secure Boot on and the machine's key enrolled, the signed boot chain is enforced. With Secure Boot off, the kernel still requires signed modules. A fresh install does not turn Secure Boot on for you.
+The source tree has over 1,100 package templates across seven tiers. Forge installs the system and prepares the signed boot chain. Use `pkm` to manage packages after installation.
+
+**Secure Boot validated on bare metal (first hardware, July 2026).** The full signed chain — Microsoft-signed shim → MOK-signed GRUB → MOK-signed Unified Kernel Image → `MODULE_SIG_FORCE=y` modules — runs end-to-end under enforced Secure Boot, with per-machine Machine Owner Key enrollment through MokManager, after earlier end-to-end validation in a virtual machine. New installs encrypt the owner's kernel-signing key. Kernel updates ask for the owner's passphrase and refuse unattended signing, leaving the previous signed image in place. With Secure Boot on and the machine's key enrolled, the signed boot chain is enforced. With Secure Boot off, the kernel still requires signed modules. A fresh install does not turn Secure Boot on for you.
 
 **NVIDIA proprietary driver packaged** from the SHA-256-pinned upstream `.run` (open kernel modules rebuilt per machine, closed userspace repackaged). A hybrid Intel + NVIDIA laptop runs a discrete-GPU-accelerated GNOME Wayland desktop with multi-monitor output and the full EGL external-platform set; the kernel post-install hook chain — rebuild modules → MOK-sign → rebuild UKI → re-sign — is proven on hardware.
 
 **Install-integrity verification.** Release builds seal a GPG-signed archive manifest into the squashfs. Forge checks it offline before partitioning the target disk.
 
-**Clean installs at scale.** Multiple bare-metal installs validated with every package deploying, zero build failures, and zero failed systemd units — across current and legacy hardware, from recent laptops back to a ~2012 2nd/3rd-generation Intel Core i5, each deploying the full signed boot chain through the end-to-end ISO-installer path.
+**Security updates.** The `--security-only` option for `pkm upgrade` selects updates marked as security fixes in the package index. The [list of security advisories](docs/governance/security-advisories.yml) determines which updates get that mark.
 
 **Local assistant.** InterGen setup downloads the selected model if needed. It recommends the entry tier when it finds no discrete GPU or cannot read the card's video memory. The built-in tools declare their safety tiers in code. InterGen checks permission before dispatch and tries to log each call.
 
 **Mirror and signing.** The public binary mirror is live at `repo.intergenos.org`, serving package archives whose SHA-256 values are covered by a signed `InterGenOS.db` index; the archives are not individually signed. `pkm` checks mirror downloads against the hashes in the signed index. Local archive installs have separate trust settings. The installation image carries its own signed archive manifest. The signing-key ceremony is complete (RSA-4096 master with hardware-token signing subkeys).
 
-**Test harness.** over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification, plus over 7,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more) and over 11,500 for the assistant under `intergen/`.
+**Tests.** The source tree includes over 700 installer tests in `installer/tests/`, over 7,800 tests in `tests/` and over 11,500 assistant tests in `intergen/`.
 
 **External reviews:** Full codebase reviewed by four external LLMs (ChatGPT, DeepSeek, Gemini, Grok) across build system, installer, orchestration, and package management. Initial audit findings have all been remediated, and hardening continues as new edge cases surface.
 
 ## Upcoming
 
-Items actively in flight or planned post R001.4:
+We plan the following work after R001.5.
 
-- **Microsoft shim-review submission** — obtaining an InterGenOS-owned MS-signed shim via the `rhboot/shim-review` sponsor track, so Secure Boot works out of the box without the first-boot MOK-enrollment step.
-- **OneDrive and Google Drive integration** — built-in cloud-file access for users coming from Windows: connect a Microsoft or Google account through a guided graphical sign-in that is as easy as logging in on a phone, with files syncing to the local desktop — no command line, no config files.
-- **Switchable desktop environments** — Forge currently requires GNOME on Wayland. KDE Plasma, XFCE and other Wayland-capable desktops are planned as additional options.
-- **Automated CVE advisories** — a pre-build scan now matches NVD, OSV, Debian security tracker and CISA KEV data against every shipped package at its pinned version before each build, and the per-package result is published with each release on the [Updates page](https://intergenos.org/news.html); a continuous advisory pipeline and prioritized package updates remain upcoming.
-- **Package-set expansion** — new from-source packages planned for upcoming releases, including Qt6 and the KDE frameworks that underpin the switchable-desktop work above.
+- **InterGenOS shim submission** — seek Microsoft's signature on the project's own Secure Boot loader. The installer currently uses Fedora's signed shim.
+- **OneDrive and Google Drive synchronization** — guide you through sign-in and keep a local copy of your files in sync.
+- **Desktop choices** — offer KDE Plasma, Xfce and other desktops alongside GNOME on Wayland. That work includes packaging Qt 6 and KDE Frameworks.
+- **Continuous advisory checks** — track new advisories between releases and prioritize package updates. See the [Updates page](https://intergenos.org/news.html) for the list published with each release.
 
 ## History
 
