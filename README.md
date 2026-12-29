@@ -9,12 +9,15 @@ The default install ships the Microsoft-signed shim, vendor firmware and CPU mic
 **[Website](https://intergenos.org)** · **[Updates](https://intergenos.org/news.html)** · **[Documentation](https://wiki.intergenos.org)** · **[InterGen Studios](https://intergenstudios.com)**
 
 > ### 📀 [Download InterGenOS R001.5](https://repo.intergenos.org/iso/intergenos-r001.5.iso) · [DATE]
-> x86_64 UEFI live ISO · 10,587,451,392 bytes (about 9.86 GiB) · sha256 `5e7d5ea5585c35f0a032b9b712109e0c3c4f8716e25e767c6d8fd6da47e2c07b`
+> x86_64 UEFI live ISO · [ISO_BYTES] bytes (about [ISO_GIB] GiB) · sha256 `[ISO_SHA256]`
 >
-> [Checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256) · [Signature over the checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256.asc)
+> [Checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256) · [Signature over the checksum file](https://repo.intergenos.org/iso/intergenos-r001.5.iso.sha256.asc) · [ISO_SIGNATURE]
 >
 > **Verify before you write it:** check the signature on the checksum file, then check the image against the checksum — [the steps are here](docs/getting-started.md#2-verifying-the-iso-image).
-> Signed on-hardware with the [release key](https://repo.intergenos.org/keys/intergenos-release-key.asc), fingerprint `5597 A3E0 587B 2530 06D0 DD7B 8C50 8261 8208 3050` — the same key signs the image checksum, the release tag and the package mirror index.
+>
+> [SIGNED_RECORD]
+>
+> [Release key](https://repo.intergenos.org/keys/intergenos-release-key.asc), fingerprint `5597 A3E0 587B 2530 06D0 DD7B 8C50 8261 8208 3050`.
 
 InterGenOS puts the user in control of their own machine. Building from source is one rung of its security ladder: we build our own packages, so what is inside them does not rest on another distribution's word. The one binary package we take from another distribution for the installed system is Fedora's shim package, with shim and MokManager. With Secure Boot on, firmware that trusts Microsoft's signature starts shim, and shim checks the installed bootloader against your enrolled key. What comes ready-built from its own makers is listed above. Every design decision serves one purpose: giving people a system they understand, can modify, and can trust.
 

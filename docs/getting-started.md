@@ -57,7 +57,9 @@ gpgv --keyring ./release-key.gpg \
 sha256sum -c intergenos-r001.5.iso.sha256
 ```
 
-Expect `gpgv` to report a good signature from the InterGenOS Project Signing Key and `sha256sum` to print `intergenos-r001.5.iso: OK`. Stop if either check fails.
+Check that `gpgv` reports a good signature from the InterGenOS Project Signing Key [ISO_SIGNATURE] and that `sha256sum` prints `intergenos-r001.5.iso: OK`. Stop if either check fails.
+
+The SHA-256 in the signed checksum file should match `[ISO_SHA256]`.
 
 Both halves matter, and each answers a different question. The signature proves the checksum file is the project's and was not altered on the mirror or in transit. It says nothing about the file on your disk — hashing the image against that checksum is the step that catches a truncated download or a substituted image.
 
@@ -65,7 +67,7 @@ Both halves matter, and each answers a different question. The signature proves 
 
 ## 3. Writing the Installation Media
 
-Once both checks pass, write the image to a USB flash drive of at least 16 GB. The R001.5 image is 10,587,451,392 bytes (about 9.86 GiB), so an 8 GB drive is too small.
+Once both checks pass, choose a USB flash drive large enough for the R001.5 image. It takes [ISO_BYTES] bytes (about [ISO_GIB] GiB).
 
 **On Linux or macOS with GNU tools**
 ```bash
