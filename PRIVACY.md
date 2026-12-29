@@ -551,7 +551,8 @@ about you:
 
 - **If you have visited our websites, or used our package or model
   mirror:** a record of each request, with your IP address, the time,
-  the path, the User-Agent and the server's answer (§5.1). The server's
+  the path, the User-Agent, the page that sent you there
+  if your browser names it, and the server's answer (§5.1). The server's
   own log of it is gone within about three months. Our copy has no end
   date yet. We do not link it to a named individual unless you have
   separately identified yourself to us.
