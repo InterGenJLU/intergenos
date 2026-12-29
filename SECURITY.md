@@ -171,6 +171,7 @@ See [known CVEs for the package versions shipped in R001.5](https://intergenos.o
 | [Copy Fail](docs/security/advisories/CVE-2026-31431-copy-fail.md) | CVE-2026-31431 | HIGH (7.8) | 2026-04-29 |
 | [Dirty Frag + Fragnesia](docs/security/advisories/dirty-frag-fragnesia.md) | CVE-2026-43284, CVE-2026-43500, CVE-2026-46300 | HIGH | 2026-05-18 |
 | [IPv6 fragment-gap accounting](docs/security/advisories/CVE-2026-53362-ipv6-fraggap.md) | CVE-2026-53362 | HIGH (7.8) | 2026-09-11 |
+| [InterGen could run a command without asking first](docs/security/advisories/IGOS-SA-2026-004-intergen-command-check.md) | None assigned yet | CRITICAL | 2026-12-29 |
 
 ---
 
