@@ -252,13 +252,15 @@ serves it.
 or auto-download at install or at boot in the default configuration:
 the installer asks whether to turn it on, and the answer is no unless
 you say yes. Nothing is downloaded until you set InterGen up and
-agree. `intergen setup` first checks that the download sources can be
-reached (a name lookup and a connection to the InterGenOS mirror,
-and to Hugging Face only if the mirror does not answer), then shows
-the model, its download size and the sources in the order it will
-try them, and asks before it downloads; the Welcomer's set-up card states
-the download size, and makes the same check and starts only when you
-click it. When the Welcomer starts, it sends nothing: it reads which
+agree. When you run `intergen setup` from the command line, it first
+checks whether it can reach the InterGenOS mirror. It looks up the name
+and tries to connect. It checks Hugging Face only if the mirror does
+not answer. It shows the model and sources and asks before downloading.
+For the small model, InternVL3.5-2B, it shows about 1.3 GB. That covers
+the model alone. With the vision projector and the embedding model,
+the full download is about 2.1 GB. The Welcomer's setup card counts
+the model and projector. It starts the check and download only when
+you click it. When the Welcomer starts, it sends nothing. It reads which
 name server your machine uses and whether it is connected from the
 machine's own state. If you decline,
 nothing is downloaded, and InterGen still answers basic system
@@ -286,7 +288,8 @@ calls or reading the [InterGen source](intergen/).
 
 **Your control.**
 - Decline at the set-up prompt (nothing is downloaded).
-- Decline and uninstall InterGen entirely (`pkm remove intergen`).
+- To uninstall InterGen and its on/off switch, run
+  `sudo pkm remove intergen-toggle intergen`.
 - Pre-stage models offline (copy them onto your machine by any means)
   and tell InterGen to use the pre-staged files through the
   `INTERGEN_MODEL_PATH` / `INTERGEN_EMBED_MODEL_PATH` environment
@@ -301,9 +304,10 @@ network command such as `ping` or `dig` — or when you browse in your
 web browser, send mail from your mail program, or use any package
 that itself makes network calls, that action makes network requests
 to the relevant third party. **Your action is the trigger.**
-Tailscale, once you turn it on and sign in, also sends its own
-client logs to Tailscale unless you add `--no-logs-no-support` to
-`FLAGS` in `/etc/default/tailscaled`.
+If you install Tailscale, its service keeps its own logs on this computer
+by default. To send those logs to Tailscale, remove the line
+`TS_NO_LOGS_NO_SUPPORT=true` from `/etc/default/tailscaled` and restart
+`tailscaled`.
 
 **Disclosure.** A web search runs when you ask for one, or when you
 accept one the assistant offers. A network command runs without
