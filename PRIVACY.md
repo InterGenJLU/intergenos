@@ -1,6 +1,6 @@
 # InterGenOS — Privacy Notice
 
-**Effective date:** 2026-05-18 (initial publication); revised 2026-12-24
+**Effective date:** 2026-05-18 (initial publication); revised [DATE]
 
 InterGenOS is designed to be a **local-first operating system**. The
 default posture is that nothing leaves your machine without you knowing
@@ -84,13 +84,16 @@ start them (§5.7); any package you install that makes network calls),
 which behave according to those tools' own network behavior; and
 (d) the opt-in **Phone-A-Friend (Frontier/Cloud Escalation)**
 feature, which sends conversation content to a cloud AI provider
-that you configure, and only after you consent. There is **no
-telemetry**, no analytics ping, no usage reporting, and no crash
-reporting transmitted off your machine. The few connections the
-system makes on its own are mechanical (joining a network, keeping the
-clock right and looking up names), and none of them carries anything of
-yours beyond your machine's network address, the machine's name, which
-the network it joins is told, and the name looked up (§5.6). We do not
+that you configure, and only after you consent. The **desktop services**
+in §5.8 also make requests. These include Location Services, Weather,
+updates to extensions you install and Network Discovery. Even with
+Location Services off, your computer looks up `api.beacondb.net` at
+sign-in and when the network changes.
+There is **no telemetry**, no analytics ping, no usage reporting and no
+crash reporting transmitted off your machine. The system also makes
+mechanical exchanges to join a network, keep the clock right and look
+up names (§5.6). These carry only your machine's network address,
+its name when it joins a network and the name being looked up. We do not
 sell, share, or transfer any data we do not have.
 
 The rest of this document is the detail behind that paragraph.
@@ -160,8 +163,8 @@ terms, which we do not control.
 These are the points where your data crosses the network in the
 system as we ship it (§5.1-§5.5), each a deliberate, documented data
 flow with a stated purpose, the mechanical exchanges the system
-makes on its own (§5.6), and what Firefox and Thunderbird ask when you
-start them (§5.7).
+makes on its own (§5.6), what Firefox and Thunderbird ask when you
+start them (§5.7) and what the desktop asks for (§5.8).
 
 ### 5.1 Package downloads to / from the InterGenOS mirror
 
@@ -425,6 +428,36 @@ locked.
 `network.captive-portal-service.enabled` and
 `network.connectivity-service.enabled` together turn off the check at
 `detectportal.firefox.com`.
+
+### 5.8 What the desktop asks for
+
+**Location Services** is off by default. At each sign-in and when the
+network changes, your computer asks your name server for the address of
+`api.beacondb.net`. While Location Services is off, that lookup is all
+the service sends. If you turn it on and an app asks where you are,
+BeaconDB can receive the hardware addresses and signal strengths of
+nearby Wi-Fi access points. If you configure the service to use
+`reallyfreegeoip.org` for IP lookup instead, that site estimates your
+location from your network address. Turn off Location Services in
+Settings to stop location requests. The name lookup still happens.
+
+**Weather.** When you add a place, Weather sends its coordinates to
+the Norwegian Meteorological Institute for a forecast. For current
+conditions it sends a nearby station code, when available, to the
+US National Weather Service. Remove the place in Weather to stop
+requests for it.
+
+**Extension updates.** Once you install a GNOME Shell extension
+yourself, GNOME Shell checks `extensions.gnome.org` for updates. It
+sends the identifiers and versions of the extensions you installed,
+its own version and whether you disabled extension version checks.
+Remove the extensions you installed to stop these checks.
+
+**Network Discovery.** When you turn on Network Discovery in the
+Welcomer, your computer announces its name and addresses to devices
+on your local network. Those devices can also see searches for
+printers. The setting stays on across restarts and network changes.
+Turn it off in the Welcomer before joining a network you don't trust.
 
 ---
 
@@ -731,8 +764,8 @@ This notice was authored 2026-05-18 as the initial privacy notice
 for the first public release line, R001, and revised 2026-11-03 to
 name the mechanical exchanges and correct the local data paths, and
 2026-12-22 to name the addresses Firefox and Thunderbird ask when
-they start, and 2026-12-24 to name the machine's name, which the
-network it joins is told.
+they start, 2026-12-24 to describe how the network learns the
+machine's name, and [DATE] to describe the desktop services in §5.8.
 
 **License of this document.** This `PRIVACY.md` is licensed
 **CC0-1.0** (public domain dedication) so other projects may adapt
