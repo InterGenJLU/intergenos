@@ -15,6 +15,9 @@ docs/research/ | .* | dated records of the analysis as it stood, which docs/READ
 docs/security/advisories/CVE-2026-31431-copy-fail.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel
 docs/security/advisories/CVE-2026-53362-ipv6-fraggap.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel
 docs/security/advisories/dirty-frag-fragnesia.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel
+docs/security/advisories/IGOS-SA-2026-004-intergen-command-check.md | ^\*\*InterGenOS versions affected:\*\* R001, R001\.1, R001\.2, R001\.3 and R001\.4, where InterGen is turned on\. It is off unless you turn it on\.$ | the affected releases named in the dated advisory
+docs/security/advisories/IGOS-SA-2026-004-intergen-command-check.md | ^\*\*Upgrade to R001\.5\.\*\* The three commands are in the changelog under "Upgrading from R001\.4"\. Restart afterwards\.$ | the heading of the upgrade instructions in the R001.5 changelog
+docs/security/advisories/IGOS-SA-2026-004-intergen-command-check.md | ^We asked the check of every published release: R001 to R001\.4 let the unusual forms through, R001\.5 asks for each of them\.$ | the versions compared when the repair was published
 docs/shim-review-submission.md | On 2026-09-11 the kernel moved to 6\.18\.51.*On \d{4}-\d{2}-\d{2},? the kernel moved to | the dated history of the declared set stays true once it also records the next kernel move
 docs/shim-review-submission.md | from 6\.18\.51 on \d{4}-\d{2}-\d{2} | names the dated move away from this kernel, which stays true
 docs/shim-review-submission.md | revised 2026-09-11 for the move to Linux 6\.18\.51 | a dated revision note: the answer was revised on that date for that kernel, which stays true
