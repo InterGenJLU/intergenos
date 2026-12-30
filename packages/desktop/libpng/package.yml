@@ -1,6 +1,6 @@
 name: libpng
 version: "1.6.55"
-release: 1
+release: 2  # r2: Use the uncompressed APNG patch in the source tree. The patch and libpng contents are unchanged.
 description: PNG reference library
 license: Libpng
 homepage: http://www.libpng.org/
@@ -11,8 +11,8 @@ source:
 - url: https://downloads.sourceforge.net/libpng/libpng-${version}.tar.xz
   sha256: d925722864837ad5ae2a82070d4b2e0603dc72af44bd457c3962298258b8e82d
 patches:
-  - file: libpng-1.6.55-apng.patch.gz
-    sha256: 017c06f75ffed25f6cda9b5369ec6da0ac35a6616adf7abe4222516a0237f37a
+  - file: libpng-1.6.55-apng.patch
+    sha256: ac91f0c374b89c8bf37b573cc27aa4f57b33e94d8e4b2ab2df494597bdd6fb99
 dependencies:
   build: []
   host: []
