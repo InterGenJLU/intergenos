@@ -220,9 +220,11 @@ as the publish phase.
    only genuinely new bytes cross the wire.
 7. **Check as a client, then atomic promote.** `ln -sfn` puts the new
    staging directory under `current.new`; nothing in it may be closed to
-   the web server's account, and the index, its signature, the key, one
-   package and one source archive must arrive from the public address as
-   they were sent. Then `mv -T` swaps the `current/`
+   the web server's account, every package and every source archive
+   that the signed index names must be there with its checksum, and the
+   index, its signature, the key, one package and, when uploaded, one
+   source archive must arrive from the public address as they were
+   sent. Then `mv -T` swaps the `current/`
    symlink to the new staging directory, then archive the prior target
    to `_previous/` and prune that directory to the retention limit (§2).
 8. **Transparency-log append.** The signed index is appended to the

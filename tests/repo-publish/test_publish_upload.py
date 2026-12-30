@@ -70,7 +70,7 @@ class Publish:
         (bin_folder / "ssh").write_text(mirror_stand_in.SSH)
         (bin_folder / "ssh").chmod(0o755)
         self.bin = bin_folder
-        packages = {}
+        self.packages = packages = {}
         for name, size in (("same", 1), ("moved", 2), ("more", 3)):
             archive, source = f"{name}-1.igos.tar.gz", f"{name}-1-1.igos.src.tar.gz"
             for folder, old, file in ((self.stage, self.old, archive),
@@ -84,7 +84,7 @@ class Publish:
             packages[name] = {
                 "version": "1", "release": 1, "filename": archive,
                 "sha256": hashlib.sha256((self.stage / archive).read_bytes()).hexdigest(),
-                "size": (self.stage / archive).stat().st_size, "source_archive": source,
+                "size": (self.stage / archive).stat().st_size, "source_filename": source,
                 "source_sha256": hashlib.sha256((self.sources / source).read_bytes()).hexdigest()}
         self.write_list(self.stage / "InterGenOS.db", packages)
         self.write_list(self.old / "InterGenOS.db", {})
@@ -113,6 +113,15 @@ class Publish:
         subprocess.run(["gpg", "--batch", "--local-user", "test-publish-upload",
                         "--detach-sign", "--armor", "-o", str(path) + ".sig", str(path)],
                        env=self.signer, check=True, capture_output=True)
+
+    def sign_again(self):
+        (self.stage / "InterGenOS.db.sig").unlink()
+        self.write_list(self.stage / "InterGenOS.db", self.packages)
+
+    def wait_for_a_new_name(self):
+        """A snapshot is named by the second; the next run shall not meet the last one's."""
+        while (self.remote / time.strftime("_staging-%Y%m%dT%H%M%SZ", time.gmtime())).exists():
+            time.sleep(0.05)
 
     def command(self, *more):
         return ["/usr/bin/bash", str(SCRIPT), "--archive-dir", str(self.stage),
@@ -240,14 +249,126 @@ def test_a_closed_file_or_folder_stops_before_the_switch(tmp_path, signer, spoil
     assert publish.asked == []
 
 
+# `more` is never among the fetched samples: what is wrong with it only the
+# comparison with the signed index can tell.
+NOT_ALL = "does not hold every file that the signed index names, with its checksum"
+LACKING = "rm -f {}"
+CHANGED = "printf X | dd of={} conv=notrunc,nocreat status=none"
+
+
+@pytest.mark.parametrize("spoil, told", [(LACKING, "FAILED open or read"), (CHANGED, "FAILED\n")],
+                         ids=["lacking", "changed"])
+@pytest.mark.parametrize("name", ["more-1.igos.tar.gz", "sources/more-1-1.igos.src.tar.gz"],
+                         ids=["package", "source"])
+def test_a_file_of_the_index_that_is_lacking_or_changed_stops_before_the_switch(
+        tmp_path, signer, name, spoil, told):
+    publish = Publish(tmp_path, signer)
+    done = publish.run(MIRROR_SPOIL=spoil.format(name))
+    assert_refused(done, publish, NOT_ALL)
+    assert f"  {name}: {told}" in done.stderr
+    assert publish.asked == []
+
+
+def test_going_on_from_a_folder_that_lost_a_package_stops_before_the_switch(tmp_path, signer):
+    """The signature is used again, so the index still names what is gone."""
+    publish = Publish(tmp_path, signer, closed=True)
+    first = publish.run(MIRROR_SPOIL="chmod 600 more-1.igos.tar.gz")
+    assert_refused(first, publish, "closed to clients")
+    package = publish.stage / "more-1.igos.tar.gz"
+    package.rename(tmp_path / "held-back")
+    publish.wait_for_a_new_name()
+    second = publish.run(way_on(first))
+    assert_refused(second, publish, NOT_ALL)
+    (tmp_path / "held-back").rename(package)
+    publish.wait_for_a_new_name()
+    third = publish.run(way_on(second))
+    assert third.returncode == 0, said(third)
+    for name, entry in publish.packages.items():
+        served = (publish.live / entry["filename"]).read_bytes()
+        assert hashlib.sha256(served).hexdigest() == entry["sha256"], name
+
+
+def test_a_set_that_holds_every_file_of_the_index_is_switched(tmp_path, signer):
+    publish = Publish(tmp_path, signer)
+    done = publish.run()
+    assert done.returncode == 0, said(done)
+    assert "comparing 6 files on the mirror with the signed index" in done.stdout
+    assert "every package and source archive of the signed index is there" in done.stdout
+    assert publish.live != publish.old
+
+
+def promised_files(publish):
+    """What the script's own function makes of the stage's index."""
+    publish.sign_again()
+    text = SCRIPT.read_text()
+    start = text.index("promised_files() {")
+    return subprocess.run(
+        ["bash", "-c", text[start:text.index("\n}\n", start) + 3] + "promised_files"],
+        capture_output=True, text=True, env={
+            "PATH": "/usr/bin:/bin", "INDEX_PATH": str(publish.stage / "InterGenOS.db"),
+            "SKIP_SOURCES": "false"})
+
+
+def test_a_package_without_a_source_archive_owes_none(tmp_path, signer):
+    publish = Publish(tmp_path, signer)
+    del publish.packages["more"]["source_filename"], publish.packages["more"]["source_sha256"]
+    done = promised_files(publish)
+    assert done.returncode == 0, done.stderr
+    assert [line.split("  ")[1] for line in done.stdout.splitlines()] == [
+        "same-1.igos.tar.gz", "moved-1.igos.tar.gz", "more-1.igos.tar.gz",
+        "sources/same-1-1.igos.src.tar.gz", "sources/moved-1-1.igos.src.tar.gz"]
+
+
+def test_source_archives_that_were_left_out_are_not_compared_and_that_is_said(tmp_path, signer):
+    publish = Publish(tmp_path, signer)
+    done = publish.run(publish.command("--skip-sources"))
+    assert done.returncode == 0, said(done)
+    assert "comparing 3 files on the mirror with the signed index" in done.stdout
+    assert "SKIP — the source archives it names were left out (--skip-sources)" in done.stdout
+    assert "every package and source archive" not in done.stdout
+
+
+@pytest.mark.parametrize("entry, reason", [
+    ({"filename": "sources/../more-1.igos.tar.gz"}, "names a file that cannot be compared"),
+    ({"filename": "-"}, "names a file that cannot be compared"),
+    ({"filename": "more-1.igos.tar.gz\n"}, "names a file that cannot be compared"),
+    ({"sha256": ""}, "names a file that cannot be compared"),
+    ({"filename": "moved-1.igos.tar.gz"}, "names no package, or one file for two"),
+], ids=["folder", "standard-input", "line-break", "no-checksum", "one-file-for-two"])
+def test_an_index_that_cannot_be_compared_stops_before_the_switch(tmp_path, signer, entry, reason):
+    publish = Publish(tmp_path, signer)
+    publish.packages["more"].update(entry)
+    publish.sign_again()
+    done = publish.run()
+    assert_refused(done, publish, "the signed index does not say which files clients will ask for")
+    assert reason in done.stderr
+
+
+def test_an_index_without_a_package_promises_nothing(tmp_path, signer):
+    """An earlier gate refuses such an index too, so the function is asked alone."""
+    publish = Publish(tmp_path, signer)
+    publish.packages.clear()
+    done = promised_files(publish)
+    assert done.returncode != 0
+    assert "names no package, or one file for two" in done.stderr
+
+
 SAMPLES = ["InterGenOS.db", "InterGenOS.db.sig", "intergenos-release-key.asc",
            "moved-1.igos.tar.gz", "sources/moved-1-1.igos.src.tar.gz"]
 
 
-@pytest.mark.parametrize("name", SAMPLES)
+@pytest.mark.parametrize("name", SAMPLES[:3])
 def test_other_bytes_than_were_sent_stop_before_the_switch(tmp_path, signer, name):
     publish = Publish(tmp_path, signer)
-    done = publish.run(MIRROR_SPOIL=f"printf X | dd of={name} conv=notrunc,nocreat status=none")
+    done = publish.run(MIRROR_SPOIL=CHANGED.format(name))
+    assert_refused(done, publish, f"/current.new/{name} arrived with other bytes than were sent")
+
+
+@pytest.mark.parametrize("name", SAMPLES[3:])
+def test_an_archive_that_changes_on_the_way_to_a_client_stops_before_the_switch(
+        tmp_path, signer, name):
+    publish = Publish(tmp_path, signer)
+    done = publish.run(fault=lambda target: "changed" if target.endswith("/" + name) else None)
     assert_refused(done, publish, f"/current.new/{name} arrived with other bytes than were sent")
 
 

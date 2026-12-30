@@ -104,7 +104,8 @@ class MirrorStandIn:
 
     ``fault`` is called with each target before it is answered and may plant
     what the real mirror does not do: "silent" leaves the client without an
-    answer (status 0), "redirect" sends it to the same file by another way.
+    answer (status 0), "redirect" sends it to the same file by another way,
+    "changed" sends the file with another first byte.
     """
 
     def __init__(self, root: Path, scratch: Path, owner=_uid,
@@ -145,6 +146,8 @@ class MirrorStandIn:
                 self.end_headers()
                 if path and self.command == "GET":
                     with path.open("rb") as source:
+                        if fault == "changed":
+                            self.wfile.write(bytes([source.read(1)[0] ^ 1]))
                         shutil.copyfileobj(source, self.wfile)
 
             do_GET = do_HEAD = answer

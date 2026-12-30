@@ -1035,7 +1035,8 @@ if [ "$DRY_RUN" = true ]; then
     fi
     echo "  (partial push: unchanged archives hardlink from current/ via"
     echo "   rsync --checksum --link-dest; only new/changed archives transfer.)"
-    echo "  Then: fetch samples from $PUBLIC_URL, and only if they arrive promote staging/ → live/"
+    echo "  Then: compare the files on the mirror with the index, fetch samples from"
+    echo "  $PUBLIC_URL, and only if all of it is right promote staging/ → live/"
     exit 0
 fi
 
@@ -1157,6 +1158,8 @@ fi
 # link `current`; the snapshot is first put under a second link, current.new,
 # which no client asks for.  On the mirror nothing in it may be closed to other
 # accounts: the web server runs under one and answers 403 for such a file.
+# Every package and every source archive that the signed index names has to be
+# there with its checksum.
 # From here the index, its signature, the key, one package and one source
 # archive are fetched from the public address and compared with what was sent.
 # Only then does the switch follow.  On 2026-12-29 the switch came first, and
@@ -1183,6 +1186,28 @@ drop_next_link() {
         || echo "  WARN: current.new may still be on the mirror; no client uses it, and the next publish replaces it." >&2
 [ "$(readlink "$1/current.new")" != "$2" ] || rm -f "$1/current.new"
 SSHEOF
+}
+
+# One line "checksum  name" for every file that clients will ask for because the
+# signed index names it, in the form that sha256sum --check reads.
+promised_files() {
+    python3 - "$INDEX_PATH" "$SKIP_SOURCES" <<'PYPROMISED'
+import gzip, json, re, sys
+
+with gzip.open(sys.argv[1], 'rt', encoding='utf-8') as handle:
+    packages = json.load(handle)['packages'].values()
+promised = [(entry['sha256'], entry['filename']) for entry in packages]
+if sys.argv[2] != 'true':
+    promised += [(entry['source_sha256'], 'sources/' + entry['source_filename'])
+                 for entry in packages if 'source_sha256' in entry]
+for digest, name in promised:
+    if not re.fullmatch('[0-9a-f]{64}', digest) \
+            or not re.fullmatch(r'(sources/)?[^/\s\\-][^/\s\\]*', name):
+        sys.exit(f'ERROR: the index names a file that cannot be compared: {digest!r} {name!r}')
+if not promised or len({name for _, name in promised}) != len(promised):
+    sys.exit('ERROR: the index names no package, or one file for two')
+print('\n'.join(f'{digest}  {name}' for digest, name in promised))
+PYPROMISED
 }
 
 # look_at <file that was sent> <its name in the snapshot>
@@ -1235,6 +1260,25 @@ SSHEOF
 SAMPLE_PACKAGE=$(sed -n 's/^package //p' <<< "$SAMPLES")
 SAMPLE_SOURCE=$(sed -n 's/^source //p' <<< "$SAMPLES")
 echo "  OK — every file and folder is open to clients"
+
+# A run that goes on after a refusal uses the signed index again, but sends what
+# the local folders hold by then. Clients would be offered a file that is not
+# there, and get 404 for it. So the mirror reads every file the index names.
+PROMISED=$(promised_files) \
+    || look_failed "the signed index does not say which files clients will ask for"
+echo "  comparing $(wc -l <<< "$PROMISED") files on the mirror with the signed index..."
+if ! ssh -p "$REMOTE_PORT" -o ServerAliveInterval=30 "${REMOTE_USER}@${REMOTE_HOST}" \
+        "cd '${STAGING_PATH}' && LC_ALL=C sha256sum --check --quiet --strict 2>&1" \
+        <<< "$PROMISED" > "$LOOK_NOTES"; then
+    sed -n '1,3s/^/  /p' "$LOOK_NOTES" >&2
+    look_failed "the new snapshot does not hold every file that the signed index names, with its checksum"
+fi
+if [ "$SKIP_SOURCES" = true ]; then
+    echo "  OK — every package of the signed index is there with its checksum"
+    echo "  SKIP — the source archives it names were left out (--skip-sources)"
+else
+    echo "  OK — every package and source archive of the signed index is there with its checksum"
+fi
 
 look_at "$INDEX_PATH" InterGenOS.db
 look_at "$SIG_PATH" InterGenOS.db.sig
