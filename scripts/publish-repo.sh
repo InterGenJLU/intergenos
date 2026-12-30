@@ -1028,8 +1028,19 @@ echo "[3/4] Uploading to ${STAGING_DIR}..."
 # The VPS rsync (3.1.3) predates --mkpath (added in rsync 3.2.3), so create the
 # destination dirs over ssh first and rsync without --mkpath.
 ssh -p "$REMOTE_PORT" "${REMOTE_USER}@${REMOTE_HOST}" \
-    "mkdir -p '${STAGING_PATH}' '${STAGING_PATH}/sources'" \
+    "mkdir -p '${STAGING_PATH}' '${STAGING_PATH}/sources' && chmod 755 '${STAGING_PATH}' '${STAGING_PATH}/sources'" \
     || { echo "ERROR: could not create remote staging dir ${STAGING_PATH}" >&2; exit 1; }
+
+# Every upload is made readable for all clients, whatever the rights of the
+# local files are.  The mirror's web server runs under an account that owns
+# nothing there, so a file that only its owner may read is answered with 403:
+# on 2026-12-29 a whole snapshot was, because the local files had been written
+# under a closed umask and -a hands their rights on.  File times are left out:
+# rsync links a file into the new snapshot only when rights AND times equal the
+# old copy's, and a freshly staged archive always has a new time, so every
+# unchanged archive was copied on the mirror's disk.  --checksum decides by
+# content, and no client reads the time.
+UPLOAD_OPTS=(--chmod=D755,F644 --no-times)
 
 # Partial push (framework §11): seed the new staging from the CURRENT live tree
 # so UNCHANGED archives hardlink in place of a re-upload — only new/changed
@@ -1067,7 +1078,7 @@ RELEASE_KEY_SRC="docs/signing-key.asc"
     || { echo "ERROR: release key ${RELEASE_KEY_SRC} missing or empty — refusing to publish without the served key" >&2; exit 1; }
 cp "$RELEASE_KEY_SRC" "$ARCHIVE_DIR/intergenos-release-key.asc"
 
-rsync -av "${LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
+rsync -av "${UPLOAD_OPTS[@]}" "${LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
     "$ARCHIVE_DIR"/*.igos.tar.gz \
     "$ARCHIVE_DIR/intergenos-release-key.asc" \
     "$INDEX_PATH" \
@@ -1112,7 +1123,7 @@ else
             SRC_LINK_DEST_OPTS+=("--link-dest=${_cand}/sources")
         done
     fi
-    rsync -av "${SRC_LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
+    rsync -av "${UPLOAD_OPTS[@]}" "${SRC_LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
         "${SRC_GLOB[@]}" \
         "$STAGING_RSYNC/sources/" \
         || { echo "ERROR: source archive rsync failed" >&2; exit 1; }
