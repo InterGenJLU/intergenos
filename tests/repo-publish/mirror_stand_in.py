@@ -14,6 +14,8 @@ them:
 
 Not copied: directory listings (501), links that leave the site (refused),
 byte ranges, the styled error pages, and anything the server may cache.
+
+``SSH`` is the mirror's other door: a program to put in front of the real ssh.
 """
 
 from __future__ import annotations
@@ -26,6 +28,29 @@ import subprocess
 import threading
 from pathlib import Path
 from urllib.parse import unquote
+
+
+# Runs the remote command on this machine.  MIRROR_SPOIL is run in the new
+# snapshot after each upload into it, MIRROR_BEFORE_SWITCH in the folder of the
+# snapshots right before clients are switched.
+SSH = """#!/bin/bash
+while [ $# -gt 0 ]; do
+    case "$1" in -p|-o|-l) shift 2 ;; -*) shift ;; *) break ;; esac
+done
+shift
+export PATH=/usr/bin:/bin
+umask "$MIRROR_UMASK"
+if [ "$1 $2" = "bash -s" ] && [ $# = 6 ]; then
+    (cd "$4" && eval "$MIRROR_BEFORE_SWITCH")
+fi
+if [ "$1 $2" = "rsync --server" ]; then
+    /bin/sh -c "$*" || exit
+    snapshot="${!#}"
+    (cd "${snapshot%sources/}" && eval "$MIRROR_SPOIL") 2>/dev/null
+    exit 0
+fi
+exec /bin/sh -c "$*"
+"""
 
 
 def _uid(state) -> int:
@@ -76,11 +101,17 @@ class MirrorStandIn:
     ``mirror.url`` is the https address and ``mirror.certificate`` the file a
     client has to trust; curl takes it from CURL_CA_BUNDLE.  ``mirror.asked``
     lists every request as (method, target, status).
+
+    ``fault`` is called with each target before it is answered and may plant
+    what the real mirror does not do: "silent" leaves the client without an
+    answer (status 0), "redirect" sends it to the same file by another way.
     """
 
-    def __init__(self, root: Path, scratch: Path, owner=_uid):
-        self.root, self.owner = Path(root), owner
+    def __init__(self, root: Path, scratch: Path, owner=_uid,
+                 fault=lambda target: None):
+        self.root, self.owner, self.fault = Path(root).resolve(), owner, fault
         self.asked: list[tuple[str, str, int]] = []
+        self.closing = threading.Event()
         self.certificate = Path(scratch) / "mirror-certificate.pem"
         key = Path(scratch) / "mirror-key.pem"
         subprocess.run(
@@ -95,9 +126,20 @@ class MirrorStandIn:
             timeout = 30
 
             def answer(self):
+                fault = mirror.fault(self.path)
+                if fault == "silent":
+                    mirror.asked.append((self.command, self.path, 0))
+                    mirror.closing.wait(60)
+                    self.close_connection = True
+                    return
                 status, path = decide(mirror.root, self.path, mirror.owner)
+                where = None
+                if fault == "redirect" and path:
+                    status, where, path = 302, path.relative_to(mirror.root), None
                 mirror.asked.append((self.command, self.path, status))
                 self.send_response(status)
+                if where:
+                    self.send_header("Location", f"/{where}")
                 self.send_header("Content-Length",
                                  str(path.stat().st_size if path else 0))
                 self.end_headers()
@@ -123,6 +165,7 @@ class MirrorStandIn:
         return self
 
     def __exit__(self, *_):
+        self.closing.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
