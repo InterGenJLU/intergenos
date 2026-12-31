@@ -71,6 +71,7 @@ wiki:desktop/multimedia-audio.md | in R001\.4 a Wayland-native image viewer .*fr
 wiki:dev/rebuilding-how-intergen-routes-a-request.md | In R001\.4, the release before R001\.5 | a measurement of a named release, which stays true
 wiki:dev/rebuilding-how-intergen-routes-a-request.md | 1,413 failures worse than R001\.4 overall | a measurement of a named release, which stays true
 wiki:dev/security-review.md | carry the fix with the kernel itself, from 6\.18\.51 on | a dated advisory: the kernel that first carried the fix stays that kernel
+wiki:dev/security-review.md | ersions affected:(?:\*\*)? R001, R001\.1, R001\.2, R001\.3 and R001\.4, where InterGen is turned on | the advisory names the releases it concerns, which stays true
 wiki:install/forge-guide.md | In R001\.4 Firefox, .*from R001\.5 on | says what changed between two named releases, which stays true
 wiki:install/virtual-machine.md | For reference, R001\.4.s release image is 9\.8 GiB | the size of a published image that is named, which stays true
 wiki:install/virtual-machine.md | with R001\.4 the install finished and the machine never started | says what changed between two named releases, which stays true
@@ -78,6 +79,7 @@ wiki:release-notes/README.md | R001\.4 they came only with the Extras group | sa
 wiki:release-notes/README.md | A system that comes from R001\.4 receives | an upgrade note names the release it upgrades from
 wiki:release-notes/security-advisories.md | with 6\.18\.51 in R001\.3 and R001\.4 | names the kernel of each named release, which stays true
 wiki:release-notes/security-advisories.md | carry the fix with the kernel itself, from 6\.18\.51 on | a dated advisory: the kernel that first carried the fix stays that kernel
+wiki:release-notes/security-advisories.md | ersions affected:(?:\*\*)? R001, R001\.1, R001\.2, R001\.3 and R001\.4, where InterGen is turned on | the advisory names the releases it concerns, which stays true
 wiki:start-here/README.md | In R001\.4 the desktop started without the dock | says what changed between two named releases, which stays true
 wiki:start-here/README.md | In R001\.4 the switch says | says what changed between two named releases, which stays true
 wiki:sysadmin/maintenance.md | In R001\.4 it was refused unless .*from R001\.5 on | says what changed between two named releases, which stays true
