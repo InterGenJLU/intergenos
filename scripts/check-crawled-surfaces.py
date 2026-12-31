@@ -34,11 +34,10 @@ WHAT IT CHECKS. For every page listed in each surface's OWN sitemap:
 KNOWN MENTIONS. Some places name another release, carry no date and are right as they
 stand: planned work in the news, the title of an older advisories page, an example in the
 manual. config/known-release-mentions.tsv lists them one by one, reviewed for one declared
-release: page, release, the whole paragraph, heading or cell it stands in, reason. Only the
-listed place passes, and only while that text is the reviewed one from its first word to its
-last and the sentence right above or below it does not speak of today; every other place
-stays a disagreement, a sentence that says which release is current cannot be listed, and a
-listed place that is gone is named in the output.
+release. Each row gives the page, release, whole paragraph, heading or cell, and reason.
+If the sentence just above or below speaks of today, that neighbour must also match a
+reviewed text on the same page. A row for the declared release counts only as a neighbour
+of a listed place. The status check still reads every sentence. Unused rows are reported.
 
 FAIL-CLOSED, AND NEVER ON AN EMPTY READ. The page list comes from the sitemap each
 surface serves, never from a list typed here — a hand-kept list silently stops
@@ -132,7 +131,7 @@ COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 # The list of known mentions says which declared release it was reviewed for.
 REVIEWED_FOR_RE = re.compile(r"^#\s*reviewed for:\s*(R\d{3}(?:\.\d+)?)\s*$")
 # The words of a listed place, without the release itself: fewer would fit anywhere.
-KNOWN_WORDS_MINIMUM = 12
+KNOWN_WORDS_MINIMUM = 10
 # The tags a piece of text starts or ends at: what stands between two of them is read in
 # one go, however its lines are broken in the source. A tag that is not named here ends
 # nothing, so an unknown one makes a piece longer and never cuts one short.
@@ -175,33 +174,43 @@ class KnownMention:
 
 
 class KnownMentions:
-    """The reviewed places that name another release and may stay as they are.
-
-    A place is one mention: the page, the release and the WHOLE piece of text it stands in
-    (a paragraph, a heading, a cell), compared literally. One word more in that text and
-    the place is not the reviewed one; so is a place whose neighbour speaks of today. One
-    row covers one mention. A place that is not listed stays a disagreement, a sentence that
-    says which release is current can never be listed, and a listed place that is gone is
-    named at the end, so the list cannot outlive its pages."""
+    """One row per reviewed mention or neighbouring block, compared in full."""
 
     def __init__(self, rows=()):
         self.rows = list(rows)
         self.open = list(rows)
         self.beside: dict = {}
+        self.neighbours: set = set()
 
-    def covers(self, url: str, release: str, pieces: list, offset: int) -> bool:
+    def _listed_neighbour(self, url: str, piece: tuple, declared: str) -> bool:
+        start, _, words = piece
+        # One block can border two places or several mentions in the same place.
+        if (url, start, words) in self.neighbours:
+            return True
+        for row in self.rows:
+            if (row.page, row.words) != (url, words):
+                continue
+            if row.release != declared:
+                return True  # This mention is counted separately in its own block.
+            if row in self.open:
+                self.open.remove(row)
+                self.neighbours.add((url, start, words))
+                return True
+        return False
+
+    def covers(self, url: str, release: str, pieces: list, offset: int, declared: str) -> bool:
         at = next((i for i, piece in enumerate(pieces) if piece[0] <= offset < piece[1]), None)
         if at is None:
             return False
         for row in self.open:
             if (row.page, row.release, row.words) != (url, release, pieces[at][2]):
                 continue
-            above = pieces[at - 1][2] if at else ""
-            below = pieces[at + 1][2] if at + 1 < len(pieces) else ""
-            for side, text, sentence in (("above", above, SENTENCE_SPLIT_RE.split(above)[-1]),
-                                         ("below", below, SENTENCE_SPLIT_RE.split(below)[0])):
-                if any((other.page, other.words) == (url, text) for other in self.rows):
-                    continue                           # the neighbour is a listed text, reviewed word by word
+            for side, index, edge in (("above", at - 1, -1), ("below", at + 1, 0)):
+                if not 0 <= index < len(pieces):
+                    continue
+                if self._listed_neighbour(url, pieces[index], declared):
+                    continue
+                sentence = SENTENCE_SPLIT_RE.split(pieces[index][2])[edge]
                 if TODAY_RE.search(sentence) or LABEL_RE.fullmatch(sentence):
                     self.beside[row] = f"right {side} it: {sentence}"
                     return False
@@ -231,7 +240,7 @@ def known_mentions(path: Path, declared: str) -> KnownMentions:
             problem = f"{cells[1]!r} is not a release"
         elif cells[1] not in [m.group(0) for m in RELEASE_RE.finditer(cells[2])]:
             problem = f"its words must name {cells[1]}"
-        elif len(cells[2]) - len(cells[1]) < KNOWN_WORDS_MINIMUM:
+        elif cells[1] != reviewed[0] and len(cells[2]) - len(cells[1]) < KNOWN_WORDS_MINIMUM:
             problem = "too few words to tell the place from others"
         if problem:
             raise Unmeasurable(f"{path}:{number}: {problem}")
@@ -521,7 +530,7 @@ def check_page(url: str, page: str, declared: str, findings: list,
         if key < declared_key and (in_dated_entry(match.start(), spans)
                                    or dated_sentence(text, match.start())):
             continue                                   # history, correctly dated
-        if known is not None and known.covers(url, found, pieces, match.start()):
+        if known is not None and known.covers(url, found, pieces, match.start(), declared):
             reviewed.add(match.start())
             continue                                   # a reviewed place, listed with its reason
         line = line_of(text, match.start())
@@ -576,7 +585,7 @@ def main() -> int:
     parser.add_argument("--release-file", type=Path,
                         default=REPO_ROOT / DEFAULT_RELEASE_FILE)
     parser.add_argument("--known", type=Path, default=REPO_ROOT / DEFAULT_KNOWN_FILE,
-                        help="the reviewed mentions of other releases (default: "
+                        help="the reviewed mentions and their neighbours (default: "
                              f"{DEFAULT_KNOWN_FILE})")
     parser.add_argument("--delay", type=float,
                         help="seconds between page fetches, overriding robots.txt")

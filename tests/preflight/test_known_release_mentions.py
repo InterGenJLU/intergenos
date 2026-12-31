@@ -79,6 +79,106 @@ def planned(site, page="news.html", words="Planned for R002: fuzzing across our 
     return (site.url(page), "R002", words, "The news names the release after this one as planned work.")
 
 
+def neighbour(site, words, page="news.html"):
+    return site.url(page), DECLARED, words, "The text beside the reviewed label."
+
+
+@pytest.mark.parametrize("above, label, listed", [
+    ("", "InterGenOS R002", False),
+    (DECLARED, "R002 · proposed", False),
+    (f"Today {DECLARED}", "Ascension R002", True),
+    (f"{DECLARED} is the current release RSS", "All releases R002", True),
+])
+def test_reviewed_preview_labels_and_release_filter(site, above, label, listed):
+    site.pages(news=f"<div>{above}</div>\n<div>{label}</div>")
+    rows = [planned(site, words=label)]
+    if listed:
+        rows.append(neighbour(site, above))
+    done = site.run(*rows)
+    assert done.returncode == CLEAN, done.stdout + done.stderr
+    assert f"known mentions: {len(rows)} listed, {len(rows)} found" in done.stdout
+
+
+def test_nine_other_characters_are_too_few(site):
+    label = "Upcoming R002"
+    assert len(label) - len("R002") == 9
+    site.pages(news=f"<p>{label}</p>")
+    done = site.run(planned(site, words=label))
+    assert done.returncode == UNMEASURABLE
+    assert "too few words" in done.stderr
+
+
+@pytest.mark.parametrize("elsewhere", [True, False], ids=["another-page", "repeated"])
+def test_a_short_label_is_covered_once_on_its_own_page(site, elsewhere):
+    label = "Ascension R002"
+    body = f"<p>{label}</p>"
+    if elsewhere:
+        site.pages(news=body, other=body)
+    else:
+        site.pages(news=body + body)
+    done = site.run(planned(site, words=label))
+    assert done.returncode == FINDINGS, done.stdout + done.stderr
+    assert "known mentions: 1 listed, 1 found" in done.stdout
+    assert "DISAGREEMENTS — 1 found" in done.stdout
+    assert ("other.html" if elsewhere else "news.html") in done.stdout.split("DISAGREEMENTS")[1]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Today R001.2",
+    f"Available today {DECLARED}",
+    "R001.2 is the current release.",
+    f"is the current release, with {DECLARED} to follow.",
+])
+def test_an_unreviewed_claim_beside_a_listed_place_still_counts(site, sentence):
+    site.pages(news=f"<p>{sentence}</p>\n{PLANNED}")
+    done = site.run(planned(site))
+    assert done.returncode == FINDINGS, done.stdout + done.stderr
+    assert "right above it: " + sentence in done.stdout
+    assert "served   : R002" in done.stdout
+
+
+@pytest.mark.parametrize("above, below", [
+    (f"{DECLARED} was replaced today by", ""),
+    (f"Replace {DECLARED} now with", ""),
+    ("", f"Replaces {DECLARED} today."),
+    (f"After {DECLARED} the recommended download is now", ""),
+    (f"{DECLARED} users, download now:", ""),
+])
+def test_a_replacement_or_download_claim_still_counts(site, above, below):
+    site.pages(older=f"<p>{above}</p>\n<h1>{OLDER}</h1>\n<p>{below}</p>")
+    done = site.run((site.url("older.html"), "R001.2", OLDER, "Archived title."))
+    assert done.returncode == FINDINGS, done.stdout + done.stderr
+    assert "served   : R001.2" in done.stdout
+    assert (above or below) in done.stdout
+
+
+@pytest.mark.parametrize("extra, page", [(" only", "news.html"), ("", "other.html")])
+def test_a_reviewed_neighbour_needs_its_exact_words_and_page(site, extra, page):
+    words = f"{DECLARED} is the current release RSS"
+    site.pages(news=f"<div>{words}{extra}</div>\n{PLANNED}")
+    done = site.run(planned(site), neighbour(site, words, page))
+    assert done.returncode == FINDINGS, done.stdout + done.stderr
+    assert f"right above it: {words}{extra}" in done.stdout
+    assert "known mentions: 2 listed, 0 found" in done.stdout
+
+
+def test_a_neighbour_away_from_a_listed_place_is_named(site):
+    words = f"Today {DECLARED}"
+    site.pages(news=f"<p>{words}</p><p>Archive</p>{PLANNED}")
+    done = site.run(planned(site), neighbour(site, words))
+    assert done.returncode == CLEAN, done.stdout + done.stderr
+    assert "known mentions: 2 listed, 1 found" in done.stdout
+    assert f"NO LONGER THERE  {site.url('news.html')}: {words}" in done.stdout
+
+
+def test_a_reviewed_neighbour_does_not_excuse_the_other_side(site):
+    words = f"Today {DECLARED}"
+    site.pages(news=f"<p>{words}</p>{PLANNED}<p>is available now.</p>")
+    done = site.run(planned(site), neighbour(site, words))
+    assert done.returncode == FINDINGS, done.stdout + done.stderr
+    assert "right below it: is available now." in done.stdout
+
+
 def test_a_listed_mention_passes_and_is_counted(site):
     site.pages(news=PLANNED)
     done = site.run(planned(site))
