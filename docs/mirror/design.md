@@ -92,7 +92,10 @@ integrity-chain endpoint.
 **symlink** that points at the most recently published `_staging-<TS>/`
 directory. Promotion is a `ln -sfn` + `mv -T` of a temporary symlink
 over the existing `current/`, which is a single atomic syscall on
-ext4. The old `_staging-<TS>/` directory is moved into `_previous/`
+ext4. Between the two, the new snapshot is fetched through that
+temporary symlink from the public address, as a client would fetch it;
+if it does not arrive as it was sent, the symlink is removed and
+`current/` stays as it was. The old `_staging-<TS>/` directory is moved into `_previous/`
 under a `prev-<TS>` suffix only *after* the swap, so clients in flight
 either complete reads against the prior target (still present at its
 prior path) or restart against the new target. No partial-state
@@ -215,7 +218,13 @@ as the publish phase.
    hardlinks against every snapshot already on the volume — `current/`,
    each `_previous/` generation, and any leftover staging directory — so
    only genuinely new bytes cross the wire.
-7. **Atomic promote.** `ln -sfn` + `mv -T` to swap the `current/`
+7. **Check as a client, then atomic promote.** `ln -sfn` puts the new
+   staging directory under `current.new`; nothing in it may be closed to
+   the web server's account, every package and every source archive
+   that the signed index names must be there with its checksum, and the
+   index, its signature, the key, one package and, when uploaded, one
+   source archive must arrive from the public address as they were
+   sent. Then `mv -T` swaps the `current/`
    symlink to the new staging directory, then archive the prior target
    to `_previous/` and prune that directory to the retention limit (§2).
 8. **Transparency-log append.** The signed index is appended to the

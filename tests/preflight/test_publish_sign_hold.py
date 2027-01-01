@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -197,9 +200,10 @@ class PublishSignHoldTest(unittest.TestCase):
         })
         return env
 
-    def _run_and_answer(self, word: str) -> tuple[int, str]:
+    def _run_and_answer(self, word: str, command=None, cwd=REPO_ROOT,
+                        env=None) -> tuple[int, str]:
         process = subprocess.Popen(
-            self._command(), cwd=REPO_ROOT, env=self._environment(),
+            command or self._command(), cwd=cwd, env=env or self._environment(),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, text=True, bufsize=1,
         )
@@ -248,6 +252,76 @@ class PublishSignHoldTest(unittest.TestCase):
         self.assertIn("Resume command:", out)
         self.assertFalse((self.archives / "InterGenOS.db.sig").exists())
         self.assertFalse(self.approval.exists(), "the one-use response is consumed")
+
+    def test_a_snapshot_refused_after_signing_goes_live_with_the_same_signature(self):
+        """The whole run: approval, signature, upload, a closed file on the
+        mirror, and then the printed way on.  A copy of the script pins a
+        throw-away key in place of the release key and is otherwise unchanged."""
+        spec = importlib.util.spec_from_file_location(
+            "mirror_stand_in", REPO_ROOT / "tests/repo-publish/mirror_stand_in.py")
+        stand_in = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stand_in)
+
+        code = self.root / "code"
+        (code / "scripts").mkdir(parents=True)
+        for path in (REPO_ROOT / "pkm", REPO_ROOT / "docs",
+                     *(REPO_ROOT / "scripts").iterdir()):
+            (code / path.relative_to(REPO_ROOT)).symlink_to(path)
+        script = code / "scripts" / PUBLISH.name
+        script.unlink()
+
+        site = self.root / "site"
+        live = site / "x86_64"
+        old = live / "_staging-20260901T000000Z"
+        old.mkdir(parents=True)
+        shutil.copy(self.live_index, old)
+        (live / "current").symlink_to(old.name)
+        for path in (site, live, old, *old.iterdir()):
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        (self.fake_bin / "ssh").write_text(stand_in.SSH)
+
+        gpg = ["gpg", "--homedir", str(self.gnupg), "--batch"]
+        agent = ["gpgconf", "--homedir", str(self.gnupg)]
+        try:
+            subprocess.run([*gpg, "--pinentry-mode", "loopback", "--passphrase", "",
+                            "--quick-gen-key", "test-publish-signing", "default",
+                            "default", "never"], check=True, capture_output=True)
+            listed = subprocess.check_output(
+                [*gpg, "--with-colons", "--list-secret-keys"], text=True)
+            key = re.search(r"^fpr:+([0-9A-F]{40}):", listed, re.M).group(1)
+            script.write_text(PUBLISH.read_text().replace(FINGERPRINT, key))
+            script.chmod(0o755)
+            with stand_in.MirrorStandIn(site, self.root) as mirror:
+                env = self._environment() | {
+                    "HOME": str(self.root), "PUBLISH_REMOTE_PATH": str(live),
+                    "PUBLISH_PUBLIC_URL": f"{mirror.url}/x86_64",
+                    "PUBLISH_PUBLIC_WAIT": "5",
+                    "CURL_CA_BUNDLE": str(mirror.certificate), "MIRROR_UMASK": "022"}
+                command = ["/usr/bin/bash", str(script), *self._command()[2:],
+                           "--skip-transparency"]
+                rc, out = self._run_and_answer(
+                    "sign", command, code,
+                    env | {"MIRROR_SPOIL": "chmod 600 demo-2.0.igos.tar.gz"})
+                self.assertEqual(rc, 1, out)
+                self.assertIn("Signing approval received", out)
+                self.assertIn("closed to clients", out)
+                self.assertIn("go on without a new signature", out)
+                self.assertEqual((live / "current").resolve(), old)
+                signature = (self.archives / "InterGenOS.db.sig").read_bytes()
+
+                resume = shlex.split(re.search(r"^  Resume command:(.*)$", out, re.M).group(1))
+                self.assertEqual(resume, [*command[1:], "--skip-sign"])
+                folder = re.search(r"and start from (.*)\.$", out, re.M).group(1)
+                again = subprocess.run(resume, cwd=folder, env=env, capture_output=True,
+                                       text=True, timeout=60)
+                self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+                self.assertNotIn("SIGNING HOLD", again.stdout)
+                self.assertNotEqual((live / "current").resolve(), old)
+                self.assertEqual(
+                    (live / "current/InterGenOS.db.sig").read_bytes(), signature)
+        finally:
+            subprocess.run([*agent, "--kill", "all"], check=True)
+            subprocess.run([*agent, "--remove-socketdir"], check=True)
 
     def test_skip_sign_reuses_the_signature_without_entering_the_hold(self):
         from pkm.repo import generate_index

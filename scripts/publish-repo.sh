@@ -23,6 +23,10 @@
 #   PUBLISH_SOURCES_DIR       (default: build/sources-archives — where
 #                              build-source-archives.py emits .igos.src.tar.gz
 #                              corresponding-source archives for each package)
+#   PUBLISH_PUBLIC_URL        (default: https://repo.intergenos.org/x86_64 — the
+#                              address at which clients find PUBLISH_REMOTE_PATH)
+#   PUBLISH_PUBLIC_WAIT       (default: 30 — seconds without a connection, or
+#                              below 10 KB/s, after which a fetch from it fails)
 #
 # Prerequisites:
 #   - Packages built and archived at /var/lib/igos/archives/
@@ -43,6 +47,8 @@ REMOTE_USER="${PUBLISH_REMOTE_USER:-intergenos}"
 REMOTE_HOST="${PUBLISH_REMOTE_HOST:-origin.intergenstudios.com}"
 REMOTE_PORT="${PUBLISH_REMOTE_PORT:-2200}"
 REMOTE_PATH="${PUBLISH_REMOTE_PATH:-/home/intergenos/repo/x86_64}"
+PUBLIC_URL="${PUBLISH_PUBLIC_URL:-https://repo.intergenos.org/x86_64}"
+PUBLIC_WAIT="${PUBLISH_PUBLIC_WAIT:-30}"
 GPG_KEY="NK1"
 DRY_RUN=false
 SKIP_SOURCES=false
@@ -114,8 +120,9 @@ Usage: $0 [--dry-run] [--archive-dir DIR] [--gpg-key NK1|NK2] [--skip-sources]
   --skip-sign      Resume an interrupted publish: skip index generation +
                    signing and REUSE the existing signed InterGenOS.db +
                    .sig in the archive dir (verified before upload). For
-                   recovering from a post-sign failure (rsync/promote)
-                   WITHOUT re-doing the Nitrokey ceremony.
+                   recovering from a post-sign failure (rsync, the check
+                   of the new snapshot, promote) WITHOUT re-doing the
+                   Nitrokey ceremony.
   --keep-previous N
                    Archived snapshots to retain under _previous/ after the
                    promote (default: $KEEP_PREVIOUS). Older ones are pruned.
@@ -224,10 +231,26 @@ if [ "$SKIP_SIGN" != true ]; then
     fi
 fi
 
+# The new snapshot is fetched from the public address before clients are
+# switched to it. What that needs is checked here, before anything is signed.
+if [[ "$PUBLIC_URL" != https://* ]]; then
+    echo "ERROR: PUBLISH_PUBLIC_URL must be an https address: $PUBLIC_URL" >&2
+    exit 1
+fi
+if ! [[ "$PUBLIC_WAIT" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: PUBLISH_PUBLIC_WAIT must be a positive whole number of seconds." >&2
+    exit 1
+fi
+if ! command -v curl >/dev/null; then
+    echo "ERROR: curl is missing; the new snapshot could not be checked before the switch." >&2
+    exit 1
+fi
+
+# print_resume_command [option to add]
 print_resume_command() {
-    echo "  Reuse the same environment variables."
+    echo "  Reuse the same environment variables and start from $PWD."
     printf '  Resume command:'
-    printf ' %q' "$SCRIPT_PATH" "${ORIGINAL_ARGS[@]}"
+    printf ' %q' "$SCRIPT_PATH" "${ORIGINAL_ARGS[@]}" "$@"
     printf '\n'
 }
 
@@ -1012,7 +1035,8 @@ if [ "$DRY_RUN" = true ]; then
     fi
     echo "  (partial push: unchanged archives hardlink from current/ via"
     echo "   rsync --checksum --link-dest; only new/changed archives transfer.)"
-    echo "  Then: promote staging/ → live/"
+    echo "  Then: compare the files on the mirror with the index, fetch samples from"
+    echo "  $PUBLIC_URL, and only if all of it is right promote staging/ → live/"
     exit 0
 fi
 
@@ -1028,8 +1052,19 @@ echo "[3/4] Uploading to ${STAGING_DIR}..."
 # The VPS rsync (3.1.3) predates --mkpath (added in rsync 3.2.3), so create the
 # destination dirs over ssh first and rsync without --mkpath.
 ssh -p "$REMOTE_PORT" "${REMOTE_USER}@${REMOTE_HOST}" \
-    "mkdir -p '${STAGING_PATH}' '${STAGING_PATH}/sources'" \
+    "mkdir -p '${STAGING_PATH}' '${STAGING_PATH}/sources' && chmod 755 '${STAGING_PATH}' '${STAGING_PATH}/sources'" \
     || { echo "ERROR: could not create remote staging dir ${STAGING_PATH}" >&2; exit 1; }
+
+# Every upload is made readable for all clients, whatever the rights of the
+# local files are.  The mirror's web server runs under an account that owns
+# nothing there, so a file that only its owner may read is answered with 403:
+# on 2026-12-29 a whole snapshot was, because the local files had been written
+# under a closed umask and -a hands their rights on.  File times are left out:
+# rsync links a file into the new snapshot only when rights AND times equal the
+# old copy's, and a freshly staged archive always has a new time, so every
+# unchanged archive was copied on the mirror's disk.  --checksum decides by
+# content, and no client reads the time.
+UPLOAD_OPTS=(--chmod=D755,F644 --no-times)
 
 # Partial push (framework §11): seed the new staging from the CURRENT live tree
 # so UNCHANGED archives hardlink in place of a re-upload — only new/changed
@@ -1067,7 +1102,7 @@ RELEASE_KEY_SRC="docs/signing-key.asc"
     || { echo "ERROR: release key ${RELEASE_KEY_SRC} missing or empty — refusing to publish without the served key" >&2; exit 1; }
 cp "$RELEASE_KEY_SRC" "$ARCHIVE_DIR/intergenos-release-key.asc"
 
-rsync -av "${LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
+rsync -av "${UPLOAD_OPTS[@]}" "${LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
     "$ARCHIVE_DIR"/*.igos.tar.gz \
     "$ARCHIVE_DIR/intergenos-release-key.asc" \
     "$INDEX_PATH" \
@@ -1112,11 +1147,147 @@ else
             SRC_LINK_DEST_OPTS+=("--link-dest=${_cand}/sources")
         done
     fi
-    rsync -av "${SRC_LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
+    rsync -av "${UPLOAD_OPTS[@]}" "${SRC_LINK_DEST_OPTS[@]}" -e "ssh -p ${REMOTE_PORT}" \
         "${SRC_GLOB[@]}" \
         "$STAGING_RSYNC/sources/" \
         || { echo "ERROR: source archive rsync failed" >&2; exit 1; }
     echo "  OK — $SRC_COUNT source archives uploaded to sources/"
+fi
+
+# Before the switch: does the new snapshot reach a client?  Clients follow the
+# link `current`; the snapshot is first put under a second link, current.new,
+# which no client asks for.  On the mirror nothing in it may be closed to other
+# accounts: the web server runs under one and answers 403 for such a file.
+# Every package and every source archive that the signed index names has to be
+# there with its checksum.
+# From here the index, its signature, the key, one package and one source
+# archive are fetched from the public address and compared with what was sent.
+# Only then does the switch follow.  On 2026-12-29 the switch came first, and
+# clients met a snapshot in which every file was closed.
+look_failed() {
+    local resume=()
+    echo "ERROR: $*" >&2
+    echo "  Not switched: clients keep the snapshot they had." >&2
+    if [ -n "$CORRECTIVE_RECORD" ]; then
+        echo "  A corrective republish is signed in the run that publishes it: start it again." >&2
+    else
+        echo "  Once the cause is cured, go on without a new signature." >&2
+        [ "$SKIP_SIGN" = true ] || resume=(--skip-sign)
+    fi
+    print_resume_command "${resume[@]}" >&2
+    exit 1
+}
+
+# Also runs when this script is stopped before the switch.
+drop_next_link() {
+    rm -f "$LOOK_NOTES"
+    ssh -p "$REMOTE_PORT" -o BatchMode=yes -o ConnectTimeout=10 \
+        "${REMOTE_USER}@${REMOTE_HOST}" bash -s -- "$REMOTE_PATH" "$STAGING_DIR" <<'SSHEOF' \
+        || echo "  WARN: current.new may still be on the mirror; no client uses it, and the next publish replaces it." >&2
+[ "$(readlink "$1/current.new")" != "$2" ] || rm -f "$1/current.new"
+SSHEOF
+}
+
+# One line "checksum  name" for every file that clients will ask for because the
+# signed index names it, in the form that sha256sum --check reads.
+promised_files() {
+    python3 - "$INDEX_PATH" "$SKIP_SOURCES" <<'PYPROMISED'
+import gzip, json, re, sys
+
+with gzip.open(sys.argv[1], 'rt', encoding='utf-8') as handle:
+    packages = json.load(handle)['packages'].values()
+promised = [(entry['sha256'], entry['filename']) for entry in packages]
+if sys.argv[2] != 'true':
+    promised += [(entry['source_sha256'], 'sources/' + entry['source_filename'])
+                 for entry in packages if 'source_sha256' in entry]
+for digest, name in promised:
+    if not re.fullmatch('[0-9a-f]{64}', digest) \
+            or not re.fullmatch(r'(sources/)?[^/\s\\-][^/\s\\]*', name):
+        sys.exit(f'ERROR: the index names a file that cannot be compared: {digest!r} {name!r}')
+if not promised or len({name for _, name in promised}) != len(promised):
+    sys.exit('ERROR: the index names no package, or one file for two')
+print('\n'.join(f'{digest}  {name}' for digest, name in promised))
+PYPROMISED
+}
+
+# look_at <file that was sent> <its name in the snapshot>
+# curl follows a redirect only when told to; -q keeps a personal configuration
+# file from telling it.
+look_at() {
+    local url="${PUBLIC_URL}/current.new/$2" got status
+    got=$(curl -q -sS --connect-timeout "$PUBLIC_WAIT" \
+              --speed-limit 10240 --speed-time "$PUBLIC_WAIT" \
+              -w '%{stderr}status %{http_code}\n' "$url" 2> "$LOOK_NOTES" | sha256sum) \
+        || look_failed "$url could not be fetched: $(grep -v '^status ' "$LOOK_NOTES")"
+    status=$(sed -n 's/^status //p' "$LOOK_NOTES")
+    [ "$status" = 200 ] || look_failed "$url was answered with status $status, not 200"
+    [ "$got" = "$(sha256sum < "$1")" ] || look_failed "$url arrived with other bytes than were sent"
+    echo "  OK — $2 arrives as it was sent"
+}
+
+echo "[pre-switch] Checking ${STAGING_DIR} as a client sees it..."
+LOOK_NOTES=$(mktemp)
+trap drop_next_link EXIT
+SAMPLES=$(ssh -p "$REMOTE_PORT" "${REMOTE_USER}@${REMOTE_HOST}" bash -s -- \
+    "$REMOTE_PATH" "$STAGING_DIR" <<'SSHEOF'
+set -e -o pipefail
+LIVE="$1"
+STAGING="$LIVE/$2"
+
+CLOSED=$(find "$STAGING" ! \( -type f -perm -o=r \) ! \( -type d -perm -o=rx \))
+if [ -n "$CLOSED" ]; then
+    echo "ERROR: $(wc -l <<< "$CLOSED") file(s) or folder(s) on the mirror are closed to clients, among them:" >&2
+    sed -n '1,3s/^/  /p' <<< "$CLOSED" >&2
+    exit 1
+fi
+ln -sfn "$2" "$LIVE/current.new"
+
+# The sample is the smallest archive that clients do not have yet, or the
+# smallest of all when every one is a link to a file they have already.
+archives() {
+    find "$1" -maxdepth 1 -name "$2" -printf '%s %i %f\n' | sort
+}
+sample() {
+    local new
+    new=$(comm -13 <(archives "$LIVE/current/$1" "$2" 2>/dev/null) <(archives "$STAGING/$1" "$2"))
+    [ -n "$new" ] || new=$(archives "$STAGING/$1" "$2")
+    sort -n <<< "$new" | sed -n '1s/^[0-9]* [0-9]* //p'
+}
+echo "package $(sample . '*.igos.tar.gz')"
+echo "source $(sample sources '*.igos.src.tar.gz')"
+SSHEOF
+) || look_failed "the new snapshot is not ready on the mirror"
+SAMPLE_PACKAGE=$(sed -n 's/^package //p' <<< "$SAMPLES")
+SAMPLE_SOURCE=$(sed -n 's/^source //p' <<< "$SAMPLES")
+echo "  OK — every file and folder is open to clients"
+
+# A run that goes on after a refusal uses the signed index again, but sends what
+# the local folders hold by then. Clients would be offered a file that is not
+# there, and get 404 for it. So the mirror reads every file the index names.
+PROMISED=$(promised_files) \
+    || look_failed "the signed index does not say which files clients will ask for"
+echo "  comparing $(wc -l <<< "$PROMISED") files on the mirror with the signed index..."
+if ! ssh -p "$REMOTE_PORT" -o ServerAliveInterval=30 "${REMOTE_USER}@${REMOTE_HOST}" \
+        "cd '${STAGING_PATH}' && LC_ALL=C sha256sum --check --quiet --strict 2>&1" \
+        <<< "$PROMISED" > "$LOOK_NOTES"; then
+    sed -n '1,3s/^/  /p' "$LOOK_NOTES" >&2
+    look_failed "the new snapshot does not hold every file that the signed index names, with its checksum"
+fi
+if [ "$SKIP_SOURCES" = true ]; then
+    echo "  OK — every package of the signed index is there with its checksum"
+    echo "  SKIP — the source archives it names were left out (--skip-sources)"
+else
+    echo "  OK — every package and source archive of the signed index is there with its checksum"
+fi
+
+look_at "$INDEX_PATH" InterGenOS.db
+look_at "$SIG_PATH" InterGenOS.db.sig
+look_at "$ARCHIVE_DIR/intergenos-release-key.asc" intergenos-release-key.asc
+look_at "$ARCHIVE_DIR/$SAMPLE_PACKAGE" "$SAMPLE_PACKAGE"
+if [ "$SKIP_SOURCES" = true ]; then
+    echo "  SKIP — no source archive was uploaded (--skip-sources)"
+else
+    look_at "$SOURCES_DIR/$SAMPLE_SOURCE" "sources/$SAMPLE_SOURCE"
 fi
 
 # Step 4: Atomic promote — symlink swap (M1 fix, owner-picked option b)
@@ -1153,7 +1324,7 @@ fi
 
 # Atomic promote: symlink-swap pattern (rename-the-symlink-not-the-directory).
 # The symlink always points at a valid target; no 404 window for clients.
-# 1. Point current.new at the new staging dir (staging is already complete)
+# 1. current.new points at the new staging dir since the check above
 # 2. Atomically rename current.new over current
 # 3. Archive the now-unreferenced old snapshot (if any) — no rush, clients
 #    are already fetching from the new staging dir through current/
@@ -1168,7 +1339,10 @@ if [ -L "$LIVE/current" ]; then
     PREVIOUS=$(readlink -f "$LIVE/current" 2>/dev/null || echo "")
 fi
 
-ln -sfn "$STAGING_DIR" "$LIVE/current.new"
+if [ "$(readlink "$LIVE/current.new")" != "$STAGING_DIR" ]; then
+    echo "ERROR: current.new no longer points at $STAGING_DIR; is another publish running?" >&2
+    exit 1
+fi
 mv -T "$LIVE/current.new" "$LIVE/current"
 echo "  current → ${STAGING_DIR}/ symlink swapped"
 
@@ -1213,6 +1387,8 @@ echo "Publish complete: $(date -u)"
 echo "Packages: $(ls "$LIVE/$STAGING_DIR"/*.igos.tar.gz 2>/dev/null | wc -l)"
 echo "Index size: $(stat -c%s "$LIVE/$STAGING_DIR/InterGenOS.db") bytes"
 SSHEOF
+trap - EXIT
+rm -f "$LOOK_NOTES"
 echo "  OK — promoted via current/ symlink swap"
 
 # Step 5: Transparency log append (L-024)

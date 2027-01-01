@@ -385,6 +385,7 @@ class CorrectiveRecordPublisherTest(_sign_hold.PublishSignHoldTest):
     # The fixture base class's own cases are not re-run here.
     test_any_word_other_than_sign_aborts_and_keeps_staging = None
     test_sign_reaches_the_real_key_check_and_fails_without_a_key = None
+    test_a_snapshot_refused_after_signing_goes_live_with_the_same_signature = None
     test_skip_sign_reuses_the_signature_without_entering_the_hold = None
     test_a_new_index_requires_both_document_truth_inputs = None
 

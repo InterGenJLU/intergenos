@@ -130,8 +130,15 @@ path before that run.
    left behind — so an archive that already exists anywhere on the volume is hardlinked
    rather than re-sent. The index and its signature always change, so they always transfer.
    A first publish, with no `current/` to link against, falls back to a full transfer.
-7. **Atomic promote** — `ln -sfn <staging> current.new` then `mv -T current.new current`
-   (a single atomic syscall on ext4). The prior target is archived to `_previous/`. No
+7. **Check as a client, then atomic promote** — the new snapshot is first put under a
+   second link that no client asks for (`ln -sfn <staging> current.new`). Nothing in it may
+   be closed to the web server's account, and every package and every source archive that the
+   signed index names has to be there with its checksum. Then the snapshot is asked for from
+   the public address (`PUBLISH_PUBLIC_URL`). The check fetches the index, signature, key, one package and, when
+   uploaded, one source archive. On a failed check, clients keep the old set. Follow the
+   printed retry command. An ordinary retry reuses the signature. A corrective republish must
+   be signed again. Only when nothing failed follows `mv -T current.new current` (a single
+   atomic syscall on ext4). The prior target is archived to `_previous/`. No
    404 window; in-flight clients complete against the old target or restart against the
    new one. No httpd restart needed — Apache serves the swapped symlink on the next
    request.
